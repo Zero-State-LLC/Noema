@@ -40,6 +40,18 @@ Reviewed against `AGENTS.md`, `CONTRIBUTING.md`, the domain ADRs and the Pocock 
 
 Issue #988's SQL replay and authenticated HTTP seams are exercised. The original single-payout property remains intact while acknowledgements are bound to actual candidates. Cached retries and in-process contention restore are covered. Historical metadata limitations and lack of durable post-crash action-result recovery remain explicit, not silently promoted to acceptance. Related #984/#985 recovery work remains separate.
 
+## PR #989 review follow-up
+
+Copilot identified that reducer `seen_idempotency` entries can be optimistic while the original settlement RPC is pending. Such entries are not canonical receipts. Same-key canonical mutations now join a world/genesis/player/key-scoped in-flight promise registered before reducer execution. Only positively acknowledged outcomes permit canonical replay bypass. A historical successful ledger-bearing cache entry without local acknowledgement fails closed rather than inventing a receipt. Durable post-crash result lookup remains outside this repair.
+
+The in-flight map admits at most 200 distinct operations. Duplicate waiting is bounded to ten seconds, after which it returns `COMMAND_FAILED` with an explicit retry message without cancelling, forgetting, or resubmitting the original operation. Settlement completion or failure removes the original in-flight entry, and each duplicate clears its timer. Different keys are not globally serialized.
+
+Deferred-RPC HTTP regressions cover acceptance, rejection during unavailable head reads, and duplicate-wait expiry followed by successful original completion and retry. The initial red run dispatched two RPCs for one pending key. Actual authenticated workerd acceptance additionally holds a real PostgreSQL acknowledgement and tests both acceptance and rejection caused by a genuinely competing SQL commit, with no early success and no duplicate RPC.
+
+A second forward migration adds the non-unique `(settlement_id, world_id, sequence)` index for the legacy batch lookup. Isolated PostgreSQL acceptance checks its definition, safe reapplication without ledger writes, and natural index use with 10,000 unrelated rows. This is a lookup optimization, not evidence that it resolves the production Disk IO warning. Ordinary `CREATE INDEX` can block writes while building, so any hosted application needs separately approved deployment timing and assessment of ledger size and locking. No hosted migration was applied.
+
+Review follow-up validation: six focused replay cases pass, the integrated full Worker suite passes 337 files and 3,069 tests with one pre-existing skip, SQL acceptance has 51 checks, and actual HTTP acceptance has eight scenarios. TypeScript checks and repository REVIEW gates pass, including 627 Python tests with 31 existing optional/environment skips. Copilot review is partner-agent input per owner direction, not a reason to bypass GitHub's applicable approval requirements.
+
 ## Deployment boundary
 
 The new migration is forward-only. Historical migration files remain unchanged. Preparing and testing it locally does not authorize applying it to any hosted database. Production migration and Worker deployment each require a separate owner approval under `AGENTS.md`. Related #984/#985 recovery work remains separate.

@@ -54,7 +54,10 @@ async function scenario(pg, script, mode, repair) {
   const rpc = [];
   const timeline = [];
   const runtime = { disposed: false };
-  const overlapping = mode.startsWith('overlap');
+  const pendingReplay = mode.startsWith('pending-');
+  const overlapping = mode.startsWith('overlap') || pendingReplay;
+  let headUnavailable = false;
+  let unavailableHeadReads = 0;
   const head = () => JSON.parse(pg.sql('SELECT row_to_json(t) FROM noema_world_heads t;'));
 
   // This adapter changes only transport. Every RPC executes the real SQL function.
@@ -63,7 +66,13 @@ async function scenario(pg, script, mode, repair) {
       ? input : new Request(String(input), init);
     const url = new URL(request.url);
     assert.equal(url.origin, 'https://settlement-http.invalid', 'external target forbidden');
-    if (url.pathname === '/rest/v1/noema_world_heads') return Response.json([head()]);
+    if (url.pathname === '/rest/v1/noema_world_heads') {
+      if (headUnavailable) {
+        unavailableHeadReads += 1;
+        return Response.json({ message: 'injected local head outage' }, { status: 503 });
+      }
+      return Response.json([head()]);
+    }
     assert.equal(url.pathname, '/rest/v1/rpc/noema_commit_canonical_settlement');
     const body = await request.json();
     const ordinal = rpc.length + 1;
@@ -171,6 +180,45 @@ async function scenario(pg, script, mode, repair) {
     };
     const order = mode === 'overlap-ba' ? [b, a] : [a, b];
     const first = run(order[0]);
+    if (pendingReplay) {
+      await bounded(held.promise);
+      const reject = mode === 'pending-reject-head-unavailable';
+      // A real competing SQL commit rejects the held candidate, not a fabricated RPC error.
+      const competitor = reject ? await bounded(run(b)) : undefined;
+      if (competitor) assert.equal(competitor.ok, true);
+      headUnavailable = true;
+      let firstFinished = false;
+      let retryFinished = false;
+      first.then(() => { firstFinished = true; });
+      const duplicate = run(a).then(result => { retryFinished = true; return result; });
+      // Give workerd time to route the duplicate while its SQL acknowledgement is held.
+      await new Promise(resolve => setTimeout(resolve, 500));
+      const escapedBeforeAcknowledgement = firstFinished || retryFinished;
+      const rpcWhileHeld = rpc.length;
+      release.resolve();
+      const [original, replay] = await bounded(Promise.all([first, duplicate]));
+      assert.equal(escapedBeforeAcknowledgement, false, 'neither HTTP request may finish before SQL acknowledgement');
+      assert.equal(original.ok, !reject);
+      assert.deepEqual(replay, original, 'same-key pending replay returns the acknowledged outcome');
+      assert.equal(rpc.length, reject ? 2 : 1, 'pending duplicate must not dispatch another settlement RPC');
+      assert.equal(rpc.length, rpcWhileHeld);
+      if (reject) {
+        assert.equal(original.error?.code, 'DUPLICATE_EVENT_CONFLICT');
+        assert.equal(rpc[0].response.message, 'DUPLICATE_EVENT_CONFLICT');
+        assert.ok(unavailableHeadReads > 0, 'rejection resync encounters the unavailable head');
+      } else {
+        assert.equal(rpc[0].response.ok, true);
+      }
+      const canonical = head();
+      assert.equal(canonical.revision, 1);
+      const ledger = JSON.parse(pg.sql("SELECT coalesce(json_agg(t),'[]'::json) FROM noema_settled_events t;"));
+      assert.equal(ledger.length, 2, 'only one fulfillment pays');
+      assert.equal(canonical.state_json.contracts[args.contract_id].fulfilled_by, reject ? b.player_id : a.player_id);
+      assert.equal(canonical.state_json.organizations['org.http-outcome'].treasury.energy, 14);
+      return { runtime, mode, repair, escaped_before_acknowledgement: escapedBeforeAcknowledgement,
+        original, replay, competitor, unavailable_head_reads: unavailableHeadReads,
+        revision: canonical.revision, rpc, timeline };
+    }
     let results;
     if (overlapping) {
       await bounded(held.promise);
@@ -276,7 +324,8 @@ if (!process.argv.includes('--run-local')) {
     const fixture = { container: pg.name, disposed: false };
     evidence.fixtures.push(fixture);
     try {
-      for (const mode of ['sequential-ab', 'overlap-ab', 'overlap-ba']) {
+      for (const mode of ['sequential-ab', 'overlap-ab', 'overlap-ba',
+        ...(repair ? ['pending-accept-head-unavailable', 'pending-reject-head-unavailable'] : [])]) {
         evidence.scenarios.push(await scenario(pg, bundle.outputFiles[0].text, mode, repair));
       }
     } finally {

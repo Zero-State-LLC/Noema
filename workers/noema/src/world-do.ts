@@ -271,6 +271,7 @@ export class NoemaWorldDO {
   // Only acknowledged canonical commits enter this bounded, isolate-local cache.
   // A head resync drops optimistic world caches, not already-committed outcomes.
   private committedActionOutcomes = new Map<string, CommandResult>();
+  private pendingActionOutcomes = new Map<string, Promise<CommandResult>>();
   private meta: WorldMeta | null = null;
   private previews: Record<string, GenesisResult> = {};
   private requestedWorldId: string | null = null;
@@ -1454,6 +1455,43 @@ export class NoemaWorldDO {
 
   private async applyCommand(principal: PlayerPrincipal, envl: CommandEnvelope): Promise<CommandResult> {
     await this.load();
+    const replayKey = envl.idempotency_key || envl.request_id;
+    const canonical = this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!canonical || !replayKey || !isMutatingCommand(commandForOps(envl.command, envl.arguments))) {
+      return this.applyCommandOnce(principal, envl);
+    }
+    const key = JSON.stringify([this.world!.world_id, this.meta!.genesis_id ?? null, principal.player_id, replayKey]);
+    const pending = this.pendingActionOutcomes.get(key);
+    if (pending) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return structuredClone(await Promise.race([
+          pending,
+          new Promise<CommandResult>((resolve) => {
+            timer = setTimeout(() => resolve({ ok: false, request_id: envl.request_id || "unknown",
+              error: { code: "COMMAND_FAILED", message: "The original action is still pending. Retry this request shortly." } }), 10_000);
+          }),
+        ]));
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+    }
+    if (this.pendingActionOutcomes.size >= 200) {
+      return { ok: false, request_id: envl.request_id || "unknown",
+        error: { code: "COMMAND_FAILED", message: "Too many pending actions. Retry this request shortly." } };
+    }
+    // Register before reducer execution or any head-read await can interleave.
+    const operation = Promise.resolve().then(() => this.applyCommandOnce(principal, envl));
+    this.pendingActionOutcomes.set(key, operation);
+    try {
+      return await operation;
+    } finally {
+      this.pendingActionOutcomes.delete(key);
+    }
+  }
+
+  private async applyCommandOnce(principal: PlayerPrincipal, envl: CommandEnvelope): Promise<CommandResult> {
+    await this.load();
     evictLeftoverHumanOccupancy(this.world!, principal.player_id);
     const mutating = isMutatingCommand(commandForOps(envl.command, envl.arguments));
     const health = this.meta!.settlement_health || "HEALTHY";
@@ -1490,6 +1528,14 @@ export class NoemaWorldDO {
     const idempotentReplay = Boolean(
       replayKey && w.seen_idempotency?.[`${principal.player_id}::${replayKey}`],
     );
+    const cachedOutcome = replayKey ? w.seen_idempotency?.[`${principal.player_id}::${replayKey}`] : undefined;
+    if (mutating && this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY &&
+        cachedOutcome?.ok && canonicalEventsForCommit(cachedOutcome.events).length && !committedOutcome) {
+      // Reducer caches and persisted snapshots are not canonical receipts.
+      // In-flight duplicates join above. Unverified historical entries fail closed.
+      return { ok: false, request_id: envl.request_id || "unknown",
+        error: { code: "COMMAND_FAILED", message: "The prior action is not acknowledged locally. Retry after canonical resync." } };
+    }
     if (mutating) {
       const gate = mutationBlocked(this.meta!.status, health);
       if (gate) {

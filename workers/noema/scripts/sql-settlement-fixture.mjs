@@ -130,7 +130,10 @@ export async function disposablePostgres({ repair = true } = {}) {
       '20260813223000_noema_world_head_fence.sql',
       '20260813233000_noema_atomic_canonical_settlement.sql',
     ];
-    if (repair) migrations.push('20261129010000_noema_settlement_replay_binding.sql');
+    if (repair) migrations.push(
+      '20261129010000_noema_settlement_replay_binding.sql',
+      '20261129030000_noema_legacy_settlement_replay_index.sql',
+    );
     for (const file of migrations) sql(readFileSync(resolve(repo, 'supabase/migrations', file), 'utf8'));
     const reset = () => sql("TRUNCATE public.noema_canonical_settlements,public.noema_settled_events,public.noema_world_heads; INSERT INTO public.noema_world_heads(world_id,sequence,revision,writer_generation) VALUES ('world.sql-binding',0,0,'writer.a');");
     const rpc = (body) => JSON.parse(sql('SET ROLE service_role; ' + rpcSql(body)));

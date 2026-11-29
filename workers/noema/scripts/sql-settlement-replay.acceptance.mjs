@@ -4,7 +4,9 @@
 // Legacy retry red 01:27:10, digest + legacy matrix green 01:27:54.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { candidate, disposablePostgres, rpcSql } from './sql-settlement-fixture.mjs';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { candidate, disposablePostgres, repo, rpcSql } from './sql-settlement-fixture.mjs';
 
 const db = await disposablePostgres({ repair: !process.argv.includes('--baseline') });
 let checks = 0;
@@ -159,6 +161,36 @@ try {
     () => db.rpc({ ...batch, p_events: [...batch.p_events].reverse() }),
     /DUPLICATE_EVENT_CONFLICT/,
   ));
+  check('legacy replay index has exact non-unique key order', () => {
+    const definition = db.sql(`SELECT indexdef FROM pg_indexes
+      WHERE schemaname='public' AND tablename='noema_settled_events'
+        AND indexname='idx_noema_settled_settlement_world_seq';`);
+    assert.match(definition, /USING btree \(settlement_id, world_id, sequence\)$/);
+    assert.doesNotMatch(definition, /UNIQUE/);
+  });
+  check('forward index migration is rerunnable without ledger writes', () => {
+    const before = snapshot();
+    db.sql(readFileSync(resolve(repo, 'supabase/migrations',
+      '20261129030000_noema_legacy_settlement_replay_index.sql'), 'utf8'));
+    assert.equal(snapshot(), before);
+  });
+  // A selective historical receipt must not scan unrelated settlement rows.
+  db.sql(`INSERT INTO public.noema_settled_events
+    (event_id,event_type,sequence,cycle,world_id,player_id,settlement_id)
+    SELECT 'unrelated.' || n,'TEST',n,1,'world.sql-binding','player.a',
+      'unrelated.settlement.' || n FROM generate_series(1,10000) AS n;
+    ANALYZE public.noema_settled_events;`);
+  check('legacy replay lookup uses settlement/world index with unrelated ledger rows', () => {
+    const plan = db.sql(`EXPLAIN (ANALYZE, FORMAT JSON)
+      SELECT jsonb_agg(jsonb_build_object('event_id',event_id,'sequence',sequence)
+        ORDER BY sequence) FROM public.noema_settled_events
+      WHERE settlement_id='settlement.sql-binding' AND world_id='world.sql-binding';`);
+    assert.match(plan, /idx_noema_settled_settlement_world_seq/);
+    assert.match(plan, /Index Cond[^\n]*settlement_id[^\n]*world_id/);
+    assert.doesNotMatch(plan, /Seq Scan/);
+    console.log('Legacy replay EXPLAIN: ' + plan);
+    assert.equal(db.rpc(batch).idempotent, true);
+  });
   console.log(JSON.stringify({
     checks, status: 'passed', database: 'disposable postgres:17',
     transport: 'public RPC as service_role',

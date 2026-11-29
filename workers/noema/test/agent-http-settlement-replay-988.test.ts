@@ -3,12 +3,101 @@ import { canonicalWorldState } from "../src/canonical-state";
 import type { WorldHead } from "../src/settle";
 import { fixtureWorld, harness } from "./agent-http-do-fixture";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+for (const { acknowledge, waitTimesOut } of [
+  { acknowledge: true, waitTimesOut: false },
+  { acknowledge: false, waitTimesOut: false },
+  { acknowledge: true, waitTimesOut: true },
+]) {
+  it(`waits for pending settlement ${acknowledge ? "acceptance" : "rejection"}${waitTimesOut ? " with a bounded duplicate wait" : ""} before returning same-key replay (#988)`, async () => {
+    const seed = fixtureWorld();
+    const h = harness(seed);
+    const token = (await h.agent()).access_token;
+    h.env.SUPABASE_URL = "https://pending-replay.invalid";
+    h.env.SUPABASE_SERVICE_ROLE_KEY = "inert-local-fixture";
+    let release!: () => void;
+    let entered!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    let commits = 0;
+    let unavailable = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      const url = new URL(input);
+      expect(url.origin).toBe("https://pending-replay.invalid");
+      if (url.pathname === "/rest/v1/noema_world_heads") {
+        return unavailable ? Response.json({}, { status: 503 }) : Response.json([{
+          world_id: seed.world_id, sequence: seed.sequence, cycle: seed.cycle,
+          revision: 0, writer_generation: "do.1", status: "ACTIVE",
+          settlement_health: "HEALTHY", state_json: seed,
+        }]);
+      }
+      expect(url.pathname).toBe("/rest/v1/rpc/noema_commit_canonical_settlement");
+      commits += 1;
+      entered();
+      await pending;
+      return acknowledge
+        ? Response.json({ ok: true, idempotent: false, revision: 1, sequence: seed.sequence + 1 })
+        : Response.json({ code: "P0001", message: "DUPLICATE_EVENT_CONFLICT" }, { status: 409 });
+    }));
+    const body = { request_id: "pending.once", idempotency_key: "pending.once", command: "ENTER_WORLD", arguments: {} };
+    const first = h.hit("/v1/command", body, token);
+    await started;
+    unavailable = true;
+    if (waitTimesOut) vi.useFakeTimers();
+    let finished = false;
+    const retry = h.hit("/v1/command", body, token).then(async (response) => {
+      const result = await response.json();
+      finished = true;
+      return result;
+    });
+    if (waitTimesOut) {
+      await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
+      await vi.advanceTimersByTimeAsync(10_001);
+      await vi.waitFor(() => expect(finished).toBe(true));
+    } else await new Promise((resolve) => setTimeout(resolve, 500));
+    const escaped = finished;
+    release();
+    const original = await (await first).json() as { ok: boolean };
+    const duplicate = await retry;
+    expect(escaped).toBe(waitTimesOut);
+    expect(original.ok).toBe(acknowledge);
+    if (waitTimesOut) {
+      expect(duplicate).toMatchObject({ ok: false, error: { code: "COMMAND_FAILED" } });
+      expect(await (await h.hit("/v1/command", body, token)).json()).toEqual(original);
+      expect(vi.getTimerCount()).toBe(0);
+    } else {
+      expect(duplicate).toEqual(original);
+    }
+    expect(commits).toBe(1);
+  });
+}
 
 type SettlementBody = Record<string, unknown> & {
   p_events: Array<{ sequence: number; cycle: number; digest: string }>;
   p_state_json: WorldHead["state_json"];
 };
+
+it("fails closed for an unacknowledged persisted reducer success instead of rebuilding a receipt (#988)", async () => {
+  const h = harness();
+  const token = (await h.agent()).access_token;
+  expect((await (await h.command(token, "ENTER_WORLD")).json() as { ok: boolean }).ok).toBe(true);
+  const before = (await h.persistedWorld())!;
+  const replayKey = Object.keys(before.seen_idempotency).find((key) => key.startsWith("player.boundary::"))!
+    .slice("player.boundary::".length);
+  const service = settlementService(h, {
+    world_id: before.world_id, sequence: before.sequence, cycle: before.cycle,
+    revision: 0, writer_generation: "do.1", status: "ACTIVE", settlement_health: "HEALTHY", state_json: before,
+  });
+  const result = await (await h.hit("/v1/command", {
+    request_id: replayKey, idempotency_key: replayKey, command: "ENTER_WORLD", arguments: {},
+  }, token)).json();
+  expect(result).toMatchObject({ ok: false, error: { code: "COMMAND_FAILED" } });
+  expect(service.commits).toHaveLength(0);
+});
 
 function settlementService(h: ReturnType<typeof harness>, initial: WorldHead) {
   h.env.SUPABASE_URL = "https://settlement-replay.invalid";
