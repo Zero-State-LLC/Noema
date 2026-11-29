@@ -1407,43 +1407,33 @@ export class NoemaWorldDO {
     }
   }
 
-  private dropDisposableSystemActors(): number {
-    if (!this.world?.players) return 0;
-    let n = 0;
-    for (const [id, p] of Object.entries(this.world.players)) {
-      const handle = String(p.handle || "");
-      if (/^(reach-maint|tester)/i.test(handle)) continue;
-      if (p.actor_kind !== "system") continue;
-      delete this.world.players[id];
-      n += 1;
-    }
-    if (Array.isArray(this.world.messages) && this.world.messages.length > 20) {
-      this.world.messages = this.world.messages.slice(-20);
-    }
-    this.world.seen_idempotency = {};
-    this.world.trades = {};
-    return n;
-  }
-
   private async save(): Promise<boolean> {
     if (!this.world) return true;
-    const put = () => this.state.storage.put("world", this.world);
     try {
-      await put();
+      await this.state.storage.put("world", this.world);
       return true;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (!msg.includes("TOOBIG")) throw e;
-      const dropped = this.dropDisposableSystemActors();
-      const bytes = JSON.stringify(this.world).length;
-      console.error("save TOOBIG; dropped disposable system actors", dropped, "bytes", bytes);
+      // Actor classification is not a disposal policy. Even non-entered
+      // system Players may own budgets, lots, memory or economic references.
+      // Keep Players, trades and exact replay results intact. The existing
+      // message-tail retention is the only compaction allowed here.
+      if (!Array.isArray(this.world.messages) || this.world.messages.length <= 20) {
+        console.error("save TOOBIG; no safe compaction available");
+        return false;
+      }
+      const compacted = { ...this.world, messages: this.world.messages.slice(-20) };
       try {
-        await put();
+        await this.state.storage.put("world", compacted);
+        // Publish the shortened tail only after persistence succeeds. Failed
+        // retries (including non-TOOBIG errors) must not mutate the live world.
+        this.world.messages = compacted.messages;
         return true;
       } catch (e2) {
         const msg2 = e2 instanceof Error ? e2.message : String(e2);
         if (!msg2.includes("TOOBIG")) throw e2;
-        console.error("save still TOOBIG after compact", "bytes", bytes);
+        console.error("save still TOOBIG after safe message-tail compaction");
         return false;
       }
     }
@@ -1679,7 +1669,7 @@ export class NoemaWorldDO {
       for (const k of keys.slice(0, keys.length - 200)) delete w.seen_idempotency[k];
     }
     const persisted = await this.save();
-    if (mutating && !persisted) {
+    if (!persisted) {
       return {
         ok: false,
         request_id: envl.request_id || "unknown",
