@@ -11,6 +11,8 @@
     "build:watch-stage": "node ./scripts/build-watch-stage.mjs",
     "test": "npm run build:watch-stage && vitest run",
     "smoke": "node ./scripts/smoke.mjs",
+    "acceptance:settlement:sql": "node ./scripts/sql-settlement-replay.acceptance.mjs",
+    "acceptance:settlement:http": "node ./scripts/settlement-outcome-http.mjs --run-local",
     "acceptance:mud:local": "node ./scripts/mud-local-acceptance.mjs",
     "acceptance:mud:interrupt": "node ./scripts/mud-local-interruption-acceptance.mjs",
     "smoke:hosted": "node ./scripts/hosted-conformance.mjs",

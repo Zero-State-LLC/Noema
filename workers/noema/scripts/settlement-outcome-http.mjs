@@ -1,0 +1,288 @@
+#!/usr/bin/env node
+/** Opt-in: node workers/noema/scripts/settlement-outcome-http.mjs --run-local
+ * Add --legacy-red to run the unchanged safety assertion against old migrations.
+ * Requires cached postgres:17 Docker image. No production URLs or credentials.
+ * HTTP/RPC delivery overlaps, but SQL calls are deliberately serialized here.
+ * Genuinely concurrent SQL coverage belongs to sql-settlement-replay.acceptance.mjs.
+ */
+import { isDeepStrictEqual } from 'node:util';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { disposablePostgres, quote, rpcSql, repo } from './sql-settlement-fixture.mjs';
+
+const require = createRequire(import.meta.url);
+const { build } = require('esbuild');
+const { Miniflare, convertV4MiniflareOptions } = require('miniflare');
+const legacyRed = process.argv.includes('--legacy-red');
+const WORLD = 'test.hosted-canonical.transport-boundary';
+const SEAL = 'sha256:9b9c211c156a9b49e700fa39e409733099a38df9d95c7f6fb90ca3e9e740a395';
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(r => { resolve = r; });
+  return { promise, resolve };
+}
+
+async function bounded(promise, ms = 15000) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error('local acceptance timeout')), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function economic(world) {
+  return {
+    contracts: world.contracts,
+    treasury: world.organizations['org.http-outcome'].treasury,
+    players: Object.fromEntries(Object.entries(world.players).map(([id, player]) => [
+      id, { budgets: player.budgets, lots: player.material_lots },
+    ])),
+  };
+}
+
+async function scenario(pg, script, mode, repair) {
+  pg.sql('TRUNCATE noema_canonical_settlements,noema_settled_events,noema_world_heads;');
+  const held = deferred();
+  const release = deferred();
+  const rpc = [];
+  const timeline = [];
+  const runtime = { disposed: false };
+  const overlapping = mode.startsWith('overlap');
+  const head = () => JSON.parse(pg.sql('SELECT row_to_json(t) FROM noema_world_heads t;'));
+
+  // This adapter changes only transport. Every RPC executes the real SQL function.
+  const remote = async (input, init) => {
+    const request = input?.url && typeof input.json === 'function'
+      ? input : new Request(String(input), init);
+    const url = new URL(request.url);
+    assert.equal(url.origin, 'https://settlement-http.invalid', 'external target forbidden');
+    if (url.pathname === '/rest/v1/noema_world_heads') return Response.json([head()]);
+    assert.equal(url.pathname, '/rest/v1/rpc/noema_commit_canonical_settlement');
+    const body = await request.json();
+    const ordinal = rpc.length + 1;
+    const entry = {
+      ordinal,
+      settlement_id: body.p_settlement_id,
+      state_digest: body.p_state_digest,
+      expected_revision: body.p_expected_revision,
+      writer_generation: body.p_writer_generation,
+      status: body.p_status,
+      settlement_health: body.p_settlement_health,
+      genesis_id: body.p_genesis_id,
+    };
+    rpc.push(entry);
+    timeline.push(`rpc-enter-${ordinal}`);
+    if (overlapping && ordinal === 1) {
+      held.resolve();
+      await release.promise;
+    }
+    try {
+      entry.response = JSON.parse(pg.sql('SET ROLE service_role; ' + rpcSql(body)));
+    } catch (error) {
+      // PostgREST exposes the exception text, not psql's ERROR/CONTEXT wrapper.
+      const message = String(error.stderr || error.message).match(/ERROR:\s*([^\n]+)/)?.[1];
+      if (!message) throw error;
+      entry.response = { code: 'P0001', message };
+      timeline.push(`sql-conflict-${ordinal}`);
+      return Response.json(entry.response, { status: 409 });
+    }
+    timeline.push(`sql-complete-${ordinal}`);
+    return Response.json(entry.response);
+  };
+
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    modules: true,
+    script,
+    compatibilityDate: '2025-01-01',
+    host: '127.0.0.1',
+    port: 0,
+    durableObjects: { WORLD_DO: 'SettlementOutcomeFixtureDO' },
+    bindings: {
+      NOEMA_ENV: 'test',
+      NOEMA_PROTOCOL_VERSION: '1',
+      DEFAULT_WORLD_ID: WORLD,
+      TOKEN_SIGNING_SECRET: 'throwaway-local-http-outcome-only',
+      SUPABASE_URL: 'https://settlement-http.invalid',
+      SUPABASE_SERVICE_ROLE_KEY: 'inert-local-fixture',
+    },
+    outboundService: remote,
+    telemetry: { enabled: false },
+  }));
+  const hit = (path, body, token, seal = SEAL) => bounded(mf.dispatchFetch('http://localhost' + path, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(seal ? { 'X-Noema-Seal': seal } : {}),
+    },
+    body: JSON.stringify(body),
+  }));
+
+  try {
+    const actors = [];
+    for (const handle of ['outcome-poster', 'outcome-a', 'outcome-b']) {
+      const response = await hit('/v1/auth/dev-token', { handle, controller_type: 'agent' });
+      assert.equal(response.status, 200);
+      const token = await response.json();
+      assert.ok(token.access_token);
+      const claims = JSON.parse(Buffer.from(token.access_token.split('.')[1], 'base64url'));
+      actors.push({ ...claims, session_id: claims.sid, token: token.access_token });
+    }
+    const seed = await (await hit('/__settlement_seed', actors.map(({ token, ...p }) => p))).json();
+    pg.sql(`INSERT INTO noema_world_heads
+      (world_id,sequence,cycle,status,settlement_health,state_json,revision,writer_generation)
+      VALUES (${quote(WORLD)},${seed.sequence},20,'ACTIVE','HEALTHY',
+      ${quote(JSON.stringify(seed))}::jsonb,0,'do.1');`);
+    const [, a, b] = actors;
+    const args = { operation: 'CONTRACT_FULFILL', contract_id: Object.keys(seed.contracts)[0] };
+    const body = p => ({
+      request_id: `${mode}.${p.player_id}`,
+      idempotency_key: `${mode}.${p.player_id}`,
+      command: 'COMMIT',
+      arguments: args,
+    });
+
+    const unauth = await hit('/v1/command', body(a));
+    assert.equal(unauth.status, 401);
+    const forged = a.token.split('.');
+    const forgedClaims = JSON.parse(Buffer.from(forged[1], 'base64url'));
+    forged[1] = Buffer.from(JSON.stringify({ ...forgedClaims, player_id: 'player.forged' })).toString('base64url');
+    const invalidSignature = await hit('/v1/command', body(a), forged.join('.'));
+    assert.equal(invalidSignature.status, 401, 'signed Agent identity cannot be forged');
+    const unsealed = await hit('/v1/command', body(a), a.token, '');
+    const sealDenial = await unsealed.json();
+    assert.equal(unsealed.status, 401);
+    assert.equal(sealDenial.error?.code, 'SEAL_REQUIRED');
+    assert.equal(rpc.length, 0, 'auth and live seal rejection precede SQL');
+
+    const run = async p => {
+      timeline.push(`http-start-${p.player_id}`);
+      const response = await hit('/v1/command', body(p), p.token);
+      const result = await response.json();
+      timeline.push(`http-end-${p.player_id}`);
+      return { actor: p.player_id, status: response.status, ...result };
+    };
+    const order = mode === 'overlap-ba' ? [b, a] : [a, b];
+    const first = run(order[0]);
+    let results;
+    if (overlapping) {
+      await bounded(held.promise);
+      const second = await bounded(run(order[1]));
+      release.resolve();
+      results = [await bounded(first), second];
+    } else {
+      results = [await first, await run(order[1])];
+    }
+
+    const canonical = head();
+    const local = await (await bounded(mf.dispatchFetch('http://localhost/__settlement_snapshot'))).json();
+    const ledger = JSON.parse(pg.sql("SELECT coalesce(json_agg(t),'[]'::json) FROM noema_settled_events t;"));
+    const winner = canonical.state_json.contracts[args.contract_id].fulfilled_by;
+    assert.equal(canonical.revision, 1);
+    assert.equal(ledger.length, 2);
+    assert.equal(canonical.state_json.organizations['org.http-outcome'].treasury.storage, 62);
+    assert.equal(canonical.state_json.organizations['org.http-outcome'].treasury.energy, 14, 'one six-energy reward');
+    assert.equal([a, b].filter(p => canonical.state_json.players[p.player_id].budgets.energy === 16).length, 1);
+    assert.ok(ledger.every(event => event.player_id === winner), 'ledger payout actor matches canonical winner');
+    const successes = results.filter(result => result.ok);
+    if (repair || legacyRed) {
+      assert.equal(successes.length, 1, 'exactly one truthful successful claimant');
+      assert.equal(successes[0].actor, winner);
+      assert.deepEqual(economic(local), economic(canonical.state_json));
+    } else if (overlapping) {
+      assert.equal(successes.length, 2, 'legacy regression reproduces double success');
+    }
+
+    const rpcBeforeRetries = rpc.length;
+    const winnerActor = actors.find(p => p.player_id === winner);
+    const retry = await run(winnerActor);
+    let loserRetry;
+    if (repair) {
+      assert.equal(retry.ok, true, JSON.stringify({ mode, winner, retry, rpc }));
+      const loser = [a, b].find(p => p.player_id !== winner);
+      loserRetry = await run(loser);
+      assert.equal(loserRetry.ok, false, 'a rejected candidate must not enter the committed-outcome cache');
+      assert.equal(loserRetry.error?.code, 'NOT_FOUND');
+      assert.equal(rpc.length, rpcBeforeRetries, 'neither exact winner retry nor closed-contract loser retry recommits');
+      const meta = await (await bounded(mf.dispatchFetch('http://localhost/__settlement_meta'))).json();
+      assert.equal(meta.status, 'ACTIVE');
+      assert.equal(meta.settlement_health, 'HEALTHY');
+    }
+    assert.equal(head().revision, 1, 'exact request retry cannot pay again');
+    assert.deepEqual(economic(head().state_json), economic(canonical.state_json));
+    const localAfterRetry = await (await bounded(mf.dispatchFetch('http://localhost/__settlement_snapshot'))).json();
+    if (repair) assert.deepEqual(economic(localAfterRetry), economic(canonical.state_json));
+    if (overlapping) {
+      assert.equal(rpc[0].settlement_id, rpc[1].settlement_id);
+      assert.notEqual(rpc[0].state_digest, rpc[1].state_digest);
+      assert.ok(timeline.indexOf('rpc-enter-2') < timeline.indexOf('sql-complete-2'));
+      assert.equal(rpc[1].response.ok, true);
+      if (repair) {
+        assert.equal(rpc[0].response.message, 'DUPLICATE_EVENT_CONFLICT');
+        assert.equal(results[0].error?.code, 'DUPLICATE_EVENT_CONFLICT');
+      }
+    }
+    return {
+      runtime,
+      mode,
+      repair,
+      safety_contract_pass: successes.length === 1,
+      legacy_double_success: !repair && successes.length === 2,
+      results: results.map(result => ({ actor: result.actor, ok: result.ok, error: result.error })),
+      winner,
+      revision: canonical.revision,
+      successes: successes.length,
+      rpc,
+      timeline,
+      retry_ok: retry.ok,
+      loser_retry_ok: loserRetry?.ok,
+      semantic_convergence: isDeepStrictEqual(economic(local), economic(canonical.state_json)),
+      retry_semantic_convergence: isDeepStrictEqual(economic(localAfterRetry), economic(canonical.state_json)),
+    };
+  } finally {
+    release.resolve();
+    await bounded(mf.dispose());
+    runtime.disposed = true;
+  }
+}
+
+if (!process.argv.includes('--run-local')) {
+  console.log('Explicit opt-in required: --run-local (disposable local Docker PostgreSQL + workerd only)');
+} else {
+  const bundle = await build({
+    entryPoints: [repo + '/workers/noema/scripts/settlement-outcome-http-fixture.ts'],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'browser',
+    target: 'es2022',
+  });
+  const evidence = {
+    schema: 'settlement-outcome-http/v1',
+    setup: 'synthetic economic state, not full gameplay',
+    sql_concurrency: 'serialized SQL with overlapping HTTP/RPC delivery',
+    fixtures: [],
+    scenarios: [],
+  };
+  for (const repair of (legacyRed ? [false] : [false, true])) {
+    const pg = await disposablePostgres({ repair });
+    const fixture = { container: pg.name, disposed: false };
+    evidence.fixtures.push(fixture);
+    try {
+      for (const mode of ['sequential-ab', 'overlap-ab', 'overlap-ba']) {
+        evidence.scenarios.push(await scenario(pg, bundle.outputFiles[0].text, mode, repair));
+      }
+    } finally {
+      pg.cleanup();
+      fixture.disposed = true;
+    }
+  }
+  console.log(JSON.stringify(evidence, null, 2));
+}

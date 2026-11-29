@@ -268,6 +268,9 @@ export class NoemaWorldDO {
   private state: DurableObjectState;
   private env: Env;
   private world: WorldState | null = null;
+  // Only acknowledged canonical commits enter this bounded, isolate-local cache.
+  // A head resync drops optimistic world caches, not already-committed outcomes.
+  private committedActionOutcomes = new Map<string, CommandResult>();
   private meta: WorldMeta | null = null;
   private previews: Record<string, GenesisResult> = {};
   private requestedWorldId: string | null = null;
@@ -1476,6 +1479,14 @@ export class NoemaWorldDO {
     }
     const w = this.world!;
     const replayKey = envl.idempotency_key || envl.request_id;
+    const actionReplayId = replayKey
+      ? JSON.stringify([w.world_id, this.meta!.genesis_id ?? null, principal.player_id, replayKey])
+      : null;
+    const committedOutcome = actionReplayId ? this.committedActionOutcomes.get(actionReplayId) : undefined;
+    if (committedOutcome && replayKey) {
+      w.seen_idempotency ??= {};
+      w.seen_idempotency[`${principal.player_id}::${replayKey}`] = structuredClone(committedOutcome);
+    }
     const idempotentReplay = Boolean(
       replayKey && w.seen_idempotency?.[`${principal.player_id}::${replayKey}`],
     );
@@ -1647,6 +1658,13 @@ export class NoemaWorldDO {
         await this.state.storage.put("world_meta", this.meta);
         await this.save();
         return soft.result;
+      }
+      if (actionReplayId) {
+        this.committedActionOutcomes.set(actionReplayId, structuredClone(result));
+        if (this.committedActionOutcomes.size > 200) {
+          const oldest = this.committedActionOutcomes.keys().next().value;
+          if (oldest !== undefined) this.committedActionOutcomes.delete(oldest);
+        }
       }
       this.meta!.revision = committed.revision;
       this.meta!.settlement_ok = true;
