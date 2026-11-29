@@ -1,11 +1,122 @@
 import { describe, expect, it } from "vitest";
 import { applyWorldCommand, type WorldRuntime } from "../src/world-actions";
 import { fillsActionSlot } from "../src/player-tempo";
-import { roomMaterialArchetype, harvestGrade } from "../src/lots";
+import { roomMaterialArchetype, harvestGrade, type MaterialLot, type LotGrade } from "../src/lots";
+import { createCraftedItem, effectiveStorageCapacity, carriedItemBulk } from "../src/items";
 import { scoreContest } from "../src/contest";
 import type { PlayerPrincipal } from "../src/types";
 
 const noopSettle = async () => true;
+
+type AffordabilityCase = {
+  name: string;
+  lots?: MaterialLot[];
+  cargo: number;
+  succeeds: boolean;
+  legacyGrade?: LotGrade;
+  equipment?: "tool" | "rig";
+  energy?: number;
+  compute?: number;
+};
+
+describe("#987 public material affordability parity", () => {
+  const sound = (amount: number): MaterialLot => ({ material: "SALVAGE_COMPOSITE", grade: "SOUND", amount });
+  const refined = (amount: number): MaterialLot => ({ material: "SALVAGE_COMPOSITE", grade: "REFINED", amount });
+  const silica = (amount: number, grade: LotGrade = "SOUND"): MaterialLot => ({ material: "SILICA_CELL", grade, amount });
+  const refineCases: AffordabilityCase[] = [
+    { name: "exact SOUND pair", lots: [sound(2)], cargo: 2, succeeds: true },
+    { name: "preserves existing REFINED", lots: [sound(2), refined(3)], cargo: 5, succeeds: true },
+    { name: "REFINED only", lots: [refined(2)], cargo: 2, succeeds: false },
+    { name: "one SOUND cannot borrow REFINED", lots: [sound(1), refined(2)], cargo: 3, succeeds: false },
+    { name: "WORN cannot replace SOUND", lots: [{ ...sound(2), grade: "WORN" }], cargo: 2, succeeds: false },
+    { name: "trim removes one SOUND", lots: [sound(2)], cargo: 1, succeeds: false },
+    { name: "trim leaves only REFINED", lots: [sound(2), refined(2)], cargo: 2, succeeds: false },
+    { name: "legacy default SOUND shortfall", cargo: 2, succeeds: true },
+    { name: "legacy WORN shortfall", cargo: 2, legacyGrade: "WORN", succeeds: false },
+    { name: "legacy REFINED shortfall", cargo: 2, legacyGrade: "REFINED", succeeds: false },
+    { name: "carried tool bulk is not cargo", lots: [sound(2)], cargo: 1, equipment: "tool", succeeds: false },
+    { name: "equipped rig extends capacity", lots: [sound(2)], cargo: 2, equipment: "rig", succeeds: true },
+    { name: "energy gates affordable materials", lots: [sound(2)], cargo: 2, energy: 1, succeeds: false },
+    { name: "compute gates affordable materials", lots: [sound(2)], cargo: 2, compute: 0, succeeds: false },
+  ];
+  const computeCases: AffordabilityCase[] = [
+    { name: "no silica", lots: [sound(2)], cargo: 2, succeeds: false },
+    { name: "one silica", lots: [silica(1)], cargo: 1, succeeds: false },
+    { name: "two silica", lots: [silica(2)], cargo: 2, succeeds: true },
+    { name: "WORN and REFINED silica qualify", lots: [silica(1, "WORN"), silica(1, "REFINED")], cargo: 2, succeeds: true },
+    { name: "trim removes silica", lots: [silica(2)], cargo: 1, succeeds: false },
+    { name: "legacy shortfall is not silica", cargo: 2, succeeds: false },
+    { name: "carried tool bulk is not silica", lots: [silica(2)], cargo: 1, equipment: "tool", succeeds: false },
+    { name: "equipped rig capacity retains silica", lots: [silica(2)], cargo: 2, equipment: "rig", succeeds: true },
+    { name: "energy required", lots: [silica(2)], cargo: 2, energy: 0, succeeds: false },
+    { name: "compute cap", lots: [silica(2)], cargo: 2, compute: 64, succeeds: false },
+  ];
+
+  for (const operation of ["REFINE", "CONVERT"] as const) {
+    it.each(operation === "REFINE" ? refineCases : computeCases)(`${operation}: $name`, async (testCase) => {
+      const w = makeItemWorld(`world-987-${operation}-${testCase.name}`);
+      const p = principalFor("affordability");
+      w.rooms[w.entry_room_id].entities.push({
+        entity_id: "entity.annex-987", label: "annex", entity_type: "INFRASTRUCTURE",
+        infra_type: "archive_annex", condition: 100,
+      });
+      await applyWorldCommand(w, p, { request_id: "enter", command: "ENTER_WORLD" }, noopSettle);
+      const pl = w.players[p.player_id];
+      pl.budgets.energy = testCase.energy ?? 20;
+      pl.budgets.compute = testCase.compute ?? 10;
+      pl.material_lots = testCase.lots;
+      pl.lot_grades = testCase.legacyGrade ? { storage: testCase.legacyGrade } : {};
+      if (testCase.equipment) {
+        const item = createCraftedItem({
+          archetype: testCase.equipment === "rig" ? "cargo_rig" : "arc_welder",
+          owner_id: p.player_id, creator_id: p.player_id, forged_cycle: w.cycle,
+          sequence: w.sequence, lowestLotGrade: "SOUND", allRefined: false,
+        });
+        if (testCase.equipment === "rig") item.equipped_slot = "RIG_SLOT";
+        w.items = { [item.item_id]: item };
+      }
+      pl.budgets.storage = effectiveStorageCapacity(w.items, p.player_id) - carriedItemBulk(w.items, p.player_id) - testCase.cargo;
+      const beforeLots = structuredClone(pl.material_lots);
+      const beforeBudgets = { ...pl.budgets };
+      const look = await applyWorldCommand(w, p, { request_id: "look", command: "LOOK" }, noopSettle);
+      expect(look.ok).toBe(true);
+      const affordance = look.observation?.affordances?.find((a) =>
+        a.operation === operation && (operation === "REFINE" ? a.material === "SALVAGE_COMPOSITE" : a.convert_mode === "compute"),
+      );
+      expect(affordance?.available ?? false).toBe(testCase.succeeds);
+      // LOOK must project reconciliation, never persist a trim or credit.
+      expect(pl.material_lots).toEqual(beforeLots);
+      expect(pl.budgets.storage).toBe(beforeBudgets.storage);
+      // LOOK pays attention normally. Snapshot after it for atomic refusal checks.
+      beforeBudgets.attention = pl.budgets.attention;
+      const result = await applyWorldCommand(w, p, {
+        request_id: "act", command: "COMMIT",
+        arguments: operation === "REFINE"
+          ? { operation, material: "SALVAGE_COMPOSITE" }
+          : { operation, convert_mode: "compute" },
+      }, noopSettle);
+      expect(result.ok).toBe(testCase.succeeds);
+      if (!testCase.succeeds) {
+        expect(result.error?.code).toBe("BUDGET_EXCEEDED");
+        expect(pl.material_lots).toEqual(beforeLots);
+        expect(pl.budgets).toEqual(beforeBudgets);
+      } else if (operation === "REFINE") {
+        const priorRefined = beforeLots?.find((l) => l.grade === "REFINED")?.amount ?? 0;
+        expect(pl.material_lots).toEqual([expect.objectContaining({
+          material: "SALVAGE_COMPOSITE", grade: "REFINED", amount: priorRefined + 1,
+        })]);
+        expect(pl.budgets.storage).toBe(beforeBudgets.storage + 1);
+        expect(pl.budgets.energy).toBe(beforeBudgets.energy - 2);
+        expect(pl.budgets.compute).toBe(beforeBudgets.compute - 1);
+      } else {
+        expect(pl.material_lots).toEqual([]);
+        expect(pl.budgets.storage).toBe(beforeBudgets.storage + 2);
+        expect(pl.budgets.energy).toBe(beforeBudgets.energy - 1);
+        expect(pl.budgets.compute).toBe(beforeBudgets.compute + 5);
+      }
+    });
+  }
+});
 
 function principalFor(id: string): PlayerPrincipal {
   return {
