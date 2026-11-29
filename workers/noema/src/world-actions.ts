@@ -1972,7 +1972,15 @@ const PROTOCOL_VERBS = new Set([
 /** Admission mode (see GLOSSARY.md). "hosted" is the default; only "developer" enables developer text tooling. */
 export type AdmissionMode = "hosted" | "developer";
 
+export type ResolvedTempoOutcome = {
+  player_id: string;
+  idempotency_key: string;
+  result: CommandResult;
+};
+
 export type ApplyWorldCommandOptions = {
+  /** Candidate outcomes only, not proof of durable acknowledgement. */
+  onTempoResolved?: (outcomes: ResolvedTempoOutcome[]) => void;
   /** Replay an admitted envelope during RESOLVE. Skip admission and apply verb effects. */
   tempoResolve?: boolean;
   /** Admission clock only. Never a reducer input. */
@@ -2179,10 +2187,11 @@ export async function runPinnedTempoResolve(
   w: WorldRuntime,
   settle: SettleFn,
   now: number,
-  commit?: (events: NonNullable<CommandResult["events"]>) => Promise<boolean>,
+  commit?: (events: NonNullable<CommandResult["events"]>, outcomes: ResolvedTempoOutcome[]) => Promise<boolean>,
   /** Admission mode forwarded to every replayed command. Absent means "hosted". */
-  opts: Pick<ApplyWorldCommandOptions, "admission"> = {},
+  opts: Pick<ApplyWorldCommandOptions, "admission" | "onTempoResolved"> = {},
 ): Promise<{ ok: true; events: NonNullable<CommandResult["events"]> } | { ok: false; result: CommandResult }> {
+  const outcomes: ResolvedTempoOutcome[] = [];
   const snapshot = structuredClone(w);
   markTempoResolveOpen(w, now, "freeze");
   const allEvents: NonNullable<CommandResult["events"]> = [];
@@ -2218,6 +2227,7 @@ export async function runPinnedTempoResolve(
       allEvents.push(...(result.events || []));
       const idem = `${slot.principal.player_id}::${slot.idempotency_key}`;
       w.seen_idempotency[idem] = result;
+      outcomes.push({ player_id: slot.principal.player_id, idempotency_key: slot.idempotency_key, result: structuredClone(result) });
     }
     w.cycle += 1;
     const settleEv = async (ev: {
@@ -2242,12 +2252,13 @@ export async function runPinnedTempoResolve(
     if (commit) {
       let committed = false;
       try {
-        committed = await commit(allEvents);
+        committed = await commit(allEvents, outcomes);
       } catch {
         committed = false;
       }
       if (!committed) return failClosed("Cycle settlement failed; the cycle is uncommitted.");
     }
+    opts.onTempoResolved?.(outcomes);
     return { ok: true, events: allEvents };
   } catch (e) {
     const code = e instanceof Error ? (e as Error & { code?: string }).code : "";
@@ -2286,7 +2297,7 @@ async function admitPinnedTempoIfNeeded(
   const now = opts.now ?? Date.now();
   let adv = advanceTempoAdmissionClock(w, now);
   if (adv.should_resolve) {
-    const resolved = await runPinnedTempoResolve(w, settle, now, undefined, { admission: opts.admission });
+    const resolved = await runPinnedTempoResolve(w, settle, now, undefined, { admission: opts.admission, onTempoResolved: opts.onTempoResolved });
     if (!resolved.ok) return resolved.result;
     adv = advanceTempoAdmissionClock(w, now);
   }
@@ -2306,7 +2317,7 @@ async function admitPinnedTempoIfNeeded(
   const pending = success(w, principal, request_id, [], "Action accepted for this cycle.", false);
   w.seen_idempotency[idem] = pending;
   if (!shouldFreezeTempo(w, now)) return pending;
-  const resolved = await runPinnedTempoResolve(w, settle, now, undefined, { admission: opts.admission });
+  const resolved = await runPinnedTempoResolve(w, settle, now, undefined, { admission: opts.admission, onTempoResolved: opts.onTempoResolved });
   if (!resolved.ok) return resolved.result;
   const applied = w.seen_idempotency[idem] || pending;
   return { ...applied, events: resolved.events };

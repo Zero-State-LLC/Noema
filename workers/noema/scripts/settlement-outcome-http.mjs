@@ -171,9 +171,9 @@ async function scenario(pg, script, mode, repair) {
     assert.equal(sealDenial.error?.code, 'SEAL_REQUIRED');
     assert.equal(rpc.length, 0, 'auth and live seal rejection precede SQL');
 
-    const run = async p => {
+    const run = async (p, envelope = body(p)) => {
       timeline.push(`http-start-${p.player_id}`);
-      const response = await hit('/v1/command', body(p), p.token);
+      const response = await hit('/v1/command', envelope, p.token);
       const result = await response.json();
       timeline.push(`http-end-${p.player_id}`);
       return { actor: p.player_id, status: response.status, ...result };
@@ -182,7 +182,7 @@ async function scenario(pg, script, mode, repair) {
     const first = run(order[0]);
     if (pendingReplay) {
       await bounded(held.promise);
-      const reject = mode === 'pending-reject-head-unavailable';
+      const reject = mode.includes('reject');
       // A real competing SQL commit rejects the held candidate, not a fabricated RPC error.
       const competitor = reject ? await bounded(run(b)) : undefined;
       if (competitor) assert.equal(competitor.ok, true);
@@ -190,7 +190,8 @@ async function scenario(pg, script, mode, repair) {
       let firstFinished = false;
       let retryFinished = false;
       first.then(() => { firstFinished = true; });
-      const duplicate = run(a).then(result => { retryFinished = true; return result; });
+      const duplicateEnvelope = mode.includes('look') ? { ...body(a), command: 'LOOK', arguments: {} } : body(a);
+      const duplicate = run(a, duplicateEnvelope).then(result => { retryFinished = true; return result; });
       // Give workerd time to route the duplicate while its SQL acknowledgement is held.
       await new Promise(resolve => setTimeout(resolve, 500));
       const escapedBeforeAcknowledgement = firstFinished || retryFinished;
@@ -325,7 +326,8 @@ if (!process.argv.includes('--run-local')) {
     evidence.fixtures.push(fixture);
     try {
       for (const mode of ['sequential-ab', 'overlap-ab', 'overlap-ba',
-        ...(repair ? ['pending-accept-head-unavailable', 'pending-reject-head-unavailable'] : [])]) {
+        ...(repair ? ['pending-accept-head-unavailable', 'pending-reject-head-unavailable',
+          'pending-look-accept-head-unavailable', 'pending-look-reject-head-unavailable'] : [])]) {
         evidence.scenarios.push(await scenario(pg, bundle.outputFiles[0].text, mode, repair));
       }
     } finally {

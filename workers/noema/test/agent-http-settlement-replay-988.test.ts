@@ -8,15 +8,21 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-for (const { acknowledge, waitTimesOut } of [
-  { acknowledge: true, waitTimesOut: false },
-  { acknowledge: false, waitTimesOut: false },
-  { acknowledge: true, waitTimesOut: true },
+for (const { acknowledge, waitTimesOut, crossCommand } of [
+  { acknowledge: true, waitTimesOut: false, crossCommand: false },
+  { acknowledge: false, waitTimesOut: false, crossCommand: false },
+  { acknowledge: true, waitTimesOut: true, crossCommand: false },
+  { acknowledge: true, waitTimesOut: false, crossCommand: true },
+  { acknowledge: false, waitTimesOut: false, crossCommand: true },
 ]) {
-  it(`waits for pending settlement ${acknowledge ? "acceptance" : "rejection"}${waitTimesOut ? " with a bounded duplicate wait" : ""} before returning same-key replay (#988)`, async () => {
-    const seed = fixtureWorld();
+  it(`waits for pending settlement ${acknowledge ? "acceptance" : "rejection"}${waitTimesOut ? " with a bounded duplicate wait" : ""}${crossCommand ? " across MOVE/LOOK" : ""} before returning same-key replay (#988)`, async () => {
+    let seed = fixtureWorld();
     const h = harness(seed);
     const token = (await h.agent()).access_token;
+    if (crossCommand) {
+      expect((await (await h.command(token, "ENTER_WORLD")).json() as { ok: boolean }).ok).toBe(true);
+      seed = (await h.persistedWorld())!;
+    }
     h.env.SUPABASE_URL = "https://pending-replay.invalid";
     h.env.SUPABASE_SERVICE_ROLE_KEY = "inert-local-fixture";
     let release!: () => void;
@@ -43,13 +49,14 @@ for (const { acknowledge, waitTimesOut } of [
         ? Response.json({ ok: true, idempotent: false, revision: 1, sequence: seed.sequence + 1 })
         : Response.json({ code: "P0001", message: "DUPLICATE_EVENT_CONFLICT" }, { status: 409 });
     }));
-    const body = { request_id: "pending.once", idempotency_key: "pending.once", command: "ENTER_WORLD", arguments: {} };
+    const body = { request_id: "pending.once", idempotency_key: "pending.once",
+      command: crossCommand ? "MOVE" : "ENTER_WORLD", arguments: crossCommand ? { target_id: "east" } : {} };
     const first = h.hit("/v1/command", body, token);
     await started;
     unavailable = true;
     if (waitTimesOut) vi.useFakeTimers();
     let finished = false;
-    const retry = h.hit("/v1/command", body, token).then(async (response) => {
+    const retry = h.hit("/v1/command", crossCommand ? { ...body, command: "LOOK", arguments: {} } : body, token).then(async (response) => {
       const result = await response.json();
       finished = true;
       return result;

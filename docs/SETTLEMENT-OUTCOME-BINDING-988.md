@@ -52,6 +52,14 @@ A second forward migration adds the non-unique `(settlement_id, world_id, sequen
 
 Review follow-up validation: six focused replay cases pass, the integrated full Worker suite passes 337 files and 3,069 tests with one pre-existing skip, SQL acceptance has 51 checks, and actual HTTP acceptance has eight scenarios. TypeScript checks and repository REVIEW gates pass, including 627 Python tests with 31 existing optional/environment skips. Copilot review is partner-agent input per owner direction, not a reason to bypass GitHub's applicable approval requirements.
 
+## Second review follow-up: keyed reads and tempo batches
+
+Validation: 338 Worker test files passed (3,076 tests passed, one skipped), TypeScript passed, and the formal repository REVIEW gate passed. The local authenticated workerd/PostgreSQL runner passed all ten scenarios. These are isolated local checks, not production acceptance.
+
+The idempotency namespace is shared across commands. Therefore every keyed canonical request, including `LOOK`, participates in pending-operation lookup and acknowledgement checks. Restricting coordination to mutating verbs allowed a keyed read to return another command's optimistic success. Both MOVE/LOOK acceptance and rejection regressions reproduced that escape before the fix. Actual authenticated workerd acceptance now also covers keyed LOOK against pending fulfillment, with real PostgreSQL acceptance and competing-commit rejection.
+
+Tempo resolution produces outcomes for every resolved slot, not just the command that triggers a batch. Candidate slot outcomes are captured explicitly during resolution and enter the bounded acknowledged cache only after the batch's canonical SQL acknowledgement. Alarm/operator resolution passes outcomes through its commit callback, and command-triggered resolution collects them for the enclosing canonical commit. No pending admission or rejected batch is promoted into an acknowledged outcome. Failed slot results in an accepted batch are retained too, preserving their original outcome after head resync.
+
 ## Deployment boundary
 
 The new migration is forward-only. Historical migration files remain unchanged. Preparing and testing it locally does not authorize applying it to any hosted database. Production migration and Worker deployment each require a separate owner approval under `AGENTS.md`. Related #984/#985 recovery work remains separate.

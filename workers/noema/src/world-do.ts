@@ -96,6 +96,7 @@ import {
   evictLeftoverHumanOccupancy,
   migrateWorldRuntime,
   runPinnedTempoResolve,
+  type ResolvedTempoOutcome,
   type RoomState,
   type WorldRuntime,
 } from "./world-actions";
@@ -1027,7 +1028,7 @@ export class NoemaWorldDO {
             this.world!,
             async () => true,
             now,
-            (events) => this.commitTempoResolution(events),
+            (events, outcomes) => this.commitTempoResolution(events, outcomes),
             { admission: "hosted" },
           );
           if (!resolved.ok) {
@@ -1457,7 +1458,7 @@ export class NoemaWorldDO {
     await this.load();
     const replayKey = envl.idempotency_key || envl.request_id;
     const canonical = this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!canonical || !replayKey || !isMutatingCommand(commandForOps(envl.command, envl.arguments))) {
+    if (!canonical || !replayKey) {
       return this.applyCommandOnce(principal, envl);
     }
     const key = JSON.stringify([this.world!.world_id, this.meta!.genesis_id ?? null, principal.player_id, replayKey]);
@@ -1529,7 +1530,7 @@ export class NoemaWorldDO {
       replayKey && w.seen_idempotency?.[`${principal.player_id}::${replayKey}`],
     );
     const cachedOutcome = replayKey ? w.seen_idempotency?.[`${principal.player_id}::${replayKey}`] : undefined;
-    if (mutating && this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY &&
+    if (this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY &&
         cachedOutcome?.ok && canonicalEventsForCommit(cachedOutcome.events).length && !committedOutcome) {
       // Reducer caches and persisted snapshots are not canonical receipts.
       // In-flight duplicates join above. Unverified historical entries fail closed.
@@ -1570,6 +1571,7 @@ export class NoemaWorldDO {
     // Reducers may mutate only behind a durable commit.  Preserve the precise
     // pre-command state so an RPC rejection cannot become DO-only truth.
     const before = structuredClone(w);
+    const resolvedTempoOutcomes: ResolvedTempoOutcome[] = [];
     let result: CommandResult;
     try {
       result = await applyWorldCommand(w, principal, envl, async (ev) => {
@@ -1582,6 +1584,7 @@ export class NoemaWorldDO {
         now: Date.now(),
         worldPaused: this.meta!.status === "PAUSED",
         admission: "hosted",
+        onTempoResolved: (outcomes) => resolvedTempoOutcomes.push(...outcomes),
       });
     } catch (e) {
       console.error("applyWorldCommand", e instanceof Error ? e.stack || e.message : e);
@@ -1705,6 +1708,7 @@ export class NoemaWorldDO {
         await this.save();
         return soft.result;
       }
+      this.retainCommittedTempoOutcomes(resolvedTempoOutcomes);
       if (actionReplayId) {
         this.committedActionOutcomes.set(actionReplayId, structuredClone(result));
         if (this.committedActionOutcomes.size > 200) {
@@ -1766,7 +1770,21 @@ export class NoemaWorldDO {
     await this.state.storage.setAlarm(next);
   }
 
-  private async commitTempoResolution(events: NonNullable<CommandResult["events"]>): Promise<boolean> {
+  /** Preserve the batch's slot outcomes after SQL acceptance, including failures.
+   * Reducer caches are disposable and pending admissions are not receipts.
+   */
+  private retainCommittedTempoOutcomes(outcomes: ResolvedTempoOutcome[]): void {
+    for (const outcome of outcomes) {
+      const key = JSON.stringify([this.world!.world_id, this.meta!.genesis_id ?? null, outcome.player_id, outcome.idempotency_key]);
+      this.committedActionOutcomes.set(key, structuredClone(outcome.result));
+      if (this.committedActionOutcomes.size > 200) {
+        const oldest = this.committedActionOutcomes.keys().next().value;
+        if (oldest !== undefined) this.committedActionOutcomes.delete(oldest);
+      }
+    }
+  }
+
+  private async commitTempoResolution(events: NonNullable<CommandResult["events"]>, outcomes: ResolvedTempoOutcome[] = []): Promise<boolean> {
     const ledgerEvents = canonicalEventsForCommit(events);
     if (!ledgerEvents.length || !this.env.SUPABASE_URL || !this.env.SUPABASE_SERVICE_ROLE_KEY) return true;
     const durable = await getWorldHead(this.env, this.world!.world_id);
@@ -1806,6 +1824,7 @@ export class NoemaWorldDO {
       await this.state.storage.put("world_meta", this.meta);
       return false;
     }
+    this.retainCommittedTempoOutcomes(outcomes);
     this.meta!.revision = committed.revision;
     this.meta!.settlement_ok = true;
     this.meta!.settlement_health = "HEALTHY";
@@ -1829,7 +1848,7 @@ export class NoemaWorldDO {
         this.world,
         async () => true,
         now,
-        (events) => this.commitTempoResolution(events),
+        (events, outcomes) => this.commitTempoResolution(events, outcomes),
         { admission: "hosted" },
       );
       if (!resolved.ok) {
