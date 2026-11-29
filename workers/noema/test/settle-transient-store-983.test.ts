@@ -22,9 +22,20 @@ describe("transient store settlement failure (Noema#983, statement timeout)", ()
     expect(isTransientStoreSettlementFail("SETTLEMENT_UNCERTAIN")).toBe(false);
   });
 
+  it("classifies a bodyless gateway 5xx (HTTP_5xx) as transient, and nothing else that looks like it", () => {
+    // 2026-11-29 12:11Z and 12:26Z: three player settles came back HTTP_520 and the world entered INCIDENT twice.
+    expect(isTransientStoreSettlementFail("HTTP_520")).toBe(true);
+    expect(isTransientStoreSettlementFail("HTTP_503")).toBe(true);
+    expect(isTransientStoreSettlementFail("HTTP_404")).toBe(false);
+    expect(isTransientStoreSettlementFail("HTTP_5200")).toBe(false);
+    expect(isTransientStoreSettlementFail("HTTP_520 extra")).toBe(false);
+  });
+
   it.each([
     [{ code: "57014", message: "canceling statement due to statement timeout" }, 500],
     [{ message: "canceling statement due to statement timeout" }, 500],
+    ["<html><body>error code: 520</body></html>", 520],
+    ["<html><body>503 Service Unavailable</body></html>", 503],
   ])("keeps the world ACTIVE and resyncs from the head (%j)", async (failure, status) => {
     const h = harness();
     const token = (await h.agent()).access_token;
@@ -42,7 +53,10 @@ describe("transient store settlement failure (Noema#983, statement timeout)", ()
       if (url.pathname === "/rest/v1/rpc/noema_commit_canonical_settlement") {
         commits += 1;
         void init;
-        return Response.json(failure, { status });
+        // A string is a non-JSON gateway page (Cloudflare 52x in front of PostgREST): rpcFailureCode gives HTTP_<status>.
+        return typeof failure === "string"
+          ? new Response(failure, { status, headers: { "content-type": "text/html" } })
+          : Response.json(failure, { status });
       }
       throw new Error(`Unexpected fake settlement route ${url.pathname}`);
     }));
@@ -62,7 +76,10 @@ describe("transient store settlement failure (Noema#983, statement timeout)", ()
     expect(after.seen_idempotency["player.boundary::timeout-move"]).toBeUndefined();
   });
 
-  it("still enters INCIDENT for a non-transient settle failure", async () => {
+  it.each([
+    [{ ok: false, code: "STATE_DIGEST_MISMATCH" }, 409],
+    ["<html><body>404 Not Found</body></html>", 404],
+  ])("still enters INCIDENT for a non-transient settle failure (%j)", async (failure, status) => {
     const h = harness();
     const token = (await h.agent()).access_token;
     expect((await h.command(token, "ENTER_WORLD")).status).toBe(200);
@@ -75,7 +92,9 @@ describe("transient store settlement failure (Noema#983, statement timeout)", ()
       const url = new URL(input instanceof Request ? input.url : String(input));
       if (url.pathname === "/rest/v1/noema_world_heads") return Response.json([structuredClone(head)]);
       if (url.pathname === "/rest/v1/rpc/noema_commit_canonical_settlement") {
-        return Response.json({ ok: false, code: "STATE_DIGEST_MISMATCH" }, { status: 409 });
+        return typeof failure === "string"
+          ? new Response(failure, { status, headers: { "content-type": "text/html" } })
+          : Response.json(failure, { status });
       }
       throw new Error(`Unexpected fake settlement route ${url.pathname}`);
     }));
