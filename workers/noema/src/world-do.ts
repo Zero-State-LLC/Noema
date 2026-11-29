@@ -1553,7 +1553,9 @@ export class NoemaWorldDO {
       w.players[principal.player_id].controlling_session_id = principal.session_id;
     }
     const ledgerEvents = canonicalEventsForCommit(result.events);
-    if (mutating && result.ok && ledgerEvents.length && this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY) {
+    // A cached action outcome is not a new candidate. Rebuilding its event
+    // lineage at the current head would change the original settlement request.
+    if (mutating && !idempotentReplay && result.ok && ledgerEvents.length && this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY) {
       const durable = await getWorldHead(this.env, w.world_id);
       // Fail closed: a missing durable head must never auto-bootstrap the
       // production world (a Postgres outage/restore window would otherwise
