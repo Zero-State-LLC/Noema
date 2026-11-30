@@ -1,6 +1,13 @@
 # Next
 
-## Current handoff: repeated local qualification gate (2026-11-30 18:11Z)
+## Current handoff: bounded runner repair (2026-11-30 18:31Z)
+
+- User cleared the repeated-failure stop gate with “diagnose and fix failures” at18:24:01Z. Actual runner diagnosis found unrestricted child Vitest concurrency, even when the parent campaign ran alone. Added positive `--max-workers`, default2, recorded in evidence. No application runtime or TypeScript test bytes changed from reviewed ea7db6dc.
+- Assertion-first independent default-command RED preceded repair. The unchanged new controls pass13 tests, existing runner controls pass16. Complete actual SDK/Orin/Accepted-Specs campaign now passes67 tests across16 files, zero skips, aggregate schema PASS and all six source domains stable. Constructed route1257ms against unchanged5000ms deadline. No tests were omitted, assertions weakened, deadlines increased or automatic retries added.
+- Detailed current diagnosis and commands: `../qualification/civilization-runner-workers.md` and `civilization-runner-workers-tests.md`. Historical failed packet below and `civilization-owner-decisions-receipt.json` remain unchanged evidence, not the current repaired-runner verdict. Owning full Python guard and fresh independent runner review/final CI are being completed before delivery.
+- Normal auto-merge-only source landing remains blocked by the disabled repository setting, not authorization to bypass it. No production, release, install, fleet, settings or secret changes. Recovery1004 and Draft0146 retain their separate review/owner gates.
+
+## Historical handoff: repeated local qualification gate (2026-11-30 18:11Z)
 
 - Owner decisions are applied. Specs483 merged `abb7d18795299a4e22595678a4a88bce2007f198` with Accepted0145/0147 and Draft0146 only. WATCH1009 externally merged `56b7d874dda23eeb4b61dd7de3b1f949e0c15037`; runtime d408 reconciles its five executable/test/preview files byte-for-byte. No package, deployment or fleet activation follows from either source merge.
 - Runtime PR1008 source `ea7db6dc7853ba180066a0f2df30eda4173af3b4` fixes INCIDENT read replay, cached replay alarm cancellation, and successful canonical recovery rearm. Original assertion REDs and archived policy proposal remain preserved. Root46/6 focused tests and TypeScript pass; owning Python629/46 conditional skips pass. Fresh independent receipt7287445463 explicitly clears ea7db6dc78, and required build/Worker CI run46480910472 succeeds. Remote full native3333/2 conditional skips and compiler pass, but that CI skips the candidate SDK HTTP case and uses historical Specs5ac5a5c.

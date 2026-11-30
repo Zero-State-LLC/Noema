@@ -37,7 +37,8 @@ def test_actual_runner_selects_both_new_runtime_campaigns(monkeypatch, capsys):
     command, _ = run_selection(monkeypatch, capsys)
     assert "test/civilization-supply-lifecycle.test.ts" in command
     assert "test/civilization-institutional-continuity.test.ts" in command
-    selected = command[3:]
+    assert command[-1] == "--maxWorkers=2"
+    selected = command[3:-1]
     assert selected == sorted(set(selected))
     assert "test/agent-http-do-materials.test.ts" in selected
     assert all((ROOT / "workers/noema" / name).is_file() for name in selected)

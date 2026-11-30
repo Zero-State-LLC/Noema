@@ -1,6 +1,12 @@
 # Living civilization source verdict and next work order
 
-## Current source verdict and qualification blocker, 2026-11-30 18:11Z
+## Current runner repair verdict, 2026-11-30 18:31Z
+
+User authorized diagnosis and repair at18:24:01Z. Noema#1013 is reproduced in retained failure logs and repaired by explicit bounded Vitest concurrency: default2, positive override, recorded command/metadata. No runtime application or TypeScript test bytes differ from reviewed ea7db6dc. Assertion-first default-command RED preceded root implementation. The unchanged independent controls pass13 tests, prior runner/provenance controls pass16, and the actual complete paired SDK/Orin/Accepted-Specs campaign now passes67 tests across16 files with zero skips, schema PASS and six-domain source stability PASS. The formerly timed-out constructed-route case takes1257ms without changing its5000ms deadline. See `../qualification/civilization-runner-workers.md` and its independent test receipt.
+
+The prior failed aggregate and its stop gate below are historical evidence, not a present blocker for the repaired runner. Fresh independent review and final CI for the runner change are pending. This repair does not authorize direct/admin merge, settings changes, production, package release, fleet activation or any separately gated recovery/contract behavior.
+
+## Historical source verdict and qualification blocker, 2026-11-30 18:11Z
 
 Owner acceptance at2026-11-30T17:27:18.861Z is applied in merged Specs483/abb7d18: RFC0145 and RFC0147 Accepted, RFC0146 Draft only. WATCH1009 externally landed56b7d87 and is reconciled byte-for-byte. Runtime PR1008 source `ea7db6dc7853ba180066a0f2df30eda4173af3b4` fixes three independently reproduced replay/alarm/recovery findings. Fresh Codex receipt7287445463 at18:10:00Z explicitly reviewed ea7db6dc78 and reported no major issues. All three proven repaired threads are resolved. Required build and Worker regression succeed in run46480910472, remote full native3333/2 conditional skips and compiler pass. This is source clearance, not formal approval, deployment or full paired-campaign qualification.
 

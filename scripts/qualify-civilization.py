@@ -17,6 +17,8 @@ def main() -> int:
     parser.add_argument("--orin-path", type=Path, help="optional explicit Orin candidate checkout, enables mandatory actual-helper integration")
     parser.add_argument("--specs-path", type=Path, help="optional explicit Specs checkout, requires actual full-schema validation")
     parser.add_argument("--validation-python", type=Path, help="existing Python interpreter with jsonschema and referencing, default current interpreter")
+    parser.add_argument("--max-workers", type=positive_int, default=2,
+                        help="maximum Vitest workers (positive integer, default 2), leaves test deadlines unchanged")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     worker = root / "workers/noema"
@@ -58,7 +60,7 @@ def main() -> int:
     tests = sorted({str(path.relative_to(worker)) for path in (worker / "test").glob("civilization-*.test.ts")} | {
         "test/agent-http-do-materials.test.ts", "test/agent-http-do-org-identity.test.ts",
         "test/agent-http-do-mounted-social.test.ts", "test/agent-http-do-repair-trace.test.ts"})
-    command = ["node", str(vitest), "run", *tests]
+    command = ["node", str(vitest), "run", *tests, f"--maxWorkers={args.max_workers}"]
     sources = {
         "runtime_source_sha256": (worker / "src", "*.ts"),
         "runtime_test_sha256": (worker / "test", "*.ts"),
@@ -85,6 +87,7 @@ def main() -> int:
                       "requested_observation_schema": "noema.hosted-observation/1",
                       "identity_schema": "noema.observation-identity/1", **optional_evidence, "runtime_revision": revision(root),
                       "client_revision": revision(sdk), **before, "command": command,
+                      "max_workers": args.max_workers,
                       "limits": ["in-memory Cloudflare platform storage, not hosted acceptance",
                                  "no SQL canonical settlement durability or production recovery proof",
                                  "candidate SDK source, not a released distribution",
@@ -104,6 +107,16 @@ def main() -> int:
                       "unreadable_sources": sorted(unreadable), "source_sha256_after": after,
                       "candidate_only": True}), flush=True)
     return result or (2 if changed else 0)
+
+
+def positive_int(value: str) -> int:
+    try:
+        result = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a positive integer") from exc
+    if result < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return result
 
 
 def source_digest(path: Path, pattern: str) -> str:
