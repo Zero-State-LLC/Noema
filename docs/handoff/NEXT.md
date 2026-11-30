@@ -1,5 +1,11 @@
 # Next
 
+## Source merged: Noema PR1008 (2026-11-30 19:20Z)
+
+User explicitly authorized normal merge with “you can merge” at2026-11-30T19:19:15.083Z. PR1008 head `d4f791dd547d44c64b395f8f895ea1cb00685868` merged at19:20:10Z as `3d3fba25c13796523880b4627753662ed28f12da`. GitHub reports MERGED and fetched main contains the qualified head. The merge tree equals that head exactly. Both strict required checks succeeded in run46491754916, unresolved review threads were empty, and the normal merge used an exact-head match with no admin bypass or settings changes.
+
+The previous auto-merge-only landing gate below is historical and was cleared solely for this normal source merge by the explicit user instruction. Source qualification remains660 Python passes/46 existing conditional skips twice,33 Linux passes/zero skips, independent source review7288718061 clear, and prior paired/native evidence unchanged. No deployment, release, install, migration, fleet activation or live-effectiveness claim follows. RecoveryPR1004, DraftRFC0146 and client/Orin rollout retain separate gates.
+
 ## Current handoff: staged HTTP repair source cleared (2026-11-30 19:05Z)
 
 - User cleared the repeated-failure gate with `continue` at18:49:43.701Z. Independent real TCP regression reproduced late upload after413 headers causing reset54/BrokenPipe32 on prior source2c53cb14. Root replaced SHUT_RD with response-first flush/SHUT_WR and bounded discard:1MiB maximum,64KiB chunks, absolute250ms monotonic deadline, original timeout restored, no parsing/dispatch of rejected bytes.

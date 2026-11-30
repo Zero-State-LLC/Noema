@@ -1,6 +1,6 @@
 {
   "format": "noema.http-staged-rejection/1",
-  "recorded_at": "2026-11-30T19:05:00Z",
+  "recorded_at": "2026-11-30T19:21:00Z",
   "authorization": {"at": "2026-11-30T18:49:43.701Z", "request": "continue", "scope": "diagnose and repair remaining offline HTTP full-suite failure"},
   "source_commit": "fcf9290409682403e7ee145f10eae9f03282818d",
   "scope": "OFFLINE_CHAMBER_LOCAL_SOURCE",
@@ -21,6 +21,7 @@
   "independent_review": {"receipt": 7288718061, "at": "2026-11-30T19:01:12Z", "source_commit": "fcf9290409682403e7ee145f10eae9f03282818d", "reviewed_commit_in_body": "fcf9290409", "verdict": "no major issues", "formal_approval_inferred": false},
   "required_source_ci": {"source_commit": "fcf9290409682403e7ee145f10eae9f03282818d", "run": 46490284887, "build": "SUCCESS", "build_job": 142100741541, "Worker regression": "SUCCESS", "worker_job": 142100742472, "optional_preview": "SKIPPED", "all_required_success": true},
   "main_reconciliation": {"commit": "dbb55323b7bf1c0f75c4a5a34368ec8a00cb2624", "main": "f9233499846d130108effce5fa59a6a4adf7e8dd", "incoming_files": ["spec-compat.json"], "incoming_scope": "external deployment metadata only, not deployed by this session", "executable_diff_from_reviewed_source": "EMPTY across src/tests/workers/scripts/.github", "manifest_equals_main": true, "targeted_python": {"passed": 17, "existing_conditional_skips": 3}, "targeted_native": {"passed": 11, "existing_conditional_skips": 2}, "typecheck_exit": 0},
+  "source_landing": {"pr": 1008, "user_authorized_at": "2026-11-30T19:19:15.083Z", "user_request": "you can merge", "head": "d4f791dd547d44c64b395f8f895ea1cb00685868", "merge_commit": "3d3fba25c13796523880b4627753662ed28f12da", "merged_at": "2026-11-30T19:20:10Z", "github_state": "MERGED", "fetched_main_contains_head": true, "merge_tree_equals_qualified_head": true, "method": "normal protected merge commit with exact-head match", "admin_bypass": false, "settings_changed": false, "required_final_ci_run": 46491754916, "required_final_checks": {"build": "SUCCESS", "Worker regression": "SUCCESS"}, "deployment_performed": false},
   "historical_negative_receipts_preserved": ["http-oversized-transport.md", "civilization-runner-workers-receipt.json"],
   "limits": ["existing46 local conditional checks require external fixtures/databases and remain skipped", "bounded cleanup is not graceful-delivery guarantee to arbitrary slow/unbounded hostile upload", "no hosted application/TypeScript/runner/SDK/Orin/Specs byte changes", "no production, deploy, release, install, fleet, database, secret or repository-settings change", "source review and source merge are not deployment or production acceptance"]
 }
