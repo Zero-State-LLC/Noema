@@ -61,15 +61,20 @@ import {
   commandResultHttpStatus,
   commitCanonicalSettlement,
   getWorldHead,
+  HEAD_READ_BACKOFF_MS,
+  HEAD_READ_RESYNC_MESSAGE,
   liveSequenceSkewedFromHead,
+  nextWorldHeadReadRetryAt,
+  readWorldHead,
   replayUnsettled,
   resolveSoftSettlementFailure,
   settleEvent,
   settleGenesisActivation,
   shouldRestoreFromHead,
+  worldAfterHeadRead,
   worldFromHead,
 } from "./settle";
-import { checkExpectedHead, isContentionSettlementFail, planTempoCommitFailure, isTransientStoreSettlementFail, SETTLEMENT_RETRY } from "./settle-fence";
+import { checkExpectedHead, isContentionSettlementFail, isTransientStoreSettlementFail, SETTLEMENT_RETRY, planTempoCommitFailure } from "./settle-fence";
 import { buildRollbackEvidence } from "./rollback-evidence";
 import { buildCompatibilityEvidence } from "./compatibility-evidence";
 import {
@@ -263,6 +268,28 @@ function locateInstitutionWatchPulse(
       : undefined;
   const room_id = stored || live;
   return room_id ? { text, room_id } : text;
+}
+
+
+class WorldHeadUnavailableError extends Error {
+  readonly code = "SETTLEMENT_RESYNC" as const;
+  constructor() {
+    super(HEAD_READ_RESYNC_MESSAGE);
+    this.name = "WorldHeadUnavailableError";
+  }
+}
+
+function settlementResyncResult(requestId: string | undefined): import("./types").CommandResult {
+  return {
+    ok: false,
+    request_id: requestId || "unknown",
+    error: { code: "SETTLEMENT_RESYNC", message: HEAD_READ_RESYNC_MESSAGE },
+  };
+}
+
+async function readHeadState(env: import("./types").Env, worldId: string) {
+  const read = await readWorldHead(env, worldId, { mode: "state" });
+  return read.ok ? read.head : null;
 }
 
 export class NoemaWorldDO {
@@ -580,6 +607,20 @@ export class NoemaWorldDO {
   }
 
   async fetch(request: Request): Promise<Response> {
+    try {
+      return await this.handleFetch(request);
+    } catch (e) {
+      if (e instanceof WorldHeadUnavailableError) {
+        return Response.json(
+          { ok: false, error: { code: "SETTLEMENT_RESYNC", message: HEAD_READ_RESYNC_MESSAGE } },
+          { status: 200 },
+        );
+      }
+      throw e;
+    }
+  }
+
+  private async handleFetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
 
@@ -1051,7 +1092,12 @@ export class NoemaWorldDO {
           if (!resolved.ok) {
             this.afterTempoContention(now);
             await this.save();
-            await this.scheduleTempoAlarm(now);
+            await this.scheduleTempoAlarm(now, {
+              retryHeadRead: resolved.result.error?.code === "SETTLEMENT_RESYNC",
+            });
+            if (resolved.result.error?.code === "SETTLEMENT_RESYNC") {
+              return Response.json(resolved.result, { status: 200 });
+            }
             return Response.json({ error: resolved.result.error }, { status: 409 });
           }
         }
@@ -1348,32 +1394,35 @@ export class NoemaWorldDO {
     }
     // Bind before loading the ledger: a fresh isolated DO must not initialize
     // from DEFAULT_WORLD_ID and commit events under the wrong world.
-    await this.load();
-    // Production's legacy DO may carry a stored successor id distinct from
-    // DEFAULT_WORLD_ID; only an explicitly admitted isolate is identity-pinned.
-    if (admitted.ok && this.world?.world_id !== admitted.world_id) {
-      return Response.json({
-        ok: false,
-        request_id: body.envelope.request_id || "unknown",
-        error: { code: "WORLD_FORBIDDEN", message: "Stored world does not match the command target." },
-      }, { status: 403 });
-    }
-    // Consult the player ledger for liveness. Missing records are created only by
-    // ENTER_WORLD below, never as a side effect of LOOK or another action.
-    const playerRec = this.world?.players?.[agent.player_id];
-    const lifecycle = playerRec?.lifecycle_status || "ACTIVE";
-    if (lifecycle !== "ACTIVE") {
-      return Response.json({
-        ok: false,
-        request_id: body.envelope?.request_id || "unknown",
-        error: { code: "PLAYER_UNAVAILABLE", message: "This Player is no longer active." }
-      }, { status: 403 });
-    }
-
     try {
+      await this.load();
+      // Production's legacy DO may carry a stored successor id distinct from
+      // DEFAULT_WORLD_ID; only an explicitly admitted isolate is identity-pinned.
+      if (admitted.ok && this.world?.world_id !== admitted.world_id) {
+        return Response.json({
+          ok: false,
+          request_id: body.envelope.request_id || "unknown",
+          error: { code: "WORLD_FORBIDDEN", message: "Stored world does not match the command target." },
+        }, { status: 403 });
+      }
+      // Consult the player ledger for liveness. Missing records are created only by
+      // ENTER_WORLD below, never as a side effect of LOOK or another action.
+      const playerRec = this.world?.players?.[agent.player_id];
+      const lifecycle = playerRec?.lifecycle_status || "ACTIVE";
+      if (lifecycle !== "ACTIVE") {
+        return Response.json({
+          ok: false,
+          request_id: body.envelope?.request_id || "unknown",
+          error: { code: "PLAYER_UNAVAILABLE", message: "This Player is no longer active." }
+        }, { status: 403 });
+      }
+
       const result = await this.applyCommand(agent, body.envelope);
       return Response.json(result, { status: commandResultHttpStatus(result) });
     } catch (e) {
+      if (e instanceof WorldHeadUnavailableError) {
+        return Response.json(settlementResyncResult(body.envelope?.request_id), { status: 200 });
+      }
       console.error("do/command", e instanceof Error ? e.stack || e.message : e);
       return Response.json({
         ok: false,
@@ -1415,8 +1464,20 @@ export class NoemaWorldDO {
       const stored = await this.state.storage.get<WorldState>("world");
       const worldId = resolveLoadWorldId(this.requestedWorldId, this.env.DEFAULT_WORLD_ID);
       if (shouldRestoreFromHead(stored)) {
-        const head = await getWorldHead(this.env, worldId);
-        this.world = worldFromHead(head, bootstrapWorldState(worldId));
+        const supabaseConfigured = Boolean(this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY);
+        const read = supabaseConfigured
+          ? await readWorldHead(this.env, worldId, { mode: "state" })
+          : { ok: true as const, head: null };
+        const hydrated = worldAfterHeadRead({
+          stored,
+          read,
+          fallback: bootstrapWorldState(worldId),
+          supabaseConfigured,
+        });
+        if (!hydrated.ok) {
+          throw new WorldHeadUnavailableError();
+        }
+        this.world = hydrated.world;
       } else {
         this.world = stored || bootstrapWorldState(worldId);
       }
@@ -1511,7 +1572,11 @@ export class NoemaWorldDO {
     const mutating = isMutatingCommand(commandForOps(envl.command, envl.arguments));
     const health = this.meta!.settlement_health || "HEALTHY";
     if (mutating && this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY) {
-      const durable = await getWorldHead(this.env, this.world!.world_id);
+      const metaRead = await readWorldHead(this.env, this.world!.world_id, { mode: "meta" });
+      if (!metaRead.ok) {
+        return settlementResyncResult(envl.request_id);
+      }
+      const durable = metaRead.head;
       if (durable && typeof durable.revision === "number") {
         const durableRev = durable.revision;
         const localRev = this.meta!.revision ?? 0;
@@ -1523,9 +1588,15 @@ export class NoemaWorldDO {
           writer_generation: durable.writer_generation,
         }, this.meta!.writer_generation || "do.1");
         if (!gate.ok || liveSequenceSkewedFromHead(this.world!.sequence, durable.sequence)) {
-          this.world = worldFromHead(durable, this.world!);
+          const stateRead = await readWorldHead(this.env, this.world!.world_id, { mode: "state" });
+          if (!stateRead.ok || !stateRead.head) {
+            return settlementResyncResult(envl.request_id);
+          }
+          this.world = worldFromHead(stateRead.head, this.world!);
           migrateWorldRuntime(this.world);
-          this.meta!.revision = durableRev;
+          this.meta!.revision = typeof stateRead.head.revision === "number"
+            ? stateRead.head.revision
+            : durableRev;
           await this.save();
         }
       }
@@ -1633,7 +1704,12 @@ export class NoemaWorldDO {
     // A failed triggering slot can still resolve other players' successful slots.
     // Settle that entire batch before retaining or publishing any slot outcome.
     if ((mutating || hasResolvedTempoBatch) && !idempotentReplay && (result.ok || hasResolvedTempoBatch) && ledgerEvents.length && this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY) {
-      const durable = await getWorldHead(this.env, w.world_id);
+      const durableRead = await readWorldHead(this.env, w.world_id, { mode: "meta" });
+      if (!durableRead.ok) {
+        this.world = before;
+        return settlementResyncResult(envl.request_id);
+      }
+      const durable = durableRead.head;
       // Fail closed: a missing durable head must never auto-bootstrap the
       // production world (a Postgres outage/restore window would otherwise
       // re-emit a sequence-0 WORLD_BOOTSTRAP over live history). Bootstrapping
@@ -1662,10 +1738,17 @@ export class NoemaWorldDO {
         // Soft-restore sequence drift (PR #363). Contention races stay ACTIVE with resync.
         // Other durable failures still INCIDENT via resolveSoftSettlementFailure.
         if (isContentionSettlementFail(committed.code) || isTransientStoreSettlementFail(committed.code)) {
+          // Noema#983: transient store failures reject the actor without entering INCIDENT.
           // A timeout rolls back, but a gateway 5xx can hide a committed RPC.
-          // Either requires a readable authoritative head before retrying.
+          // Either requires a successfully read authoritative head before retrying.
           const transient = !isContentionSettlementFail(committed.code);
-          const head = await getWorldHead(this.env, w.world_id);
+          const headRead = await readWorldHead(this.env, w.world_id, { mode: "state" });
+          if (!headRead.ok) {
+            this.world = before;
+            await this.save();
+            return settlementResyncResult(envl.request_id);
+          }
+          const head = headRead.head;
           if (head && head.state_json && typeof head.revision === "number") {
             this.world = worldFromHead(head, before);
             migrateWorldRuntime(this.world);
@@ -1720,7 +1803,7 @@ export class NoemaWorldDO {
           code: committed.code,
           before,
           request_id: envl.request_id || "unknown",
-          getHead: (worldId) => getWorldHead(this.env, worldId),
+          getHead: (worldId) => readHeadState(this.env, worldId),
           writer_generation: this.meta!.writer_generation || "do.1",
         });
         this.world = soft.world || before;
@@ -1788,14 +1871,19 @@ export class NoemaWorldDO {
     return result;
   }
 
-  private async scheduleTempoAlarm(now: number): Promise<void> {
+  private async scheduleTempoAlarm(now: number, opts?: { retryHeadRead?: boolean }): Promise<void> {
     if (!this.world || !isPlayerTempoPinned(this.world)) return;
     const next = nextTempoAlarmAt(this.world.player_tempo, now);
-    if (next == null) {
-      await this.state.storage.deleteAlarm();
+    if (next != null) {
+      await this.state.storage.setAlarm(next);
       return;
     }
-    await this.state.storage.setAlarm(next);
+    if (opts?.retryHeadRead) {
+      const retryAt = nextWorldHeadReadRetryAt(this.world.world_id) ?? now + HEAD_READ_BACKOFF_MS;
+      await this.state.storage.setAlarm(Math.max(retryAt, now + 1));
+      return;
+    }
+    await this.state.storage.deleteAlarm();
   }
 
   /** Preserve the batch's slot outcomes after SQL acceptance, including failures.
@@ -1812,10 +1900,12 @@ export class NoemaWorldDO {
     }
   }
 
-  private async commitTempoResolution(events: NonNullable<CommandResult["events"]>, outcomes: ResolvedTempoOutcome[] = []): Promise<boolean> {
+  private async commitTempoResolution(events: NonNullable<CommandResult["events"]>, outcomes: ResolvedTempoOutcome[] = []): Promise<boolean | "SETTLEMENT_RESYNC"> {
     const ledgerEvents = canonicalEventsForCommit(events);
     if (!ledgerEvents.length || !this.env.SUPABASE_URL || !this.env.SUPABASE_SERVICE_ROLE_KEY) return true;
-    const durable = await getWorldHead(this.env, this.world!.world_id);
+    const durableRead = await readWorldHead(this.env, this.world!.world_id, { mode: "meta" });
+    if (!durableRead.ok) return "SETTLEMENT_RESYNC";
+    const durable = durableRead.head;
     const operatorLatch =
       (this.env as { NOEMA_ALLOW_PROD_BOOTSTRAP?: string }).NOEMA_ALLOW_PROD_BOOTSTRAP === "1";
     const bootstrapEmpty = !durable && (this.allowCanonicalBootstrap || operatorLatch);
@@ -1879,7 +1969,12 @@ export class NoemaWorldDO {
       await sweepRateLimitRows(this.state.storage, Date.now());
       return;
     }
-    await this.load();
+    try {
+      await this.load();
+    } catch (e) {
+      if (e instanceof WorldHeadUnavailableError) return;
+      throw e;
+    }
     if (!this.world || !isPlayerTempoPinned(this.world)) return;
     const now = Date.now();
     const adv = advanceTempoAdmissionClock(this.world, now);
@@ -1894,7 +1989,9 @@ export class NoemaWorldDO {
       if (!resolved.ok) {
         this.afterTempoContention(now);
         await this.save();
-        await this.scheduleTempoAlarm(now);
+        await this.scheduleTempoAlarm(now, {
+          retryHeadRead: resolved.result.error?.code === "SETTLEMENT_RESYNC",
+        });
         return;
       }
       if (resolved.events.length) {

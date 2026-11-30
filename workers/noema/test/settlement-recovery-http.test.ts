@@ -3,6 +3,7 @@ import { fixtureWorld, harness } from "./agent-http-do-fixture";
 import { pinPlayerTempo } from "../src/player-tempo";
 import { applyWorldCommand } from "../src/world-actions";
 import type { PlayerPrincipal } from "../src/types";
+import { configureWorldHeadReadForTests, HEAD_READ_BACKOFF_CAP_MS } from "../src/settle";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -84,27 +85,51 @@ for (const failure of ["STALE_HEAD", "STALE_HEAD_UNAVAILABLE", "STATE_DIGEST_MIS
 }
 
 for (const code of ["HTTP_520", "HTTP_503", "57014"]) {
-  it(`fails closed after ${code} if the post-failure head is unavailable`, async () => {
+  it(`resyncs and stays ACTIVE after ${code} if the post-failure head is unavailable, then a retry settles once`, async () => {
+    const headClock = { t: 0 };
+    configureWorldHeadReadForTests({ now: () => headClock.t, random: () => 1 });
     const h = harness();
     const token = (await h.agent()).access_token;
     await h.command(token, "ENTER_WORLD");
     const before = (await h.persistedWorld())!;
-    let failed = false;
+    let phase: "first" | "failed" | "recovered" = "first";
+    let commits = 0;
     h.env.SUPABASE_URL = "https://recovery.invalid";
     h.env.SUPABASE_SERVICE_ROLE_KEY = "inert-fixture";
-    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
-      if (new URL(input).pathname === "/rest/v1/noema_world_heads") return failed
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      if (new URL(input).pathname === "/rest/v1/noema_world_heads") return phase === "failed"
         ? Response.json({}, { status: 503 })
         : Response.json([{ world_id: before.world_id, revision: 0, sequence: before.sequence, cycle: before.cycle, state_json: before }]);
-      failed = true;
+      expect(new URL(input).pathname).toBe("/rest/v1/rpc/noema_commit_canonical_settlement");
+      commits++;
+      if (phase === "recovered") {
+        const body = JSON.parse(String(init?.body)) as { p_events: Array<{ sequence: number }> };
+        return Response.json({ ok: true, idempotent: false, revision: 1, sequence: body.p_events.at(-1)!.sequence });
+      }
+      phase = "failed";
       return code.startsWith("HTTP_") ? new Response("gateway unavailable", { status: Number(code.slice(5)) })
         : Response.json({ code: "57014", message: "canceling statement due to statement timeout" }, { status: 500 });
     }));
     const result = await (await h.command(token, "MOVE", { target_id: "east" }, { idempotency_key: "uncertain" })).json();
-    expect(result).toMatchObject({ ok: false });
-    expect((await h.persistedMeta())!).toMatchObject({ status: "INCIDENT", settlement_health: "BLOCKING", settlement_ok: false });
+    expect(result).toMatchObject({ ok: false, error: { code: "SETTLEMENT_RESYNC" } });
+    const meta = (await h.persistedMeta())!;
+    expect(meta).toMatchObject({ status: "ACTIVE" });
+    expect(meta.settlement_health).not.toBe("BLOCKING");
+    expect(meta.settlement_ok).not.toBe(false);
     const after = (await h.persistedWorld())!;
     expect(after.players["player.boundary"].room_id).toBe(before.players["player.boundary"].room_id);
     expect(after.seen_idempotency["player.boundary::uncertain"]).toBeUndefined();
+    expect(commits).toBe(1);
+
+    // The store recovers and the head-read backoff elapses: the same key settles exactly once.
+    phase = "recovered";
+    headClock.t += HEAD_READ_BACKOFF_CAP_MS + 1;
+    const retried = await (await h.command(token, "MOVE", { target_id: "east" }, { idempotency_key: "uncertain" })).json();
+    expect(retried).toMatchObject({ ok: true, events: expect.arrayContaining([
+      expect.objectContaining({ event_type: "MOVE" }),
+    ]) });
+    expect(commits).toBe(2);
+    expect((await h.persistedMeta())!).toMatchObject({ status: "ACTIVE", revision: 1 });
+    expect((await h.persistedWorld())!.players["player.boundary"].room_id).not.toBe(before.players["player.boundary"].room_id);
   });
 }

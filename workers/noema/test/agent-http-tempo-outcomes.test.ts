@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { mintControllerToken } from "../src/auth";
 import { pinPlayerTempo } from "../src/player-tempo";
 import { applyWorldCommand } from "../src/world-actions";
+import { configureWorldHeadReadForTests, HEAD_READ_BACKOFF_CAP_MS } from "../src/settle";
 import type { PlayerPrincipal } from "../src/types";
 import { fixtureWorld, harness } from "./agent-http-do-fixture";
 
@@ -26,6 +27,9 @@ for (const trigger of ["alarm", "command", "overdue", "overdue-look"] as const) 
         expect((await applyWorldCommand(seed, actor, { request_id: `enter.${actor.player_id}`, command: "ENTER_WORLD", arguments: {} }, async () => true)).ok).toBe(true);
       }
       expect(pinPlayerTempo(seed, { mode: "OBSERVED_LIVE", now: clock, reason: "HTTP regression" }).ok).toBe(true);
+      // Head-read backoff runs on its own clock so the frozen tempo clock cannot pin a circuit open.
+      const headClock = { t: 0 };
+      configureWorldHeadReadForTests({ now: () => headClock.t, random: () => 1 });
       const h = harness(seed);
       h.env.SUPABASE_URL = "https://tempo-outcome.invalid";
       h.env.SUPABASE_SERVICE_ROLE_KEY = "inert-fixture";
@@ -72,9 +76,13 @@ for (const trigger of ["alarm", "command", "overdue", "overdue-look"] as const) 
         // Another player's optimistic reducer result must not escape as a receipt.
         const premature = await (await h.hit("/v1/command", envelopes[0], tokens[0])).json() as { ok: boolean; events?: unknown[] };
         expect(Boolean(premature.ok && premature.events?.length)).toBe(false);
+        // The in-flight head read is unavailable: main's contract is retry (resync), never a receipt.
+        expect(premature).toMatchObject({ ok: false, error: { code: "SETTLEMENT_RESYNC" } });
         release();
       }
       await resolution;
+      // A head read that failed while the batch was in flight backs off; retries resume once it elapses.
+      headClock.t += HEAD_READ_BACKOFF_CAP_MS + 1;
       expect(commits).toBe(1);
       if (acknowledge) {
         const expected = [];

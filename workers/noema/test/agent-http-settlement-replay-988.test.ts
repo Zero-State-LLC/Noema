@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { canonicalWorldState } from "../src/canonical-state";
-import type { WorldHead } from "../src/settle";
+import { HEAD_READ_BACKOFF_CAP_MS, type WorldHead } from "../src/settle";
 import { fixtureWorld, harness } from "./agent-http-do-fixture";
 
 afterEach(() => {
@@ -74,6 +74,15 @@ for (const { acknowledge, waitTimesOut, crossCommand } of [
     expect(original.ok).toBe(acknowledge);
     if (waitTimesOut) {
       expect(duplicate).toMatchObject({ ok: false, error: { code: "COMMAND_FAILED" } });
+      // While the head store is still unreadable, a same-key retry is told to resync (main's
+      // contract), and the world stays ACTIVE rather than entering INCIDENT.
+      expect(await (await h.hit("/v1/command", body, token)).json())
+        .toMatchObject({ ok: false, error: { code: "SETTLEMENT_RESYNC" } });
+      expect(await h.persistedMeta()).toMatchObject({ status: "ACTIVE" });
+      // Once the store recovers and the head-read backoff elapses, the retry returns the
+      // committed outcome without a second settlement.
+      unavailable = false;
+      await vi.advanceTimersByTimeAsync(HEAD_READ_BACKOFF_CAP_MS + 1);
       expect(await (await h.hit("/v1/command", body, token)).json()).toEqual(original);
       expect(vi.getTimerCount()).toBe(0);
     } else {
