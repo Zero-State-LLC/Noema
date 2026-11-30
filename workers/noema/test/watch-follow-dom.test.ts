@@ -13,21 +13,80 @@ async function boot() {
   const w: any = dom.window;
   let data: any = frame();
   let requests = 0;
-  (w as any).fetch = async () => { requests++; return { ok: true, json: async () => data }; };
+  let now = 100000;
+  let pending = false;
+  const intervals: Array<{ run: () => void; ms: number }> = [];
+  w.Date.now = () => now;
+  (w as any).fetch = async () => { requests++; if (pending) return new Promise(() => {}); return { ok: true, json: async () => data }; };
   (w as any).WebSocket = undefined;
   (w as any).matchMedia = () => ({ matches: true });
   (w as any).HTMLCanvasElement.prototype.getContext = () => null;
-  (w as any).setInterval = () => 0;
+  (w as any).setInterval = (run: () => void, ms: number) => intervals.push({ run, ms });
   (w as any).CSS = { escape: (s: string) => s };
   const source = [...w.document.querySelectorAll("script")].map((s: any) => s.textContent || "").find((s: string) => s.includes("const POLL_MS"))!;
   w.eval(source);
   await new Promise(r => setTimeout(r, 0));
-  return { dom, w, get requests() { return requests; }, setData(next: any) { data = next; }, async refresh() {
+  return { dom, w, get requests() { return requests; }, setPending(value = true) { pending = value; },
+    advance(ms: number) {
+      const end = now + ms;
+      for (; now + 1000 <= end;) {
+        now += 1000;
+        for (const timer of intervals) if ((now - 100000) % timer.ms === 0) timer.run();
+      }
+      now = end;
+    }, setData(next: any) { data = next; }, async refresh() {
     w.document.getElementById("watch-refresh")?.click();
     await new Promise(r => setTimeout(r, 0));
   } };
 }
 describe("WATCH follow in unsupported WebGL TEXT", () => {
+  it("ages retained evidence while paused and while transport is pending without repainting public content", async () => {
+    const c = await boot();
+    try {
+      const d = c.w.document;
+      c.setData({ ...frame(), sequence: 5 }); await c.refresh();
+      expect(d.getElementById("watch-updated").textContent).toContain("progress observed 0s ago");
+      d.querySelector("#watch-live-agents button").click();
+      const actor = d.querySelector("#watch-live-agents button");
+      actor.focus();
+      const history = d.getElementById("watch-public-recent-list").firstChild;
+      d.getElementById("watch-pause").click();
+      const before = c.requests;
+      c.advance(60000);
+      expect(d.getElementById("watch-updated").textContent).toBe("refreshed 60s ago · progress observed 60s ago");
+      expect(c.requests).toBe(before);
+      expect(d.querySelector("#watch-live-agents button")).toBe(actor);
+      expect(d.activeElement).toBe(actor);
+      expect(d.getElementById("watch-public-recent-list").firstChild).toBe(history);
+      c.setPending();
+      d.getElementById("watch-pause").click();
+      const pendingRequests = c.requests;
+      c.advance(60000);
+      expect(d.getElementById("watch-updated").textContent).toBe("refreshed 120s ago · progress observed 120s ago");
+      expect(c.requests).toBe(pendingRequests);
+      expect(d.querySelector("#watch-public-recent-list img")).toBeNull();
+    } finally { c.dom.window.close(); }
+  }, 20000);
+  it("resets arrival age only on successful reads and progress age only on an advanced public head", async () => {
+    const c = await boot();
+    try {
+      const d = c.w.document;
+      c.setData({ ...frame(), sequence: 5 }); await c.refresh();
+      d.getElementById("watch-pause").click();
+      c.advance(10000);
+      d.getElementById("watch-pause").click();
+      await c.refresh();
+      d.getElementById("watch-pause").click();
+      expect(d.getElementById("watch-updated").textContent).toBe("refreshed 0s ago · progress observed 10s ago · unchanged public head");
+      c.advance(10000);
+      expect(d.getElementById("watch-updated").textContent).toBe("refreshed 10s ago · progress observed 20s ago · unchanged public head");
+      c.setData({ ...frame(), sequence: 6 });
+      d.getElementById("watch-pause").click();
+      await c.refresh();
+      expect(d.getElementById("watch-updated").textContent).toBe("refreshed 0s ago · progress observed 0s ago");
+    } finally { c.dom.window.close(); }
+  }, 20000);
+
   it("uses native keyboard controls, bounded literal details and no interaction fetch", async () => {
     const c = await boot();
     try {

@@ -87,6 +87,12 @@ The preview inserts `#watch-preview-environment` at the start of `<head>`, befor
 
 No product code, location, fetch, WebSocket or public fixture response is overridden by these environment flags. The native route therefore keeps its normal public polling. Reset the test data to `/_fixture?case=normal` before qualification if a previous case left it unavailable. An already-running preview process must be restarted to load the changed fixture file. Root owns actual browser fallback/reduced-motion acceptance. The self-check covers all four flag combinations, native 2D and non-motion media-query preservation, pre-product insertion, and absence of I/O/location overrides. Assertion RED at 15:49Z rejected the missing explicit environment script before implementation. `node test/watch-follow-preview.mjs --check` then passed at 15:50Z, including the new environment checks and all existing assets/scenarios.
 
+## Evidence-age repaint repair (independent finding 4742002824)
+
+On 2026-11-30 at 16:16:51Z the actual embedded WATCH script failed a new DOM fake-clock assertion before the production edit: after pausing for 60 seconds the retained arrival/progress labels still read `0s ago`, rather than `60s ago`. Root authorized IMPLEMENT before the repair. The repair adds one bounded one-second timer that invokes only `renderProgress()` while the document is visible. It is independent of pause and pending transport. It does not fetch, advance `refreshedAt` or `progressAt`, rebuild the public roster/history/scene, or change poll/stream/privacy semantics.
+
+At 16:17:58Z, `npx vitest run test/watch-follow-dom.test.ts test/watch-follow-civilization.test.ts` passed **9 tests across 2 files**, and chained `npx tsc --noEmit` exited 0 without diagnostics. Actual embedded-script checks verify paused 60-second ages, a further 60 seconds with pending transport and no extra requests, retained focused roster/history nodes, literal hostile markup, unchanged-head successful arrival resetting only arrival age, and advanced-head arrival resetting both ages. Existing removed/duplicate/hidden/stale public-inhabitant checks remain green. Broader regression at 16:18:15Z: `npx vitest run test/watch` passed **37 files, 544 tests, 2 existing skipped**, exit 0. Browser acceptance and fullguard remain root-owned.
+
 ## Browser handoff to root
 
 Actual browser verification is owned by the root integrator and is not claimed by jsdom checks. Use current local candidate HTML, not production HTML, and fixture only the existing public endpoints:

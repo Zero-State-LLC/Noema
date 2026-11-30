@@ -2317,6 +2317,9 @@ export function watchHtml(opts?: { mode?: string }): string {
     });
     openStream();
     refresh();
+    // Age retained evidence independently of polling, pause and pending transport.
+    // Repaint only this label, never the scene or the evidence timestamps.
+    setInterval(() => { if (!document.hidden) renderProgress(); }, 1000);
     setInterval(() => { if (!state.paused && !document.hidden) refresh(); }, POLL_MS);
   })();
   </script>
