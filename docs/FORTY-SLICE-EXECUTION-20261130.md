@@ -26,6 +26,15 @@ Tempo/platform slices 21-25 have a local packet at `ad28cc9`: actual workerd ala
 - **36 hosted privacy:** a quiet endpoint without a private source witness cannot prove source-present/public-absent behavior. An authorized isolated source-present hosted sweep remains open.
 - **39 comprehension/admission:** Home human first-read remains 0/3, NOT_COMPUTABLE. WATCH proxy-cohort execution and independent real provider/email admission review are not performed or authorized by this packet.
 
+## Acceptance handoff, not authorization
+
+| Open item | Required input / next executable step | Success evidence |
+| --- | --- | --- |
+| 08 | Owner selects exact-reply compatibility, byte budget, retention and oversized-single-result behavior. Separate per-entry storage is a candidate, not an adopted policy. | Same-key reply and single economic effect survive restart, compaction, concurrency and ambiguous acknowledgement. |
+| 35 | Assign competent testers on the named real browser/AT combinations. | Recorded keyboard, focus, announcement and recovery observations on each required platform, with failures retained. |
+| 36 | Authorize an isolated hosted target and bounded source-present campaign. | Private source is independently witnessed present while anonymous public responses exclude it, with a public positive control. |
+| 39 | Schedule three independent first-read participants and independent provider/email admission review. | Actual participant outcomes and scoped provider review, not proxy or synthetic answers. |
+
 ## Review and rollout
 
 Applicable independent review and green required CI remain prerequisites to merge. Fresh Copilot requests returned insufficient-quota comments, not completed reviews or approvals. Partner-agent review remains requested. Copilot requests provide partner-agent findings, not a branch-protection bypass or approval fabrication. PR #984/#985 provenance is retained, not closed before integration is accepted. Historical issue states remain unchanged.
