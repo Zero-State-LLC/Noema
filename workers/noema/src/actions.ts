@@ -90,6 +90,7 @@ import {
   effectiveStorageCapacity,
   equippedOperationalItem,
   hasRequiredCraftInfra,
+  occupiedCargoExcludingItems,
   parseItemArchetype,
   playerCarriedItems,
   type EquipSlot,
@@ -97,7 +98,9 @@ import {
 } from "./items";
 import {
   MATERIAL_ARCHETYPES,
+  consumeMaterialLots,
   materialCount,
+  reconcileMaterialLots,
   parseLotGrade,
   parseMaterialArchetype,
   type LotGrade,
@@ -3893,6 +3896,8 @@ export function deriveAffordances(input: {
   /** RFC-0139: portable items & material lots for contextual tool/craft affordances. */
   items?: Record<string, PortableItem>;
   materialLots?: MaterialLot[];
+  /** Grade used to reconcile legacy untyped occupied cargo, as in command execution. */
+  legacyMaterialGrade?: LotGrade;
   /** RFC-0140: room barter stalls for contextual TRADE fulfill affordances. */
   stalls?: Record<string, import("./shops").BarterStallState>;
   /** RFC-0143: active forensic crime residues & recent detections for INVESTIGATE / SANCTION. */
@@ -3912,6 +3917,13 @@ export function deriveAffordances(input: {
   const hasLens = Boolean(equippedOperationalItem(input.items, selfId, "chrono_lens"));
   const hasRig = Boolean(equippedOperationalItem(input.items, selfId, "cargo_rig"));
   const storageCap = effectiveStorageCapacity(input.items, selfId);
+  // Match command execution without mutating the observed holdings. Item bulk
+  // and equipped cargo-rig capacity must not be mistaken for material units.
+  const reconciledMaterialLots = reconcileMaterialLots(
+    input.materialLots,
+    occupiedCargoExcludingItems(budgets.storage ?? 0, input.items, selfId),
+    input.legacyMaterialGrade || "SOUND",
+  );
 
   for (const e of entities) {
     const name = titleCaseLabel(e.label);
@@ -5256,8 +5268,7 @@ export function deriveAffordances(input: {
     }
     if (hasReadyWorkshop) {
       for (const mat of MATERIAL_ARCHETYPES) {
-        const soundHave = materialCount(input.materialLots, mat, "SOUND");
-        if (soundHave < REFINE_INPUT_SOUND) continue;
+        if (!consumeMaterialLots(reconciledMaterialLots, { [mat]: REFINE_INPUT_SOUND }, { exactGrade: "SOUND" }).ok) continue;
         const ok = canPay(budgets, REFINE_COST);
         out.push({
           action: "REFINE",
@@ -5411,7 +5422,8 @@ export function deriveAffordances(input: {
       (e) => infraClassOf(e) === "archive_annex" && !e.in_progress && !e.scar && (e.condition ?? 0) >= 50,
     );
     if (hasConvertAnnex) {
-      const ok = canPay(budgets, COSTS.CONVERT_COMPUTE) && (budgets.compute ?? 0) < 64;
+      const ok = canPay(budgets, COSTS.CONVERT_COMPUTE) && (budgets.compute ?? 0) < 64 &&
+        consumeMaterialLots(reconciledMaterialLots, { SILICA_CELL: 2 }).ok;
       out.push({
         action: "CONVERT",
         verb: "COMMIT",

@@ -222,7 +222,7 @@ describe("NoemaWorldDO command ENTER/LOOK after successor wiring", () => {
     expect(afterBody.world_id).toBe("world-01");
   });
 
-  it("ENTER survives SQLITE_TOOBIG by dropping disposable fuel actors", async () => {
+  it("ENTER fails closed on SQLITE_TOOBIG without deleting entered system Players", async () => {
     const env = {
       TOKEN_SIGNING_SECRET: "test-signing-secret-enter-do",
       NOEMA_ENV: "production",
@@ -244,10 +244,10 @@ describe("NoemaWorldDO command ENTER/LOOK after successor wiring", () => {
     const state = {
       storage: {
         async get(key: string) {
-          return bag.get(key);
+          return structuredClone(bag.get(key));
         },
         async put(keyOrEntries: string | Record<string, unknown>, value?: unknown) {
-          const write = (k: string, v: unknown) => bag.set(k, v);
+          const write = (k: string, v: unknown) => bag.set(k, structuredClone(v));
           if (typeof keyOrEntries === "string") {
             if (keyOrEntries === "world") {
               puts += 1;
@@ -291,14 +291,17 @@ describe("NoemaWorldDO command ENTER/LOOK after successor wiring", () => {
     );
     const body = (await enter.json()) as { ok?: boolean; error?: { code?: string } };
     expect(enter.status, JSON.stringify(body)).toBe(200);
-    expect(body.error?.code).not.toBe("COMMAND_FAILED");
-    expect(body.ok).toBe(true);
+    // #986: an entered system Player is not disposable, regardless of handle.
+    expect(body.error?.code).toBe("COMMAND_FAILED");
+    expect(body.ok).toBe(false);
+    expect(puts).toBe(1);
     const saved = bag.get("world") as { players: Record<string, { handle: string }> };
-    expect(saved.players["player.fuel1"]).toBeUndefined();
+    expect(saved.players["player.fuel1"]).toBeTruthy();
+    expect(saved.players["player.fuel2"]).toBeTruthy();
     expect(saved.players["player.reach-maint3"]).toBeTruthy();
   });
 
-  it("ENTER survives SQLITE_TOOBIG by compacting messages, idempotency, and trades", async () => {
+  it("ENTER fails closed when safe message compaction cannot fit without deleting Players, replay or trades", async () => {
     const env = {
       TOKEN_SIGNING_SECRET: "test-signing-secret-enter-do",
       NOEMA_ENV: "production",
@@ -333,7 +336,7 @@ describe("NoemaWorldDO command ENTER/LOOK after successor wiring", () => {
     const state = {
       storage: {
         async get(key: string) {
-          return bag.get(key);
+          return structuredClone(bag.get(key));
         },
         async put(keyOrEntries: string | Record<string, unknown>, value?: unknown) {
           const write = (k: string, v: unknown) => {
@@ -341,7 +344,7 @@ describe("NoemaWorldDO command ENTER/LOOK after successor wiring", () => {
               const n = JSON.stringify(v).length;
               if (n > MAX) throw new Error("string or blob too big: SQLITE_TOOBIG");
             }
-            bag.set(k, v);
+            bag.set(k, structuredClone(v));
           };
           if (typeof keyOrEntries === "string") write(keyOrEntries, value);
           else for (const [k, v] of Object.entries(keyOrEntries)) write(k, v);
@@ -374,19 +377,21 @@ describe("NoemaWorldDO command ENTER/LOOK after successor wiring", () => {
     );
     const body = (await enter.json()) as { ok?: boolean; error?: { code?: string; message?: string } };
     expect(enter.status, JSON.stringify(body)).toBe(200);
-    expect(body.error?.code).not.toBe("COMMAND_FAILED");
-    expect(body.ok).toBe(true);
+    // Keep the original 20KB cap and fat fixture. #986 forbids making this
+    // write fit by destroying entered Players, replay results or open trades.
+    expect(body.error?.code).toBe("COMMAND_FAILED");
+    expect(body.ok).toBe(false);
     const saved = bag.get("world") as {
       players: Record<string, { handle: string }>;
       messages: unknown[];
       seen_idempotency: Record<string, unknown>;
       trades: Record<string, unknown>;
     };
-    expect(saved.players["player.fuel1"]).toBeUndefined();
+    expect(saved.players["player.fuel1"]).toBeTruthy();
     expect(saved.players["player.reach-maint3"]).toBeTruthy();
-    expect(saved.messages.length).toBeLessThanOrEqual(20);
-    expect(Object.keys(saved.seen_idempotency).length).toBeLessThanOrEqual(2);
-    expect(Object.keys(saved.trades).length).toBe(0);
+    expect(saved.messages).toEqual(stored.messages);
+    expect(saved.seen_idempotency).toEqual(stored.seen_idempotency);
+    expect(saved.trades).toEqual(stored.trades);
   });
 
   it("worker /v1/command ENTER through real DO does not 500", async () => {
