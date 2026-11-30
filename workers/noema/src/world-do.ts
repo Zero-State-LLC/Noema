@@ -1036,6 +1036,8 @@ export class NoemaWorldDO {
       }
       this.meta!.status = decided.status;
       await this.state.storage.put("world_meta", this.meta);
+      // Rearm held work only after a successful authenticated lifecycle exit.
+      await this.scheduleTempoAlarm(Date.now(), { rearmHeld: action === "close" || action === "resume" });
       return Response.json({
         ok: true,
         status: this.meta!.status,
@@ -1637,6 +1639,10 @@ export class NoemaWorldDO {
       }, {
         now: Date.now(),
         worldPaused: this.meta!.status === "PAUSED",
+        // Nonmutating INCIDENT reads must not enter the admission clock, which
+        // otherwise resolves overdue batches even for OBSERVE. Mutations have
+        // already been denied by mutationBlocked above.
+        tempoResolve: !mutating && this.meta!.status === "INCIDENT",
         admission: "hosted",
       });
     } catch (e) {
@@ -1816,8 +1822,21 @@ export class NoemaWorldDO {
     return result;
   }
 
-  private async scheduleTempoAlarm(now: number, opts?: { retryHeadRead?: boolean }): Promise<void> {
+  private async scheduleTempoAlarm(now: number, opts?: { retryHeadRead?: boolean; rearmHeld?: boolean }): Promise<void> {
     if (!this.world || !isPlayerTempoPinned(this.world)) return;
+    if (this.meta?.status === "INCIDENT") {
+      await this.state.storage.deleteAlarm();
+      return;
+    }
+    const tempo = this.world.player_tempo;
+    const overdueCollect = tempo?.phase === "COLLECT" && tempo.accepted.length > 0 &&
+      typeof tempo.collect_deadline_ms === "number" && tempo.collect_deadline_ms <= now;
+    const overduePresentation = tempo?.phase === "PRESENT" &&
+      typeof tempo.presentation_not_before_ms === "number" && tempo.presentation_not_before_ms <= now;
+    if (opts?.rearmHeld && (overdueCollect || overduePresentation)) {
+      await this.state.storage.setAlarm(now + 1);
+      return;
+    }
     const next = nextTempoAlarmAt(this.world.player_tempo, now);
     if (next != null) {
       await this.state.storage.setAlarm(next);
@@ -1908,6 +1927,13 @@ export class NoemaWorldDO {
     }
     if (!this.world || !isPlayerTempoPinned(this.world)) return;
     const now = Date.now();
+    // PAUSED permits deterministic completion of admitted work. INCIDENT does
+    // not: no existing explicit policy qualifies completion under that status.
+    // Preserve even PRESENT/empty clocks and pending identities without spinning.
+    if (this.meta?.status === "INCIDENT") {
+      await this.state.storage.deleteAlarm();
+      return;
+    }
     const adv = advanceTempoAdmissionClock(this.world, now);
     if (adv.should_resolve) {
       const resolved = await runPinnedTempoResolve(

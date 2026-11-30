@@ -1,5 +1,14 @@
 # Next
 
+## Accepted owner decisions and source alignment (2026-11-30 17:36Z)
+
+- Owner accepted all four recommendations at 2026-11-30T17:27:18.861Z. Canonical Specs PR483 source41f73d986f259af8184a134db10b9434572b89cb now records Accepted RFC0145 identity and Accepted RFC0147 lifecycle. RFC0146 agreement performance/expiry remains separately reviewed Draft only, not an accepted mechanic. Do not ask again for the already accepted identity/lifecycle policy choices.
+- Runtime repair preserves PAUSED admitted completion, holds generic INCIDENT pending clocks/identities across alarm and read paths without spinning, and rearms after authenticated lifecycle exit. No new incident-policy wire carrier or allow switch. Root focused103 native/7files, TypeScript exit0 and17 Python runner/provenance tests passed. Full exact-source qualification and fresh review follow this source commit. See `docs/qualification/civilization-owner-decisions.md` and `civilization-lifecycle-policy.md`.
+- Original archived proposal SHA25639890aa0355c2b90c1955c75195c1679a4ea49653dc2597f3191cc37b137035c remains unchanged. Earlier resilience receipts below describe older source, not this application repair.
+- Normal protected landing, disabled auto-merge setting and REVIEW_REQUIRED remain applicable. No bypass/direct merge/settings change is authorized. Release, deployment/migration, fleet installation/activation, exposure and research promotion remain separately gated.
+
+## Historical continuation records
+
 ## Resilience continuation (2026-11-30 17:17Z)
 
 - User requested continued independent slices. Published source-stability repair `a75c1c6`, actual spectator contention `2579bd9`, and accepted quiet/read/lifecycle qualification plus preserved policy proposal `6c5090a51bc01b5677f2c278a571d82487533598` on runtime PR1008. No runtime application source changed in this continuation. The six recorded source domains were stable across the actual SDK/Orin/Specs campaign.

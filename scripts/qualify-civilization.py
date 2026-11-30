@@ -77,7 +77,7 @@ def main() -> int:
         optional_evidence["specs_revision"] = revision(specs)
         optional_evidence["schema_ids"] = [
             {"path": str(path.relative_to(specs)), "id": json.loads(path.read_text()).get("$id"),
-             "authority": "proposed candidate" if path.name in {"observation-identity.v1.schema.json", "hosted-observation.v1.schema.json"} else "existing schema, acceptance not inferred"}
+             "authority": "selected Specs contract; acceptance and deployment not inferred from schema"}
             for path in sorted((specs / "specs").glob("*observation*.schema.json"))
         ]
     print(json.dumps({"local_only": True, "compatibility_evidence_only": True,

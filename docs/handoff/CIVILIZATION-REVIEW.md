@@ -1,5 +1,11 @@
 # Living civilization source verdict and next work order
 
+## Current accepted-decision continuation
+
+Owner acceptance at 2026-11-30T17:27:18.861Z is recorded in Specs `41f73d986f259af8184a134db10b9434572b89cb`: RFC0145 and RFC0147 Accepted, RFC0146 Draft only. Runtime lifecycle source is being requalified independently. Current evidence and remaining gates are in `../qualification/civilization-owner-decisions.md`. The historical clearance below does not cover changed application bytes. No deployment, release, fleet activation or protected-approval bypass is authorized.
+
+## Historical reviewed source verdict
+
 Recorded 2026-11-30 at17:18Z. Source qualification is not contract acceptance, formal GitHub approval, deployment or live-effectiveness evidence.
 
 ## Current reviewed and checked source

@@ -1,5 +1,11 @@
 # Living civilization integration: delivery and operator decisions
 
+## Current owner acceptance, 2026-11-30 17:27Z
+
+The owner accepted the explicit opt-in authenticated observation contract and admitted-action lifecycle clarification. Specs candidate `41f73d986f259af8184a134db10b9434572b89cb` records Accepted RFC0145 and RFC0147. RFC0146 for evidenced agreement performance remains Draft only. See `civilization-owner-decisions.md` for current source verification and preserved proposal evidence. This supersedes earlier requests for those identity and lifecycle decisions, not their historical qualification receipts. Protected review, deployment, release and fleet gates remain separate.
+
+## Historical implementation and qualification packet
+
 Status: SOURCE-ONLY CANDIDATE, NOT A DEPLOYMENT OR CONTRACT ACCEPTANCE. Recorded 2026-11-30. This is an implemented dependency-ordered slice of the broader civilization program, not a claim that every proposed world mechanic, research surface or rollout stage is complete.
 
 ## Architecture and dependency graph
