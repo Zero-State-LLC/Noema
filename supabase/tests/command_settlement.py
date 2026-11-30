@@ -8,6 +8,7 @@ import concurrent.futures
 import hashlib
 import json
 import os
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -201,6 +202,57 @@ class CommandSettlement(unittest.TestCase):
                     rpc(conn, LOOKUP, ("blocked", "actor", "key", digest("MOVE")))
                 with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                     rpc(conn, COMMAND_COMMIT, command_args(commit_args("blocked", 0, 0), "key"))
+
+    def test_migration_gives_up_quickly_behind_a_held_lock_and_retries_cleanly(self):
+        name = f"noema_receipts_lock_{uuid4().hex}"
+        database = sql.Identifier(name)
+        self.admin.execute(sql.SQL("CREATE DATABASE {}").format(database))
+        self.addCleanup(self.admin.execute, sql.SQL("DROP DATABASE {} WITH (FORCE)").format(database))
+        dsn = conninfo.make_conninfo(DSN, dbname=name)
+        migrations = sorted((Path(__file__).resolve().parents[1] / "migrations").glob("*.sql"))
+        receipt = next(m for m in migrations if m.name.endswith("_noema_command_settlement.sql"))
+        with psycopg.connect(dsn, autocommit=True) as setup:
+            setup.execute("CREATE SCHEMA extensions; CREATE EXTENSION pgcrypto WITH SCHEMA extensions")
+            for migration in migrations:
+                if migration == receipt:
+                    break
+                with setup.transaction():
+                    setup.execute(migration.read_text())
+
+        def schema_state(conn):
+            return conn.execute(
+                "SELECT"
+                " EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='noema_canonical_settlements'"
+                "   AND column_name='request_fingerprint'),"
+                " to_regclass('public.noema_command_settlements') IS NOT NULL,"
+                " to_regprocedure('public.noema_commit_canonical_settlement_internal("
+                "TEXT,TEXT,BIGINT,TEXT,TEXT,TEXT,TEXT,JSONB,TEXT,TEXT,JSONB,BOOLEAN)') IS NOT NULL"
+            ).fetchone()
+
+        holder = psycopg.connect(dsn)
+        self.addCleanup(holder.close)
+        # An in-flight settlement holds ROW EXCLUSIVE, which conflicts with ADD COLUMN.
+        holder.execute("LOCK TABLE public.noema_canonical_settlements IN ROW EXCLUSIVE MODE")
+        watchdog = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        self.addCleanup(watchdog.shutdown, wait=True)
+        # Without a lock_timeout the migration would wait forever; release after 15s so a regression fails, not hangs.
+        stop_holding = threading.Event()
+        released = watchdog.submit(lambda: (stop_holding.wait(15), holder.rollback()))
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            started = time.monotonic()
+            with self.assertRaises(psycopg.errors.LockNotAvailable):
+                with conn.transaction():
+                    conn.execute(receipt.read_text())
+            self.assertLess(time.monotonic() - started, 10)
+            self.assertEqual(schema_state(conn), (False, False, False))
+            self.assertEqual(conn.execute("SHOW lock_timeout").fetchone(), ("0",))
+            stop_holding.set()
+            released.result()
+            with conn.transaction():
+                conn.execute(receipt.read_text())
+            self.assertEqual(schema_state(conn), (True, True, True))
+            self.assertEqual(conn.execute("SHOW lock_timeout").fetchone(), ("0",))
+            self.assertEqual(conn.execute("SHOW statement_timeout").fetchone(), ("0",))
 
 
 if __name__ == "__main__":

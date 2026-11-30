@@ -1,5 +1,26 @@
 -- Durable command outcomes share the canonical event/head transaction.
 -- A legacy settlement receipt gains a fingerprint only on a new commit.
+--
+-- Operator contract (docs/COMMAND-RECEIPT-ROLLOUT.md, "Apply the migration"):
+-- * Apply only with live mutations fenced. ADD COLUMN takes ACCESS EXCLUSIVE on
+--   noema_canonical_settlements, and replays of pre-migration settlements raise
+--   SETTLEMENT_CONFLICT once the wrapper below is installed.
+-- * The timeouts below bound how long this file can queue behind an in-flight
+--   settlement and then block every later reader and writer of that table. On
+--   timeout the statement fails and the migration transaction rolls back as a
+--   whole, so the same file can be retried after the fence is confirmed. A hand
+--   run must wrap the file in BEGIN/COMMIT for the same guarantee. The file is
+--   deliberately not idempotent (no IF NOT EXISTS): a partial schema must fail.
+-- * Ordering: after this file, noema_commit_canonical_settlement(12 args) is the
+--   receipt wrapper and the reducer-independent body lives in
+--   noema_commit_canonical_settlement_internal. A later CREATE OR REPLACE of the
+--   12-argument function (including an older-timestamp file applied out of order
+--   with `db push --include-all`) silently drops the wrapper. Any such change
+--   must target _internal or reinstall this wrapper.
+--   tests/test_command_receipt_migration_order.py enforces this in CI.
+SET lock_timeout = '2s';
+SET statement_timeout = '60s';
+
 ALTER TABLE public.noema_canonical_settlements ADD COLUMN request_fingerprint BYTEA;
 
 CREATE TABLE public.noema_command_settlements (
@@ -202,3 +223,6 @@ REVOKE ALL ON FUNCTION public.noema_commit_command_settlement(TEXT,TEXT,BIGINT,T
 GRANT EXECUTE ON FUNCTION public.noema_get_command_settlement(TEXT,TEXT,TEXT,TEXT) TO service_role;
 GRANT EXECUTE ON FUNCTION public.noema_commit_command_settlement(TEXT,TEXT,BIGINT,TEXT,TEXT,TEXT,TEXT,JSONB,TEXT,TEXT,JSONB,TEXT,TEXT,TEXT,JSONB,BOOLEAN)
   TO service_role;
+
+RESET statement_timeout;
+RESET lock_timeout;
