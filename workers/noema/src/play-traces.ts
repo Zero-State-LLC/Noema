@@ -105,12 +105,18 @@ export function laterTraceInputs(input: LaterTraceInput): Pick<
   const orgIds = new Set(ents.map((e) => e.owner_id).filter((id): id is string => Boolean(id)));
   const org_marks: NonNullable<TraceRoom["org_marks"]> = [];
   const vacant_offices: NonNullable<TraceRoom["vacant_offices"]> = [];
-  for (const org of input.orgs || []) {
+  // Canonical records may be reconstructed in a different insertion order.
+  // Sort before display-name deduplication so its provenance is stable too.
+  const orgs = [...(input.orgs || [])].sort((a, b) =>
+    publicOrgName(a.name || a.org_id).localeCompare(publicOrgName(b.name || b.org_id)) ||
+    a.org_id.localeCompare(b.org_id));
+  for (const org of orgs) {
     if (!orgIds.has(org.org_id)) continue;
     const name = publicOrgName(org.name || org.org_id);
     if (!name) continue;
     if (!org_marks.some((m) => m.name === name)) org_marks.push({ org_id: org.org_id, name });
-    for (const office of Object.values(org.offices || {})) {
+    for (const office of Object.values(org.offices || {}).sort((a, b) =>
+      sanitizeInlineText(a.display_name || "").localeCompare(sanitizeInlineText(b.display_name || "")))) {
       if (String(office.status || "").toUpperCase() !== "VACANT") continue;
       const office_name = sanitizeInlineText(office.display_name || "").slice(0, 48);
       if (!office_name) continue;
@@ -158,11 +164,14 @@ export function projectRoomTraces(room: TraceRoom | null | undefined): Projected
   };
 
   const ents = (room.entities || []).filter((e) => !e.hidden && String(e.label || "").trim());
+  const byEntity = (a: (typeof ents)[number], b: (typeof ents)[number]) =>
+    String(a.label).localeCompare(String(b.label)) ||
+    String(a.entity_id || "").localeCompare(String(b.entity_id || ""));
   const isScar = (e: (typeof ents)[number]) =>
     e.scar === true || String(e.entity_type || "").toUpperCase() === "RUIN";
   const scars = ents
     .filter(isScar)
-    .sort((a, b) => String(a.label).localeCompare(String(b.label)));
+    .sort(byEntity);
   for (const e of scars) {
     add("scar", `A scar remains (${e.label}).`, {
       kind: "entity",
@@ -173,7 +182,7 @@ export function projectRoomTraces(room: TraceRoom | null | undefined): Projected
 
   const plates = ents
     .filter((e) => e.last_repair_cycle != null && safePlateHandle(e.last_repair_handle) && e.entity_id)
-    .sort((a, b) => String(a.label).localeCompare(String(b.label)));
+    .sort(byEntity);
   for (const e of plates) {
     const handle = safePlateHandle(e.last_repair_handle);
     if (!handle) continue;
@@ -186,7 +195,7 @@ export function projectRoomTraces(room: TraceRoom | null | undefined): Projected
 
   const works = ents
     .filter((e) => e.in_progress === true)
-    .sort((a, b) => String(a.label).localeCompare(String(b.label)));
+    .sort(byEntity);
   for (const e of works) {
     add("construction", `Work is unfinished (${e.label}).`, {
       kind: "entity",
@@ -197,7 +206,7 @@ export function projectRoomTraces(room: TraceRoom | null | undefined): Projected
 
   const abandoned = ents
     .filter((e) => e.unclaimed === true && !isScar(e))
-    .sort((a, b) => String(a.label).localeCompare(String(b.label)));
+    .sort(byEntity);
   for (const e of abandoned) {
     add("construction", `The ${String(e.label).replace(/-/g, " ")} is unclaimed.`, {
       kind: "entity",
@@ -220,12 +229,16 @@ export function projectRoomTraces(room: TraceRoom | null | undefined): Projected
       add("notice", "Accounts of this differ.", { kind: "room", field: "rumor" });
     }
   }
-  for (const mark of room.org_marks || []) {
+  for (const mark of [...(room.org_marks || [])].sort((a, b) =>
+    publicOrgName(a.name).localeCompare(publicOrgName(b.name)) || a.org_id.localeCompare(b.org_id))) {
     const name = publicOrgName(mark.name);
     if (!name) continue;
     add("notice", `Marks of ${name} remain here.`, { kind: "org", org_id: mark.org_id, field: "insignia" });
   }
-  for (const seat of room.vacant_offices || []) {
+  for (const seat of [...(room.vacant_offices || [])].sort((a, b) =>
+    publicOrgName(a.org_name).localeCompare(publicOrgName(b.org_name)) ||
+    a.org_id.localeCompare(b.org_id) ||
+    sanitizeInlineText(a.office_name).localeCompare(sanitizeInlineText(b.office_name)))) {
     const org_name = publicOrgName(seat.org_name);
     const office_name = sanitizeInlineText(seat.office_name || "").slice(0, 48);
     if (!org_name || !office_name) continue;

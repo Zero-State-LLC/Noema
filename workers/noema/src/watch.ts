@@ -1,6 +1,7 @@
 /** Public WATCH — Lightweight Spectator Upgrade (watch-live/1.0). */
 
 import { LOW_NOISE_KEY, parseLowNoiseFlag } from "./low-noise";
+import { watchFollowInlineSource } from "./watch-follow";
 import { glyphCatalog, legendHtml } from "./presentation/glyphs";
 import { productShell } from "./shell";
 import { MAP_PARITY_HOLD_LINE, MAP_PARITY_LINE, watchMapGlInlineSource } from "./watch-map-gl";
@@ -108,6 +109,7 @@ body:has(.watch-stage) .wrap{width:min(88rem,calc(100% - 2*var(--pad)));padding-
 #watch-live-agents{display:flex;flex-direction:column;gap:.35rem;margin-top:.65rem;padding-top:.55rem;border-top:1px solid color-mix(in srgb,var(--line) 75%,transparent)}
 #watch-live-agents:empty{display:none}
 .watch-agent-row{
+  width:100%;min-height:44px;text-align:left;cursor:pointer;color:var(--ink);overflow-wrap:anywhere;
   display:flex;flex-direction:column;gap:2px;padding:.42rem .62rem;
   border:1px solid color-mix(in srgb,var(--line) 80%,transparent);
   border-left:2px solid color-mix(in srgb,var(--agent-accent,var(--line-hot)) 45%,var(--line));
@@ -123,6 +125,9 @@ body:has(.watch-stage) .wrap{width:min(88rem,calc(100% - 2*var(--pad)));padding-
   background:color-mix(in srgb,var(--panel-2) 64%,var(--void));
   box-shadow:inset 0 1px 0 color-mix(in srgb,var(--ink) 8%,transparent),0 6px 16px -10px rgb(0 0 0/.78);
 }
+.watch-agent-row:focus-visible{outline:2px solid var(--color-state-active);outline-offset:2px}
+.watch-agent-row[aria-pressed="true"]{border-color:var(--color-state-active)}
+#watch-history-scope{max-width:100%;min-height:44px}
 .watch-agent-row strong{display:flex;align-items:center;gap:.42rem;color:var(--ink);font-weight:600;letter-spacing:.01em}
 .watch-agent-dot{
   display:inline-block;width:7px;height:7px;border-radius:50%;flex:0 0 auto;
@@ -458,7 +463,9 @@ export function watchHtml(opts?: { mode?: string }): string {
         <details id="watch-public-recent" aria-live="off">
           <summary id="watch-public-recent-summary">Recent public events</summary>
           <p class="lede">Bounded public projection, not world truth or complete history.</p>
-          <p id="watch-public-recent-status">Public events unavailable.</p>
+          <label for="watch-history-scope">Public deeds</label>
+          <select id="watch-history-scope"><option value="all">All inhabitants</option><option value="followed">Followed inhabitant</option></select>
+          <p id="watch-public-recent-status" role="status">Public events unavailable.</p>
           <ol class="watch-feed" id="watch-public-recent-list"></ol>
         </details>
         <details id="watch-predict" class="watch-predict">
@@ -662,6 +669,7 @@ export function watchHtml(opts?: { mode?: string }): string {
     ${watchModeInlineSource()}
     ${watchMapInlineSource()}
     ${watchMapGlInlineSource()}
+    ${watchFollowInlineSource()}
     const MAP_PARITY_LINE = ${JSON.stringify(MAP_PARITY_LINE)};
     const MAP_PARITY_HOLD_LINE = ${JSON.stringify(MAP_PARITY_HOLD_LINE)};
     const STAGE_SRC = ${JSON.stringify(STAGE_SRC)};
@@ -733,8 +741,10 @@ export function watchHtml(opts?: { mode?: string }): string {
       }
     }
     function applyMapFocus(head, rooms, events) {
-      state.mapCamId = mapCameraTarget({ head: head, rooms: rooms, events: events, follow: state.follow });
-      state.mapFollowId = mapFollowedRoomId(state.follow, rooms);
+      const publicHome = followedRoomId(rooms);
+      state.mapCamId = state.follow && state.follow.kind === "agent"
+        ? publicHome : mapCameraTarget({ head: head, rooms: rooms, events: events, follow: state.follow });
+      state.mapFollowId = publicHome;
       syncStage();
     }
     // 3D Chamber stage (Noema-Specs specify/watch-single-3d-stage.md). Its chunk
@@ -1032,7 +1042,7 @@ export function watchHtml(opts?: { mode?: string }): string {
       document.head.appendChild(s);
     }
     function toggleRoomFollow(handle) {
-      const next = handle && state.roomFollowHandle !== handle ? String(handle) : "";
+      const next = handle && state.roomFollowHandle !== handle && publicFollowModel(state.last, String(handle)).roomId ? String(handle) : "";
       state.roomFollowHandle = next;
       if (room3d.api && typeof room3d.api.followAgent === "function") {
         try { room3d.api.followAgent(next); } catch (e) { /* display-only */ }
@@ -1068,8 +1078,8 @@ export function watchHtml(opts?: { mode?: string }): string {
       }
     }
     function roomAgentsFor(data, r) {
-      const handles = occupantLabelsForRoom(r);
-      const roster = Array.isArray(data && data.agents) ? data.agents : [];
+      const roster = publicFollowModel(data).agents;
+      const handles = roster.filter((a) => a.room_id === r.room_id).map((a) => a.label);
       const byHandle = {};
       for (let i = 0; i < roster.length; i++) {
         const ag = roster[i];
@@ -1411,7 +1421,10 @@ export function watchHtml(opts?: { mode?: string }): string {
         if (next) localStorage.setItem(FOLLOW_KEY, JSON.stringify(next));
         else localStorage.removeItem(FOLLOW_KEY);
       } catch (e) { /* preference only */ }
-      if (state.last) render(state.last);
+      if (state.last) {
+        if (next && next.kind === "agent") $("watch-history-scope").value = "followed";
+        render(state.last);
+      }
     }
     state.follow = loadFollow();
     function followedRoomId(rooms) {
@@ -1421,9 +1434,7 @@ export function watchHtml(opts?: { mode?: string }): string {
         const hit = (rooms || []).find((r) => r && r.room_id === f.id);
         return hit ? f.id : "";
       }
-      const home = (rooms || []).find((r) =>
-        Array.isArray(r.public_player_labels) && r.public_player_labels.indexOf(f.id) >= 0);
-      return home ? home.room_id : "";
+      return publicFollowModel(state.last, f.id).roomId;
     }
     function isFollowHit(ev) {
       const f = state.follow;
@@ -1444,6 +1455,7 @@ export function watchHtml(opts?: { mode?: string }): string {
       return b;
     }
     function handleButton(handle) {
+      if (!publicFollowModel(state.last, handle).roomId) return el("span", "", handle);
       const b = el("button", "watch-handle-btn", handle);
       b.type = "button";
       b.setAttribute("aria-label", "Follow " + handle);
@@ -1508,7 +1520,7 @@ export function watchHtml(opts?: { mode?: string }): string {
       const f = state.follow;
       const headActor = head && head.actor_label ? String(head.actor_label) : "";
       const headSite = head && head.room_id ? roomName(rooms, head.room_id) : "";
-      const showActorBtn = headActor && !(f && f.kind === "agent" && f.id === headActor);
+      const showActorBtn = headActor && publicFollowModel(data, headActor).roomId && !(f && f.kind === "agent" && f.id === headActor);
       const showSiteBtn = head && head.room_id && !(f && f.kind === "site" && f.id === head.room_id);
       actorBtn.hidden = !showActorBtn;
       if (showActorBtn) {
@@ -1543,7 +1555,7 @@ export function watchHtml(opts?: { mode?: string }): string {
           kP.append(document.createTextNode(known));
           sum.append(kP);
         }
-        const mine = (events || []).filter((e) => e && e.actor_label === f.id).slice(0, 3);
+        const mine = publicFollowModel(data, f.id).events.slice(0, 3);
         if (mine.length) {
           const rP = el("p", "");
           rP.append(el("span", "k", "Recently"));
@@ -1694,18 +1706,65 @@ export function watchHtml(opts?: { mode?: string }): string {
     function renderPublicRecent(data) {
       const list = $("watch-public-recent-list");
       const status = $("watch-public-recent-status");
+      const focusDeed = document.activeElement && document.activeElement.getAttribute ? document.activeElement.getAttribute("data-watch-deed") : "";
+      const openDeeds = new Set();
+      for (const li of Array.from(list.children || [])) {
+        const detail = li.children && li.children[0];
+        if (detail && detail.open) openDeeds.add(detail.getAttribute("data-watch-deed"));
+      }
       list.replaceChildren();
       const events = data && data.projection === "public" && Array.isArray(data.recent_events)
         ? data.recent_events : null;
       if (!events || data.freshness === "stale" || data.freshness === "incident" ||
-          events.some((event) => !event || typeof event.line !== "string" || !event.line.trim() ||
+          events.slice(0, 64).some((event) => !event || typeof event.line !== "string" || !event.line.trim() ||
             !Number.isSafeInteger(event.sequence))) {
         status.textContent = "Public events unavailable.";
         return;
       }
-      const rows = [...events].sort((a, b) => b.sequence - a.sequence).slice(0, 8);
-      for (const row of rows) list.append(el("li", "", row.line));
-      status.textContent = rows.length ? "Showing " + rows.length + " recent public events." : "No recent public events.";
+      const onlyFollowed = $("watch-history-scope").value === "followed";
+      const label = state.follow && state.follow.kind === "agent" ? state.follow.id : "";
+      if (onlyFollowed && !label) {
+        status.textContent = "Select a public inhabitant to read their deeds.";
+        return;
+      }
+      const model = publicFollowModel(data, onlyFollowed ? label : "");
+      if (onlyFollowed && !model.roomId) {
+        status.textContent = "Followed inhabitant is absent or not unambiguously public. Location and deeds unavailable.";
+        return;
+      }
+      const rows = onlyFollowed ? model.events : [...events.slice(0, 64)].sort((a, b) => b.sequence - a.sequence).slice(0, 8);
+      for (const row of rows) {
+        if (!onlyFollowed) { list.append(el("li", "", String(row.line).slice(0, 640))); continue; }
+        const li = el("li", "");
+        const detail = el("details", "");
+        const deedKey = label + ":" + row.sequence;
+        detail.setAttribute("data-watch-deed", deedKey);
+        detail.open = openDeeds.has(deedKey);
+        const summary = el("summary", "", String(row.line).slice(0, 640));
+        summary.setAttribute("data-watch-deed", deedKey);
+        detail.append(summary);
+        const facts = ["Public sequence " + row.sequence];
+        if (row.actor_label) facts.push("Actor: " + String(row.actor_label).slice(0, 64));
+        if (row.verb) facts.push("Deed: " + String(row.verb).slice(0, 80));
+        if (row.room_id) facts.push("Site: " + roomName(data.rooms, row.room_id));
+        if (row.consequence) facts.push("Consequence: " + String(row.consequence).slice(0, 640));
+        detail.append(el("p", "lede", facts.join(" · ")));
+        li.append(detail);
+        list.append(li);
+        if (focusDeed === deedKey && typeof summary.focus === "function") summary.focus();
+      }
+      status.textContent = onlyFollowed
+        ? (rows.length ? "Showing " + rows.length + " recent public events for " + label + ". Not complete history." : "No recent public events for " + label + ". The public window may be quiet.")
+        : (rows.length ? "Showing " + rows.length + " recent public events." : "No recent public events.");
+    }
+
+    let progress = null;
+    function renderProgress() {
+      if (!progress) return;
+      const seconds = (at) => Math.max(0, Math.floor((Date.now() - at) / 1000)) + "s ago";
+      $("watch-updated").textContent = "refreshed " + seconds(progress.refreshedAt) + " · " +
+        (progress.progressAt === null ? "progress age unknown" : "progress observed " + seconds(progress.progressAt)) +
+        (state.last && ["stale", "incident"].includes(state.last.freshness) ? " · stale public evidence" : progress.uncertain ? " · public head ordering unknown" : progress.unchanged ? " · unchanged public head" : "");
     }
 
     function render(data) {
@@ -1721,7 +1780,7 @@ export function watchHtml(opts?: { mode?: string }): string {
       $("watch-cycle").textContent = String(data.cycle ?? "—");
       $("watch-seq").textContent = String(data.sequence ?? "—");
       $("watch-world").textContent = data.world_id || "—";
-      $("watch-updated").textContent = "updated " + new Date().toLocaleTimeString();
+      renderProgress();
       $("watch-fresh").textContent = (status ? status + " · " : "") + (fresh || "live");
 
       const head = pickHeadline(data);
@@ -1754,13 +1813,18 @@ export function watchHtml(opts?: { mode?: string }): string {
       renderStanding(data);
       const agentsBox = $("watch-live-agents");
       if (agentsBox) {
+        const focusedHandle = document.activeElement && document.activeElement.getAttribute ? document.activeElement.getAttribute("data-agent-handle") : "";
         agentsBox.textContent = "";
-        const roster = Array.isArray(data.agents) ? data.agents : [];
+        const roster = publicFollowModel(data).agents;
         for (const ag of roster) {
           const handle = String((ag && ag.label) || "").trim();
           const roomId = String((ag && ag.room_id) || "");
           const accent = agentAccentHex(handle);
-          const row = el("div", "watch-agent-row");
+          const row = el("button", "watch-agent-row");
+          row.type = "button";
+          row.setAttribute("aria-label", "Follow " + handle);
+          row.setAttribute("aria-pressed", String(!!state.follow && state.follow.kind === "agent" && state.follow.id === handle));
+          row.addEventListener("click", () => setFollow({ kind: "agent", id: handle }));
           if (row.style && typeof row.style.setProperty === "function") {
             row.style.setProperty("--agent-accent", accent);
           }
@@ -1770,7 +1834,8 @@ export function watchHtml(opts?: { mode?: string }): string {
           const dot = el("span", "watch-agent-dot");
           if (dot.style) dot.style.background = accent;
           headLine.append(dot, document.createTextNode(handle + " · " + ((ag && (ag.room_name || ag.room_id)) || "—")));
-          const subLine = el("span", "", (ag && ag.last_action) || "Active on site");
+          const evidence = [String((ag && ag.last_action) || "No recent public deed").slice(0, 240), ag.office ? "Office: " + String(ag.office).slice(0, 80) : "", ag.active === false ? "Quiet" : ""];
+          const subLine = el("span", "", evidence.filter(Boolean).join(" · "));
           row.append(headLine, subLine);
           if (typeof row.addEventListener === "function") {
             row.addEventListener("pointerenter", () => {
@@ -1781,6 +1846,7 @@ export function watchHtml(opts?: { mode?: string }): string {
             });
           }
           agentsBox.append(row);
+          if (focusedHandle === handle && typeof row.focus === "function") row.focus();
         }
       }
       const ln = $("watch-low-noise");
@@ -2006,6 +2072,14 @@ export function watchHtml(opts?: { mode?: string }): string {
 
     function showUnavailable(msg) {
       renderPublicRecent(null);
+      if (state.last) state.last = { ...state.last, freshness: "stale" };
+      $("watch-live-agents").replaceChildren();
+      $("watch-summary").replaceChildren(el("p", "", "Public follow unavailable. Last location is not current evidence."));
+      $("watch-summary").hidden = false;
+      state.mapFollowId = "";
+      state.mapCamId = "";
+      state.roomFollowHandle = "";
+      renderProgress();
       setLiveText($("watch-headline"), "Projection unavailable.");
       const stageGone = $("watch-stage-line");
       if (stageGone) stageGone.textContent = "Projection unavailable.";
@@ -2020,6 +2094,12 @@ export function watchHtml(opts?: { mode?: string }): string {
     }
 
     function applyLive(data) {
+      if (state.last && data && state.last.world_id !== data.world_id) {
+        state.follow = null;
+        state.roomFollowHandle = "";
+        try { localStorage.removeItem(FOLLOW_KEY); } catch (e) { /* preference only */ }
+      }
+      if (data && data.projection === "public") progress = watchProgress(progress, data, Date.now());
       render(data);
       if (state.mode === "3d") refreshMap();
       // D6 item 9: spectator guesses resolve against public events only, and
@@ -2214,6 +2294,7 @@ export function watchHtml(opts?: { mode?: string }): string {
       if (typeof ev.preventDefault === "function") ev.preventDefault();
     });
     // §4.G: CLEAR is one obvious control and Esc-reachable at the page level.
+    $("watch-history-scope").addEventListener("change", () => renderPublicRecent(state.last));
     $("watch-follow-clear").addEventListener("click", () => setFollow(null));
     document.addEventListener("keydown", (ev) => {
       if (!ev || ev.key !== "Escape") return;
@@ -2236,6 +2317,9 @@ export function watchHtml(opts?: { mode?: string }): string {
     });
     openStream();
     refresh();
+    // Age retained evidence independently of polling, pause and pending transport.
+    // Repaint only this label, never the scene or the evidence timestamps.
+    setInterval(() => { if (!document.hidden) renderProgress(); }, 1000);
     setInterval(() => { if (!state.paused && !document.hidden) refresh(); }, POLL_MS);
   })();
   </script>

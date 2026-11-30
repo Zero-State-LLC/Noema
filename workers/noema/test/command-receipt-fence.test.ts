@@ -136,7 +136,7 @@ describe("command receipt fencing", () => {
     vi.stubGlobal("fetch", fetch);
     expect(await getCommandHead(env, worldId)).toEqual({ ok: true, head: null });
     expect(await getCommandHead(env, worldId)).toEqual({ ok: false, code: "SETTLEMENT_UNCERTAIN" });
-    expect(await readWorldHead(env, worldId)).toEqual({ ok: false, code: "SETTLEMENT_UNCERTAIN" });
+    expect(await readWorldHead(env, worldId, { mode: "state", strict: true })).toEqual({ ok: false, code: "SETTLEMENT_UNCERTAIN" });
     expect(String(fetch.mock.calls[0][0])).toContain("select=revision,writer_generation,sequence,ledger_head_digest");
   });
 
@@ -173,7 +173,7 @@ describe("command receipt fencing", () => {
         return Response.json({ ok: true, idempotent: false, revision, sequence: state.sequence });
       }
       const fence = { revision, sequence: state.sequence, writer_generation: "do.1", ledger_head_digest: digest };
-      return Response.json([url.endsWith("select=*") ? { ...fence, world_id: worldId, state_json: state } : fence]);
+      return Response.json([url.endsWith(",state_json") ? { ...fence, world_id: worldId, state_json: state } : fence]);
     });
     vi.stubGlobal("fetch", fetch);
     failSave();

@@ -1,6 +1,29 @@
 # Next
 
+## Independent WATCH-only source candidate (2026-11-30 16:34Z)
+
+- Operator requested continued independent slices while broader cross-repository review/decisions wait. Branch `feat/watch-civilization-follow` is based on freshly fetched main `e02f49ef0700e9bb731f0e1cdc24d1ec424c9bbf`. Existing accepted WATCH ADR0012 and runtime issue1006 own this public-only scope. It has no Draft identity, SDK, world writer or new exposure dependency.
+- Executable WATCH bytes match the independently cleared broader candidate repair9f1f2b9 exactly, proven by cmp. This candidate still receives its own exact-source native, owning-guard, browser and fresh independent review qualification. Detailed scope/landing/rollback: `docs/qualification/watch-civilization-landing.md`. Original tests-first RED and actual browser limits are preserved in the adjacent source/browser reports.
+- Exact independent source c7294a8 qualified with full native3203pass/22conditional skips, native typecheck and preview self-check PASS, owning Python612pass/46conditional skips. Actual independent loopback Brave TEXT/reduced-motion follow receipt16:41:23Z is recorded in the landing document. Exact head ee0cdd5 has successful build/Worker CI and independent no-major-issues receipt7285156886. GitHub refuses the authorized normal auto-merge path because repository auto-merge is disabled; formal review remains REVIEW_REQUIRED. No settings/protection bypass or direct merge substituted. Source remains OPEN for eligible review/operator landing. Current continuation changes documentation only, preserving reviewed executable source.
+- Do not claim deployment from a source merge. No production command, migration, release, installation, service change or canary is authorized. Normal branch protection applies, with no review/check bypass. Real assistive-technology acceptance783/784 remains separate.
+- PR1008 continues negotiated identity, read coalescing and accepted-mechanics campaigns. If this independent UI candidate actually lands, reconcile current main into1008 and verify identical WATCH content rather than applying duplicate edits. Contract acceptance and recovery/rollout gates remain unchanged.
+
+## Historical handoff follows
+
 The current hand-off: latest review verdict and the next work order. Whoever finishes a slice or a review overwrites this file. Read it at the start of a session.
+
+## PR985 local main integration (2026-11-30)
+
+- Assigned worktree `noema-settle-timeout`, branch `fix/983-settle-transient-store`. Initial tracked state clean, pre-existing untracked `workers/noema/node_modules` preserved.
+- Merged fetched `origin/main` `1d8b3f6` without rewriting history. One content conflict: `workers/noema/src/world-do.ts`, player-action failed-settlement recovery block.
+- Resolution retains PR985's transient timeout/bodyless HTTP 5xx classifier and `SETTLEMENT_RETRY` response, while adopting main's `readWorldHead(..., { mode: "state" })` and explicit failed-read rollback/resync return. Failed reads are not treated as absent durable heads. Main's unrelated hydration, backoff, storage and materials changes are retained.
+- Validation: targeted Vitest, eight files, 60 tests passed (transient-store, world-head-hydrate, settle-head, settlement-chain, storage-post-ack-failure, storage-resume-identity, storage-size-preservation, compaction-player-preservation-986). `npm run typecheck` passed. Generated declarations restored rather than committing tool-version churn.
+- Local preparation was delegated without push or production authority. The root coordinator owns subsequent CI and the explicitly authorized review-bypass merge.
+## Settlement recovery integration (2026-11-30)
+
+- Operator explicitly authorized bypassing outstanding reviews on #984 and #985 at 08:15Z on 2026-11-30. This is a review bypass only, not permission to skip failing required checks or deploy production.
+- #984 merged at 08:21:28Z as `fd4189a`, after both required checks passed on `38707a2`. Its command-side tempo failure path preserves #1001's `SETTLEMENT_RESYNC` HTTP 200 response and head-read retry alarm, alongside the contention batch rearm.
+- #985 follows after #984. Production remains the separately gated 11-27 build until an explicit deploy instruction.
 
 ## Current state (2026-11-27)
 

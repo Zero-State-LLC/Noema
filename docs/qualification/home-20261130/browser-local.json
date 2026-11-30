@@ -1,0 +1,739 @@
+{
+  "executed_at": "2026-11-30T00:18:17.479Z",
+  "base": "http://127.0.0.1:8796",
+  "source": "310b64084ccce97b446b1ae7a5f3b041541ee1b8",
+  "browser": "159.0.8154.6",
+  "cases": [
+    {
+      "width": 390,
+      "mode": "healthy",
+      "text": "The public record is at Watch.",
+      "live": false,
+      "settled_ms": 151,
+      "requests": [
+        {
+          "url": "http://127.0.0.1:8796/",
+          "method": "GET"
+        },
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/hero-table.jpg",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/v1/watch/live",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/icon.svg",
+          "method": "GET"
+        }
+      ],
+      "failures": [
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+        }
+      ],
+      "errors": []
+    },
+    {
+      "width": 390,
+      "mode": "abort",
+      "text": "The public record is at Watch.",
+      "live": false,
+      "settled_ms": 93,
+      "requests": [
+        {
+          "url": "http://127.0.0.1:8796/",
+          "method": "GET"
+        },
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/hero-table.jpg",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/v1/watch/live",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/icon.svg",
+          "method": "GET"
+        }
+      ],
+      "failures": [
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+        },
+        {
+          "url": "http://127.0.0.1:8796/v1/watch/live",
+          "error": "net::ERR_CONNECTION_REFUSED"
+        }
+      ],
+      "errors": []
+    },
+    {
+      "width": 390,
+      "mode": "http503",
+      "text": "The public record is at Watch.",
+      "live": false,
+      "settled_ms": 86,
+      "requests": [
+        {
+          "url": "http://127.0.0.1:8796/",
+          "method": "GET"
+        },
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/hero-table.jpg",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/v1/watch/live",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/icon.svg",
+          "method": "GET"
+        }
+      ],
+      "failures": [
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+        }
+      ],
+      "errors": []
+    },
+    {
+      "width": 390,
+      "mode": "invalid-json",
+      "text": "The public record is at Watch.",
+      "live": false,
+      "settled_ms": 92,
+      "requests": [
+        {
+          "url": "http://127.0.0.1:8796/",
+          "method": "GET"
+        },
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/hero-table.jpg",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/v1/watch/live",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/icon.svg",
+          "method": "GET"
+        }
+      ],
+      "failures": [
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+        }
+      ],
+      "errors": []
+    },
+    {
+      "width": 390,
+      "mode": "timeout",
+      "text": "The public record is at Watch.",
+      "live": false,
+      "settled_ms": 4092,
+      "requests": [
+        {
+          "url": "http://127.0.0.1:8796/",
+          "method": "GET"
+        },
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/hero-table.jpg",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/v1/watch/live",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/icon.svg",
+          "method": "GET"
+        }
+      ],
+      "failures": [
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+        },
+        {
+          "url": "http://127.0.0.1:8796/v1/watch/live",
+          "error": "net::ERR_ABORTED"
+        }
+      ],
+      "errors": []
+    },
+    {
+      "width": 390,
+      "mode": "injected-fields",
+      "text": "The relay dimmed.\nA plate remains.",
+      "live": true,
+      "settled_ms": 177,
+      "requests": [
+        {
+          "url": "http://127.0.0.1:8796/",
+          "method": "GET"
+        },
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/hero-table.jpg",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/v1/watch/live",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/icon.svg",
+          "method": "GET"
+        }
+      ],
+      "failures": [
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+        }
+      ],
+      "errors": []
+    },
+    {
+      "width": 1280,
+      "mode": "healthy",
+      "text": "The public record is at Watch.",
+      "live": false,
+      "settled_ms": 151,
+      "requests": [
+        {
+          "url": "http://127.0.0.1:8796/",
+          "method": "GET"
+        },
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/hero-table.jpg",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/v1/watch/live",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/icon.svg",
+          "method": "GET"
+        }
+      ],
+      "failures": [
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+        }
+      ],
+      "errors": []
+    },
+    {
+      "width": 1280,
+      "mode": "abort",
+      "text": "The public record is at Watch.",
+      "live": false,
+      "settled_ms": 137,
+      "requests": [
+        {
+          "url": "http://127.0.0.1:8796/",
+          "method": "GET"
+        },
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/hero-table.jpg",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/v1/watch/live",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/icon.svg",
+          "method": "GET"
+        }
+      ],
+      "failures": [
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+        },
+        {
+          "url": "http://127.0.0.1:8796/v1/watch/live",
+          "error": "net::ERR_CONNECTION_REFUSED"
+        }
+      ],
+      "errors": []
+    },
+    {
+      "width": 1280,
+      "mode": "http503",
+      "text": "The public record is at Watch.",
+      "live": false,
+      "settled_ms": 120,
+      "requests": [
+        {
+          "url": "http://127.0.0.1:8796/",
+          "method": "GET"
+        },
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/hero-table.jpg",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/v1/watch/live",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/icon.svg",
+          "method": "GET"
+        }
+      ],
+      "failures": [
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+        }
+      ],
+      "errors": []
+    },
+    {
+      "width": 1280,
+      "mode": "invalid-json",
+      "text": "The public record is at Watch.",
+      "live": false,
+      "settled_ms": 109,
+      "requests": [
+        {
+          "url": "http://127.0.0.1:8796/",
+          "method": "GET"
+        },
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/hero-table.jpg",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/v1/watch/live",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/icon.svg",
+          "method": "GET"
+        }
+      ],
+      "failures": [
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+        }
+      ],
+      "errors": []
+    },
+    {
+      "width": 1280,
+      "mode": "timeout",
+      "text": "The public record is at Watch.",
+      "live": false,
+      "settled_ms": 4069,
+      "requests": [
+        {
+          "url": "http://127.0.0.1:8796/",
+          "method": "GET"
+        },
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/hero-table.jpg",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/v1/watch/live",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/icon.svg",
+          "method": "GET"
+        }
+      ],
+      "failures": [
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+        },
+        {
+          "url": "http://127.0.0.1:8796/v1/watch/live",
+          "error": "net::ERR_ABORTED"
+        }
+      ],
+      "errors": []
+    },
+    {
+      "width": 1280,
+      "mode": "injected-fields",
+      "text": "The relay dimmed.\nA plate remains.",
+      "live": true,
+      "settled_ms": 103,
+      "requests": [
+        {
+          "url": "http://127.0.0.1:8796/",
+          "method": "GET"
+        },
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/hero-table.jpg",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/v1/watch/live",
+          "method": "GET"
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/icon.svg",
+          "method": "GET"
+        }
+      ],
+      "failures": [
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+        }
+      ],
+      "errors": []
+    }
+  ],
+  "measurements": [
+    {
+      "width": 390,
+      "status": 200,
+      "html_bytes": 40424,
+      "html_node_gzip_bytes": 11448,
+      "resources": [
+        {
+          "name": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "decodedBodySize": 0,
+          "duration": 12.799999982118607
+        },
+        {
+          "name": "http://127.0.0.1:8796/assets/hero-table.jpg",
+          "transferSize": 218147,
+          "encodedBodySize": 217847,
+          "decodedBodySize": 217847,
+          "duration": 28
+        },
+        {
+          "name": "http://127.0.0.1:8796/v1/watch/live",
+          "transferSize": 1037,
+          "encodedBodySize": 737,
+          "decodedBodySize": 2090,
+          "duration": 28.599999994039536
+        },
+        {
+          "name": "http://127.0.0.1:8796/assets/icon.svg",
+          "transferSize": 496,
+          "encodedBodySize": 196,
+          "decodedBodySize": 224,
+          "duration": 19.700000017881393
+        }
+      ],
+      "responses": [
+        {
+          "url": "http://127.0.0.1:8796/",
+          "status": 200
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/hero-table.jpg",
+          "status": 200
+        },
+        {
+          "url": "http://127.0.0.1:8796/v1/watch/live",
+          "status": 200
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/icon.svg",
+          "status": 200
+        }
+      ],
+      "failedRequests": [
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+        }
+      ],
+      "navigation": {
+        "name": "http://127.0.0.1:8796/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 85.09999999403954,
+        "navigationId": 1060,
+        "initiatorType": "navigation",
+        "deliveryType": "",
+        "nextHopProtocol": "http/1.1",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "gzip",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedRouterSource": "",
+        "workerFinalRouterSource": "",
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.9000000059604645,
+        "domainLookupStart": 0.9000000059604645,
+        "domainLookupEnd": 0.9000000059604645,
+        "connectStart": 0.9000000059604645,
+        "secureConnectionStart": 0,
+        "connectEnd": 0.9000000059604645,
+        "requestStart": 6.0999999940395355,
+        "responseStart": 22.599999994039536,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 22.599999994039536,
+        "responseEnd": 24.599999994039536,
+        "transferSize": 11797,
+        "encodedBodySize": 11497,
+        "decodedBodySize": 40424,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 0,
+        "unloadEventEnd": 0,
+        "domInteractive": 52.099999994039536,
+        "domContentLoadedEventStart": 52.099999994039536,
+        "domContentLoadedEventEnd": 52.19999998807907,
+        "domComplete": 85.09999999403954,
+        "loadEventStart": 85.09999999403954,
+        "loadEventEnd": 85.09999999403954,
+        "type": "navigate",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "low"
+        }
+      },
+      "completed": [
+        {
+          "requestId": "E89A2C746A4DB18B52F0A1814C18E6FA",
+          "encodedDataLength": 12307
+        },
+        {
+          "requestId": "921891.7",
+          "encodedDataLength": 0
+        },
+        {
+          "requestId": "921891.3",
+          "encodedDataLength": 218167
+        },
+        {
+          "requestId": "921891.6",
+          "encodedDataLength": 1236
+        },
+        {
+          "requestId": "921891.8",
+          "encodedDataLength": 563
+        }
+      ],
+      "cdp_encoded_total": 232273
+    },
+    {
+      "width": 1280,
+      "status": 200,
+      "html_bytes": 40424,
+      "html_node_gzip_bytes": 11448,
+      "resources": [
+        {
+          "name": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "transferSize": 0,
+          "encodedBodySize": 0,
+          "decodedBodySize": 0,
+          "duration": 7.5999999940395355
+        },
+        {
+          "name": "http://127.0.0.1:8796/assets/hero-table.jpg",
+          "transferSize": 218147,
+          "encodedBodySize": 217847,
+          "decodedBodySize": 217847,
+          "duration": 18.400000005960464
+        },
+        {
+          "name": "http://127.0.0.1:8796/v1/watch/live",
+          "transferSize": 1037,
+          "encodedBodySize": 737,
+          "decodedBodySize": 2090,
+          "duration": 17.69999998807907
+        },
+        {
+          "name": "http://127.0.0.1:8796/assets/icon.svg",
+          "transferSize": 496,
+          "encodedBodySize": 196,
+          "decodedBodySize": 224,
+          "duration": 12.400000005960464
+        }
+      ],
+      "responses": [
+        {
+          "url": "http://127.0.0.1:8796/",
+          "status": 200
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/hero-table.jpg",
+          "status": 200
+        },
+        {
+          "url": "http://127.0.0.1:8796/v1/watch/live",
+          "status": 200
+        },
+        {
+          "url": "http://127.0.0.1:8796/assets/icon.svg",
+          "status": 200
+        }
+      ],
+      "failedRequests": [
+        {
+          "url": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap",
+          "error": "net::ERR_BLOCKED_BY_CLIENT.Inspector"
+        }
+      ],
+      "navigation": {
+        "name": "http://127.0.0.1:8796/",
+        "entryType": "navigation",
+        "startTime": 0,
+        "duration": 60.69999998807907,
+        "navigationId": 7975,
+        "initiatorType": "navigation",
+        "deliveryType": "",
+        "nextHopProtocol": "http/1.1",
+        "renderBlockingStatus": "non-blocking",
+        "contentType": "text/html",
+        "contentEncoding": "gzip",
+        "workerStart": 0,
+        "workerRouterEvaluationStart": 0,
+        "workerCacheLookupStart": 0,
+        "workerMatchedRouterSource": "",
+        "workerFinalRouterSource": "",
+        "workerMatchedSourceType": "",
+        "workerFinalSourceType": "",
+        "redirectStart": 0,
+        "redirectEnd": 0,
+        "fetchStart": 0.699999988079071,
+        "domainLookupStart": 0.699999988079071,
+        "domainLookupEnd": 0.699999988079071,
+        "connectStart": 0.699999988079071,
+        "secureConnectionStart": 0,
+        "connectEnd": 0.699999988079071,
+        "requestStart": 5.5,
+        "responseStart": 17.69999998807907,
+        "firstInterimResponseStart": 0,
+        "finalResponseHeadersStart": 17.69999998807907,
+        "responseEnd": 19.099999994039536,
+        "transferSize": 11797,
+        "encodedBodySize": 11497,
+        "decodedBodySize": 40424,
+        "responseStatus": 200,
+        "serverTiming": [],
+        "unloadEventStart": 0,
+        "unloadEventEnd": 0,
+        "domInteractive": 58.5,
+        "domContentLoadedEventStart": 58.5,
+        "domContentLoadedEventEnd": 58.5,
+        "domComplete": 60.599999994039536,
+        "loadEventStart": 60.69999998807907,
+        "loadEventEnd": 60.69999998807907,
+        "type": "navigate",
+        "redirectCount": 0,
+        "activationStart": 0,
+        "criticalCHRestart": 0,
+        "notRestoredReasons": null,
+        "confidence": {
+          "randomizedTriggerRate": 0.4994798,
+          "value": "low"
+        }
+      },
+      "completed": [
+        {
+          "requestId": "E1B119C761B6E8BFE114339A3BEDA4F9",
+          "encodedDataLength": 12307
+        },
+        {
+          "requestId": "923366.7",
+          "encodedDataLength": 0
+        },
+        {
+          "requestId": "923366.3",
+          "encodedDataLength": 218167
+        },
+        {
+          "requestId": "923366.6",
+          "encodedDataLength": 1236
+        },
+        {
+          "requestId": "923366.8",
+          "encodedDataLength": 563
+        }
+      ],
+      "cdp_encoded_total": 232273
+    }
+  ],
+  "endpoint": {
+    "status": 200,
+    "bytes": 2090,
+    "private_witness_present": false
+  }
+}

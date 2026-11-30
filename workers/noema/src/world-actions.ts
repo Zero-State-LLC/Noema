@@ -99,6 +99,7 @@ import {
   sortAcceptedActions,
   type TempoErrorDetail,
 } from "./player-tempo";
+import { HEAD_READ_RESYNC_MESSAGE } from "./settle";
 import {
   ACCESS_CLASS,
   ACCESS_DURATION_CYCLES,
@@ -906,6 +907,11 @@ function failedAction(
       in_world: current.in_world,
       location: current.location,
       budgets: current.budgets,
+      // A refusal changes no holdings. Reuse the existing self-only projection.
+      inventory: current.inventory,
+      equipment: current.equipment,
+      material_lots: current.material_lots,
+      lot_lines: current.lot_lines,
       available_actions: current.available_actions,
       affordances: current.affordances,
     };
@@ -1124,6 +1130,7 @@ export function buildObservation(
     hearsayBlockedThisCycle: (w.co_evolution?.last_quarantine_cycle || -1) === w.cycle,
     items: w.items,
     materialLots: pl.material_lots,
+    legacyMaterialGrade: pl.lot_grades?.storage,
     stalls: w.stalls,
     crimeResidues: w.crime_residues,
     crimeDetections: w.crime_detections,
@@ -2180,7 +2187,7 @@ export async function runPinnedTempoResolve(
   w: WorldRuntime,
   settle: SettleFn,
   now: number,
-  commit?: (events: NonNullable<CommandResult["events"]>) => Promise<boolean>,
+  commit?: (events: NonNullable<CommandResult["events"]>) => Promise<boolean | "SETTLEMENT_RESYNC">,
   /** Admission mode forwarded to every replayed command. Absent means "hosted". */
   opts: Pick<ApplyWorldCommandOptions, "admission"> = {},
 ): Promise<{ ok: true; events: NonNullable<CommandResult["events"]> } | { ok: false; result: CommandResult }> {
@@ -2241,11 +2248,22 @@ export async function runPinnedTempoResolve(
     );
     markTempoPresent(w, now);
     if (commit) {
-      let committed = false;
+      let committed: boolean | "SETTLEMENT_RESYNC" = false;
       try {
         committed = await commit(allEvents);
       } catch {
         committed = false;
+      }
+      if (committed === "SETTLEMENT_RESYNC") {
+        restoreWorldRuntime(w, snapshot);
+        return {
+          ok: false,
+          result: {
+            ok: false,
+            request_id: "tempo.resolve",
+            error: { code: "SETTLEMENT_RESYNC", message: HEAD_READ_RESYNC_MESSAGE },
+          },
+        };
       }
       if (!committed) return failClosed("Cycle settlement failed; the cycle is uncommitted.");
     }
@@ -5843,7 +5861,7 @@ export async function applyWorldCommand(
       const storageCap = effectiveStorageCapacity(w.items, principal.player_id);
       const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
       const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
-      const consumed = consumeMaterialLots(reconciled, { [mat]: REFINE_INPUT_SOUND }, { minGrade: "SOUND" });
+      const consumed = consumeMaterialLots(reconciled, { [mat]: REFINE_INPUT_SOUND }, { exactGrade: "SOUND" });
       if (!consumed.ok) {
         return fail(
           request_id,
