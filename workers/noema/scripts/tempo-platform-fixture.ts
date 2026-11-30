@@ -2,6 +2,8 @@
 import worker from '../src/index';
 import { NoemaWorldDO } from '../src/world-do';
 import { applyWorldCommand } from '../src/world-actions';
+import { canonicalWorldState } from '../src/canonical-state';
+import type { WorldRuntime } from '../src/world-actions';
 import { pinPlayerTempo } from '../src/player-tempo';
 import { fixtureWorld, WORLD } from '../test/agent-http-do-fixture';
 
@@ -41,11 +43,14 @@ export class TempoPlatformFixtureDO {
         revision: 0, writer_generation: 'do.1' } });
       return Response.json(world);
     }
-    if (path === '/__tempo_probe') return Response.json({
-      world: await this.state.storage.get('world'), meta: await this.state.storage.get('world_meta'),
-      alarms: await this.state.storage.get('fixture_alarm_receipts') || [],
-      next_alarm: await this.state.storage.getAlarm(),
-    });
+    if (path === '/__tempo_probe') {
+      const world = await this.state.storage.get<WorldRuntime>('world');
+      return Response.json({ world, canonical: world ? canonicalWorldState(world) : null,
+        meta: await this.state.storage.get('world_meta'),
+        alarms: await this.state.storage.get('fixture_alarm_receipts') || [],
+        next_alarm: await this.state.storage.getAlarm(),
+      });
+    }
     return this.actual.fetch(request);
   }
 }

@@ -1323,6 +1323,7 @@ export class NoemaWorldDO {
     const headerWorld = url.searchParams.get("world_id") || request.headers.get("x-noema-world-id");
     const requested = String(body.world_id || headerWorld || "").trim();
     const admitted = admitTestWorldId(requested, this.env.DEFAULT_WORLD_ID);
+    const previousRequestedWorldId = this.requestedWorldId;
     this.requestedWorldId = admitted.ok ? admitted.world_id : null;
     this.allowCanonicalBootstrap = admitted.ok && body.allow_bootstrap === true;
     // Check retained identity before load(): that path may normalize and save
@@ -1337,7 +1338,11 @@ export class NoemaWorldDO {
         }, { status: 403 });
       }
     }
-    if (!admitted.ok || (this.world && this.world.world_id !== admitted.world_id)) {
+    // Rebind an explicit target change, but retain a default command's live
+    // candidate while duplicates join its pending outcome. The stored legacy
+    // successor identity may legitimately differ from DEFAULT_WORLD_ID.
+    if ((!admitted.ok && previousRequestedWorldId !== null) ||
+        (admitted.ok && this.world && this.world.world_id !== admitted.world_id)) {
       this.world = null;
       this.meta = null;
     }

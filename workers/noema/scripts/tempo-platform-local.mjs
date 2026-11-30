@@ -178,6 +178,8 @@ async function scenario(script, mode) {
     const after = await probe();
     assert.equal(after.world.cycle, seed.cycle + 1,
       `snapshot cycle ${after.world.cycle} must converge with acknowledged head cycle ${head.cycle}`);
+    assert.deepEqual(after.canonical, head.state_json, 'entire canonical semantic snapshot converges after acknowledgement');
+    assert.equal(after.meta.revision, head.revision);
     assert.equal(commits.length, 1);
     const moveEvents = commits[0].p_events.filter(e => e.event_type === 'MOVE');
     assert.equal(moveEvents.length, 2);
@@ -217,6 +219,7 @@ async function scenario(script, mode) {
     assert.equal(commits.length, 1, 'negative identity controls do not settle anything');
     return { mode, evidence: 'local-real-workerd-HTTP-WebSocket', synthetic_rest: true,
       auth_resume: 'observed', keyed_overlap: 'one-settlement-identical-receipts',
+      canonical_snapshot_convergence: true,
       principal_separation: 'observed', invalid_resume: 'refused', human_inhabit_issuance: 'refused',
       stale_access_retained_and_resume: 'refused-after-rotation', later_AUTH_principal: 'observed', move_events: moveEvents.length,
       hibernation: 'not_observed', hosted_G5: 'not_run' };
