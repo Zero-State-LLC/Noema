@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyWorldCommand, type WorldRuntime } from "../src/world-actions";
 import { fillsActionSlot } from "../src/player-tempo";
-import { roomMaterialArchetype, harvestGrade, type MaterialLot, type LotGrade } from "../src/lots";
+import { roomMaterialArchetype, harvestGrade, MATERIAL_ARCHETYPES, type MaterialArchetype, type MaterialLot, type LotGrade } from "../src/lots";
 import { createCraftedItem, effectiveStorageCapacity, carriedItemBulk } from "../src/items";
 import { scoreContest } from "../src/contest";
 import type { PlayerPrincipal } from "../src/types";
@@ -9,6 +9,7 @@ import type { PlayerPrincipal } from "../src/types";
 const noopSettle = async () => true;
 
 type AffordabilityCase = {
+  material?: MaterialArchetype;
   name: string;
   lots?: MaterialLot[];
   cargo: number;
@@ -53,7 +54,15 @@ describe("#987 public material affordability parity", () => {
   ];
 
   for (const operation of ["REFINE", "CONVERT"] as const) {
-    it.each(operation === "REFINE" ? refineCases : computeCases)(`${operation}: $name`, async (testCase) => {
+    const cases = operation === "REFINE"
+      ? MATERIAL_ARCHETYPES.flatMap(material => refineCases.map(c => ({ ...c, name: `${material}: ${c.name}`, material,
+        lots: c.lots?.map(l => ({ ...l, material })),
+        // Legacy reconciliation only credits SALVAGE_COMPOSITE, never regional ore/cells.
+        succeeds: c.succeeds && (c.lots !== undefined || material === "SALVAGE_COMPOSITE"),
+      })))
+      : computeCases;
+    it.each(cases)(`${operation}: $name`, async (testCase) => {
+      const material = testCase.material ?? "SALVAGE_COMPOSITE";
       const w = makeItemWorld(`world-987-${operation}-${testCase.name}`);
       const p = principalFor("affordability");
       w.rooms[w.entry_room_id].entities.push({
@@ -81,7 +90,7 @@ describe("#987 public material affordability parity", () => {
       const look = await applyWorldCommand(w, p, { request_id: "look", command: "LOOK" }, noopSettle);
       expect(look.ok).toBe(true);
       const affordance = look.observation?.affordances?.find((a) =>
-        a.operation === operation && (operation === "REFINE" ? a.material === "SALVAGE_COMPOSITE" : a.convert_mode === "compute"),
+        a.operation === operation && (operation === "REFINE" ? a.material === material : a.convert_mode === "compute"),
       );
       expect(affordance?.available ?? false).toBe(testCase.succeeds);
       // LOOK must project reconciliation, never persist a trim or credit.
@@ -92,7 +101,7 @@ describe("#987 public material affordability parity", () => {
       const result = await applyWorldCommand(w, p, {
         request_id: "act", command: "COMMIT",
         arguments: operation === "REFINE"
-          ? { operation, material: "SALVAGE_COMPOSITE" }
+          ? { operation, material }
           : { operation, convert_mode: "compute" },
       }, noopSettle);
       expect(result.ok).toBe(testCase.succeeds);
@@ -103,7 +112,7 @@ describe("#987 public material affordability parity", () => {
       } else if (operation === "REFINE") {
         const priorRefined = beforeLots?.find((l) => l.grade === "REFINED")?.amount ?? 0;
         expect(pl.material_lots).toEqual([expect.objectContaining({
-          material: "SALVAGE_COMPOSITE", grade: "REFINED", amount: priorRefined + 1,
+          material, grade: "REFINED", amount: priorRefined + 1,
         })]);
         expect(pl.budgets.storage).toBe(beforeBudgets.storage + 1);
         expect(pl.budgets.energy).toBe(beforeBudgets.energy - 2);
