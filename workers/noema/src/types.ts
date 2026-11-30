@@ -28,6 +28,9 @@ export interface Env {
   SUPABASE_CANONICAL_WORLD_ID?: string;
   /** Settlement only — never expose to clients/agents. */
   SUPABASE_SERVICE_ROLE_KEY?: string;
+  NOEMA_COMMAND_RECEIPTS?: string;
+  NOEMA_BOUNDED_REPLAY_STORAGE?: string;
+  NOEMA_ALLOW_PROD_BOOTSTRAP?: string;
   /**
    * Operator token for ADMIN control plane (Specs: admin ≠ player).
    * Never grant to player Controllers. Optional in local; required for hosted admin.

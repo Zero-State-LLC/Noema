@@ -1,6 +1,7 @@
-import type { Env, PlayerPrincipal } from "./types";
+import type { CommandEnvelope, CommandResult, Env, PlayerPrincipal } from "./types";
 import type { UnsettledEvent, WorldRuntime } from "./world-actions";
 import { canonicalEventDigest, canonicalStateMaterial } from "./canonical-state";
+import { sha256Hex, stableStringify } from "./genesis";
 
 export interface SettlementEvent {
   event_id: string;
@@ -444,8 +445,15 @@ export function summarizeCanonicalHead(
 }
 
 export async function getWorldHead(env: Env, worldId: string): Promise<WorldHead | null> {
+  const read = await readWorldHead(env, worldId, false);
+  return read.ok ? read.head : null;
+}
+
+export async function readWorldHead(
+  env: Env, worldId: string, strict = true,
+): Promise<{ ok: true; head: WorldHead | null } | { ok: false; code: string }> {
   const rest = restBase(env);
-  if (!rest) return null;
+  if (!rest) return { ok: false, code: "SETTLEMENT_UNCONFIGURED" };
   try {
     const res = await fetch(
       `${rest.url}/rest/v1/noema_world_heads?world_id=eq.${encodeURIComponent(worldId)}&select=*`,
@@ -457,34 +465,156 @@ export async function getWorldHead(env: Env, worldId: string): Promise<WorldHead
         },
       },
     );
-    if (!res.ok) return null;
-    const rows = (await res.json()) as WorldHead[];
-    return Array.isArray(rows) && rows[0] ? rows[0] : null;
+    if (res.ok) {
+      const rows = (await res.json()) as WorldHead[];
+      if (Array.isArray(rows)) {
+        if (!strict || rows.length === 0) return { ok: true, head: rows[0] ?? null };
+        const head = rows[0];
+        if (
+          rows.length === 1 && head?.world_id === worldId &&
+          Number.isSafeInteger(head.revision) && head.revision! >= 0 &&
+          Number.isSafeInteger(head.sequence) && head.sequence >= 0 &&
+          head.state_json?.world_id === worldId &&
+          head.state_json.rooms && typeof head.state_json.rooms === "object" &&
+          !Array.isArray(head.state_json.rooms)
+        ) return { ok: true, head };
+      }
+    }
   } catch {
-    return null;
+    // Absence must be established by a successful empty result.
+  }
+  return { ok: false, code: "SETTLEMENT_UNCERTAIN" };
+}
+
+export type CommandReceiptBinding = {
+  actor_id: string;
+  idempotency_key: string;
+  intent_digest: string;
+  settlement_id: string;
+};
+
+type ReceiptFound = {
+  ok: true;
+  revision: number;
+  sequence: number;
+  idempotent: boolean;
+  outcome: CommandResult;
+};
+type ReceiptFailure = { ok: false; code: string };
+export type CommandReceiptLookup = ReceiptFound | ReceiptFailure | { ok: true; missing: true };
+
+export async function commandReceiptBinding(
+  worldId: string, actorId: string, envelope: CommandEnvelope,
+): Promise<CommandReceiptBinding> {
+  const key = envelope.idempotency_key || envelope.request_id;
+  const intent = stableStringify({
+    command: envelope.command.trim().toUpperCase(),
+    arguments: envelope.arguments || {},
+    client_action_sequence: envelope.client_action_sequence ?? null,
+    protocol_version: envelope.protocol_version ?? "1",
+  });
+  return {
+    actor_id: actorId,
+    idempotency_key: key,
+    intent_digest: `sha256:${await sha256Hex(intent)}`,
+    settlement_id: `command.${await sha256Hex(stableStringify([worldId, actorId, key]))}`,
+  };
+}
+
+function receiptArgs(receipt: CommandReceiptBinding) {
+  return {
+    p_actor_id: receipt.actor_id,
+    p_idempotency_key: receipt.idempotency_key,
+    p_intent_digest: receipt.intent_digest,
+  };
+}
+
+function parseReceipt(body: Record<string, unknown> | null, idempotent: boolean): ReceiptFound | ReceiptFailure {
+  const outcome = body?.outcome as CommandResult | undefined;
+  if (
+    body?.ok !== true ||
+    typeof body.revision !== "number" || !Number.isSafeInteger(body.revision) || body.revision < 1 ||
+    typeof body.sequence !== "number" || !Number.isSafeInteger(body.sequence) || body.sequence < 0 ||
+    body.idempotent !== idempotent ||
+    outcome?.ok !== true || typeof outcome.request_id !== "string"
+  ) {
+    return { ok: false, code: "SETTLEMENT_UNCERTAIN" };
+  }
+  return {
+    ok: true, revision: body.revision, sequence: body.sequence, idempotent, outcome,
+  };
+}
+
+export async function getCommandReceipt(
+  env: Env, worldId: string, receipt: CommandReceiptBinding,
+): Promise<CommandReceiptLookup> {
+  const rest = restBase(env);
+  if (!rest) return { ok: false, code: "SETTLEMENT_UNCONFIGURED" };
+  try {
+    const response = await fetch(`${rest.url}/rest/v1/rpc/noema_get_command_settlement`, {
+      method: "POST",
+      headers: { apikey: rest.key, Authorization: `Bearer ${rest.key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ p_world_id: worldId, ...receiptArgs(receipt) }),
+    });
+    const body = await response.json() as Record<string, unknown> | null;
+    if (!response.ok) return { ok: false, code: rpcFailureCode(body, response.status) };
+    return body === null ? { ok: true, missing: true } : parseReceipt(body, true);
+  } catch {
+    return { ok: false, code: "SETTLEMENT_UNCERTAIN" };
   }
 }
 
-/**
- * The only hosted mutation acknowledgement boundary.  The RPC owns the single
- * Postgres transaction; a failed or ambiguous response is never an ACK.
- */
+type CommandHead = Pick<WorldHead, "revision" | "writer_generation" | "sequence" | "ledger_head_digest">;
+export async function getCommandHead(
+  env: Env, worldId: string,
+): Promise<{ ok: true; head: CommandHead | null } | ReceiptFailure> {
+  const rest = restBase(env);
+  if (!rest) return { ok: false, code: "SETTLEMENT_UNCONFIGURED" };
+  try {
+    const response = await fetch(
+      `${rest.url}/rest/v1/noema_world_heads?world_id=eq.${encodeURIComponent(worldId)}&select=revision,writer_generation,sequence,ledger_head_digest`,
+      { headers: { apikey: rest.key, Authorization: `Bearer ${rest.key}`, Accept: "application/json" } },
+    );
+    if (response.ok) {
+      const rows = await response.json() as CommandHead[];
+      if (Array.isArray(rows)) {
+        if (rows.length === 0) return { ok: true, head: null };
+        const head = rows[0];
+        if (
+          rows.length === 1 && head && Number.isSafeInteger(head.revision) && head.revision! >= 0 &&
+          Number.isSafeInteger(head.sequence) && head.sequence >= 0 &&
+          (head.writer_generation === null || typeof head.writer_generation === "string") &&
+          (head.ledger_head_digest === null || typeof head.ledger_head_digest === "string")
+        ) return { ok: true, head };
+      }
+    }
+  } catch {
+    // Absence must be established by a successful empty result.
+  }
+  return { ok: false, code: "SETTLEMENT_UNCERTAIN" };
+}
+
+type CanonicalCommitInput = {
+  settlement_id: string;
+  expected_revision: number;
+  writer_generation: string;
+  genesis_id?: string | null;
+  status: string;
+  settlement_health: string;
+  world: WorldRuntime;
+  principal: PlayerPrincipal;
+  events: NonNullable<CommandResult["events"]>;
+  previous_digest: string | null;
+  allow_bootstrap?: boolean;
+};
+
+export function commitCanonicalSettlement(env: Env, input: CanonicalCommitInput): Promise<CanonicalCommit>;
+export function commitCanonicalSettlement(
+  env: Env, input: CanonicalCommitInput, command: { binding: CommandReceiptBinding; outcome: CommandResult },
+): Promise<ReceiptFound | ReceiptFailure>;
 export async function commitCanonicalSettlement(
-  env: Env,
-  input: {
-    settlement_id: string;
-    expected_revision: number;
-    writer_generation: string;
-    genesis_id?: string | null;
-    status: string;
-    settlement_health: string;
-    world: WorldRuntime;
-    principal: PlayerPrincipal;
-    events: NonNullable<import("./types").CommandResult["events"]>;
-    previous_digest: string | null;
-    allow_bootstrap?: boolean;
-  },
-): Promise<CanonicalCommit> {
+  env: Env, input: CanonicalCommitInput, command?: { binding: CommandReceiptBinding; outcome: CommandResult },
+): Promise<CanonicalCommit | ReceiptFound> {
   const rest = restBase(env);
   if (!rest) return { ok: false, code: "SETTLEMENT_UNCONFIGURED" };
   try {
@@ -516,7 +646,8 @@ export async function commitCanonicalSettlement(
       });
       previous = digest;
     }
-    const res = await fetch(`${rest.url}/rest/v1/rpc/noema_commit_canonical_settlement`, {
+    const rpc = command ? "noema_commit_command_settlement" : "noema_commit_canonical_settlement";
+    const res = await fetch(`${rest.url}/rest/v1/rpc/${rpc}`, {
       method: "POST",
       headers: {
         apikey: rest.key,
@@ -536,10 +667,22 @@ export async function commitCanonicalSettlement(
         p_state_digest: material.state_digest,
         p_events: events,
         p_allow_bootstrap: input.allow_bootstrap === true,
+        ...(command && { ...receiptArgs(command.binding), p_outcome: command.outcome }),
       }),
     });
     const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
     if (!res.ok || !body || body.ok !== true) return { ok: false, code: rpcFailureCode(body, res.status) };
+    if (command) {
+      if (body.idempotent !== false) return parseReceipt(body, true);
+      if (
+        body.revision !== input.expected_revision + 1 ||
+        body.sequence !== events.at(-1)?.sequence
+      ) return { ok: false, code: "SETTLEMENT_UNCERTAIN" };
+      // JSONB stores the supplied outcome. Normalize the original to its wire
+      // representation, the same form returned by a later receipt lookup.
+      const outcome = JSON.parse(JSON.stringify(command.outcome)) as CommandResult;
+      return parseReceipt({ ...body, outcome }, false);
+    }
     return { ok: true, revision: Number(body.revision), sequence: Number(body.sequence), idempotent: body.idempotent === true };
   } catch {
     return { ok: false, code: "SETTLEMENT_UNCERTAIN" };

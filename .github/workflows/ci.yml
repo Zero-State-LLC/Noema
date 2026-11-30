@@ -114,3 +114,52 @@ jobs:
       # Expected failed inner receipt, successful independently verified SIGTERM smoke.
       timeout-minutes: 3
       run: npm run acceptance:mud:interrupt -- --artifacts "$RUNNER_TEMP/noema-mud-interrupt"
+
+  command-receipts:
+    name: Command receipts on PostgreSQL and workerd
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: postgres
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+      NOEMA_TEST_PG_DSN: postgresql://postgres@127.0.0.1:5432/postgres
+      PGHOST: 127.0.0.1
+      PGUSER: postgres
+      PGDATABASE: postgres
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '24'
+        cache: npm
+        cache-dependency-path: workers/noema/package-lock.json
+    - name: Verify the migration, transaction and grants
+      run: |
+        python -m pip install -e '.[postgres]'
+        python supabase/tests/command_settlement.py
+    - name: Prepare the isolated Worker integration fixture
+      run: |
+        npm ci --prefix workers/noema
+        npm install --prefix "$RUNNER_TEMP/noema-pg" --no-audit --no-fund pg@8.23.1
+    - name: Verify concurrent commands, lost acknowledgements and recovery
+      working-directory: workers/noema
+      run: |
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          node scripts/command-receipt-postgres-fixture.cjs 5432
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          node scripts/command-receipt-verification.mjs 5432 noema_receipt_test

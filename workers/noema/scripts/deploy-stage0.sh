@@ -43,7 +43,10 @@ if ! echo "$WHO" | grep -q "$ACCOUNT_EXPECT"; then
 fi
 
 echo "==> deploy (NOEMA_ENV=$ENV_NAME)"
-npx wrangler deploy --var "NOEMA_ENV:${ENV_NAME}"
+# Local DO-only worlds share wrangler.toml. Enable the migrated hosted contract
+# only at this production entry point, after the release workflow's RPC preflight.
+npx wrangler deploy --var "NOEMA_ENV:${ENV_NAME}" \
+  --var "NOEMA_COMMAND_RECEIPTS:1" --var "NOEMA_BOUNDED_REPLAY_STORAGE:1"
 
 echo "==> done. Set secrets if not already:"
 echo "  npx wrangler secret put TOKEN_SIGNING_SECRET"

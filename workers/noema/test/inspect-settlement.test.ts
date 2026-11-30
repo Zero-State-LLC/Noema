@@ -27,3 +27,22 @@ describe("inspect-settlement.mjs", () => {
     expect(openApiRpcPresent({ paths: { "/rpc/other": {} } }, "noema_adopt_live_world_head")).toBe(false);
   });
 });
+
+describe("command receipt rollout preflight", () => {
+  it("requires both command RPCs before a production deployment", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const script = join(dirname(fileURLToPath(import.meta.url)), "../scripts/inspect-settlement.mjs");
+    const legacy = ["noema_commit_canonical_settlement", "noema_adopt_live_world_head"];
+    const required = ["noema_commit_command_settlement", "noema_get_command_settlement"];
+    for (const missing of [[], [required[0]], [required[1]]]) {
+      const paths = Object.fromEntries([...legacy, ...required.filter(n => !missing.includes(n))].map(n => ["/rpc/" + n, {}]));
+      const stub = `globalThis.fetch = async url => Response.json(url.endsWith("/rest/v1/") ? {paths:${JSON.stringify(paths)}} : []);`;
+      const run = spawnSync(process.execPath, [
+        "--import", "data:text/javascript," + encodeURIComponent(stub),
+        script, "--require-command-receipts",
+      ], { encoding: "utf8", env: { ...process.env, SUPABASE_URL: "https://fixture.invalid", SUPABASE_SERVICE_ROLE_KEY: "fixture" } });
+      expect(run.status).toBe(missing.length ? 1 : 0);
+      expect(JSON.parse(run.stdout).command_receipts.missing).toEqual(missing);
+    }
+  });
+});

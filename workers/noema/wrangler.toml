@@ -38,6 +38,7 @@ binding = "CF_VERSION"
 [vars]
 NOEMA_ENV = "production"
 NOEMA_PROTOCOL_VERSION = "1"
+# deploy-stage0.sh enables command receipts and split replay storage only for the hosted release.
 DEFAULT_WORLD_ID = "world.perihelion-reach-3"
 # STUDY_ADMIN_UI_ENABLED: unset by default (fail-closed; set to "true" to enable StudyAdminDO).
 # NOEMA_ALLOW_PROD_BOOTSTRAP: unset by default (fail-closed). Set to "1" only

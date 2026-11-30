@@ -1978,6 +1978,7 @@ export type ApplyWorldCommandOptions = {
   /** Admission clock only. Never a reducer input. */
   now?: number;
   worldPaused?: boolean;
+  receiptIntentDigest?: string;
   /**
    * Admission mode (see GLOSSARY.md). Absent means "hosted": hosted structured
    * dispatch never reinterprets a command as text. Developer text tooling
@@ -2301,6 +2302,7 @@ async function admitPinnedTempoIfNeeded(
     verb,
     now,
     worldPaused: opts.worldPaused,
+    receiptIntentDigest: opts.receiptIntentDigest,
   });
   if (!admitted.ok) return tempoErrorResult(request_id, admitted.error);
   const pending = success(w, principal, request_id, [], "Action accepted for this cycle.", false);

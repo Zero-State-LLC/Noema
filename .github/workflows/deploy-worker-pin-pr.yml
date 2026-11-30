@@ -111,7 +111,7 @@ jobs:
           SUPABASE_CANONICAL_WORLD_ID: world.perihelion-reach-3
         run: |
           set -euo pipefail
-          node scripts/inspect-settlement.mjs
+          node scripts/inspect-settlement.mjs --require-command-receipts
 
       - name: Read-only transactional email preflight
         working-directory: workers/noema
