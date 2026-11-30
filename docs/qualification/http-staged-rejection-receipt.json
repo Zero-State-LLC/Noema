@@ -1,0 +1,26 @@
+{
+  "format": "noema.http-staged-rejection/1",
+  "recorded_at": "2026-11-30T19:05:00Z",
+  "authorization": {"at": "2026-11-30T18:49:43.701Z", "request": "continue", "scope": "diagnose and repair remaining offline HTTP full-suite failure"},
+  "source_commit": "fcf9290409682403e7ee145f10eae9f03282818d",
+  "scope": "OFFLINE_CHAMBER_LOCAL_SOURCE",
+  "source_hashes": {
+    "src/noema/gateway/http_server.py": "218d33fb54b1f222491fc400b3327ed41389fb3827e69ff23de8ea075c13182d",
+    "tests/test_http_oversized_transport.py": "02ae745b12cb907723329134b0413568712bbf2747be94f12157b649ed3985de",
+    "tests/test_http_rejection_cleanup.py": "70eaa024db19620e38d21f498574174a1708ba718f5fe0240864a38554c38d2f",
+    "tests/test_phase12_identity_auth.py": "356902b0e52240e85b0c848e731ad6259ba00ff9667c9ccca1db3e28901e0aa7"
+  },
+  "independent_assertion_red": {"source_sha256": "2c53cb14bb786528e86faef05f8874501f7ef3c146dde50779ea648d4d00faef", "test_sha256_at_red": "c720226a3f23831a46c2b7f6ac74b42b3791494129d935e004c048af4566e1d3", "failed": 1, "seconds": 1.26, "actual_network": true, "actual_handler": true, "intervention": "gate original stdlib writer after real413 headers; send8192 real late TCP upload bytes", "symptom": "413 headers pass, JSON-body read reset54, actual body write BrokenPipe32", "source_unchanged_before_red": true},
+  "repair": {"response_before_cleanup": true, "shutdown": "SHUT_WR", "max_discard_bytes": 1048576, "max_chunk_bytes": 65536, "absolute_deadline_seconds": 0.25, "timeout_restored": true, "parse_or_dispatch_discarded_input": false, "request_cap_changed": false, "legacy_assertions_changed": false, "test_deadlines_changed": false, "retries_added": false, "guarantee_beyond_cleanup_bounds": false},
+  "independent_real_socket_focused": {"passed": 13, "seconds": 10.12, "includes_original_legacy_oversized_test": true},
+  "synthetic_bound_controls": {"passed": 6, "seconds": 0.56, "scope": "actual helper over deterministic synthetic socket/clock, not a replacement for actual TCP", "log_sha256": "81e5c70bf67266b07d15a93dcb0767e6681fce3a6c64626855990ecd2ed1d943"},
+  "full_owning_python": {"passed": 660, "skipped": 46, "warnings": 9, "seconds": 65.46, "exit": 0, "scope": "frozen source/test bytes subsequently committed exactly as source_commit", "log": "http-staged-full-owning-python.log", "log_sha256": "b9ffa35c8678b603cfd0a5a9a013b6b5f8c8643a1b5d13f11fbce2bb129744c7", "original_legacy_assertion_included": true, "new_skips": false},
+  "linux_transport_and_legacy": {"passed": 33, "skipped": 0, "warnings": 2, "seconds": 10.09, "python": "3.12.16", "platform": "Linux7.0.14-linuxkit-aarch64/glibc2.36", "image": "python:3.12-slim-bookworm", "image_sha256": "935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df", "network": false, "pull_or_install": false, "repo_readonly": true, "log": "http-staged-linux-final.log", "log_sha256": "fbc9ca24a65ee04c67b261baff4c140482f12a27db4b727082b7c552d14e9f49"},
+  "validation": {"scoped_ruff": "PASS", "whitespace": "PASS", "agents_size": "PASS", "workflow_machine": "PASS", "trail_historical_conflict": "explicitly justified in PR body and source commit, l-ca4fef6a replaced by l-cfc4968f"},
+  "committed_full_owning_python": {"source_commit": "fcf9290409682403e7ee145f10eae9f03282818d", "passed": 660, "skipped": 46, "warnings": 9, "seconds": 65.98, "exit": 0, "log": "http-staged-committed-owning-python.log", "log_sha256": "4973c83e645c77d143e627cd3cc8d01324bb7790a3bbd2347425b284967690f2"},
+  "independent_review": {"receipt": 7288718061, "at": "2026-11-30T19:01:12Z", "source_commit": "fcf9290409682403e7ee145f10eae9f03282818d", "reviewed_commit_in_body": "fcf9290409", "verdict": "no major issues", "formal_approval_inferred": false},
+  "required_source_ci": {"source_commit": "fcf9290409682403e7ee145f10eae9f03282818d", "run": 46490284887, "build": "SUCCESS", "build_job": 142100741541, "Worker regression": "SUCCESS", "worker_job": 142100742472, "optional_preview": "SKIPPED", "all_required_success": true},
+  "main_reconciliation": {"commit": "dbb55323b7bf1c0f75c4a5a34368ec8a00cb2624", "main": "f9233499846d130108effce5fa59a6a4adf7e8dd", "incoming_files": ["spec-compat.json"], "incoming_scope": "external deployment metadata only, not deployed by this session", "executable_diff_from_reviewed_source": "EMPTY across src/tests/workers/scripts/.github", "manifest_equals_main": true, "targeted_python": {"passed": 17, "existing_conditional_skips": 3}, "targeted_native": {"passed": 11, "existing_conditional_skips": 2}, "typecheck_exit": 0},
+  "historical_negative_receipts_preserved": ["http-oversized-transport.md", "civilization-runner-workers-receipt.json"],
+  "limits": ["existing46 local conditional checks require external fixtures/databases and remain skipped", "bounded cleanup is not graceful-delivery guarantee to arbitrary slow/unbounded hostile upload", "no hosted application/TypeScript/runner/SDK/Orin/Specs byte changes", "no production, deploy, release, install, fleet, database, secret or repository-settings change", "source review and source merge are not deployment or production acceptance"]
+}

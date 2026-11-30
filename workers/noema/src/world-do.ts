@@ -1,3 +1,4 @@
+import { publishObservationIdentity } from "./observation-identity";
 import { enrichEntity, normalizeStructuredCommand } from "./actions";
 import { isHiddenRoom } from "./construction";
 import { persistDeepTime } from "./deep-time";
@@ -318,6 +319,8 @@ export class NoemaWorldDO {
   }
   /** §4A hold: last served headline, presentation-only. WATCH stays non-mutating (no storage write). */
   private watchHeld: HeldHeadline | null = null;
+  /** Share only an unfinished public build. No completed snapshot or TTL cache. */
+  private watchSnapshotInFlight: Promise<ReturnType<typeof buildWatchLive>> | null = null;
   /** Limiter instance only: a sweep alarm is known to be pending, so hits skip the alarm read. */
   private rateLimitSweepArmed = false;
   /** D6 push pacing: last pushed snapshot, its public sequence, and a pending paced push. */
@@ -351,7 +354,16 @@ export class NoemaWorldDO {
     return null;
   }
 
-  private async watchSnapshot() {
+  private watchSnapshot(): Promise<ReturnType<typeof buildWatchLive>> {
+    if (this.watchSnapshotInFlight) return this.watchSnapshotInFlight;
+    const pending = this.buildWatchSnapshot().finally(() => {
+      if (this.watchSnapshotInFlight === pending) this.watchSnapshotInFlight = null;
+    });
+    this.watchSnapshotInFlight = pending;
+    return pending;
+  }
+
+  private async buildWatchSnapshot() {
     await this.load();
     const marker =
       this.meta!.status === "PAUSED"
@@ -1003,7 +1015,8 @@ export class NoemaWorldDO {
         this.meta!.settlement_ok = true;
         await this.state.storage.put("world_meta", this.meta);
         await this.save();
-        await this.scheduleTempoAlarm(Date.now());
+        // Canonical recovery is also a successful exit from the incident hold.
+        await this.scheduleTempoAlarm(Date.now(), { rearmHeld: true });
         return Response.json({
           ok: true,
           status: this.meta!.status,
@@ -1024,6 +1037,8 @@ export class NoemaWorldDO {
       }
       this.meta!.status = decided.status;
       await this.state.storage.put("world_meta", this.meta);
+      // Rearm held work only after a successful authenticated lifecycle exit.
+      await this.scheduleTempoAlarm(Date.now(), { rearmHeld: action === "close" || action === "resume" });
       return Response.json({
         ok: true,
         status: this.meta!.status,
@@ -1350,6 +1365,22 @@ export class NoemaWorldDO {
     const agent = requireAgentPlayer(body.principal);
     if (agent instanceof Response) return agent;
     const command = body.envelope;
+    const selectedObservation = Object.prototype.hasOwnProperty.call(
+      command.arguments || {}, "observation_schema",
+    );
+    if (selectedObservation && (
+      command.command !== "OBSERVE" ||
+      command.arguments?.observation_schema !== "noema.hosted-observation/1"
+    )) {
+      return Response.json({
+        ok: false,
+        request_id: command.request_id || "unknown",
+        error: {
+          code: "INVALID_REQUEST",
+          message: "observation_schema requires OBSERVE and noema.hosted-observation/1.",
+        },
+      }, { status: 400 });
+    }
     const parsed = normalizeStructuredCommand(command.command, command.arguments || {});
     if (
       typeof command.arguments?.line === "string" ||
@@ -1407,7 +1438,12 @@ export class NoemaWorldDO {
         }, { status: 403 });
       }
 
-      const result = await this.applyCommand(agent, body.envelope);
+      const applied = await this.applyCommand(agent, body.envelope);
+      // The closed legacy wire contract is unchanged unless the caller explicitly
+      // selects the proposed hosted schema for this read-only OBSERVE request.
+      const result = selectedObservation
+        ? publishObservationIdentity(applied, agent, this.world, this.meta)
+        : applied;
       return Response.json(result, { status: commandResultHttpStatus(result) });
     } catch (e) {
       if (e instanceof WorldHeadUnavailableError) {
@@ -1604,6 +1640,10 @@ export class NoemaWorldDO {
       }, {
         now: Date.now(),
         worldPaused: this.meta!.status === "PAUSED",
+        // Nonmutating INCIDENT reads must not enter the admission clock, which
+        // otherwise resolves overdue batches even for OBSERVE. Mutations have
+        // already been denied by mutationBlocked above.
+        holdTempoAdmission: !mutating && this.meta!.status === "INCIDENT",
         admission: "hosted",
       });
     } catch (e) {
@@ -1783,8 +1823,26 @@ export class NoemaWorldDO {
     return result;
   }
 
-  private async scheduleTempoAlarm(now: number, opts?: { retryHeadRead?: boolean }): Promise<void> {
+  private async scheduleTempoAlarm(now: number, opts?: { retryHeadRead?: boolean; rearmHeld?: boolean }): Promise<void> {
     if (!this.world || !isPlayerTempoPinned(this.world)) return;
+    if (this.meta?.status === "INCIDENT") {
+      await this.state.storage.deleteAlarm();
+      return;
+    }
+    const tempo = this.world.player_tempo;
+    const overdueCollect = tempo?.phase === "COLLECT" && tempo.accepted.length > 0 &&
+      typeof tempo.collect_deadline_ms === "number" && tempo.collect_deadline_ms <= now;
+    const overduePresentation = tempo?.phase === "PRESENT" &&
+      typeof tempo.presentation_not_before_ms === "number" && tempo.presentation_not_before_ms <= now;
+    if (overdueCollect || overduePresentation) {
+      if (opts?.rearmHeld) {
+        await this.state.storage.setAlarm(now + 1);
+        return;
+      }
+      // Cached command replays do not service the admission clock. Retain an
+      // existing wakeup without postponing it or replacing head-read backoff.
+      if (!opts?.retryHeadRead && await this.state.storage.getAlarm() != null) return;
+    }
     const next = nextTempoAlarmAt(this.world.player_tempo, now);
     if (next != null) {
       await this.state.storage.setAlarm(next);
@@ -1875,6 +1933,13 @@ export class NoemaWorldDO {
     }
     if (!this.world || !isPlayerTempoPinned(this.world)) return;
     const now = Date.now();
+    // PAUSED permits deterministic completion of admitted work. INCIDENT does
+    // not: no existing explicit policy qualifies completion under that status.
+    // Preserve even PRESENT/empty clocks and pending identities without spinning.
+    if (this.meta?.status === "INCIDENT") {
+      await this.state.storage.deleteAlarm();
+      return;
+    }
     const adv = advanceTempoAdmissionClock(this.world, now);
     if (adv.should_resolve) {
       const resolved = await runPinnedTempoResolve(
