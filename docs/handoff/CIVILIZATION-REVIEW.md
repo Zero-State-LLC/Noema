@@ -1,26 +1,38 @@
 # Living civilization source verdict and next work order
 
-Recorded 2026-11-30 at16:51Z. This is source qualification evidence, not contract acceptance, a deployment or a live-effectiveness claim.
+Recorded 2026-11-30 at17:18Z. Source qualification is not contract acceptance, formal GitHub approval, deployment or live-effectiveness evidence.
 
-## Reviewed and checked source
+## Current reviewed and checked source
 
-OBSERVED runtime PR1008 head `7f1075da03f922acc8031041959f7a77db50a558`:
+OBSERVED runtime PR1008 exact source `6c5090a51bc01b5677f2c278a571d82487533598`:
 
-- Fresh independent Codex receipt7285310414, created16:50:26Z, explicitly reviewed7f1075da03 and reported no major issues.
-- Exact-head GitHub build and Worker regression succeeded in run46466052374, verified16:51Z. Optional Supabase Preview was skipped and is not a hosted qualification receipt.
-- Executable source and tests remain those qualified at97bfa32: native3291 passed/23 conditional skips, Python614 passed/46 conditional skips, actual11-file46-test SDK/Orin/Specs campaign with zero skips and raw hosted schema PASS. Full revisions and source hashes are in `../qualification/civilization-expanded-receipt.json`.
+- Fresh independent Codex receipt7286023555, created17:17:12Z, explicitly reviewed6c5090a51b and reported no major issues. The request disclosed the unresolved lifecycle proposal and its original failures.
+- Exact-source GitHub build and Worker regression succeeded in run46470949358, fetched17:17Z. Optional Supabase Preview was skipped and is not hosted qualification. Final documentation-head CI is checked separately in the PR, avoiding recursive commits solely to record its own identity.
+- Full default native selection:3296 passed/23 conditional skips,362 files passed/3 skipped,64.57s. Native TypeScript exit0.
+- Configured actual SDK/Orin/Specs/Gateway/DO campaign:13 files/51 tests passed, zero skips,10.56s. Raw hosted schema PASS and before/after source stability PASS, with no changed or unreadable domain.
+- Owning Python REVIEW guard:628 passed/46 conditional skips,54.54s. Paired unchanged official SDK guard:331 passed45.48s. Root focused resilience/recovery guard:146 tests across13 files, zero skips, TypeScript exit0.
+- Exact source pins, before/after fingerprints, commands, log digests and limits are in `../qualification/civilization-resilience-receipt.json`. The earlier `civilization-expanded-receipt.json` is preserved unchanged.
 
-Independent WATCH-only PR1009 final documentation head `ddb57808919fdb6f7c201111c54dd343ca3fa2c7` has successful exact-head build/Worker CI. Its executable files are unchanged from reviewedee0cdd5, fresh no-major-issues receipt7285156886. Independent native3203/22 conditional skips, Python612/46 conditional skips, typecheck/preview and actual synthetic browser receipts are preserved in that branch's landing report.
+The continuation shipped mixed-source receipt rejection, deterministic bounded spectator bursts alongside legitimate writes, and four accepted quiet/read/denial/restart/resume campaigns. No runtime application source changed. Actual spectator requests1/8/32 share one in-flight read/build per burst, while lawful commands retain progress and replay identity. This is not sustained hosted latency, PostgreSQL or competing-writer qualification.
 
-Specs PR483 final documentationef19ff5 has successful build; RFC0145 remains Draft. SDK64 source5ee1dc4 has331 full tests and independent clearance, remains unreleased. Orin308 remains stacked on305/297, with892 isolated physical tests against repaired SDK and no activation. Source clearance is not formal GitHub approval.
+## Unaccepted lifecycle proposal, not a repaired defect
 
-## Remaining gates
+Noema#1010 requires owner clarification of COLLECT-admitted versus in-flight actions across PAUSED, and the applicable generic INCIDENT completion policy. Full canonical WORLD-OPERATIONS policy explicitly permits already-accepted in-flight reductions to complete or fail. Do not silently replace that exception with a universal alarm freeze.
 
-1. Obtain eligible protected source review/landing for WATCH1009. The authorized normal auto-merge attempt was refused because repository auto-merge is disabled, and reviewDecision remains REVIEW_REQUIRED. Do not change settings, substitute a direct/admin merge or bypass protection. If an operator lands it normally, reconcile main into1008 and verify identical WATCH bytes.
-2. Obtain contract-owner acceptance or revision of Draft RFC0145 before promoting identity contracts. Preserve generic/default response compatibility and source-bound rollout ordering.
-3. Resolve Specs#484's demonstrated successful resource-commitment performance and automatic expiry gaps through an owner decision and, if desired, a separate accepted RFC. Existing limited mechanics may remain unchanged. Do not invent passing outcomes or new canonical mechanics.
-4. Recovery integration, release, deployment/migrations, resident installation, named canary, new public exposure, research promotion and paid work each retain their separate applicable approvals. Preserve Players, history and pending command identity. Real assistive-technology acceptance783/784 remains open.
+The complete original six-case proposal is preserved byte-for-byte at `workers/noema/test/proposals/civilization-lifecycle-hold.ts.fixture`, SHA256 `39890aa0355c2b90c1955c75195c1679a4ea49653dc2597f3191cc37b137035c`, Git blob `886d966bd4418ca741d50e7674e507256101741f`. Its historical result was4 passed/2 RED. The two universal-hold assertions are unchanged and NOT_QUALIFIED, not passing conformance. The default accepted file retains the four original passing campaign bodies. No assertion was inverted and no lifecycle source repair was made. Reproduction and full canonical exceptions are recorded in `../qualification/civilization-quiet-incidents.md`.
 
-All implementer workers for this continuation were awaited or completed and stopped after frozen file delivery. Tracked source trees were clean at final inspection, with only pre-existing local node_modules symlinks and the Specs Trail ignore artifact untracked. No production command, database change, dependency installation, settings change, release or fleet action occurred in this continuation.
+## Other source candidates and protected landing
 
-The final documentation-only commit records these receipts without changing qualified executable source. Its CI is checked separately in the PR rather than recursively committing its own identity. Next work is gated owner decisions and genuine review repair, not uncontrolled production experimentation.
+Independent WATCH-only PR1009 final documentation head `ddb57808919fdb6f7c201111c54dd343ca3fa2c7` has successful exact-head build/Worker CI from the prior continuation. Executable files remain reviewedee0cdd5, fresh no-major-issues receipt7285156886. Native3203/22 conditional skips, Python612/46 conditional skips, typecheck/preview and actual synthetic browser receipts remain historical exact-source evidence in that branch's landing report. Nothing was deployed.
+
+Specs PR483 final documentationef19ff5 has successful build; RFC0145 remains Draft. SDK64 source5ee1dc4 has independent clearance and the unchanged paired tree was rechecked331/331 this continuation. Orin308 remains stacked on305/297, with892 isolated physical tests against repaired SDK and no activation. No package was installed or released here.
+
+## Remaining owner gates and next work order
+
+1. Obtain eligible protected review/landing for WATCH1009. The authorized normal auto-merge attempt was already refused because repository auto-merge is disabled, while reviewDecision remains REVIEW_REQUIRED. Do not change settings, retry that configured failure, substitute direct/admin merge or bypass protection. If an operator lands it normally, reconcile main into1008 and verify identical WATCH bytes.
+2. Obtain contract-owner acceptance or revision of Draft RFC0145 before promoting identity contracts. Preserve generic/default bytes and source-bound rollout ordering.
+3. Resolve Specs#484's successful resource-commitment performance and automatic expiry gaps through an owner decision and, if desired, a separate accepted RFC. Do not invent a passing mechanic.
+4. Resolve Noema#1010's admitted-action lifecycle policy before changing alarm, holding, resume/rearm or incident completion semantics. Preserve pending identities and the original proposed assertions.
+5. Recovery integration, release, deployment/migrations, resident installation, named canary, public exposure, research promotion and paid work retain separate applicable approvals. Preserve Players and ledger history. Real assistive-technology acceptance783/784 remains open.
+
+All implementers were awaited and stopped after frozen handoff. Only expected local node_modules/cache artifacts remain outside committed work. No production command, database change, dependency installation, repository-setting change, release or fleet action occurred. The final receipt/documentation commit does not change the qualified executable source. Next work is genuine review repair or the owner decisions above, not uncontrolled production experimentation.

@@ -1,0 +1,119 @@
+{
+  "claim_label": "OBSERVED",
+  "evidence_scope": "LOCAL_SYNTHETIC_ACTUAL_GATEWAY_DO_SDK_ORIN",
+  "observed_at": "2026-11-30T17:15:34Z",
+  "candidate_only": true,
+  "local_only": true,
+  "compatibility_evidence_only": true,
+  "runtime_revision": "6c5090a51bc01b5677f2c278a571d82487533598",
+  "client_revision": "d172ded94e3fd67229ccb97b8a386a8a15b878be",
+  "orin_revision": "75a3645ebfbd9329f4e173732893554f5e372d42",
+  "specs_revision": "ef19ff5cc541f3ba817f48056a457b8ed9cad21c",
+  "runtime_source_sha256": "47546d12dd9e47f482b4a1058c904779378eb44d8c543953e250f669d8dbb5ce",
+  "runtime_test_sha256": "d45ae4cc91ac229af5a601964c84dae52baf4d766af08f9506c0402f1368f835",
+  "client_source_sha256": "862056f0e6e234c80dd4463f198e5db4a6c12d73ca2ff9853e4d04d070959c22",
+  "runner_source_sha256": "82860c3883129eeb8c7945ac07088c065b5619ea50492198fba33435f8959cec",
+  "orin_source_sha256": "ade92f4d5505e88dd1c687fd23904548a3a9b61d8c76c68d3dd48cd56a85b5e3",
+  "specs_source_sha256": "fff57effcc3028fc034568d921de51618052a0a9497d484a94971e48254799ba",
+  "requested_observation_schema": "noema.hosted-observation/1",
+  "identity_schema": "noema.observation-identity/1",
+  "schema_validation": "PASS",
+  "source_stability": "PASS",
+  "changed_sources": [],
+  "unreadable_sources": [],
+  "source_sha256_after": {
+    "runtime_source_sha256": "47546d12dd9e47f482b4a1058c904779378eb44d8c543953e250f669d8dbb5ce",
+    "runtime_test_sha256": "d45ae4cc91ac229af5a601964c84dae52baf4d766af08f9506c0402f1368f835",
+    "client_source_sha256": "862056f0e6e234c80dd4463f198e5db4a6c12d73ca2ff9853e4d04d070959c22",
+    "runner_source_sha256": "82860c3883129eeb8c7945ac07088c065b5619ea50492198fba33435f8959cec",
+    "orin_source_sha256": "ade92f4d5505e88dd1c687fd23904548a3a9b61d8c76c68d3dd48cd56a85b5e3",
+    "specs_source_sha256": "fff57effcc3028fc034568d921de51618052a0a9497d484a94971e48254799ba"
+  },
+  "command_cwd": "workers/noema",
+  "command": [
+    "node",
+    "node_modules/vitest/vitest.mjs",
+    "run",
+    "test/agent-http-do-materials.test.ts",
+    "test/agent-http-do-mounted-social.test.ts",
+    "test/agent-http-do-org-identity.test.ts",
+    "test/agent-http-do-repair-trace.test.ts",
+    "test/civilization-frontier-utility.test.ts",
+    "test/civilization-historical-reconstruction.test.ts",
+    "test/civilization-institutional-continuity.test.ts",
+    "test/civilization-integration-campaign.test.ts",
+    "test/civilization-integration-identity.test.ts",
+    "test/civilization-integration-sdk.test.ts",
+    "test/civilization-quiet-incidents.test.ts",
+    "test/civilization-spectator-contention.test.ts",
+    "test/civilization-supply-lifecycle.test.ts"
+  ],
+  "selected_campaign": {
+    "files": 13,
+    "passed": 51,
+    "skipped": 0,
+    "exit": 0,
+    "elapsed_s": 10.56
+  },
+  "full_native": {
+    "files_passed": 362,
+    "files_skipped": 3,
+    "passed": 3296,
+    "skipped": 23,
+    "exit": 0,
+    "elapsed_s": 64.57
+  },
+  "native_typecheck": {
+    "exit": 0
+  },
+  "owning_python_review_guard": {
+    "passed": 628,
+    "skipped": 46,
+    "exit": 0,
+    "elapsed_s": 54.54,
+    "observed_at": "2026-11-30T17:14:59Z"
+  },
+  "paired_client_guard": {
+    "passed": 331,
+    "skipped": 0,
+    "exit": 0,
+    "elapsed_s": 45.48
+  },
+  "focused_resilience_and_recovery_guard": {
+    "files": 13,
+    "passed": 146,
+    "skipped": 0,
+    "exit": 0
+  },
+  "proposed_lifecycle_policy": {
+    "decision": "Zero-State-LLC/Noema#1010",
+    "status": "NOT_QUALIFIED",
+    "accepted_runtime_policy_changed": false,
+    "artifact": "workers/noema/test/proposals/civilization-lifecycle-hold.ts.fixture",
+    "sha256": "39890aa0355c2b90c1955c75195c1679a4ea49653dc2597f3191cc37b137035c",
+    "git_blob": "886d966bd4418ca741d50e7674e507256101741f",
+    "historical_original_file": {
+      "passed": 4,
+      "failed": 2,
+      "observed_at": "2026-11-30T17:01:40Z"
+    },
+    "interpretation": "Complete original proposal preserved byte-for-byte. Two universal-hold RED assertions are unaccepted policy evidence, not fixed or passing conformance."
+  },
+  "logs_sha256": {
+    "civilization-resilience-vertical.log": "317d38664725b19b10e215aae383123851a2a1a5a49decf340f3bf04c2a18e17",
+    "civilization-resilience-native.log": "cca7cc123f4953a5767c901f146184ddb77b0fb5af678ff8faa365e924d6945d",
+    "civilization-resilience-review.log": "f1213fc2c638e75f0e09ec7c40d95e928b94fb8e8bbffca703db060bf17d5b29",
+    "civilization-resilience-sdk.log": "efdf127ee84ae24c81bbeef3b973db9f307fe7ff8a1f95c71440a5b7105cbae0",
+    "civilization-resilience-focused.log": "bef21ecaabfd5b5db963f8d695ecf6bf69c30a162cbfd818e79294500b2da76d"
+  },
+  "reproduction": "python3 scripts/qualify-civilization.py --client-path ../noema-civilization-client --orin-path ../noema-civilization-orin --specs-path ../noema-civilization-specs --validation-python ../civilization-sdk-venv/bin/python",
+  "limits": [
+    "In-memory Cloudflare platform storage, not hosted acceptance or production load qualification.",
+    "No SQL canonical settlement durability or cold receipt recovery proof.",
+    "Candidate SDK source and Draft RFC0145 schema, not release or contract acceptance.",
+    "Before/after source digests are not hermetic execution or transient-drift detection.",
+    "Default native selection includes 23 conditional skips. The separately configured selected vertical campaign has zero skips.",
+    "Original proposed universal-hold assertions remain RED and unaccepted pending Noema#1010.",
+    "Local log hashes identify the measured artifacts, not durable public log hosting or deployment."
+  ]
+}
