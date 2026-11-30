@@ -15,9 +15,13 @@ import {
   WORLD_HEAD_STATE_SELECT,
   type WorldHead,
 } from "../src/settle";
+import { mintAdminSession } from "../src/admin-auth";
+import { mintControllerToken } from "../src/auth";
+import { pinPlayerTempo } from "../src/player-tempo";
+import { ACCEPTED_SEALS } from "../src/seal";
 import type { Env } from "../src/types";
 import type { WorldRuntime } from "../src/world-actions";
-import { harness, WORLD } from "./agent-http-do-fixture";
+import { fixtureWorld, harness, WORLD } from "./agent-http-do-fixture";
 
 function emptyWorld(id = "world.test"): WorldRuntime {
   return {
@@ -86,6 +90,7 @@ afterEach(() => {
   resetWorldHeadReadCircuitForTests();
   configureWorldHeadReadForTests(null);
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("world head column selection", () => {
@@ -450,5 +455,154 @@ describe("hosted command head reads", () => {
     const after = (await h.persistedWorld())!;
     expect(after.sequence).toBe(before.sequence);
     expect(after.players["player.boundary"].room_id).toBe(before.players["player.boundary"].room_id);
+  });
+});
+
+async function pinnedEnteredWorld(
+  mode: "STEP_TEST" | "OBSERVED_LIVE",
+  now = Date.now(),
+  extraPlayers: string[] = [],
+) {
+  const seed = harness(fixtureWorld());
+  const token = (await seed.agent()).access_token;
+  expect((await seed.command(token, "ENTER_WORLD")).status).toBe(200);
+  for (const playerId of extraPlayers) {
+    const other = await mintControllerToken(seed.env, { handle: "Second", controllerType: "agent", playerId });
+    expect((await seed.command(other.access_token, "ENTER_WORLD")).status).toBe(200);
+  }
+  const world = (await seed.persistedWorld())!;
+  expect(pinPlayerTempo(world, { mode, now, reason: "r1 head-read retry" }).ok).toBe(true);
+  const h = harness(world);
+  h.env.ADMIN_OPERATOR_TOKEN = "fixture-only-operator-token";
+  const admin = await mintAdminSession(h.env, h.env.ADMIN_OPERATOR_TOKEN);
+  if (admin instanceof Response) throw new Error("fixture admin session failed");
+  const agentToken = (await h.agent()).access_token;
+  return { h, admin, token: agentToken };
+}
+
+function settlementFetch(handler: (url: URL, init?: RequestInit) => Response | Promise<Response>) {
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.origin !== "https://settlement.invalid") throw new Error("External network forbidden");
+    return handler(url, init);
+  });
+}
+
+describe("tempo resolve after a failed head read is retryable", () => {
+  it("returns SETTLEMENT_RESYNC on operator step and does not persist settlement_failed", async () => {
+    const { h, admin, token } = await pinnedEnteredWorld("STEP_TEST");
+    const accepted = await h.command(token, "MOVE", { direction: "east" }, { request_id: "tempo.step.move" });
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toMatchObject({ ok: true, request_id: "tempo.step.move" });
+    const before = (await h.persistedWorld())!;
+    expect(before.player_tempo?.accepted).toHaveLength(1);
+    expect(before.players["player.boundary"].room_id).toBe("room.a");
+
+    h.env.SUPABASE_URL = "https://settlement.invalid";
+    h.env.SUPABASE_SERVICE_ROLE_KEY = "local-fixture-only-not-a-service-key";
+    const commitCalls: string[] = [];
+    vi.stubGlobal("fetch", settlementFetch((url) => {
+      if (url.pathname === "/rest/v1/rpc/noema_commit_canonical_settlement") {
+        commitCalls.push(url.pathname);
+      }
+      return Response.json({ message: "timeout" }, { status: 504 });
+    }));
+
+    const stepped = await h.hit("/v1/admin/tempo", { action: "step", reason: "r1 retry" }, admin.access_token, "");
+    expect(stepped.status).toBe(200);
+    const body = await stepped.json() as { ok?: boolean; error?: { code?: string } };
+    expect(body.ok).toBe(false);
+    expect(body.error?.code).toBe("SETTLEMENT_RESYNC");
+    expect(commitCalls).toEqual([]);
+    const after = (await h.persistedWorld())!;
+    expect(after.player_tempo?.settlement_failed).not.toBe(true);
+    expect(after.player_tempo?.phase).toBe("COLLECT");
+    expect(after.cycle).toBe(before.cycle);
+    expect(after.players["player.boundary"].room_id).toBe("room.a");
+    expect(after.player_tempo?.accepted).toHaveLength(1);
+  });
+
+  it("reschedules the tempo alarm without freezing the cycle when the head read fails", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const t0 = 1_800_000_000_000;
+    vi.setSystemTime(t0);
+    const { h, token } = await pinnedEnteredWorld("OBSERVED_LIVE", t0, ["player.second"]);
+    const accepted = await h.command(token, "MOVE", { direction: "east" }, { request_id: "tempo.alarm.move" });
+    expect(accepted.status).toBe(200);
+    expect((await h.persistedWorld())!.players["player.boundary"].room_id).toBe("room.a");
+    const deadline = (await h.persistedWorld())!.player_tempo?.collect_deadline_ms;
+    expect(typeof deadline).toBe("number");
+
+    h.env.SUPABASE_URL = "https://settlement.invalid";
+    h.env.SUPABASE_SERVICE_ROLE_KEY = "local-fixture-only-not-a-service-key";
+    vi.stubGlobal("fetch", settlementFetch(() => Response.json({ message: "timeout" }, { status: 504 })));
+
+    vi.setSystemTime(t0 + 25_000);
+    h.alarms.length = 0;
+    await h.runAlarm();
+    const after = (await h.persistedWorld())!;
+    expect(after.player_tempo?.settlement_failed).not.toBe(true);
+    expect(after.player_tempo?.phase).toBe("COLLECT");
+    expect(after.players["player.boundary"].room_id).toBe("room.a");
+    expect(after.player_tempo?.accepted).toHaveLength(1);
+    expect(h.alarms.some((a) => a.name === WORLD && typeof a.at === "number" && a.at > Date.now())).toBe(true);
+    expect(h.alarms.some((a) => a.name === WORLD && a.at === null)).toBe(false);
+  });
+
+  it("still fail-closes a real failed commit and does not treat a missing head as a retryable read failure", async () => {
+    const { h, admin, token } = await pinnedEnteredWorld("STEP_TEST");
+    expect((await h.command(token, "MOVE", { direction: "east" }, { request_id: "tempo.step.real-fail" })).status).toBe(200);
+    const before = (await h.persistedWorld())!;
+    h.env.SUPABASE_URL = "https://settlement.invalid";
+    h.env.SUPABASE_SERVICE_ROLE_KEY = "local-fixture-only-not-a-service-key";
+    const commitCalls: string[] = [];
+    vi.stubGlobal("fetch", settlementFetch((url, init) => {
+      if (url.pathname === "/rest/v1/noema_world_heads") {
+        return Response.json([]);
+      }
+      if (url.pathname === "/rest/v1/rpc/noema_commit_canonical_settlement") {
+        commitCalls.push(String(init?.body || ""));
+        return Response.json({ ok: false, code: "COMMIT_REJECTED" }, { status: 409 });
+      }
+      throw new Error(`Unexpected fake settlement route ${url.pathname}`);
+    }));
+
+    const stepped = await h.hit("/v1/admin/tempo", { action: "step", reason: "real commit fail" }, admin.access_token, "");
+    expect(stepped.status).toBe(409);
+    expect(await stepped.json()).toMatchObject({ error: { code: "SETTLEMENT_FAILED" } });
+    expect(commitCalls.length).toBeGreaterThan(0);
+    expect(commitCalls[0]).not.toContain("SETTLEMENT_RESYNC");
+    const after = (await h.persistedWorld())!;
+    expect(after.player_tempo?.settlement_failed).toBe(true);
+    expect(after.player_tempo?.phase).toBe("RESOLVE");
+    expect(after.cycle).toBe(before.cycle);
+    expect(after.players["player.boundary"].room_id).toBe("room.a");
+  });
+});
+
+describe("command-path cold hydrate reports SETTLEMENT_RESYNC with the envelope request_id", () => {
+  it("returns settlementResyncResult with the parsed request_id when load() cannot read the head", async () => {
+    const cold = "test.hosted-canonical.cold-head";
+    const h = harness(fixtureWorld(), cold, undefined, cold);
+    h.env.ADMIN_OPERATOR_TOKEN = "fixture-only-operator-token";
+    const admin = await mintAdminSession(h.env, h.env.ADMIN_OPERATOR_TOKEN);
+    if (admin instanceof Response) throw new Error("fixture admin session failed");
+    h.env.SUPABASE_URL = "https://settlement.invalid";
+    h.env.SUPABASE_SERVICE_ROLE_KEY = "local-fixture-only-not-a-service-key";
+    vi.stubGlobal("fetch", settlementFetch(() => Response.json({ message: "timeout" }, { status: 504 })));
+    const token = (await h.agent()).access_token;
+    const res = await h.hit(
+      "/v1/command",
+      { world_id: cold, request_id: "cmd.resync-1", command: "LOOK", arguments: {} },
+      token,
+      ACCEPTED_SEALS[0],
+      { "X-Noema-Admin-Token": admin.access_token },
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      ok: false,
+      request_id: "cmd.resync-1",
+      error: { code: "SETTLEMENT_RESYNC" },
+    });
   });
 });

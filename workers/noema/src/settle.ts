@@ -539,6 +539,13 @@ function recordWorldHeadReadSuccess(worldId: string): void {
   worldHeadReadCircuits.delete(worldId);
 }
 
+/** When a per-world head-read circuit is open, the instant a probe is allowed. */
+export function nextWorldHeadReadRetryAt(worldId: string): number | null {
+  const entry = worldHeadReadCircuits.get(worldId);
+  if (!entry || worldHeadReadClock.now() >= entry.retryAt) return null;
+  return entry.retryAt;
+}
+
 function retryableHeadReadFailure(status: number, body: unknown): boolean {
   if (status >= 500) return true;
   return Boolean(
