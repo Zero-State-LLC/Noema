@@ -1982,6 +1982,8 @@ export type AdmissionMode = "hosted" | "developer";
 export type ApplyWorldCommandOptions = {
   /** Replay an admitted envelope during RESOLVE. Skip admission and apply verb effects. */
   tempoResolve?: boolean;
+  /** Internal lifecycle hold for external reads. Preserve normal idempotent replay. */
+  holdTempoAdmission?: boolean;
   /** Admission clock only. Never a reducer input. */
   now?: number;
   worldPaused?: boolean;
@@ -2691,7 +2693,7 @@ export async function applyWorldCommand(
   }
 
   const action = parsed.action;
-  if (!opts?.tempoResolve && isPlayerTempoPinned(w)) {
+  if (!opts?.tempoResolve && !opts?.holdTempoAdmission && isPlayerTempoPinned(w)) {
     const gated = await admitPinnedTempoIfNeeded(
       w,
       principal,

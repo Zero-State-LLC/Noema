@@ -77,7 +77,7 @@ export function harness(initialWorld: WorldRuntime = fixtureWorld(), emptyActive
                 },
                 async setAlarm(at: number) { alarms.push({ name, at }); },
                 async deleteAlarm() { alarms.push({ name, at: null }); },
-                async getAlarm() { return null; },
+                async getAlarm() { return alarms.filter(a => a.name === name).at(-1)?.at ?? null; },
               }, acceptWebSocket(ws: WebSocket) { accepted.push({ name, socket: ws }); } } as unknown as DurableObjectState;
               stores.set(name, state);
             }

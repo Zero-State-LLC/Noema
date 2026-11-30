@@ -27,7 +27,26 @@ Held INCIDENT alarms are deleted rather than spun. Successful authenticated clos
 - Root provenance assertion RED at 17:35:04Z: runner schema metadata hardcoded `proposed candidate` despite selected Specs authority being independent of shape. The runner now states that contract acceptance and deployment are not inferred from schema; it does not claim Accepted for arbitrary selected checkouts.
 - Root fresh focused qualification at 17:35Z: **103 native tests across 7 files passed**, zero skips; native TypeScript exit0. **17 Python runner/provenance tests passed**. These overlap their owning full suites and must not be added as distinct totals.
 
-Exact full-source/native/cross-repository/owning-REVIEW results and independent review are published separately after this source commit. Earlier `civilization-resilience-receipt.json` remains exact evidence for its older revision, not this changed application source.
+## Full exact-source qualification
+
+OBSERVED runtime source `b76f37f44dd120368598f8586c6c1b715eb5bcb7`, paired with Specs `41f73d986f259af8184a134db10b9434572b89cb`, official SDK `d172ded94e3fd67229ccb97b8a386a8a15b878be` and Orin `75a3645ebfbd9329f4e173732893554f5e372d42`:
+
+- Full default native: **3300 passed, 23 conditional skips**, 363 files passed and 3 skipped, 72.03s. Native TypeScript exit0.
+- Owning Python REVIEW: **629 passed, 46 conditional skips**, 59.91s. Required machine and repository checks passed.
+- Actual SDK/Orin/accepted-Specs/Gateway/DO campaign: **55 passed across 14 files**, zero skips, 12.57s. Complete raw hosted schema PASS. All six before/after source domains match with no changed or unreadable source.
+- `civilization-owner-decisions-receipt.json` records exact source identities, source fingerprints, log hashes and limits. Focused totals overlap full suites.
+
+Fresh Codex review6117411710 on exact `b76f37f44dd120368598f8586c6c1b715eb5bcb7` reported two actionable findings at17:45Z: external INCIDENT reads used internal `tempoResolve` and bypassed read idempotency (4743127946), and cached OBSERVE could delete a rearmed lifecycle alarm (4743127956). The test totals above are observed passing tests, not independent clearance.
+
+A separate six-case actual-interface regression captured **4 failed / 2 passed** before source repair, with unchanged production bytes. The correction introduces internal `holdTempoAdmission` to skip only the pinned admission clock, preserving normal read replay. Existing alarm timestamps are retained across cached reads without postponing them or overriding explicit canonical-head retry backoff. Defect1011 records correcting the platform fake `getAlarm` from constant null to its existing same-DO set/delete bookkeeping; no assertion was weakened. Root independently reran **109 tests across 8 files**, zero skips, and native TypeScript exit0 after repair. Full new-source qualification and fresh review follow integration with newly landed WATCH. See `civilization-lifecycle-replay.md`.
+
+Earlier `civilization-resilience-receipt.json` remains exact evidence for its older revision, not this changed application source.
+
+## Newly observed independent recovery blocker
+
+On 2026-11-30 at17:41Z, fetched partner review `prabu-openclaw` on Noema PR1004 exact `fb8cd1567347fd365d2a2e50e01809256e6fac02`, submitted17:36:24Z, is **CHANGES_REQUESTED**. It reports unsupported oversized native structured-clone values and an unpersisted in-memory mutation failure risk. That separately owned recovery source is not cleared or integrated by this lifecycle candidate. No rollout may treat green storage CI as resolution. Do not duplicate the claimed repair or erase the review.
+
+Runtime repository protection was externally changed by17:41Z to zero required approving reviews. This session did not change settings. A later authoritative fetch at17:50Z confirms WATCH PR1009 was externally merged at17:41:25Z by `scrimshawlife-ctrl`, merge commit `56b7d874dda23eeb4b61dd7de3b1f949e0c15037`, from reviewed documentation head `ddb57808919fdb6f7c201111c54dd343ca3fa2c7`. This session did not merge it. The later documentation-only `f27b7a3` push is outside that merged PR and is not claimed landed. Runtime integration must reconcile current main and verify identical executable WATCH bytes. Repository auto-merge remains disabled, so this session does not substitute a direct/admin merge for its standing auto-merge-only grant.
 
 ## Verification commands
 

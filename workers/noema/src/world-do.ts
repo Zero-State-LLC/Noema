@@ -1642,7 +1642,7 @@ export class NoemaWorldDO {
         // Nonmutating INCIDENT reads must not enter the admission clock, which
         // otherwise resolves overdue batches even for OBSERVE. Mutations have
         // already been denied by mutationBlocked above.
-        tempoResolve: !mutating && this.meta!.status === "INCIDENT",
+        holdTempoAdmission: !mutating && this.meta!.status === "INCIDENT",
         admission: "hosted",
       });
     } catch (e) {
@@ -1833,9 +1833,14 @@ export class NoemaWorldDO {
       typeof tempo.collect_deadline_ms === "number" && tempo.collect_deadline_ms <= now;
     const overduePresentation = tempo?.phase === "PRESENT" &&
       typeof tempo.presentation_not_before_ms === "number" && tempo.presentation_not_before_ms <= now;
-    if (opts?.rearmHeld && (overdueCollect || overduePresentation)) {
-      await this.state.storage.setAlarm(now + 1);
-      return;
+    if (overdueCollect || overduePresentation) {
+      if (opts?.rearmHeld) {
+        await this.state.storage.setAlarm(now + 1);
+        return;
+      }
+      // Cached command replays do not service the admission clock. Retain an
+      // existing wakeup without postponing it or replacing head-read backoff.
+      if (!opts?.retryHeadRead && await this.state.storage.getAlarm() != null) return;
     }
     const next = nextTempoAlarmAt(this.world.player_tempo, now);
     if (next != null) {
