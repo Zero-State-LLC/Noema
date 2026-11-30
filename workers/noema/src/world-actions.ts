@@ -476,6 +476,7 @@ import {
   type StakeMap,
 } from "./contest";
 import type { Checkpoint, CommandEnvelope, CommandResult, Observation, PlayerPrincipal } from "./types";
+import { withoutReceiptBinding } from "./types";
 import { laterTraceInputs, projectRoomTraces, publicTraces, safePlateHandle } from "./play-traces";
 import { publicOccupantLabel } from "./watch-live";
 import {
@@ -2328,7 +2329,7 @@ export async function applyWorldCommand(
   if (!w.players || typeof w.players !== "object") w.players = {};
   if (w.players[principal.player_id]) principal = rebindDeviceAgentOccupancy(w, principal);
   const idem = `${principal.player_id}::${envl.idempotency_key || request_id}`;
-  if (!opts?.tempoResolve && w.seen_idempotency[idem]) return w.seen_idempotency[idem];
+  if (!opts?.tempoResolve && w.seen_idempotency[idem]) return withoutReceiptBinding(w.seen_idempotency[idem]);
 
   if (hasPrivateCognition(envl)) {
     return fail(request_id, "INVALID_REQUEST", "private cognition fields are not accepted");

@@ -501,6 +501,11 @@ export interface CommandResult {
     agent_id: string;
   };
   settled?: boolean;
+  /**
+   * DO-local replay binding for an eventless receipt-path outcome. Never sent on the wire:
+   * strip it with `withoutReceiptBinding` before returning a cached result.
+   */
+  receipt_intent_digest?: string;
   error?: {
     code: string;
     message: string;
@@ -550,4 +555,11 @@ export interface ResourceEconomyState {
   decay_rate: number;
   production_functions: ProductionFunction[];
   unlocked_affordances: string[];
+}
+
+/** Return a cached command result without its DO-local replay binding. */
+export function withoutReceiptBinding(result: CommandResult): CommandResult {
+  if (result.receipt_intent_digest === undefined) return result;
+  const { receipt_intent_digest: _binding, ...outcome } = result;
+  return outcome;
 }
