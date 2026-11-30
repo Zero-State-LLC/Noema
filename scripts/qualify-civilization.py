@@ -55,9 +55,9 @@ def main() -> int:
     env["CIVILIZATION_CLIENT_PATH"] = str(sdk)
     env["NO_PROXY"] = "127.0.0.1,localhost"
     env["no_proxy"] = env["NO_PROXY"]
-    tests = sorted(str(path.relative_to(worker)) for path in (worker / "test").glob("civilization-integration*.test.ts"))
-    tests += ["test/agent-http-do-materials.test.ts", "test/agent-http-do-org-identity.test.ts",
-              "test/agent-http-do-mounted-social.test.ts", "test/agent-http-do-repair-trace.test.ts"]
+    tests = sorted({str(path.relative_to(worker)) for path in (worker / "test").glob("civilization-*.test.ts")} | {
+        "test/agent-http-do-materials.test.ts", "test/agent-http-do-org-identity.test.ts",
+        "test/agent-http-do-mounted-social.test.ts", "test/agent-http-do-repair-trace.test.ts"})
     command = ["node", str(vitest), "run", *tests]
     optional_evidence = {}
     if orin:
@@ -76,6 +76,7 @@ def main() -> int:
                       "requested_observation_schema": "noema.hosted-observation/1",
                       "identity_schema": "noema.observation-identity/1", **optional_evidence, "runtime_revision": revision(root),
                       "client_revision": revision(sdk), "runtime_source_sha256": source_digest(worker / "src", "*.ts"),
+                      "runtime_test_sha256": source_digest(worker / "test", "*.ts"),
                       "client_source_sha256": source_digest(sdk / "src", "*.py"), "command": command,
                       "limits": ["in-memory Cloudflare platform storage, not hosted acceptance",
                                  "no SQL canonical settlement durability or production recovery proof",
