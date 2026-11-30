@@ -1605,7 +1605,10 @@ export class NoemaWorldDO {
     const ledgerEvents = canonicalEventsForCommit(result.events);
     // A cached action outcome is not a new candidate. Rebuilding its event
     // lineage at the current head would change the original settlement request.
-    if (mutating && !idempotentReplay && result.ok && ledgerEvents.length && this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY) {
+    const hasResolvedTempoBatch = resolvedTempoOutcomes.length > 0;
+    // A failed triggering slot can still resolve other players' successful slots.
+    // Settle that entire batch before retaining or publishing any slot outcome.
+    if (mutating && !idempotentReplay && (result.ok || hasResolvedTempoBatch) && ledgerEvents.length && this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY) {
       const durable = await getWorldHead(this.env, w.world_id);
       // Fail closed: a missing durable head must never auto-bootstrap the
       // production world (a Postgres outage/restore window would otherwise
@@ -1711,7 +1714,7 @@ export class NoemaWorldDO {
       this.meta!.settlement_health = "HEALTHY";
       await this.state.storage.put("world_meta", this.meta);
     }
-    if (result.ok && result.events?.length && !idempotentReplay) {
+    if ((result.ok || hasResolvedTempoBatch) && result.events?.length && !idempotentReplay) {
       await this.recordDigestEvents(principal, result.events, w.cycle);
       await this.pushWatchSnapshot().catch(() => {});
     }

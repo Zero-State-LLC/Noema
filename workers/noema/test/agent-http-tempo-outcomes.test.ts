@@ -10,7 +10,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks(
 for (const trigger of ["alarm", "command"] as const) {
   for (const { acknowledge, failedSlot } of [
     { acknowledge: true, failedSlot: false }, { acknowledge: false, failedSlot: false },
-    ...(trigger === "alarm" ? [{ acknowledge: true, failedSlot: true }] : []),
+    { acknowledge: true, failedSlot: true }, { acknowledge: false, failedSlot: true },
   ]) {
     it(`retains every ${trigger}-resolved slot only after SQL ${acknowledge ? "acceptance" : "rejection"}${failedSlot ? " including failed actions" : ""}`, async () => {
       const clock = 1_800_000_000_000;
@@ -65,6 +65,7 @@ for (const trigger of ["alarm", "command"] as const) {
         resolution = h.runAlarm();
       }
       if (acknowledge) {
+        await expect.poll(() => commits, { timeout: 500 }).toBe(1);
         await started;
         // Another player's optimistic reducer result must not escape as a receipt.
         const premature = await (await h.hit("/v1/command", envelopes[0], tokens[0])).json() as { ok: boolean; events?: unknown[] };
