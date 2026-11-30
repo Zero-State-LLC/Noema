@@ -29,6 +29,8 @@ jobs:
       WRANGLER_SEND_METRICS: 'false'
     steps:
     - name: Verify manually selected source
+      id: source_guard
+      working-directory: ${{ github.workspace }}
       env:
         CI_EVENT: ${{ github.event_name }}
         EXPECTED_SHA: ${{ inputs.expected_sha }}
@@ -102,6 +104,8 @@ jobs:
       WRANGLER_SEND_METRICS: 'false'
     steps:
     - name: Verify manually selected source
+      id: source_guard
+      working-directory: ${{ github.workspace }}
       env:
         CI_EVENT: ${{ github.event_name }}
         EXPECTED_SHA: ${{ inputs.expected_sha }}
@@ -138,7 +142,7 @@ jobs:
       run: npm test -- --maxWorkers=1 --no-file-parallelism
     - name: Typecheck Worker
       # Preserve independent typecheck diagnostics even when tests fail.
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && steps.source_guard.outcome == 'success' }}
       run: npm run typecheck
     - name: Exercise real local MUD lifecycle and restart
       # Fresh loopback-only workerd, generated local bindings, no hosted credentials.

@@ -29,6 +29,8 @@ def test_manual_dispatch_is_test_only_and_preserves_automatic_checks():
     assert not re.search(r"\bwrangler\s+(deploy|publish|secret)\b|\bsupabase\s+(db push|migration up)\b", text)
     assert text.count("EXPECTED_SHA: ${{ inputs.expected_sha }}") == 2
     assert text.count("ACTUAL_SHA: ${{ github.sha }}") == 2
+    assert text.count("- name: Verify manually selected source\n      id: source_guard\n      working-directory: ${{ github.workspace }}") == 2
+    assert "if: ${{ !cancelled() && steps.source_guard.outcome == 'success' }}\n      run: npm run typecheck" in text
 
 
 @pytest.mark.parametrize("event,expected,actual,code", [

@@ -50,8 +50,8 @@ def test_runtime_ci_executes_checks_and_preserves_failure(tmp_path: Path, comman
     workflow = WORKFLOW.read_text()
     assert "continue-on-error:" not in workflow, "runtime failures must fail CI"
     conditions = re.findall(r"^\s*if: (.*)$", workflow, re.MULTILINE)
-    assert conditions == ["${{ !cancelled() }}"], "only failure-aware typecheck may be conditional"
-    assert "if: ${{ !cancelled() }}\n      run: npm run typecheck" in workflow
+    assert conditions == ["${{ !cancelled() && steps.source_guard.outcome == 'success' }}"], "typecheck remains failure-aware but cannot run after source rejection"
+    assert "if: ${{ !cancelled() && steps.source_guard.outcome == 'success' }}\n      run: npm run typecheck" in workflow
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
