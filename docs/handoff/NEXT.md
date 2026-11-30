@@ -1,5 +1,13 @@
 # Next
 
+## Current stop gate: incomplete offline HTTP rejection (2026-11-30 18:46Z)
+
+- Runner source1fa8efede40280b1fe9777e3250a2d6abb65a158 is qualified: actual paired campaign67/16/zero skips twice, full local native3312 passed/23 existing conditional skips, TypeScript PASS, 29 runner controls PASS. Fresh independent receipt7288081562 clears exact1fa8 with no major issues, and required build/Worker regression run46485663214 succeeds. Normal auto-merge remains disabled, not permission for a direct/admin merge.
+- Separate offline Chamber bug Noema#1014 is **NOT FIXED**. Initial full Python641 passed/1 failed/46 skipped reset during upload. Frozen SHUT_RD/ENOTCONN candidate passes focused macOS25/Linux10, but full Python still fails the unchanged legacy oversized-body test:651 passed/1 failed/46 skipped in71.56s. Headers now return413, then JSON-body read at tests/test_phase12_identity_auth.py:446 resets with errno54. Focused green is insufficient. Exact source/test hashes and both negative receipts: `../qualification/civilization-runner-workers-receipt.json` and `http-oversized-transport.md`.
+- The candidate HTTP source and new transport tests remain local, uncommitted and unpushed. No further repair or rerun after this second same-cause full-suite failure. Next requires the user's own words clearing the repeated-failure gate, then a new assertion-first experiment that demonstrates complete response delivery under late/in-flight upload, without weakening legacy assertions or increasing deadlines. No production, install, settings or fleet changes.
+
+## Prior runner handoff follows
+
 ## Current handoff: bounded runner repair (2026-11-30 18:31Z)
 
 - User cleared the repeated-failure stop gate with “diagnose and fix failures” at18:24:01Z. Actual runner diagnosis found unrestricted child Vitest concurrency, even when the parent campaign ran alone. Added positive `--max-workers`, default2, recorded in evidence. No application runtime or TypeScript test bytes changed from reviewed ea7db6dc.

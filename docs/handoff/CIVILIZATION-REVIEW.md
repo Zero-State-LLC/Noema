@@ -1,5 +1,13 @@
 # Living civilization source verdict and next work order
 
+## Current integration verdict, 2026-11-30 18:46Z
+
+Runner repair1fa8efede40280b1fe9777e3250a2d6abb65a158 passes two complete67-test paired campaigns, 29 runner controls, compiler and full default native3312/23 existing conditional skips. Independent exact-source receipt7288081562 reports no major issues, and build/Worker regression run46485663214 succeeds. These are runner/hosted qualifications, not complete offline HTTP clearance.
+
+Offline HTTP candidate **FAILED full integration** despite focused macOS25/Linux10 passing. The unchanged legacy oversized test receives413 then resets reading its JSON body. Latest full owning Python:651 passed/1 failed/46 skipped,71.56s. Original baseline:641/1/46, same reset cause. Candidate source SHA2562c53cb14bb786528e86faef05f8874501f7ef3c146dde50779ea648d4d00faef remains uncommitted, with new tests frozen. Noema#1014 and `../qualification/civilization-runner-workers-receipt.json` preserve the negative evidence. No third repair/rerun until the user clears the repeated-failure gate. No source repair, release or rollout is claimed.
+
+## Prior runner verdict follows
+
 ## Current runner repair verdict, 2026-11-30 18:31Z
 
 User authorized diagnosis and repair at18:24:01Z. Noema#1013 is reproduced in retained failure logs and repaired by explicit bounded Vitest concurrency: default2, positive override, recorded command/metadata. No runtime application or TypeScript test bytes differ from reviewed ea7db6dc. Assertion-first default-command RED preceded root implementation. The unchanged independent controls pass13 tests, prior runner/provenance controls pass16, and the actual complete paired SDK/Orin/Accepted-Specs campaign now passes67 tests across16 files with zero skips, schema PASS and six-domain source stability PASS. The formerly timed-out constructed-route case takes1257ms without changing its5000ms deadline. See `../qualification/civilization-runner-workers.md` and its independent test receipt.
