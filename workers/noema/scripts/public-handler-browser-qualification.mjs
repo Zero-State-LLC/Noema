@@ -2,7 +2,8 @@
 // No hosted target, production service, provider call or browser inhabit commands.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
+import { localBrowserRun } from "./local-browser-run.mjs";
 import { join, dirname, resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
@@ -10,12 +11,10 @@ import { createHash } from "node:crypto";
 import { build } from "esbuild";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const scratch = process.env.JCODE_SCRATCH_DIR;
-assert(scratch, "JCODE_SCRATCH_DIR must point outside repository");
-const temp = await mkdtemp(join(scratch, "public-handler-browser-"));
-const sources = ["src/watch.ts", "src/watch-live.ts", "src/landing.ts", "src/play-traces.ts", "src/world-do.ts", "src/index.ts", "test/agent-http-do-fixture.ts", "test/public-projection-qualification-fixture.ts", "scripts/public-handler-browser-qualification.mjs"];
+const sources = ["src/watch.ts", "src/watch-live.ts", "src/landing.ts", "src/play-traces.ts", "src/world-do.ts", "src/index.ts", "test/agent-http-do-fixture.ts", "test/public-projection-qualification-fixture.ts", "scripts/public-handler-browser-qualification.mjs", "scripts/local-browser-run.mjs"];
 const hashes = async () => Object.fromEntries(await Promise.all(sources.map(async p => [p, createHash("sha256").update(await readFile(join(root, p))).digest("hex")])));
 const before = await hashes();
-const receipt = { schema: "noema-local-public-handler-browser/1", source_base: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(), generated_at: new Date().toISOString(), source_hashes: before, cases: [], limits: [
+const receipt = { schema: "noema-local-public-handler-browser/1", source_base: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(), generated_at: new Date().toISOString(), source_tree_clean: execFileSync("git", ["status", "--porcelain", "--untracked-files=normal"], { cwd: root, encoding: "utf8" }).trim() === "", source_hashes: before, cases: [], limits: [
   "Real local Chromium and actual Worker/DO handlers with synthetic retained in-memory storage, not workerd, SQL, production or hosted acceptance.",
   "Home has a one-shot fetch: recovery is a fresh navigation, not an invented refresh/poll feature.",
   "WATCH text mode only. CSS viewports are not physical devices or assistive technology.",
@@ -24,8 +23,13 @@ const receipt = { schema: "noema-local-public-handler-browser/1", source_base: e
 let browser, server;
 const nativeFetch = globalThis.fetch;
 let externalFetches = 0;
+const run = await localBrowserRun(root, scratch, "public-handler-browser");
+const temp = run.temp;
 try {
   globalThis.fetch = () => { externalFetches++; throw new Error("Fixture forbids outbound application fetch"); };
+  assert.throws(() => globalThis.fetch("https://noema-outbound-control.invalid/application"), /Fixture forbids outbound application fetch/);
+  assert.equal(externalFetches, 1);
+  externalFetches = 0;
   await build({ entryPoints: [join(root, "test/public-projection-qualification-fixture.ts")], bundle: true, platform: "node", format: "esm", outfile: join(temp, "fixture.mjs"), logLevel: "silent" });
   const f = await import(pathToFileURL(join(temp, "fixture.mjs")).href);
   const h = f.harness(f.projectionWorld(1));
@@ -46,11 +50,12 @@ try {
       res.end(body);
     } catch { res.writeHead(500).end("Local fixture handler error"); }
   });
+  run.ownServer(server);
   server.on("upgrade", (_req, socket) => socket.destroy());
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
-  browser = await chromium.launch({ executablePath: process.env.CHROME_EXECUTABLE, headless: true, args: ["--no-sandbox"] });
+  browser = await run.ownBrowser(chromium.launch({ executablePath: process.env.CHROME_EXECUTABLE, headless: true, handleSIGINT: false, handleSIGTERM: false, args: ["--no-sandbox"] }));
   receipt.browser = browser.version();
   const context = await browser.newContext();
   const blocked = [];
@@ -58,6 +63,11 @@ try {
     if (route.request().url().startsWith(base + "/")) return route.continue();
     blocked.push(route.request().url()); return route.abort();
   });
+  const control = await context.newPage();
+  const controlResult = await control.goto("https://noema-outbound-control.invalid/probe").then(() => "escaped", () => "blocked");
+  assert.equal(controlResult, "blocked");
+  assert.deepEqual(blocked, ["https://noema-outbound-control.invalid/probe"]);
+  await control.close();
   // Capture poll callbacks without waiting 10s. Application rendering/fetch are unchanged.
   await context.addInitScript(() => {
     const original = window.setInterval;
@@ -146,19 +156,19 @@ try {
   const worldCalls = h.calls.filter(c => ["/watch", "/watch-map", "/command"].includes(c.path));
   assert(worldCalls.length > 0);
   assert(worldCalls.every(c => c.name === "test.hosted-canonical.transport-boundary"));
-  receipt.controls = { actualHandlerResponses: responseBodies.length, outboundApplicationFetches: externalFetches, blockedExternalBrowserRequests: blocked.length,
+  assert.deepEqual(blocked, ["https://noema-outbound-control.invalid/probe"]);
+  receipt.world_id = worldCalls[0].name;
+  receipt.controls = { outboundBrowserPositiveControl: true, outboundApplicationPositiveControl: true, unexpectedOutboundBrowserRequests: 0, actualHandlerResponses: responseBodies.length, outboundApplicationFetches: externalFetches, blockedExternalBrowserRequests: blocked.length,
     allWorldHandlerCallsConfiguredWorld: true, worldHandlerCalls: worldCalls.length, localControlPlaneCalls: h.calls.length - worldCalls.length };
   await context.close(); await browser.close(); browser = null;
   await new Promise(resolve => server.close(resolve)); server = null;
   await assert.rejects(nativeFetch(base + "/v1/watch/live"));
   assert.deepEqual(await hashes(), before);
   receipt.controls.listenerClosed = true; receipt.controls.sourceHashesUnchanged = true;
-  const out = process.env.PUBLIC_HANDLER_RECEIPT || join(scratch, "public-handler-browser-receipt.json");
-  await writeFile(out, JSON.stringify(receipt, null, 2) + "\n");
+  await run.close();
+  const out = await run.receipt(process.env.PUBLIC_HANDLER_RECEIPT, receipt);
   console.log(JSON.stringify({ browser: receipt.browser, cases: receipt.cases.length, controls: receipt.controls, receipt: out }));
 } finally {
   globalThis.fetch = nativeFetch;
-  if (browser) await browser.close();
-  if (server) await new Promise(resolve => server.close(resolve));
-  await rm(temp, { recursive: true, force: true });
+  await run.close();
 }

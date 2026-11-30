@@ -2,7 +2,8 @@
 // No production target option. Output contains bounded observations, not acceptance.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
+import { localBrowserRun } from "./local-browser-run.mjs";
 import { join, dirname, resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
@@ -11,10 +12,8 @@ import { build } from "esbuild";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const scratch = process.env.JCODE_SCRATCH_DIR;
-assert(scratch, "Set JCODE_SCRATCH_DIR to an outside-repository scratch directory");
-const temp = await mkdtemp(join(scratch, "trace-browser-"));
 const sha = data => createHash("sha256").update(data).digest("hex");
-const sources = ["src/play-traces.ts", "src/watch-live.ts", "src/watch.ts", "src/play-ui.ts", "test/trace-browser-qualification-fixture.ts", "scripts/trace-browser-qualification.mjs"];
+const sources = ["src/play-traces.ts", "src/watch-live.ts", "src/watch.ts", "src/play-ui.ts", "test/trace-browser-qualification-fixture.ts", "scripts/trace-browser-qualification.mjs", "scripts/local-browser-run.mjs"];
 const hashes = async () => Object.fromEntries(await Promise.all(sources.map(async f => [f, sha(await readFile(join(root, f)))])));
 const before = await hashes();
 let browser;
@@ -23,12 +22,14 @@ let base;
 let active = { family: "scar", revision: 1 };
 let reads = 0;
 const receipt = { schema: "noema-local-trace-qualification/1", source_base: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),
-  generated_at: new Date().toISOString(), source_hashes: before, watch: [], ordering: [], consequences: [], controls: {}, limits: [
+  generated_at: new Date().toISOString(), source_tree_clean: execFileSync("git", ["status", "--porcelain", "--untracked-files=normal"], { cwd: root, encoding: "utf8" }).trim() === "", source_hashes: before, watch: [], ordering: [], consequences: [], controls: {}, limits: [
     "Local HTTP server, synthetic state and shipped WATCH renderer, not Worker/SQL/hosted readback.",
     "Consequence HTML is synthetic markup around shipped plain-text helpers, not an official client or restored human PLAY.",
     "CSS viewports are not physical devices, assistive technology or comprehension testing.",
     "Local containment CSP and blocked external requests are not production header verification.",
   ] };
+const run = await localBrowserRun(root, scratch, "trace-browser");
+const temp = run.temp;
 try {
   await build({ entryPoints: [join(root, "test/trace-browser-qualification-fixture.ts")], bundle: true, platform: "node", format: "esm", outfile: join(temp, "fixture.mjs"), logLevel: "silent" });
   const fixture = await import(pathToFileURL(join(temp, "fixture.mjs")).href);
@@ -58,13 +59,25 @@ try {
       res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify({ ready: true }));
     } else { res.writeHead(404).end(); }
   });
+  run.ownServer(server);
   server.on("upgrade", (_req, socket) => socket.destroy());
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${server.address().port}`;
-  browser = await chromium.launch({ executablePath: process.env.CHROME_EXECUTABLE, headless: true, args: ["--no-sandbox"] });
+  browser = await run.ownBrowser(chromium.launch({ executablePath: process.env.CHROME_EXECUTABLE, headless: true, handleSIGINT: false, handleSIGTERM: false, args: ["--no-sandbox"] }));
   receipt.browser = browser.version();
   const context = await browser.newContext();
-  await context.route("**/*", route => route.request().url().startsWith(base + "/") ? route.continue() : route.abort());
+  const blocked = [];
+  await context.route("**/*", route => {
+    if (route.request().url().startsWith(base + "/")) return route.continue();
+    blocked.push(route.request().url()); return route.abort();
+  });
+  // A real attempted request to a reserved non-routable name must reach the route guard.
+  const control = await context.newPage();
+  const response = await control.goto("https://noema-outbound-control.invalid/probe").then(() => "escaped", () => "blocked");
+  assert.equal(response, "blocked");
+  assert.deepEqual(blocked, ["https://noema-outbound-control.invalid/probe"]);
+  await control.close();
+  receipt.controls.outboundBrowserPositiveControl = true;
   // Suppress only WATCH's 10s poll to isolate startup/manual-refresh evidence.
   await context.addInitScript(() => {
     const original = window.setInterval;
@@ -151,11 +164,11 @@ try {
   receipt.controls.localListenerClosed = true;
   assert.deepEqual(await hashes(), before);
   receipt.controls.productionSourceHashesUnchanged = true;
-  await writeFile(process.env.TRACE_RECEIPT || join(scratch, "trace-browser-receipt.json"), JSON.stringify(receipt, null, 2) + "\n");
-  console.log(JSON.stringify({ browser: receipt.browser, watchCases: receipt.watch.length, orderingCases: receipt.ordering.length, consequenceCases: receipt.consequences.length, controls: receipt.controls, receipt: process.env.TRACE_RECEIPT || join(scratch, "trace-browser-receipt.json") }));
+  assert.deepEqual(blocked, ["https://noema-outbound-control.invalid/probe"]);
+  receipt.controls.unexpectedOutboundBrowserRequests = 0;
+  await run.close();
+  const out = await run.receipt(process.env.TRACE_RECEIPT, receipt);
+  console.log(JSON.stringify({ browser: receipt.browser, watchCases: receipt.watch.length, orderingCases: receipt.ordering.length, consequenceCases: receipt.consequences.length, controls: receipt.controls, receipt: out }));
 } finally {
-  if (browser) await browser.close();
-  if (server) await new Promise(resolve => server.close(resolve));
-  // Keep only the explicitly requested receipt, never a generated executable bundle.
-  await rm(temp, { recursive: true, force: true });
+  await run.close();
 }
