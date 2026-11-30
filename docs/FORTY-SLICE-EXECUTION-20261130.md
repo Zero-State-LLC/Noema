@@ -10,10 +10,11 @@ This ledger records bounded deliverables, not forty verified product invariants.
 | 06-10 | Storage `f5b7ced`, `54079d5`, integrated here | Twelve measured byte-pressure, replay-growth, post-ACK failure and HTTP/WS identity characterizations. Exact outcome-preserving storage policy is **not implemented**. |
 | 11-15 | Materials `81bce8f`, PR #990 | Authenticated REFINE/CONVERT, all-material reconciliation and failed-action self-holdings repair. 3,112 Worker tests passed, 23 skipped. Coordinator independently reran 82 relevant tests and tracked types. |
 | 16-20 | Agent boundaries `a2aa0ae`, PR #992 | 175 maintained parser/effect/privacy and actual-handler fixture tests passed. No new human PLAY parser, hosted rollout or universal grammar proof. |
+| 26-30 | Traces `a851e08`, PR #994 | Two TDD-confirmed ordering repairs, provenance and committed-cycle expiry controls. 3,076 Worker tests passed, 23 skipped. Coordinator independently reran 56 focused tests and tracked types. Actual Chrome WATCH escaping and explicitly synthetic consequence layouts are bounded in the companion packet. |
 | 31-34 | WATCH `beedd2d`, PR #992 | Genuine permutation red/green headline repair, 206 selected tests, local Chromium keyboard/disclosure/reflow observations. No positive causal-chain feature, hosted privacy sweep or complete AT matrix. |
 | 36-39 | Home `0a5e334`, integrated here | 223 existing tests, 12 local Chromium fallback cases, two local transfer samples, admission and first-read assessment packet. No real email, human study or actual AT execution. |
 
-Tempo/platform slices 21-25 and trace/consequence slices 26-30 are tracked in their separate implementation lanes. Their final receipts must be integrated before those rows can be marked delivered. No unexecuted lane is counted as passed here.
+Tempo/platform slices 21-25 have a local packet at `ad28cc9`: actual workerd alarm delivery after request-free idle and isolated authenticated HTTP/WS overlap, with synthetic REST explicitly labeled. A strict default-target overlap control remains RED: a duplicate request resets the live candidate before joining the pending result. Product repair and final integrated qualification are in progress. Hosted proof remains not_run, hibernation not_observed.
 
 ## Required decisions and external acceptance
 
@@ -27,6 +28,6 @@ Tempo/platform slices 21-25 and trace/consequence slices 26-30 are tracked in th
 
 ## Review and rollout
 
-Applicable independent review and green required CI remain prerequisites to merge. Copilot requests provide partner-agent findings, not a branch-protection bypass or approval fabrication. PR #984/#985 provenance is retained, not closed before integration is accepted. Historical issue states remain unchanged.
+Applicable independent review and green required CI remain prerequisites to merge. Fresh Copilot requests returned insufficient-quota comments, not completed reviews or approvals. Partner-agent review remains requested. Copilot requests provide partner-agent findings, not a branch-protection bypass or approval fabrication. PR #984/#985 provenance is retained, not closed before integration is accepted. Historical issue states remain unchanged.
 
 No production deployment, SQL migration, provider resource, compute/billing change or real email was performed. Source publication uses fresh read-only Supabase Automatic branching OFF and branch-inventory checks before/after publication and readiness transitions, without toggling settings. The production Disk IO warning is not claimed resolved by these local checks.
