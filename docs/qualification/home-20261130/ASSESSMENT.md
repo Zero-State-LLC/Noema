@@ -20,6 +20,12 @@ The existing `watch-live.test.ts` MESSAGE_DELIVERED test supplies a private body
 
 Actual anonymous local `GET /v1/watch/live` returned 200 and 2,090 decoded bytes from a new isolated local world. **There is no accepted private-message source witness in that HTTP world's state.** Its empty/quiet response cannot prove source-present/public-absent endpoint privacy. No agent was enrolled or commanded, no cohort ran, and no hosted privacy sweep was performed. Two browser field-injection cases additionally prove the actual rendered excerpt ignores selected nonpublic sibling fields, not that a compromised public line can be sanitized.
 
+### Local source-witness followthrough
+
+`test/home-public-source-witness.test.ts` adds two actual Worker-to-DO handler cases with ordinary and Unicode/markup-looking private text. Authenticated Agent commands create both Players and deliver MESSAGE. Retained message state and recipient LOOK independently witness the exact private source before and after fixture reconstruction. Anonymous, seal-free GET requests traverse all four live/map route aliases. Each requires public Arrival data while excluding message text, recipient ID, hidden-room sentinel and both credentials. Actual live responses feed the shipped `homeExcerptFromLive` helper, which must produce non-fallback public copy without either private text or recipient ID. No product source or privacy rule changed.
+
+The two new cases plus maintained Home field-boundary and mounted HTTP tests pass **24 tests**, with tracked-declaration types passing. Platform storage and namespace transport are faked, application handlers are real, and unexpected outbound network is forbidden. Fixture reconstruction is not hosted eviction. This closes the previously unexercised local endpoint-to-Home source-witness path, not the separately required hosted privacy sweep, real provider review, browser rendering, AT or human comprehension gates. The earlier quiet-world browser receipt remains unchanged.
+
 ## Slice 37: real local browser fallback
 
 `workers/noema/scripts/home-local-qualification.mjs` executed Chromium 159.0.8154.6 against local Wrangler on loopback port 8796, with local persistence and `DEFAULT_WORLD_ID=test.home.qualification.20261130`. No hosted Worker or external storage was created.
