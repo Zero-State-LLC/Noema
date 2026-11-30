@@ -54,6 +54,10 @@ async function scenario(pg, script, mode, repair) {
   const rpc = [];
   const timeline = [];
   const runtime = { disposed: false };
+  const interruptPending = mode === 'pending-runtime-interruption';
+  let interruptionStarted = false;
+  let sqlExecutions = 0;
+  const rpcResumed = deferred();
   const lostAcknowledgment = mode.startsWith('ack-loss-');
   const pendingReplay = mode.startsWith('pending-');
   const overlapping = mode.startsWith('overlap') || pendingReplay;
@@ -61,7 +65,8 @@ async function scenario(pg, script, mode, repair) {
   let unavailableHeadReads = 0;
   const head = () => JSON.parse(pg.sql('SELECT row_to_json(t) FROM noema_world_heads t;'));
 
-  // This adapter changes only transport. Every RPC executes the real SQL function.
+  // This adapter changes only transport. Delivered RPCs execute real SQL,
+  // except the explicit pre-SQL interruption barrier, which never delivers one.
   const remote = async (input, init) => {
     const request = input?.url && typeof input.json === 'function'
       ? input : new Request(String(input), init);
@@ -92,8 +97,14 @@ async function scenario(pg, script, mode, repair) {
     if (overlapping && ordinal === 1) {
       held.resolve();
       await release.promise;
+      if (interruptPending && interruptionStarted) {
+        timeline.push('pending-rpc-cancelled-before-sql');
+        rpcResumed.resolve();
+        return new Response('owned runtime interrupted before SQL execution', { status: 503 });
+      }
     }
     try {
+      sqlExecutions++;
       entry.response = JSON.parse(pg.sql('SET ROLE service_role; ' + rpcSql(body)));
     } catch (error) {
       // PostgREST exposes the exception text, not psql's ERROR/CONTEXT wrapper.
@@ -187,6 +198,43 @@ async function scenario(pg, script, mode, repair) {
     };
     const order = mode === 'overlap-ba' ? [b, a] : [a, b];
     const first = run(order[0]);
+    if (interruptPending) {
+      // Attach rejection observation immediately. Runtime disposal interrupts a
+      // real workerd request, not just a synthetic client response promise.
+      let originalFinished = false;
+      const observed = first.then(result => {
+        originalFinished = true;
+        return { kind: 'response', result };
+      }, error => {
+        originalFinished = true;
+        return { kind: 'transport-error', message: String(error.message) };
+      });
+      await bounded(held.promise);
+      assert.equal(rpc.length, 1);
+      assert.equal(sqlExecutions, 0);
+      assert.equal(originalFinished, false, 'original request remains pending at the RPC barrier');
+      const canonicalBefore = head();
+      interruptionStarted = true;
+      timeline.push('runtime-dispose-start');
+      // Keep RPC held until the actual owned workerd runtime is gone.
+      await bounded(mf.dispose());
+      runtime.disposed = true;
+      timeline.push('runtime-dispose-complete');
+      release.resolve();
+      await bounded(rpcResumed.promise);
+      const outcome = await bounded(observed);
+      assert.equal(outcome.kind, 'transport-error', 'runtime interruption must not publish an action result');
+      assert.notEqual(outcome.message, 'local acceptance timeout', 'a harness timeout is not runtime interruption evidence');
+      assert.equal(sqlExecutions, 0);
+      assert.deepEqual(head(), canonicalBefore);
+      assert.equal(canonicalBefore.revision, 0);
+      assert.equal(JSON.parse(pg.sql('SELECT count(*) FROM noema_settled_events;')), 0);
+      assert.equal(JSON.parse(pg.sql('SELECT count(*) FROM noema_canonical_settlements;')), 0);
+      assert.deepEqual(economic(head().state_json), economic(seed));
+      assert.ok(timeline.indexOf('runtime-dispose-complete') < timeline.indexOf('pending-rpc-cancelled-before-sql'));
+      return { runtime, mode, repair, original_pending_at_barrier: true, outcome,
+        sql_executions: sqlExecutions, revision: canonicalBefore.revision, rpc, timeline };
+    }
     if (lostAcknowledgment) {
       const original = await first;
       assert.equal(original.ok, false, 'lost SQL acknowledgment cannot fabricate public success');
@@ -334,7 +382,7 @@ async function scenario(pg, script, mode, repair) {
     };
   } finally {
     release.resolve();
-    await bounded(mf.dispose());
+    if (!runtime.disposed) await bounded(mf.dispose());
     runtime.disposed = true;
   }
 }
@@ -365,7 +413,7 @@ if (!process.argv.includes('--run-local')) {
       for (const mode of ['sequential-ab', 'overlap-ab', 'overlap-ba',
         ...(repair ? ['pending-accept-head-unavailable', 'pending-reject-head-unavailable',
           'pending-look-accept-head-unavailable', 'pending-look-reject-head-unavailable',
-          'ack-loss-readable', 'ack-loss-unavailable'] : [])]) {
+          'ack-loss-readable', 'ack-loss-unavailable', 'pending-runtime-interruption'] : [])]) {
         evidence.scenarios.push(await scenario(pg, bundle.outputFiles[0].text, mode, repair));
       }
     } finally {
