@@ -1,5 +1,16 @@
 # Next
 
+## Living civilization source candidate (2026-11-30 16:10Z)
+
+- Operator requested cross-repository civilization evolution, with private cognition outside canonical authority and no uncontrolled production target. Runtime branch `feat/civilization-observation` is based on main `e02f49ef0700e9bb731f0e1cdc24d1ec424c9bbf`. Product source `732d3b089fe164393bb59a9bb9cbe5c469f93b79`; complete-schema/test follow-up `ec1f6c751e86c2ade71eff1ffcea3fe8e3c0bee2`. No deployment, migration, client release or fleet installation occurred.
+- Implemented explicit negotiated authenticated OBSERVE, immutable fail-closed identity publication, unchanged legacy command bytes, existing-public-data WATCH inhabitant follow/history with honest stale/high-water state, and in-flight-only WATCH projection coalescing. No new world mechanic, public exposure field, project subsystem, writer, service or datastore.
+- OBSERVED exact test follow-up: full native suite **3272 passed,23 conditional skips**,115.17 s, and full native TypeScript check passed. Seven-file29-test actual HTTP Gateway/DO/SDK/Orin campaign passes with the complete Draft schema validating raw response and rejecting missing-identity/malformed-gameplay controls. Owning Python REVIEW at product source passed612 tests/46 skips; final-head guard is to be rerun before publication. Browser receipts cover real candidate3D, responsive375/320/414/768, follow/history, privacy and TEXT/reduced-motion fallback, but not physical-device/assistive-technology qualification.
+- Owning contract Specs PR483 exact`25ee4ae` has green build and fresh independent Codex no-major-issues receipt7284193058. It remains Draft, not accepted. SDK PR64 originaldcefad8 has valid P1 socket-binding rollback finding4741806257, repaired tests-first in5ee1dc4; full new guard/review are pending. Orin PR308 e688e97 has all11 checks green and independent completed/no-findings receipt7284157428, stacked on unmerged305→297. Its original physical892-pass receipt is being repeated against repairedSDK before promotion.
+- Full architecture, compatibility matrix, gap boundaries, owner decisions and staged rollback: `docs/qualification/living-civilization-delivery.md`. Detailed evidence: identity/campaign/WATCH/browser/read-performance files beside it. Source/runtime fixtures do not prove production PostgreSQL recovery, sustained spectator settlement impact or live agent effectiveness. Keep accessibility783/784 and research/cohort gates open.
+- Next: finish repaired-SDK paired qualification, publish runtime PR referencing issues1005/1006/1007 and DraftSpecs483/SDK64/Orin308, obtain fresh exact-head CI and independent source review, repair findings. Do not auto-land an unaccepted protocol change or infer deployment from the standing source merge grant. Reverify independent recoveryPR1004 and related conflict stacks before any rollout. Explicit contract, release, deployment, installation and named canary authorizations remain separate.
+
+## Historical handoff follows
+
 The current hand-off: latest review verdict and the next work order. Whoever finishes a slice or a review overwrites this file. Read it at the start of a session.
 
 ## PR985 local main integration (2026-11-30)
