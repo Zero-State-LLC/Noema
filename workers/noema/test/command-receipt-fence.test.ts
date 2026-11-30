@@ -266,4 +266,54 @@ describe("command receipt follow-ups", () => {
     expect(await send({ ...again, request_id: "request.again.changed", arguments: { note: "different" } }))
       .toMatchObject({ ok: false, error: { code: "IDEMPOTENCY_CONFLICT" } });
   });
+
+  it("backs off WATCH verification after a head read failure", async () => {
+    const { watch } = createObject();
+    const sql = fakeCanonicalSql();
+    vi.stubGlobal("fetch", sql.fetch);
+    let now = 1_800_000_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      sql.failHeadReads(1);
+      expect(await watch()).toMatchObject({ error: { code: "SETTLEMENT_RESYNC" } });
+      const afterFailure = sql.headReads();
+      expect(afterFailure).toBe(1);
+      expect(await watch()).toMatchObject({ error: { code: "SETTLEMENT_RESYNC" } });
+      expect(sql.headReads()).toBe(afterFailure);
+      now += 60_000;
+      expect(await watch()).toMatchObject({ sequence: 1 });
+      expect(sql.headReads()).toBe(afterFailure + 1);
+      expect(sql.fullHeadReads()).toBe(0);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("shares one verification across concurrent WATCH requests", async () => {
+    const { watch } = createObject();
+    const fence = { revision: 1, sequence: 1, writer_generation: "do.1", ledger_head_digest: null };
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const fetch = vi.fn(async () => { await gate; return Response.json([fence]); });
+    vi.stubGlobal("fetch", fetch);
+    const views = Promise.all([watch(), watch(), watch()]);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release();
+    for (const view of await views) expect(view).toMatchObject({ sequence: 1 });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-saves a matching head after a local save failure without a full head read", async () => {
+    const { send, watch, values, failSave } = createObject();
+    const sql = fakeCanonicalSql();
+    vi.stubGlobal("fetch", sql.fetch);
+    failSave();
+    expect((await send()).ok).toBe(true);
+    expect(values.get("world_meta")).toMatchObject({ revision: 1 });
+    const fullReads = sql.fullHeadReads();
+    expect(await watch()).toMatchObject({ sequence: 2 });
+    expect(sql.fullHeadReads()).toBe(fullReads);
+    expect(values.get("world_meta")).toMatchObject({ revision: 2 });
+  });
 });

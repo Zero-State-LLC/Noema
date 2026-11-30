@@ -120,6 +120,10 @@ import {
 
 class CommandProjectionUnavailable extends Error {}
 
+/** First retry delay after a failed command projection check; doubles up to the cap. */
+const COMMAND_VERIFY_BACKOFF_MS = 1_000;
+const COMMAND_VERIFY_BACKOFF_CAP_MS = 30_000;
+
 type WorldState = WorldRuntime;
 type Room = RoomState;
 
@@ -286,6 +290,10 @@ export class NoemaWorldDO {
   private commandQueue: Promise<void> = Promise.resolve();
   private commandCacheNeedsRepair = false;
   private commandCacheVerified = false;
+  /** Single-flight and backoff for projection checks, so WATCH cannot amplify a DB incident. */
+  private commandVerification: Promise<boolean> | null = null;
+  private commandVerifyFailures = 0;
+  private commandVerifyRetryAt = 0;
 
   private serializesWorldWrites(): boolean {
     return this.env.NOEMA_COMMAND_RECEIPTS === "1" || this.env.NOEMA_BOUNDED_REPLAY_STORAGE === "1";
@@ -1535,21 +1543,68 @@ export class NoemaWorldDO {
     }
   }
 
+  private noteCommandVerification(ok: boolean): void {
+    if (ok) {
+      this.commandVerifyFailures = 0;
+      this.commandVerifyRetryAt = 0;
+      return;
+    }
+    this.commandVerifyFailures = Math.min(this.commandVerifyFailures + 1, 16);
+    const delay = Math.min(COMMAND_VERIFY_BACKOFF_MS * 2 ** (this.commandVerifyFailures - 1), COMMAND_VERIFY_BACKOFF_CAP_MS);
+    this.commandVerifyRetryAt = Date.now() + delay;
+  }
+
+  private commandVerificationBackingOff(): boolean {
+    return Date.now() < this.commandVerifyRetryAt;
+  }
+
   private async verifyCommandProjection(): Promise<boolean> {
     if (this.env.NOEMA_COMMAND_RECEIPTS !== "1" || (this.commandCacheVerified && !this.commandCacheNeedsRepair)) {
       return true;
     }
+    // Concurrent readers share one check; after a failed check, fail fast until
+    // the backoff expires instead of sending another head read.
+    if (this.commandVerification) return this.commandVerification;
+    if (this.commandVerificationBackingOff()) return false;
+    const pending = this.checkCommandProjection().then(
+      (ok) => { this.noteCommandVerification(ok); return ok; },
+      (error) => { this.noteCommandVerification(false); throw error; },
+    );
+    this.commandVerification = pending;
+    try {
+      return await pending;
+    } finally {
+      if (this.commandVerification === pending) this.commandVerification = null;
+    }
+  }
+
+  private async checkCommandProjection(): Promise<boolean> {
     const worldId = this.world!.world_id;
     const read = await getCommandHead(this.env, worldId);
     if (!read.ok) return false;
     const revision = this.meta!.revision ?? 0;
-    if (read.head?.revision === revision && read.head.sequence === this.world!.sequence && !this.commandCacheNeedsRepair) {
+    const matches = read.head?.revision === revision && read.head.sequence === this.world!.sequence;
+    if (matches && !this.commandCacheNeedsRepair) {
       this.commandCacheVerified = true;
       return true;
     }
     if (!read.head && revision === 0 && !this.commandCacheNeedsRepair && this.allowCanonicalBootstrap) {
       this.commandCacheVerified = true;
       return true;
+    }
+    if (
+      matches && read.head && revision > 0 &&
+      (!read.head.writer_generation || read.head.writer_generation === (this.meta!.writer_generation || "do.1"))
+    ) {
+      // The durable head is the one this object already holds; only the local
+      // save is outstanding. Persist it without re-reading the full head.
+      try {
+        this.commandCacheNeedsRepair = !(await this.save(this.meta!));
+      } catch {
+        this.commandCacheNeedsRepair = true;
+      }
+      this.commandCacheVerified = !this.commandCacheNeedsRepair;
+      return this.commandCacheVerified;
     }
     return this.repairCommandCache(worldId, read.head?.revision ?? 0);
   }
@@ -1583,7 +1638,15 @@ export class NoemaWorldDO {
     principal: PlayerPrincipal, envelope: CommandEnvelope, receipt: CommandReceiptBinding,
     durable: { revision: number; outcome: CommandResult },
   ): Promise<CommandResult> {
-    if (await this.repairCommandCache(this.world!.world_id, durable.revision)) {
+    // The SQL receipt alone proves the outcome. While head reads are failing,
+    // skip the full repair read and leave the projection for a later check.
+    if (this.commandVerificationBackingOff()) {
+      this.commandCacheNeedsRepair = true;
+      return durable.outcome;
+    }
+    const repaired = await this.repairCommandCache(this.world!.world_id, durable.revision);
+    this.noteCommandVerification(repaired);
+    if (repaired) {
       await this.finishReceiptProjections(principal, envelope, durable.outcome, receipt);
     }
     return durable.outcome;
