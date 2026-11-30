@@ -69,9 +69,15 @@ Use an existing interpreter containing the owning repository's test dependencies
 
 Preserve admitted identity, ledger history and settled effects on rollback. Do not return to unconditional generic INCIDENT completion merely to restore scheduling, erase held work or infer success from transport. A local configuration rollback cannot reverse settled world consequences. Independent recovery work remains separately owned and must be integrated/qualified before rollout.
 
+## Verified canonical source landing
+
+Specs PR483 normally merged at 2026-11-30T17:55:00Z as `abb7d18795299a4e22595678a4a88bce2007f198`. Independent receipt7287009947 at17:53:49Z explicitly cleared reviewed source `41f73d986f259af8184a134db10b9434572b89cb`; its required build succeeded. Accepted0145/0147 and Draft0146 now have merged canonical source, not a deployment. Specs child482 is closed, while broader program481 and mechanic decision484 remain open.
+
+Runtime integration `d408f75bdb30c9495b1f4630d8344e0917dd8ccb` reconciles landed WATCH main56b7d87. Required build and Worker regression succeeded in run46478926920, fetched18:00Z. The first simultaneous local full-native/vertical qualification hit unchanged test/process deadlines under contention: native3303 passed/3 timed out/23 skipped; vertical54 passed/7 timed out, with six-domain source stability PASS. Those failures remain preserved, not silently relabeled or removed. A sequential unchanged-source retry follows without raising timeouts or weakening assertions. Owning Python REVIEW on integrated d408 passed629/46 conditional skips in115.13s. The first fresh review is actionable, not clearance: Codex review6117634079 on exactd408 at18:00:26Z reports finding4743313102, successful canonical recovery can preserve overdue ordinary COLLECT work but return before close/resume rearm. An independent actual-interface regression captured three assertion failures and two passing refusal controls on unchanged d408 before source repair. Root then changed only the successful recovered/save path to use the existing `rearmHeld` option; failed recovery returns before scheduling. Defect1012 owns this correction. The single-worker d408 retry was cancelled before source mutation and its partial log is retained without a PASS claim. Full new-source validation and another exact-source review must follow the correction.
+
 ## Remaining continuation
 
-1. Finish full exact-source validation and independent review of this runtime repair and the accepted/Draft Specs package.
+1. Finish full exact-source validation and independent review of this runtime repair. The accepted/Draft Specs package is already merged and independently cleared.
 2. Obtain eligible protected review and normal landing, not a direct/admin substitute for disabled auto-merge.
 3. Review Draft0146's explicit attribution, action-slot/deadline trade-off, terminal mapping, opt-in versioning and finite persistence design before any mechanic acceptance or implementation.
 4. Separately authorize/qualify recovery deployment ordering, release, migration and canary/fleet installation. Accessibility783/784, new exposure and research promotion remain open.

@@ -1015,7 +1015,8 @@ export class NoemaWorldDO {
         this.meta!.settlement_ok = true;
         await this.state.storage.put("world_meta", this.meta);
         await this.save();
-        await this.scheduleTempoAlarm(Date.now());
+        // Canonical recovery is also a successful exit from the incident hold.
+        await this.scheduleTempoAlarm(Date.now(), { rearmHeld: true });
         return Response.json({
           ok: true,
           status: this.meta!.status,

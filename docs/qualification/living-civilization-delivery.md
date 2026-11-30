@@ -2,7 +2,7 @@
 
 ## Current owner acceptance, 2026-11-30 17:27Z
 
-The owner accepted the explicit opt-in authenticated observation contract and admitted-action lifecycle clarification. Specs candidate `41f73d986f259af8184a134db10b9434572b89cb` records Accepted RFC0145 and RFC0147. RFC0146 for evidenced agreement performance remains Draft only. See `civilization-owner-decisions.md` for current source verification and preserved proposal evidence. This supersedes earlier requests for those identity and lifecycle decisions, not their historical qualification receipts. Protected review, deployment, release and fleet gates remain separate.
+The owner accepted the explicit opt-in authenticated observation contract and admitted-action lifecycle clarification. Specs reviewed source `41f73d986f259af8184a134db10b9434572b89cb` records Accepted RFC0145 and RFC0147. PR483 normally merged at 2026-11-30T17:55:00Z as `abb7d18795299a4e22595678a4a88bce2007f198`, after fresh independent no-major-issues receipt7287009947 and successful required build. RFC0146 for evidenced agreement performance remains Draft only. WATCH PR1009 independently landed as main `56b7d874dda23eeb4b61dd7de3b1f949e0c15037`; runtime integration `d408f75bdb30c9495b1f4630d8344e0917dd8ccb` preserves those five executable/test/preview files byte-for-byte. Neither source merge is a release or deployment. See `civilization-owner-decisions.md` for current source verification and preserved proposal evidence. This supersedes earlier requests for those identity and lifecycle decisions, not their historical qualification receipts. Protected review, deployment, release and fleet gates remain separate.
 
 ## Historical implementation and qualification packet
 

@@ -1,5 +1,11 @@
 # Independent WATCH civilization delivery
 
+## Verified source landing, 2026-11-30
+
+GitHub reports PR1009 externally merged at 2026-11-30T17:41:25Z as `56b7d874dda23eeb4b61dd7de3b1f949e0c15037`, from reviewed head `ddb57808919fdb6f7c201111c54dd343ca3fa2c7`. This session did not perform that merge or change repository protection. Broader runtime integration `d408f75bdb30c9495b1f4630d8344e0917dd8ccb` reconciles the landed main, with all five WATCH executable/test/preview files byte-identical to main. The later WATCH-branch documentation commit `f27b7a3f22fb5f5626a2c34e463aa9e38fea970f` is outside the merged PR and is not claimed landed. Source landing is not deployment or assistive-technology qualification.
+
+## Historical extraction and qualification
+
 Status: SOURCE-ONLY, based on current-main `e02f49ef0700e9bb731f0e1cdc24d1ec424c9bbf`, fetched 2026-11-30 at16:32Z. No deployment or new public exposure.
 
 ## Why a separate candidate
