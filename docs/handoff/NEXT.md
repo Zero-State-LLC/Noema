@@ -1,5 +1,14 @@
 # Next
 
+## Independent WATCH-only source candidate (2026-11-30 16:34Z)
+
+- Operator requested continued independent slices while broader cross-repository review/decisions wait. Branch `feat/watch-civilization-follow` is based on freshly fetched main `e02f49ef0700e9bb731f0e1cdc24d1ec424c9bbf`. Existing accepted WATCH ADR0012 and runtime issue1006 own this public-only scope. It has no Draft identity, SDK, world writer or new exposure dependency.
+- Executable WATCH bytes match the independently cleared broader candidate repair9f1f2b9 exactly, proven by cmp. This candidate still receives its own exact-source native, owning-guard, browser and fresh independent review qualification. Detailed scope/landing/rollback: `docs/qualification/watch-civilization-landing.md`. Original tests-first RED and actual browser limits are preserved in the adjacent source/browser reports.
+- Do not claim deployment from a source merge. No production command, migration, release, installation, service change or canary is authorized. Normal branch protection applies, with no review/check bypass. Real assistive-technology acceptance783/784 remains separate.
+- PR1008 continues negotiated identity, read coalescing and accepted-mechanics campaigns. If this independent UI candidate actually lands, reconcile current main into1008 and verify identical WATCH content rather than applying duplicate edits. Contract acceptance and recovery/rollout gates remain unchanged.
+
+## Historical handoff follows
+
 The current hand-off: latest review verdict and the next work order. Whoever finishes a slice or a review overwrites this file. Read it at the start of a session.
 
 ## PR985 local main integration (2026-11-30)
