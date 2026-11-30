@@ -1,5 +1,13 @@
 # Next
 
+## Current handoff: staged HTTP repair qualified locally (2026-11-30 18:57Z)
+
+- User cleared the repeated-failure gate with `continue` at18:49:43.701Z. Independent real TCP regression reproduced late upload after413 headers causing reset54/BrokenPipe32 on prior source2c53cb14. Root replaced SHUT_RD with response-first flush/SHUT_WR and bounded discard:1MiB maximum,64KiB chunks, absolute250ms monotonic deadline, original timeout restored, no parsing/dispatch of rejected bytes.
+- Full mandatory owning Python now **660 passed/46 existing conditional skips**,65.46s, exit0. Unchanged legacy oversized-body assertion included. Final isolated Linux transport/helper/full legacy identity-auth subset **33 passed**, zero skips,10.09s. Six synthetic helper controls prove fixed byte/time limits, complementing real TCP tests. Source SHA256218d33fb54b1f222491fc400b3327ed41389fb3827e69ff23de8ea075c13182d. Exact commands, failed predecessors and frozen hashes: `../qualification/http-staged-rejection.md`. Historical negative receipts below remain unchanged.
+- Commit/push exact qualified source, obtain fresh independent review and required CI, and act on findings before delivery. No application Worker/TS, runner, SDK/Orin/Specs bytes changed in this offline repair. Repo auto-merge remains disabled as fetched18:55Z. No direct/admin merge, settings, release, install, deployment or fleet changes authorized. If final checks/review pass, source landing remains the operator gate, not another repair retry.
+
+## Historical repeated-failure handoff follows
+
 ## Current stop gate: incomplete offline HTTP rejection (2026-11-30 18:46Z)
 
 - Runner source1fa8efede40280b1fe9777e3250a2d6abb65a158 is qualified: actual paired campaign67/16/zero skips twice, full local native3312 passed/23 existing conditional skips, TypeScript PASS, 29 runner controls PASS. Fresh independent receipt7288081562 clears exact1fa8 with no major issues, and required build/Worker regression run46485663214 succeeds. Normal auto-merge remains disabled, not permission for a direct/admin merge.

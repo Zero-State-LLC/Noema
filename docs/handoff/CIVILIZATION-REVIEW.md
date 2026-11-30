@@ -1,5 +1,13 @@
 # Living civilization source verdict and next work order
 
+## Current HTTP source verdict, 2026-11-30 18:57Z
+
+After user `continue` at18:49:43Z, an independent actual late-upload regression reproduced the missing body-delivery race before root repair. The new staged teardown sends413 first, then flushes/SHUT_WR and discards at most1MiB under an absolute250ms deadline. It leaves existing response writes, request cap, legacy assertions and deadlines unchanged. Full owning Python **660 passed/46 existing conditional skips**,65.46s, and Linux final transport/helper/full legacy identity-auth subset **33 passed**,10.09s. Scoped lint, whitespace, AGENTS and machine checks pass. Exact hashes and bounded nonclaims are in `../qualification/http-staged-rejection.md`.
+
+Next: commit/push qualified source and await fresh exact-source independent review and required CI. Earlier full failure below remains historical evidence, not the current result. Runner1fa8/hosted ea7 and their paired/native evidence remain unchanged. No deployment, source landing or package activation follows. Normal auto-merge remains disabled, so operator landing is still gated after review/checks.
+
+## Historical failed integration verdict follows
+
 ## Current integration verdict, 2026-11-30 18:46Z
 
 Runner repair1fa8efede40280b1fe9777e3250a2d6abb65a158 passes two complete67-test paired campaigns, 29 runner controls, compiler and full default native3312/23 existing conditional skips. Independent exact-source receipt7288081562 reports no major issues, and build/Worker regression run46485663214 succeeds. These are runner/hosted qualifications, not complete offline HTTP clearance.
