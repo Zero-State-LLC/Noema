@@ -1,10 +1,11 @@
 # Next
 
-## Current handoff: staged HTTP repair qualified locally (2026-11-30 18:57Z)
+## Current handoff: staged HTTP repair source cleared (2026-11-30 19:05Z)
 
 - User cleared the repeated-failure gate with `continue` at18:49:43.701Z. Independent real TCP regression reproduced late upload after413 headers causing reset54/BrokenPipe32 on prior source2c53cb14. Root replaced SHUT_RD with response-first flush/SHUT_WR and bounded discard:1MiB maximum,64KiB chunks, absolute250ms monotonic deadline, original timeout restored, no parsing/dispatch of rejected bytes.
 - Full mandatory owning Python now **660 passed/46 existing conditional skips**,65.46s, exit0. Unchanged legacy oversized-body assertion included. Final isolated Linux transport/helper/full legacy identity-auth subset **33 passed**, zero skips,10.09s. Six synthetic helper controls prove fixed byte/time limits, complementing real TCP tests. Source SHA256218d33fb54b1f222491fc400b3327ed41389fb3827e69ff23de8ea075c13182d. Exact commands, failed predecessors and frozen hashes: `../qualification/http-staged-rejection.md`. Historical negative receipts below remain unchanged.
-- Commit/push exact qualified source, obtain fresh independent review and required CI, and act on findings before delivery. No application Worker/TS, runner, SDK/Orin/Specs bytes changed in this offline repair. Repo auto-merge remains disabled as fetched18:55Z. No direct/admin merge, settings, release, install, deployment or fleet changes authorized. If final checks/review pass, source landing remains the operator gate, not another repair retry.
+- Exact source `fcf9290409682403e7ee145f10eae9f03282818d` is committed and pushed. A second full owning guard passed660/46 in65.98s. Fresh independent receipt7288718061 at19:01:12Z reports no major issues on fcf9290409, without formal approval inference. Both required source checks succeeded in run46490284887. Machine-readable evidence: `../qualification/http-staged-rejection-receipt.json`. Verify the documentation-only final-head checks separately.
+- Next is normal protected source landing, not another repair retry. No application Worker/TS, runner, SDK/Orin/Specs bytes changed in this offline repair. Repo auto-merge remains disabled as fetched18:55Z. No direct/admin merge, settings, release, install, deployment or fleet changes authorized. An eligible maintainer must provide an authorized normal landing path.
 
 ## Historical repeated-failure handoff follows
 

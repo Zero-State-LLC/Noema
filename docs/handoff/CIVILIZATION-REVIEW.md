@@ -1,10 +1,12 @@
 # Living civilization source verdict and next work order
 
-## Current HTTP source verdict, 2026-11-30 18:57Z
+## Current HTTP source verdict, 2026-11-30 19:05Z
 
 After user `continue` at18:49:43Z, an independent actual late-upload regression reproduced the missing body-delivery race before root repair. The new staged teardown sends413 first, then flushes/SHUT_WR and discards at most1MiB under an absolute250ms deadline. It leaves existing response writes, request cap, legacy assertions and deadlines unchanged. Full owning Python **660 passed/46 existing conditional skips**,65.46s, and Linux final transport/helper/full legacy identity-auth subset **33 passed**,10.09s. Scoped lint, whitespace, AGENTS and machine checks pass. Exact hashes and bounded nonclaims are in `../qualification/http-staged-rejection.md`.
 
-Next: commit/push qualified source and await fresh exact-source independent review and required CI. Earlier full failure below remains historical evidence, not the current result. Runner1fa8/hosted ea7 and their paired/native evidence remain unchanged. No deployment, source landing or package activation follows. Normal auto-merge remains disabled, so operator landing is still gated after review/checks.
+Committed and pushed exact source `fcf9290409682403e7ee145f10eae9f03282818d` also passes a second complete owning guard660/46 in65.98s. Fresh independent receipt7288718061 at19:01:12Z explicitly reviews fcf9290409 with no major issues. Required build and Worker regression both succeed in run46490284887, optional preview skipped. This is not an inferred formal GitHub approval. Source/log hashes and CI/review pins: `../qualification/http-staged-rejection-receipt.json`. Documentation-only final-head checks are verified separately.
+
+Next: an eligible maintainer must provide an authorized normal source landing path because repository auto-merge remains disabled. Earlier full failure below remains historical evidence, not the current result. Runner1fa8/hosted ea7 and their paired/native evidence remain unchanged. No deployment, source landing or package activation is claimed, and no direct/admin merge or settings bypass is authorized.
 
 ## Historical failed integration verdict follows
 
