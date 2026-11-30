@@ -59,7 +59,11 @@ async function route(request) {
     assert.equal(url.searchParams.get('world_id'),'eq.'+world);
     const select = url.searchParams.get('select');
     const skinnyColumns = 'revision,writer_generation,sequence,ledger_head_digest';
-    assert.ok(select === '*' || select === skinnyColumns, 'unexpected canonical head projection');
+    // Explicit projections from settle.ts (WORLD_HEAD_META_SELECT / WORLD_HEAD_STATE_SELECT);
+    // head reads never use select=*. Exact-match allowlist: `select` is interpolated below.
+    const metaColumns = 'world_id,sequence,cycle,genesis_id,status,settlement_health,updated_at,revision,ledger_head_event_id,state_digest,writer_generation,ledger_head_digest';
+    const stateColumns = metaColumns + ',state_json';
+    assert.ok(select === stateColumns || select === metaColumns || select === skinnyColumns, 'unexpected canonical head projection');
     if (changeNextFence && select === skinnyColumns) {
       changeNextFence = false;
       const result = await pool.query(
@@ -71,7 +75,7 @@ async function route(request) {
     const result = await pool.query(
       `select row_to_json(h) as head from (select ${select} from public.noema_world_heads where world_id=$1) h`,[world]
     );
-    backendCalls.push({name:'head',projection:select === '*' ? 'full' : 'fence',ok:true});
+    backendCalls.push({name:'head',projection:select === stateColumns ? 'full' : select === metaColumns ? 'meta' : 'fence',ok:true});
     return reply(result.rows.map(row=>row.head));
   }
   if (method !== 'POST' || !url.pathname.startsWith('/rest/v1/rpc/')) return reply({code:'UNSUPPORTED_ROUTE'},404);
