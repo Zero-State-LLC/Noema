@@ -95,6 +95,7 @@ import {
 } from "./test-world";
 import { ATTEST_WORLD_ID, MINI_ENTRY_ROOM_ID, attestChamberState, miniChamberState } from "./mini-chamber";
 import type { CommandEnvelope, CommandResult, Env, PlayerPrincipal } from "./types";
+import { withoutReceiptBinding } from "./types";
 import {
   armRateLimitSweep,
   durableRateLimitHit,
@@ -1881,7 +1882,15 @@ export class NoemaWorldDO {
           slot.player_id === principal.player_id && slot.idempotency_key === receipt!.idempotency_key);
         if (completedTempoSlot?.receipt_intent_digest) {
           return completedTempoSlot.receipt_intent_digest === receipt.intent_digest
-            ? cached
+            ? withoutReceiptBinding(cached)
+            : this.receiptError(envl, "IDEMPOTENCY_CONFLICT");
+        }
+        // An eventless success has no canonical settlement, so its only durable
+        // record is this DO-local entry, bound to the intent that produced it.
+        // An evented outcome without its SQL receipt still fails closed.
+        if (cached.ok && cached.receipt_intent_digest && !canonicalEventsForCommit(cached.events).length) {
+          return cached.receipt_intent_digest === receipt.intent_digest
+            ? withoutReceiptBinding(cached)
             : this.receiptError(envl, "IDEMPOTENCY_CONFLICT");
         }
         return this.receiptError(envl, "COMMAND_RECEIPT_MISSING");
@@ -2032,7 +2041,10 @@ export class NoemaWorldDO {
       this.finalizeCommandState(w, principal, result);
       return this.commitCommandReceipt(principal, envl, w, result, receipt, firstHead, ledgerEvents);
     }
-    if (receipt) this.world = w;
+    if (receipt) {
+      this.world = w;
+      if (result.ok && !ledgerEvents.length) this.bindEventlessReceipt(w, principal, receipt);
+    }
     // A cached action outcome is not a new candidate. Rebuilding its event
     // lineage at the current head would change the original settlement request.
     const hasResolvedTempoBatch = resolvedTempoOutcomes.length > 0;
@@ -2202,6 +2214,15 @@ export class NoemaWorldDO {
     }
     await this.scheduleTempoAlarm(Date.now());
     return result;
+  }
+
+  /** Bind an eventless success to its intent so a same-key retry replays it, see applyCommand. */
+  private bindEventlessReceipt(w: WorldState, principal: PlayerPrincipal, receipt: CommandReceiptBinding): void {
+    const key = `${principal.player_id}::${receipt.idempotency_key}`;
+    const cached = w.seen_idempotency?.[key];
+    if (!cached?.ok || cached.receipt_intent_digest || canonicalEventsForCommit(cached.events).length) return;
+    // Copy: the caller returns `result`, which may be this same object.
+    w.seen_idempotency[key] = { ...cached, receipt_intent_digest: receipt.intent_digest };
   }
 
   private finalizeCommandState(w: WorldState, principal: PlayerPrincipal, result: CommandResult): void {

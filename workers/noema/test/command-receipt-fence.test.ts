@@ -210,3 +210,60 @@ describe("command receipt fencing", () => {
     expect((await command).ok).toBe(false);
   });
 });
+
+function fakeCanonicalSql() {
+  let state: WorldRuntime = seedWorld as WorldRuntime;
+  let revision = 1;
+  let digest: string | null = null;
+  let headFailures = 0;
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/noema_get_command_settlement")) return Response.json(null);
+    if (url.endsWith("/noema_commit_command_settlement")) {
+      const body = JSON.parse(String(init?.body)) as {
+        p_state_json: WorldRuntime;
+        p_events: Array<{ digest: string }>;
+      };
+      state = body.p_state_json;
+      digest = body.p_events.at(-1)!.digest;
+      revision++;
+      return Response.json({ ok: true, idempotent: false, revision, sequence: state.sequence });
+    }
+    if (headFailures > 0) {
+      headFailures--;
+      return Response.json({ code: "57014", message: "canceling statement due to statement timeout" }, { status: 500 });
+    }
+    const fence = { revision, sequence: state.sequence, writer_generation: "do.1", ledger_head_digest: digest };
+    return Response.json([url.endsWith(",state_json") ? { ...fence, world_id: worldId, state_json: state } : fence]);
+  });
+  return {
+    fetch,
+    failHeadReads: (count: number) => { headFailures = count; },
+    headReads: () => fetch.mock.calls.filter(([url]) => String(url).includes("/noema_world_heads")).length,
+    fullHeadReads: () => fetch.mock.calls.filter(([url]) => String(url).endsWith(",state_json")).length,
+  };
+}
+
+describe("command receipt follow-ups", () => {
+  it("replays an eventless success on the same key and rejects a changed intent", async () => {
+    const { send, restart } = createObject();
+    const sql = fakeCanonicalSql();
+    vi.stubGlobal("fetch", sql.fetch);
+    const entered = await send();
+    expect(entered.ok).toBe(true);
+    expect(entered.events?.length).toBeGreaterThan(0);
+
+    const again: CommandEnvelope = { request_id: "request.again", idempotency_key: "request.again", command: "ENTER_WORLD" };
+    const eventless = await send(again);
+    expect(eventless.ok).toBe(true);
+    expect(eventless.events ?? []).toHaveLength(0);
+    expect(sql.fetch.mock.calls.filter(([url]) => String(url).endsWith("/noema_commit_command_settlement"))).toHaveLength(1);
+
+    const retry = await send({ ...again, request_id: "request.again.retry" });
+    expect(retry).toStrictEqual(eventless);
+    restart();
+    expect(await send({ ...again, request_id: "request.again.cold" })).toStrictEqual(eventless);
+    expect(await send({ ...again, request_id: "request.again.changed", arguments: { note: "different" } }))
+      .toMatchObject({ ok: false, error: { code: "IDEMPOTENCY_CONFLICT" } });
+  });
+});
