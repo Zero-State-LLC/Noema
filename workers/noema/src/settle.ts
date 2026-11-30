@@ -304,6 +304,26 @@ export function shouldRestoreFromHead(stored: WorldRuntime | null | undefined): 
   return !stored;
 }
 
+/** Cold hydrate: use the durable snapshot, or fail closed when a configured head read failed. */
+export function worldAfterHeadRead(input: {
+  stored: WorldRuntime | null | undefined;
+  read: WorldHeadRead;
+  fallback: WorldRuntime;
+  supabaseConfigured: boolean;
+}): { ok: true; world: WorldRuntime } | { ok: false; code: "SETTLEMENT_RESYNC" } {
+  if (!shouldRestoreFromHead(input.stored)) {
+    return { ok: true, world: input.stored || input.fallback };
+  }
+  if (!input.supabaseConfigured) {
+    return { ok: true, world: worldFromHead(null, input.fallback) };
+  }
+  if (!input.read.ok) return { ok: false, code: "SETTLEMENT_RESYNC" };
+  return { ok: true, world: worldFromHead(input.read.head, input.fallback) };
+}
+
+export const HEAD_READ_RESYNC_MESSAGE =
+  "world head unavailable after a durable head read failure; retry the command";
+
 /** Hydrate from head.state_json, then clamp sequence/cycle to the head columns (SoT). */
 export function worldFromHead(
   head: WorldHead | null,
@@ -443,12 +463,104 @@ export function summarizeCanonicalHead(
   };
 }
 
-export async function getWorldHead(env: Env, worldId: string): Promise<WorldHead | null> {
+/** Explicit head columns. Never `select=*`, never `canonical_state_json`. */
+export const WORLD_HEAD_META_SELECT = [
+  "world_id",
+  "sequence",
+  "cycle",
+  "genesis_id",
+  "status",
+  "settlement_health",
+  "updated_at",
+  "revision",
+  "ledger_head_event_id",
+  "state_digest",
+  "writer_generation",
+  "ledger_head_digest",
+].join(",");
+
+export const WORLD_HEAD_STATE_SELECT = `${WORLD_HEAD_META_SELECT},state_json`;
+
+export const HEAD_READ_BACKOFF_MS = 1_000;
+export const HEAD_READ_BACKOFF_CAP_MS = 30_000;
+
+export type WorldHeadReadMode = "meta" | "state";
+
+export type WorldHeadRead =
+  | { ok: true; head: WorldHead | null }
+  | { ok: false; code: "SETTLEMENT_UNCONFIGURED" | "SETTLEMENT_RESYNC" };
+
+export type WorldHeadReadClock = {
+  now: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  random: () => number;
+};
+
+const defaultWorldHeadReadClock: WorldHeadReadClock = {
+  now: () => Date.now(),
+  random: () => Math.random(),
+};
+
+let worldHeadReadClock: WorldHeadReadClock = defaultWorldHeadReadClock;
+
+type HeadReadCircuit = { failures: number; retryAt: number };
+const worldHeadReadCircuits = new Map<string, HeadReadCircuit>();
+
+export function configureWorldHeadReadForTests(next: WorldHeadReadClock | null): void {
+  worldHeadReadClock = next ?? defaultWorldHeadReadClock;
+}
+
+export function resetWorldHeadReadCircuitForTests(): void {
+  worldHeadReadCircuits.clear();
+  worldHeadReadClock = defaultWorldHeadReadClock;
+}
+
+function jitteredHeadReadDelay(baseMs: number): number {
+  const capped = Math.min(baseMs, HEAD_READ_BACKOFF_CAP_MS);
+  return Math.floor(capped * (0.5 + 0.5 * worldHeadReadClock.random()));
+}
+
+function worldHeadCircuitOpen(worldId: string): boolean {
+  const entry = worldHeadReadCircuits.get(worldId);
+  return Boolean(entry && worldHeadReadClock.now() < entry.retryAt);
+}
+
+function recordWorldHeadReadFailure(worldId: string): void {
+  const prev = worldHeadReadCircuits.get(worldId);
+  const failures = Math.min((prev?.failures ?? 0) + 1, 16);
+  const base = HEAD_READ_BACKOFF_MS * 2 ** (failures - 1);
+  worldHeadReadCircuits.set(worldId, {
+    failures,
+    retryAt: worldHeadReadClock.now() + jitteredHeadReadDelay(base),
+  });
+}
+
+function recordWorldHeadReadSuccess(worldId: string): void {
+  worldHeadReadCircuits.delete(worldId);
+}
+
+function retryableHeadReadFailure(status: number, body: unknown): boolean {
+  if (status >= 500) return true;
+  return Boolean(
+    body &&
+      typeof body === "object" &&
+      (body as { code?: unknown }).code === "57014",
+  );
+}
+
+export async function readWorldHead(
+  env: Env,
+  worldId: string,
+  options?: { mode?: WorldHeadReadMode },
+): Promise<WorldHeadRead> {
   const rest = restBase(env);
-  if (!rest) return null;
+  if (!rest) return { ok: false, code: "SETTLEMENT_UNCONFIGURED" };
+  if (worldHeadCircuitOpen(worldId)) return { ok: false, code: "SETTLEMENT_RESYNC" };
+  const mode = options?.mode ?? "state";
+  const select = mode === "meta" ? WORLD_HEAD_META_SELECT : WORLD_HEAD_STATE_SELECT;
   try {
     const res = await fetch(
-      `${rest.url}/rest/v1/noema_world_heads?world_id=eq.${encodeURIComponent(worldId)}&select=*`,
+      `${rest.url}/rest/v1/noema_world_heads?world_id=eq.${encodeURIComponent(worldId)}&select=${select}`,
       {
         headers: {
           apikey: rest.key,
@@ -457,12 +569,28 @@ export async function getWorldHead(env: Env, worldId: string): Promise<WorldHead
         },
       },
     );
-    if (!res.ok) return null;
-    const rows = (await res.json()) as WorldHead[];
-    return Array.isArray(rows) && rows[0] ? rows[0] : null;
+    if (res.ok) {
+      const rows = (await res.json()) as WorldHead[];
+      if (Array.isArray(rows)) {
+        recordWorldHeadReadSuccess(worldId);
+        return { ok: true, head: rows[0] ?? null };
+      }
+    }
+    const body = await res.json().catch(() => null);
+    if (retryableHeadReadFailure(res.status, body)) {
+      recordWorldHeadReadFailure(worldId);
+    }
+    return { ok: false, code: "SETTLEMENT_RESYNC" };
   } catch {
-    return null;
+    recordWorldHeadReadFailure(worldId);
+    return { ok: false, code: "SETTLEMENT_RESYNC" };
   }
+}
+
+/** State-mode convenience. Errors and an open circuit return null; prefer `readWorldHead`. */
+export async function getWorldHead(env: Env, worldId: string): Promise<WorldHead | null> {
+  const read = await readWorldHead(env, worldId, { mode: "state" });
+  return read.ok ? read.head : null;
 }
 
 /**
@@ -569,8 +697,9 @@ export async function commitAdoptedLiveHead(
 ): Promise<CanonicalCommit> {
   const rest = restBase(env);
   if (!rest) return { ok: false, code: "SETTLEMENT_UNCONFIGURED" };
-  const existing = await getWorldHead(env, input.world.world_id);
-  if (existing) return { ok: false, code: "HEAD_ALREADY_PRESENT" };
+  const existing = await readWorldHead(env, input.world.world_id, { mode: "meta" });
+  if (!existing.ok) return { ok: false, code: existing.code };
+  if (existing.head) return { ok: false, code: "HEAD_ALREADY_PRESENT" };
   try {
     const material = await canonicalStateMaterial(input.world);
     const res = await fetch(`${rest.url}/rest/v1/rpc/noema_adopt_live_world_head`, {
