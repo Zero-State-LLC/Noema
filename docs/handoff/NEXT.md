@@ -2,10 +2,17 @@
 
 The current hand-off: latest review verdict and the next work order. Whoever finishes a slice or a review overwrites this file. Read it at the start of a session.
 
+## PR985 local main integration (2026-11-30)
+
+- Assigned worktree `noema-settle-timeout`, branch `fix/983-settle-transient-store`. Initial tracked state clean, pre-existing untracked `workers/noema/node_modules` preserved.
+- Merged fetched `origin/main` `1d8b3f6` without rewriting history. One content conflict: `workers/noema/src/world-do.ts`, player-action failed-settlement recovery block.
+- Resolution retains PR985's transient timeout/bodyless HTTP 5xx classifier and `SETTLEMENT_RETRY` response, while adopting main's `readWorldHead(..., { mode: "state" })` and explicit failed-read rollback/resync return. Failed reads are not treated as absent durable heads. Main's unrelated hydration, backoff, storage and materials changes are retained.
+- Validation: targeted Vitest, eight files, 60 tests passed (transient-store, world-head-hydrate, settle-head, settlement-chain, storage-post-ack-failure, storage-resume-identity, storage-size-preservation, compaction-player-preservation-986). `npm run typecheck` passed. Generated declarations restored rather than committing tool-version churn.
+- Local preparation was delegated without push or production authority. The root coordinator owns subsequent CI and the explicitly authorized review-bypass merge.
 ## Settlement recovery integration (2026-11-30)
 
 - Operator explicitly authorized bypassing outstanding reviews on #984 and #985 at 08:15Z on 2026-11-30. This is a review bypass only, not permission to skip failing required checks or deploy production.
-- #984 is being reconciled with main `1d8b3f6`. Its command-side tempo failure path preserves #1001's `SETTLEMENT_RESYNC` HTTP 200 response and head-read retry alarm, alongside the contention batch rearm. Exact-head CI must pass before merge.
+- #984 merged at 08:21:28Z as `fd4189a`, after both required checks passed on `38707a2`. Its command-side tempo failure path preserves #1001's `SETTLEMENT_RESYNC` HTTP 200 response and head-read retry alarm, alongside the contention batch rearm.
 - #985 follows after #984. Production remains the separately gated 11-27 build until an explicit deploy instruction.
 
 ## Current state (2026-11-27)

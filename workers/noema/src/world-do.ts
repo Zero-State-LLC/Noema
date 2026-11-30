@@ -74,7 +74,7 @@ import {
   worldAfterHeadRead,
   worldFromHead,
 } from "./settle";
-import { checkExpectedHead, isContentionSettlementFail, planTempoCommitFailure } from "./settle-fence";
+import { checkExpectedHead, isContentionSettlementFail, isTransientStoreSettlementFail, SETTLEMENT_RETRY, planTempoCommitFailure } from "./settle-fence";
 import { buildRollbackEvidence } from "./rollback-evidence";
 import { buildCompatibilityEvidence } from "./compatibility-evidence";
 import {
@@ -1667,7 +1667,10 @@ export class NoemaWorldDO {
       if (!committed.ok) {
         // Soft-restore sequence drift (PR #363). Contention races stay ACTIVE with resync.
         // Other durable failures still INCIDENT via resolveSoftSettlementFailure.
-        if (isContentionSettlementFail(committed.code)) {
+        if (isContentionSettlementFail(committed.code) || isTransientStoreSettlementFail(committed.code)) {
+          // Noema#983: transient store failures reject the actor without entering INCIDENT.
+          // A gateway failure may follow a commit, so resync only from a successfully read durable head.
+          const transient = !isContentionSettlementFail(committed.code);
           const headRead = await readWorldHead(this.env, w.world_id, { mode: "state" });
           if (!headRead.ok) {
             this.world = before;
@@ -1711,10 +1714,9 @@ export class NoemaWorldDO {
           return {
             ok: false,
             request_id: envl.request_id || "unknown",
-            error: {
-              code: committed.code,
-              message: "That action lost the settlement race. Observe and try again.",
-            },
+            error: transient
+              ? { code: SETTLEMENT_RETRY, message: "The world store was briefly unavailable. Observe and try again." }
+              : { code: committed.code, message: "That action lost the settlement race. Observe and try again." },
           };
         }
         const soft = await resolveSoftSettlementFailure({
