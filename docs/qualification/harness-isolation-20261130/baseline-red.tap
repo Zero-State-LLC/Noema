@@ -1,0 +1,106 @@
+TAP version 13
+# Subtest: trace-browser-qualification.mjs: assertion closes actual launched browser, listener and owned bundle
+ok 1 - trace-browser-qualification.mjs: assertion closes actual launched browser, listener and owned bundle
+  ---
+  duration_ms: 776.062635
+  type: 'test'
+  ...
+# Subtest: trace-browser-qualification.mjs: SIGINT closes actual launched browser, listener and owned bundle
+not ok 2 - trace-browser-qualification.mjs: SIGINT closes actual launched browser, listener and owned bundle
+  ---
+  duration_ms: 688.724894
+  type: 'test'
+  location: '/home/myslef/projects/noema-recovery40-harness-20261130/workers/noema/scripts/browser-harness-isolation.test.mjs:16:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    temporary executable bundle removed
+    + actual - expected
+
+    + [
+    +   'trace-browser-OwjayY'
+    + ]
+    - []
+
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual:
+    0: 'trace-browser-OwjayY'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///home/myslef/projects/noema-recovery40-harness-20261130/workers/noema/scripts/browser-harness-isolation.test.mjs:48:14)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: trace-browser-qualification.mjs: SIGTERM closes actual launched browser, listener and owned bundle
+not ok 3 - trace-browser-qualification.mjs: SIGTERM closes actual launched browser, listener and owned bundle
+  ---
+  duration_ms: 10515.921359
+  type: 'test'
+  location: '/home/myslef/projects/noema-recovery40-harness-20261130/workers/noema/scripts/browser-harness-isolation.test.mjs:16:3'
+  failureType: 'testCodeFailure'
+  error: 'harness failed to exit'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    file:///home/myslef/projects/noema-recovery40-harness-20261130/workers/noema/scripts/browser-harness-isolation.test.mjs:43:80
+    async TestContext.<anonymous> (file:///home/myslef/projects/noema-recovery40-harness-20261130/workers/noema/scripts/browser-harness-isolation.test.mjs:43:22)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: public-handler-browser-qualification.mjs: assertion closes actual launched browser, listener and owned bundle
+ok 4 - public-handler-browser-qualification.mjs: assertion closes actual launched browser, listener and owned bundle
+  ---
+  duration_ms: 684.833871
+  type: 'test'
+  ...
+# Subtest: public-handler-browser-qualification.mjs: SIGINT closes actual launched browser, listener and owned bundle
+not ok 5 - public-handler-browser-qualification.mjs: SIGINT closes actual launched browser, listener and owned bundle
+  ---
+  duration_ms: 680.291725
+  type: 'test'
+  location: '/home/myslef/projects/noema-recovery40-harness-20261130/workers/noema/scripts/browser-harness-isolation.test.mjs:16:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    temporary executable bundle removed
+    + actual - expected
+
+    + [
+    +   'public-handler-browser-cvWDVK'
+    + ]
+    - []
+
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual:
+    0: 'public-handler-browser-cvWDVK'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///home/myslef/projects/noema-recovery40-harness-20261130/workers/noema/scripts/browser-harness-isolation.test.mjs:48:14)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: public-handler-browser-qualification.mjs: SIGTERM closes actual launched browser, listener and owned bundle
+not ok 6 - public-handler-browser-qualification.mjs: SIGTERM closes actual launched browser, listener and owned bundle
+  ---
+  duration_ms: 10513.385119
+  type: 'test'
+  location: '/home/myslef/projects/noema-recovery40-harness-20261130/workers/noema/scripts/browser-harness-isolation.test.mjs:16:3'
+  failureType: 'testCodeFailure'
+  error: 'harness failed to exit'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    file:///home/myslef/projects/noema-recovery40-harness-20261130/workers/noema/scripts/browser-harness-isolation.test.mjs:43:80
+    async TestContext.<anonymous> (file:///home/myslef/projects/noema-recovery40-harness-20261130/workers/noema/scripts/browser-harness-isolation.test.mjs:43:22)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 2
+# fail 4
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 24029.72113

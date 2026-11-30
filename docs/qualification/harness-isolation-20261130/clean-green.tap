@@ -1,0 +1,76 @@
+TAP version 13
+# Subtest: trace-browser-qualification.mjs: assertion closes actual launched browser, listener and owned bundle
+ok 1 - trace-browser-qualification.mjs: assertion closes actual launched browser, listener and owned bundle
+  ---
+  duration_ms: 754.719544
+  type: 'test'
+  ...
+# Subtest: trace-browser-qualification.mjs: SIGINT closes actual launched browser, listener and owned bundle
+ok 2 - trace-browser-qualification.mjs: SIGINT closes actual launched browser, listener and owned bundle
+  ---
+  duration_ms: 659.876015
+  type: 'test'
+  ...
+# Subtest: trace-browser-qualification.mjs: SIGTERM closes actual launched browser, listener and owned bundle
+ok 3 - trace-browser-qualification.mjs: SIGTERM closes actual launched browser, listener and owned bundle
+  ---
+  duration_ms: 669.911876
+  type: 'test'
+  ...
+# Subtest: public-handler-browser-qualification.mjs: assertion closes actual launched browser, listener and owned bundle
+ok 4 - public-handler-browser-qualification.mjs: assertion closes actual launched browser, listener and owned bundle
+  ---
+  duration_ms: 697.531245
+  type: 'test'
+  ...
+# Subtest: public-handler-browser-qualification.mjs: SIGINT closes actual launched browser, listener and owned bundle
+ok 5 - public-handler-browser-qualification.mjs: SIGINT closes actual launched browser, listener and owned bundle
+  ---
+  duration_ms: 719.11036
+  type: 'test'
+  ...
+# Subtest: public-handler-browser-qualification.mjs: SIGTERM closes actual launched browser, listener and owned bundle
+ok 6 - public-handler-browser-qualification.mjs: SIGTERM closes actual launched browser, listener and owned bundle
+  ---
+  duration_ms: 724.790191
+  type: 'test'
+  ...
+# Subtest: trace-browser-qualification.mjs: real browser positive controls, fresh receipt binding, historical overwrite refusal
+ok 7 - trace-browser-qualification.mjs: real browser positive controls, fresh receipt binding, historical overwrite refusal
+  ---
+  duration_ms: 7479.037696
+  type: 'test'
+  ...
+# Subtest: public-handler-browser-qualification.mjs: real browser positive controls, fresh receipt binding, historical overwrite refusal
+ok 8 - public-handler-browser-qualification.mjs: real browser positive controls, fresh receipt binding, historical overwrite refusal
+  ---
+  duration_ms: 4134.16561
+  type: 'test'
+  ...
+# Subtest: fresh run identity, exclusive receipt creation and no historical overwrite
+ok 9 - fresh run identity, exclusive receipt creation and no historical overwrite
+  ---
+  duration_ms: 14.765049
+  type: 'test'
+  ...
+# Subtest: reject scratch and receipt locations inside checkout, including symlink aliases
+ok 10 - reject scratch and receipt locations inside checkout, including symlink aliases
+  ---
+  duration_ms: 6.243658
+  type: 'test'
+  ...
+# Subtest: cleanup attempts listener and bundle even if browser close fails and is idempotent
+ok 11 - cleanup attempts listener and bundle even if browser close fails and is idempotent
+  ---
+  duration_ms: 2.833982
+  type: 'test'
+  ...
+1..11
+# tests 11
+# suites 0
+# pass 11
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 11717.601727

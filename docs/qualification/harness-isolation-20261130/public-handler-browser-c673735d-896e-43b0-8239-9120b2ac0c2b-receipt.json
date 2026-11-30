@@ -1,0 +1,76 @@
+{
+  "schema": "noema-local-public-handler-browser/1",
+  "source_base": "393c38cf8d626bfc0411f65e4e3ff1cc6eb0e86c",
+  "generated_at": "2026-11-30T01:29:24.831Z",
+  "source_tree_clean": true,
+  "source_hashes": {
+    "src/watch.ts": "959f50dea69b6126a25f43e398304b35d130db9e4af96184a046d64bf068f350",
+    "src/watch-live.ts": "f5c307d27a7f57edad2d33045d97715ec59079b071507d3f79e3c25cecc98b70",
+    "src/landing.ts": "cb3c6aa64450ac8230037f09a3bd448fc69f4b8c7e89ee244e7f3f779babf866",
+    "src/play-traces.ts": "80c4aa25044de8988f1155f731fa4a337b7b666c1e36b6d2327c860a1f821426",
+    "src/world-do.ts": "e2f39b50db96d69f9838434a0af4cd6ca7b4f182e8969f8c2bfcb934f66c876e",
+    "src/index.ts": "d13556255722b29c4d076c38630f95e24b4efc222f559531884253748d9cb1ec",
+    "test/agent-http-do-fixture.ts": "14426a710dfd6d739e44949b5175c23f673c2b528de8a665ebe7813085294f92",
+    "test/public-projection-qualification-fixture.ts": "78c015d1e34049d219cffbfe435d80285bd88d5c3ba104d7f0d4f29c0b1ec939",
+    "scripts/public-handler-browser-qualification.mjs": "9a4dcbafe7c233a21f9e0fe0b239e500540c5b2e35dfc4333633c4746d9809b4",
+    "scripts/local-browser-run.mjs": "0e8f4b63cdbf5a3ac3a1af60940cf03059a256f5ba88c38c033b8b592f263a02"
+  },
+  "cases": [
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "actualHandlerHomeStartup": true,
+      "homeFailureFallback": true,
+      "homeNavigationRecovery": true,
+      "privateRetainedSourcePresent": true,
+      "actualHandlerWatchStartup": true,
+      "pollFailureClearsDisclosureRows": true,
+      "pollRecoveryPreservesDisclosureAndFocus": true,
+      "restartReplacementVisible": true,
+      "restartRemovalVisible": true,
+      "authoredLiteralNoInjectedElements": true,
+      "hiddenPrivateAbsent": true
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "actualHandlerHomeStartup": true,
+      "homeFailureFallback": true,
+      "homeNavigationRecovery": true,
+      "privateRetainedSourcePresent": true,
+      "actualHandlerWatchStartup": true,
+      "pollFailureClearsDisclosureRows": true,
+      "pollRecoveryPreservesDisclosureAndFocus": true,
+      "restartReplacementVisible": true,
+      "restartRemovalVisible": true,
+      "authoredLiteralNoInjectedElements": true,
+      "hiddenPrivateAbsent": true
+    }
+  ],
+  "limits": [
+    "Real local Chromium and actual Worker/DO handlers with synthetic retained in-memory storage, not workerd, SQL, production or hosted acceptance.",
+    "Home has a one-shot fetch: recovery is a fresh navigation, not an invented refresh/poll feature.",
+    "WATCH text mode only. CSS viewports are not physical devices or assistive technology.",
+    "Local containment CSP is not production response-header verification. All non-loopback browser requests are aborted."
+  ],
+  "browser": "159.0.8154.6",
+  "world_id": "test.hosted-canonical.transport-boundary",
+  "controls": {
+    "outboundBrowserPositiveControl": true,
+    "outboundApplicationPositiveControl": true,
+    "unexpectedOutboundBrowserRequests": 0,
+    "actualHandlerResponses": 10,
+    "outboundApplicationFetches": 0,
+    "blockedExternalBrowserRequests": 1,
+    "allWorldHandlerCallsConfiguredWorld": true,
+    "worldHandlerCalls": 13,
+    "localControlPlaneCalls": 8,
+    "listenerClosed": true,
+    "sourceHashesUnchanged": true
+  },
+  "run_id": "c673735d-896e-43b0-8239-9120b2ac0c2b"
+}
