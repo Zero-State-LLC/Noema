@@ -1,5 +1,13 @@
 # Independent WATCH civilization delivery
 
+## Current landing observation, 2026-11-30 17:41Z
+
+Fetched exact final documentation head `ddb57808919fdb6f7c201111c54dd343ca3fa2c7`: OPEN, CLEAN, required build and Worker regression both successful, no required approving-review count. Branch protection was externally changed to zero required approving reviews, not by this session. Repository `allow_auto_merge` remains false. The standing grant authorizes squash merge using auto-merge, not a direct/admin substitute or settings change, so source remains unmerged pending an authorized landing path. The earlier REVIEW_REQUIRED observation below is historical, not the current blocker. Reviewed executable bytes and independent source/browser qualification remain unchanged.
+
+Owner acceptance of RFC0145/RFC0147 in Specs candidate `41f73d986f259af8184a134db10b9434572b89cb` does not add an identity dependency to this public-only UI slice or authorize deployment. No shared-header, homepage or other product source is changed in this documentation continuation. Real assistive-technology acceptance783/784 remains open.
+
+## Historical source delivery and qualification
+
 Status: SOURCE-ONLY, based on current-main `e02f49ef0700e9bb731f0e1cdc24d1ec424c9bbf`, fetched 2026-11-30 at16:32Z. No deployment or new public exposure.
 
 ## Why a separate candidate

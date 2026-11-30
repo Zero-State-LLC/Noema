@@ -1,5 +1,9 @@
 # Next
 
+## Current independent WATCH landing gate, 2026-11-30 17:41Z
+
+Fetched PR1009 documentation head `ddb57808919fdb6f7c201111c54dd343ca3fa2c7`: OPEN/CLEAN, required build and Worker regression green. Protection was externally changed to zero required approving reviews, not by this session. Auto-merge remains disabled, while the standing grant authorizes merge using auto-merge only. Do not substitute a direct/admin merge or change settings. Earlier REVIEW_REQUIRED entries below are historical. No executable UI, shared header, homepage or other product bytes changed. Source/browser receipts and assistive-technology gaps remain intact.
+
 ## Independent WATCH-only source candidate (2026-11-30 16:34Z)
 
 - Operator requested continued independent slices while broader cross-repository review/decisions wait. Branch `feat/watch-civilization-follow` is based on freshly fetched main `e02f49ef0700e9bb731f0e1cdc24d1ec424c9bbf`. Existing accepted WATCH ADR0012 and runtime issue1006 own this public-only scope. It has no Draft identity, SDK, world writer or new exposure dependency.
