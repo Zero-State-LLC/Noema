@@ -1,0 +1,82 @@
+{
+  "client_revision": "d172ded94e3fd67229ccb97b8a386a8a15b878be",
+  "client_source_sha256": "862056f0e6e234c80dd4463f198e5db4a6c12d73ca2ff9853e4d04d070959c22",
+  "command": [
+    "node",
+    "node_modules/vitest/vitest.mjs",
+    "run",
+    "test/agent-http-do-materials.test.ts",
+    "test/agent-http-do-mounted-social.test.ts",
+    "test/agent-http-do-org-identity.test.ts",
+    "test/agent-http-do-repair-trace.test.ts",
+    "test/civilization-frontier-utility.test.ts",
+    "test/civilization-historical-reconstruction.test.ts",
+    "test/civilization-institutional-continuity.test.ts",
+    "test/civilization-integration-campaign.test.ts",
+    "test/civilization-integration-identity.test.ts",
+    "test/civilization-integration-sdk.test.ts",
+    "test/civilization-supply-lifecycle.test.ts"
+  ],
+  "compatibility_evidence_only": true,
+  "identity_schema": "noema.observation-identity/1",
+  "limits": [
+    "in-memory Cloudflare platform storage, not hosted acceptance",
+    "no SQL canonical settlement durability or production recovery proof",
+    "candidate SDK source, not a released distribution"
+  ],
+  "local_only": true,
+  "orin_revision": "75a3645ebfbd9329f4e173732893554f5e372d42",
+  "orin_source_sha256": "ade92f4d5505e88dd1c687fd23904548a3a9b61d8c76c68d3dd48cd56a85b5e3",
+  "requested_observation_schema": "noema.hosted-observation/1",
+  "runtime_revision": "97bfa32ca10dae2b832317bfa4e6423d8476e94d",
+  "runtime_source_sha256": "47546d12dd9e47f482b4a1058c904779378eb44d8c543953e250f669d8dbb5ce",
+  "runtime_test_sha256": "c69aa3d3af6c558d5bab94749fdd5e08e59451ee03fad6fa6b89e81bc9f68a85",
+  "schema_ids": [
+    {
+      "authority": "proposed candidate",
+      "id": "https://specs.noema.dev/hosted-observation.v1.schema.json",
+      "path": "specs/hosted-observation.v1.schema.json"
+    },
+    {
+      "authority": "proposed candidate",
+      "id": "https://specs.noema.dev/observation-identity.v1.schema.json",
+      "path": "specs/observation-identity.v1.schema.json"
+    },
+    {
+      "authority": "existing schema, acceptance not inferred",
+      "id": "https://specs.noema.dev/observation.schema.json",
+      "path": "specs/observation.schema.json"
+    }
+  ],
+  "schema_validation": "PASS",
+  "specs_revision": "9d96a4925d8f9d7f34da7d5befb9532f5c69fd02",
+  "specs_source_sha256": "fff57effcc3028fc034568d921de51618052a0a9497d484a94971e48254799ba",
+  "claim_label": "OBSERVED",
+  "evidence_scope": "LOCAL_SYNTHETIC_ACTUAL_GATEWAY_DO_SDK_ORIN",
+  "observed_at": "2026-11-30T16:45:27Z",
+  "selected_campaign": {
+    "files": 11,
+    "passed": 46,
+    "skipped": 0,
+    "exit": 0
+  },
+  "full_native": {
+    "files_passed": 360,
+    "files_skipped": 3,
+    "passed": 3291,
+    "skipped": 23,
+    "exit": 0
+  },
+  "native_typecheck": {
+    "exit": 0
+  },
+  "command_cwd": "workers/noema",
+  "owning_python_guard": {
+    "passed": 614,
+    "skipped": 46,
+    "elapsed_s": 38.16,
+    "exit": 0,
+    "observed_at": "2026-11-30T16:46:07Z"
+  },
+  "reproduction": "python3 scripts/qualify-civilization.py --client-path ../noema-civilization-client --orin-path ../noema-civilization-orin --specs-path ../noema-civilization-specs"
+}

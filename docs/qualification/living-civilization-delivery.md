@@ -36,9 +36,9 @@ No new canonical project/goal subsystem, world writer, spectator database, heavy
 | Component | Source / review identity | Interpretation |
 | --- | --- | --- |
 | Runtime base | `e02f49ef0700e9bb731f0e1cdc24d1ec424c9bbf` | Current-main baseline fetched at task start, not an integration of pending recovery PRs |
-| Runtime product source | `732d3b089fe164393bb59a9bb9cbe5c469f93b79` | Negotiated publication, WATCH UI/follow and singleflight implementation |
+| Runtime product source | `732d3b089fe164393bb59a9bb9cbe5c469f93b79`, WATCH clock repair `9f1f2b912f6f55a8209e94865fa29e01729d2afd` | Negotiated publication, WATCH UI/follow, singleflight and independently aging evidence labels |
 | Draft complete contract | Specs PR483 `25ee4ae5599539817df26639b230fefd2054222e` | Explicit `observation_schema=noema.hosted-observation/1`; generic schema remains unchanged |
-| Candidate SDK | PR64 `dcefad847c9c87eef763b2df94cfe100ed226e7b` | Unreleased, original qualification pin. Independent retry-binding finding4741806257 requires repair and new qualification |
+| Candidate SDK | PR64 repair source `5ee1dc4cc59243e6dc50f4ce21d0c1e759bf3bd6` | Unreleased. Retry-binding finding4741806257 repaired tests-first, 331-test owning guard passed, fresh independent no-major-issues receipt7284318287 |
 | Orin helper | PR308 source `0a10186e4fabb1d474ed0bcb724bb0c0aa04295e` | Stacked on PR305 `1c107ed`, no live wiring |
 | agent-context | `8cf82d516999543dffc692413046767becfe2e6a` | Read-only authority context, not modified |
 | Production | Not qualified by this campaign | Source pins and package version strings do not prove deployment identity or freshness |
@@ -59,7 +59,7 @@ Later test/docs-only follow-ups do not change the product source above. Final ca
 
 Tests-first assertion RED preceded the identity implementation and explicit-negotiation repair. The actual authenticated Gateway/DO seam, typed SDK, real TCP HTTP bridge and actual Orin helper are exercised, not a fabricated successful world response. Cross-world/genesis/Player/Controller mismatch, missing evidence, malformed values and unauthorized entry fail closed. The complete Draft hosted schema validates the raw runtime payload and rejects missing identity and malformed nested gameplay controls. No Specs selection reports NOT_RUN, not conformance.
 
-The independent Specs P1 correctly identified unconditional additive fields as incompatible with the closed generic contract. Repair introduced explicit negotiation, retained generic/default bytes, full hosted schema and full-wire fixtures. The schema is shape validation, not proof of authenticated provenance. Independent SDK P1 identifies lazy WebSocket AUTH_ACK rollback losing identity constraints; it remains a source promotion blocker until repaired and requalified.
+The independent Specs P1 correctly identified unconditional additive fields as incompatible with the closed generic contract. Repair introduced explicit negotiation, retained generic/default bytes, full hosted schema and full-wire fixtures. The schema is shape validation, not proof of authenticated provenance. Independent SDK P1 correctly identified lazy WebSocket AUTH_ACK rollback losing identity constraints. The repair preserves and independently compares socket identity across rejected observations, while allowing corrected observations on the same authorized socket. Three assertion failures preceded the repair, 163 targeted tests and the full 331-test SDK guard passed, and fresh independent source review reported no major issues. This is source clearance, not a released client or accepted RFC.
 
 ### Existing civilization mechanics
 
@@ -72,13 +72,28 @@ python3 scripts/qualify-civilization.py \
   --specs-path ../noema-civilization-specs
 ```
 
-Observed campaign: seven files / 29 tests, with no skips in the selected vertical configuration. It covers actual authorization and reducer paths for organization membership/offices, treasury denial and legitimate holder use, typed material supply, escrowed repair contracts and self-fulfillment rejection, actual repair condition change/material consumption, contract fulfillment, restart/idempotency and privacy projection. Exact scenario boundaries and source fingerprints are in [campaign evidence](civilization-campaign.md).
+Observed initial campaign: seven files / 29 tests, with no skips in the selected vertical configuration. It covers actual authorization and reducer paths for organization membership/offices, treasury denial and legitimate holder use, typed material supply, escrowed repair contracts and self-fulfillment rejection, actual repair condition change/material consumption, contract fulfillment, restart/idempotency and privacy projection. Exact initial scenario boundaries and source fingerprints are in [campaign evidence](civilization-campaign.md).
 
-This establishes complementary legitimate mechanics in isolated fixtures, not autonomous live fleet success or complete institutional maturity. Succession/absence, diplomacy expiry, sustainable production/regeneration, historical contradiction/supersession and frontier construction still need their own accepted-interface longitudinal campaigns before stronger claims. Genuine missing mechanics require separate RFCs, not privileged resident commands or artificial demand.
+The independent continuation adds17 actual Gateway/DO tests in four files, each with explicit refusal, restart and negative-control boundaries:
+
+| Shipped slice | Source | Established bounded result | Important nonclaim |
+| --- | --- | --- | --- |
+| [Supply lifecycle](civilization-supply-lifecycle.md) | `40fa4b9f18a0a2dad414a7fa3ffaacbf195950d5` | Actual harvest, consumed cargo construction, three committed regeneration/harvest cycles, exhaustion and zero-regeneration control | Finite fuel and three cycles do not establish an indefinitely sustainable economy |
+| [Institutional continuity](civilization-institutional-continuity.md) | `14f55a3c51565bdb08c4379bf8c4929036ae9b34` | Lawful vacancy, designated and eligibility-loss succession, authority transfer, agreement withdrawal/termination and real deadline breach | Successful resource-commitment performance and automatic expiry remain NOT_COMPUTABLE |
+| [Historical reconstruction](civilization-historical-reconstruction.md) | `c6476f8a30b2173b6141f2618b2e15d3ce16913c` | Earned contextual evidence, private contradiction/reconstruction, legitimate publication, supersession and replay | No research claim, arbitrary artifact provenance or positive institutional publication claim |
+| [Frontier utility](civilization-frontier-utility.md) | `97bfa32ca10dae2b832317bfa4e6423d8476e94d` | Cargo-funded completed route, structured CONNECT and measured one-versus-two energy loaded public travel for owner and guest against no-build control | Existing exit topology remains unchanged, no new-room or hidden-route discovery claim |
+
+Root independently reran all four campaign files:17 tests passed, followed by full native TypeScript checking exit0 on 2026-11-30 at16:44Z. Runner discovery now includes every `civilization-*.test.ts` plus four existing actual-interface suites and records the test-source fingerprint. Two runner-selection regressions captured assertion RED before integration, then passed.
+
+This establishes complementary legitimate mechanics in isolated fixtures, not autonomous live fleet success or complete institutional maturity. Successful agreement performance and expiry are demonstrated gaps collected in owner decision Specs#484, a child of#481. No new mechanic is accepted or implemented by that packet. Genuine missing mechanics require separate RFCs, not privileged resident commands or artificial demand.
 
 ### WATCH implementation and browser evidence
 
-Existing public projection only. Public actor follow retains a bounded recent public history and follows only currently visible evidence. Removed/ambiguous identities, hidden sites, stale or unavailable data clear unsupported current-location claims. Same public head is described as unchanged, not inferred healthy/quiescent. High-water progression cannot be reset by regressed or incomparable reads.
+Existing public projection only. Independent UI-only PR1009, based on freshly fetched main `e02f49e`, extracts five executable files byte-identical to the independently cleared clock source9f1f2b9. It deliberately excludes the Draft identity contract, world-do read coalescing and other runtime changes, so accepted WATCH scope can receive its own protected review without waiting for new protocol acceptance. Independent sourcec7294a8 passed3203 native tests/22 conditional skips, Python612/46 conditional skips, typecheck and preview self-check. Actual Brave synthetic TEXT/reduced-motion follow was rechecked16:41Z. Fresh exact-head CI and source review are still required. No source merge is a deployment.
+
+Public actor follow retains a bounded recent public history and follows only currently visible evidence. Removed/ambiguous identities, hidden sites, stale or unavailable data clear unsupported current-location claims. Same public head is described as unchanged, not inferred healthy/quiescent. High-water progression cannot be reset by regressed or incomparable reads.
+
+Fresh independent source review on WATCH PR1009 exactee0cdd5 reported no major issues (receipt7285156886); build and Worker regression checks passed. The normal authorized `--auto --squash --match-head-commit` path was attempted16:45Z and GitHub refused because repository auto-merge is disabled, while reviewDecision remains REVIEW_REQUIRED. No setting was changed, no direct/admin merge was substituted, and the source remains OPEN. This is an operator/eligible-reviewer landing gate, not a source failure.
 
 Only concurrent in-flight WATCH projections share a promise. No TTL/result cache is retained, failures release the promise, eventless sequential reads rebuild and independently authorized commands are not put behind a spectator mutation lock. Eight concurrent actual-DO requests shared one digest read and one projection build. This is a bounded concurrency result, not a production latency or zero-cost claim. Each response still transmits its bytes. See [read performance](watch-read-performance.md).
 
@@ -86,11 +101,11 @@ Actual candidate HTML and 3D bundles were inspected in a browser with explicitly
 
 ### Source qualification
 
-- Owning runtime Python REVIEW guard at product source732d3b0: **612 passed, 46 skipped**, 82.12 s. AGENTS and agent-machine checks passed.
-- Complete native qualification at test follow-up `ec1f6c751e86c2ade71eff1ffcea3fe8e3c0bee2`: **3272 passed,23 conditional skips**,115.17 s. Full native TypeScript check passed. The explicit selected vertical campaign separately runs the optional SDK/Orin/Specs path with29 passes and no skips.
+- Latest owning runtime Python REVIEW guard at expanded source97bfa32: **614 passed,46 conditional skips**,38.16s at16:46:07Z. AGENTS and agent-machine checks passed. The two additional passes are runner-selection regressions, not extra gameplay scenarios. Exact source hashes and compatible candidate identities are preserved in [expanded receipt](civilization-expanded-receipt.json).
+- Latest complete native qualification at expanded campaign source `97bfa32ca10dae2b832317bfa4e6423d8476e94d`: **3291 passed,23 conditional skips**, full default selection, with full native TypeScript checking exit0. The selected actual SDK/Orin/Specs campaign passed **11 files /46 tests**, zero skips, with raw hosted schema validation PASS. This supersedes the narrower initial seven-file29-test count for current coverage. SDK revisiond172ded, Orin75a3645 and Specs9d96a49 identify the paired source checkouts; all are candidates, not releases/deployments.
 - Specs complete validation: **38 tests passed**, validator, internal links, direction/freshness and67 traceability rows passed. Pinned graft rebuild and stale-graph check passed.
-- Initial candidate SDK owning guard: **328 tests passed**, 47.00 s. This predates the independent retry-binding repair and is historical evidence for its exact pin only.
-- Archived Orin helper and original candidate SDK: **892 tests passed on the physical Orin, zero skips**, 134.815 s, no install. Foundation48/PhaseII13 evaluator scenarios pass on both hosts. See Orin PR308 delivery for exact pins and resource limitations.
+- Initial candidate SDK owning guard: **328 tests passed**, 47.00 s. This is historical evidence for its exact pin only. Repaired SDK `5ee1dc4` owning guard: **331 passed**,50.19 s, with fresh independent source clearance. Final docs-only `d172ded` CI test passed on 2026-11-30 at16:15:36Z.
+- Archived Orin helper and original candidate SDK: **892 tests passed on the physical Orin, zero skips**,134.815 s. Repeated with Orin `e688e9734776664707da256dbb85d89c8ad3eaa1` and repaired SDK `5ee1dc4cc59243e6dc50f4ce21d0c1e759bf3bd6`: **892 passed,zero skips**,135.162 s, process maximum RSS56200KiB. No install or live-world calls. Foundation48/PhaseII13 evaluator digests remained unchanged. Orin final docs-only `75a3645` has all11 CI checks green, fetched16:19Z.
 
 ## Recovery dependencies and genuine gaps
 
@@ -116,9 +131,10 @@ At every stage collect exact source/deployment/client/schema identities, timesta
 ## Consolidated decisions for owners
 
 1. Accept or revise RFC0145's negotiated hosted identity contract, not an unconditional generic extension.
-2. Resolve independent source reviews and compatible dependency landing order. No review/protection bypass is requested or inferred.
-3. Select the separately qualified recovery integration, rather than merging conflicting old PRs for convenience.
-4. Authorize any new public institutions/economy/history projection only after field-level privacy contracts. Existing WATCH improvements need no new private data path.
-5. Separately authorize release, deployment, migration, installation, named canary and any later research promotion. Paid infrastructure/generation remains outside this source grant.
+2. Resolve independent source reviews and compatible dependency landing order. Independent public-only WATCH PR1009 does not depend on accepting RFC0145. No review/protection bypass is requested or inferred.
+3. Decide Specs#484's evidenced resource-commitment performance/expiry gap before any new canonical implementation. Existing limited behavior may instead be retained and documented.
+4. Select the separately qualified recovery integration, rather than merging conflicting old PRs for convenience.
+5. Authorize any new public institutions/economy/history projection only after field-level privacy contracts. Existing WATCH improvements need no new private data path.
+6. Separately authorize release, deployment, migration, installation, named canary and any later research promotion. Paid infrastructure/generation remains outside this source grant.
 
 OBSERVED means bounded command/browser evidence above. INFERRED means a design judgment, not a settled fact. SPECULATIVE covers future product/research benefit. Live and causal effectiveness remain NOT_COMPUTABLE. Next work is exact-head review/repair and gated owner decisions, not uncontrolled production experimentation.

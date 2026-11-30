@@ -20,6 +20,12 @@ Browser: the installed Brave/Chromium desktop browser, through the existing brow
 
 Browser receipts were captured between 15:41Z and 15:52Z on 2026-11-30. In-session screenshots show the actual desktop 3D view and narrow rendered page. They are local review artifacts, not a hosted deployment identity. Source qualification is bound to the eventual candidate commit in the consolidated delivery packet.
 
+## Independently aging retained evidence (2026-11-30 16:19Z to 16:25Z)
+
+Independent review finding4742002824 was repaired tests-first in `9f1f2b912f6f55a8209e94865fa29e01729d2afd`. The actual Brave candidate page used the same synthetic loopback preview with WebGL unavailable and reduced motion. Polling was paused using its native control. At16:20:05.557Z the page displayed `refreshed 10s ago`; at16:21:10.554Z it displayed `refreshed 75s ago`, still paused and with only the initial public live request in resource entries. No clock or product code was replaced in this browser check.
+
+After an explicit synthetic fixture advance and one resumed read, polling was paused again. At16:25:20.334Z both arrival and progress labels read `0s ago`. At16:25:50.237Z both read `29s ago`, still paused, with the public live request count unchanged at two. This proves the actual retained-label repaint path, not transport-latency or production-world health. Pending transport and focus/privacy retention are covered separately by actual embedded-script DOM tests. Fresh independent review of this exact repair reported no major issues in receipt7284602872.
+
 ## Limitations and remaining gates
 
 The browser driver's synthetic Enter action did not reliably perform a native button default action. No keyboard-only acceptance or screen-reader qualification is claimed from that action, native element semantics or DOM tests. Outstanding WATCH acceptance issues #783 and #784 remain independent gates. Actual assistive-technology testing, physical low-performance/mobile devices, sustained spectator load, production freshness and live consequence attribution are NOT_COMPUTABLE from this local fixture campaign.
