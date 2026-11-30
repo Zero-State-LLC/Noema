@@ -2,6 +2,15 @@
 
 The current hand-off: latest review verdict and the next work order. Whoever finishes a slice or a review overwrites this file. Read it at the start of a session.
 
+## Lossless world storage recovery (#986, 2026-11-30)
+
+- Production Worker remains `ab2fa321-7f17-4d7d-893e-4c6a0e52a0de`, source `c8fe418`. The earlier explicit #984/#985 review bypass and deployment were consumed by those changes, not this fix.
+- The separately approved Supabase Micro resize and equivalent `service_role.work_mem=8192` correction are complete. Canonical head reads work, but the world remains at revision 55841 / sequence 106984. A fresh runtime tail showed five `save TOOBIG; no safe compaction available` errors. No Player or receipt deletion was authorized or performed.
+- This branch prepares a lossless native structured-value snapshot tree, atomic manifest publication and old-generation cleanup. All retained-world identity reads, normal saves and allowed reseeding understand the format. Small legacy snapshots remain unchanged. See `docs/ops/world-snapshot-storage.md`.
+- Tests-first handler RED was captured against unchanged `world-do.ts`: native-size-limited LOOK failed instead of persisting. The new handler test now proves oversized replay preservation and exact MOVE replay after restart. Corrupt chunks fail closed without replacing state. Existing storage-preservation tests remain unchanged.
+- Validation: the final focused helper and handler run passed 15 tests, and TypeScript passed against restored checked-in declarations. The full CI-mode Worker suite passed 3206 tests with 22 existing skips before the last three helper-only regressions were added, and generated-type typecheck passed. The real Miniflare/workerd acceptance passed in 23 seconds: native 16/32 MiB puts raised `SQLITE_TOOBIG`, a transaction recovered after that rejection, and three 12,763,726 to 17,779,324-byte world fixtures saved as nine chunks each with complete players/trades/replay preservation across three disk-backed cold restarts. Injected manifest publication failure rolled back all new chunks and retained the previous world after a fourth cold restart. Replacing with a small legacy snapshot cleaned every chunk. The local backend accepted 128/129/256 changed-key transactions and did not enforce the remote legacy 128 KiB value limit, which is covered separately by native-size-capped handler tests. CI now runs the real runtime acceptance.
+- Production deployment and any live state repair remain separately gated. After a chunk manifest exists, rollback must retain the chunk-aware reader and writer. Do not deploy an older legacy-only build as a rollback.
+
 ## PR985 local main integration (2026-11-30)
 
 - Assigned worktree `noema-settle-timeout`, branch `fix/983-settle-transient-store`. Initial tracked state clean, pre-existing untracked `workers/noema/node_modules` preserved.
