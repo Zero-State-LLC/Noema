@@ -1,0 +1,271 @@
+{
+  "schema": "noema-local-authenticated-room-browser/1",
+  "source_base": "cb60b53e63c5097a4e1ae27817c51023aa4dec15",
+  "generated_at": "2026-11-30T01:37:56.407Z",
+  "source_tree_clean": true,
+  "source_hashes": {
+    "src/play-ui.ts": "8936b1c3098ab43197d5b84805a7e404293df93bf837500ee20dff70e6680089",
+    "test/room-browser-frames.ts": "ce5330e23c4842d0c78251c355a65e6922d259b023acf6881c0398b4c5e865f5",
+    "test/room-browser-qualification.mjs": "44d0d90c4158663d5a8e31483be95d4f648c32be02905b0089fec74a3456cb09",
+    "test/agent-http-do-fixture.ts": "14426a710dfd6d739e44949b5175c23f673c2b528de8a665ebe7813085294f92",
+    "scripts/local-browser-run.mjs": "0e8f4b63cdbf5a3ac3a1af60940cf03059a256f5ba88c38c033b8b592f263a02"
+  },
+  "browser": "159.0.8154.6",
+  "cases": [
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "id": "look-0",
+      "text_sha256": "f32597344879bdd8982377a77990656b9574fabed56ac18b73203cd0cdcb231a",
+      "screenshot": "3c3e9a4f-898b-4099-82d6-3cea971ea881-room-375-look-0.png",
+      "screenshot_sha256": "fef8e8c9dd40e414ac286c391cea8e2ed7d2101cf26698a0a0f6c996267f3ded",
+      "geometry": {
+        "width": 375,
+        "viewport": 375,
+        "height": 812
+      },
+      "literalTextParity": true,
+      "identicalRenderedPermutation": true,
+      "legalHintPresent": false,
+      "legalRoutePresent": true,
+      "noDashboardRail": true
+    },
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "id": "wait-0",
+      "text_sha256": "6669d55a0b484b7357f72cd70706fb35c6cfdab07edf4f93e7888da78964a850",
+      "screenshot": "3c3e9a4f-898b-4099-82d6-3cea971ea881-room-375-wait-0.png",
+      "screenshot_sha256": "e330c436b0cfa76be6ae958aad3f9990d49d7cadf1df2ff09c4180ffe0a59e27",
+      "geometry": {
+        "width": 375,
+        "viewport": 375,
+        "height": 812
+      },
+      "literalTextParity": true,
+      "identicalRenderedPermutation": true,
+      "legalHintPresent": true,
+      "legalRoutePresent": true,
+      "noDashboardRail": true
+    },
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "id": "move-0",
+      "text_sha256": "47231f6d6dc1cee4d19fdf07ca4580ebae5aea45db12cac25f2caa141280ffed",
+      "screenshot": "3c3e9a4f-898b-4099-82d6-3cea971ea881-room-375-move-0.png",
+      "screenshot_sha256": "d56b1ecd6a6dadeaba3046917956e31d65ffcc4756940b90ff5df2a9ab173041",
+      "geometry": {
+        "width": 375,
+        "viewport": 375,
+        "height": 812
+      },
+      "literalTextParity": true,
+      "identicalRenderedPermutation": true,
+      "legalHintPresent": true,
+      "legalRoutePresent": true,
+      "noDashboardRail": true
+    },
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "id": "look-1",
+      "text_sha256": "f32597344879bdd8982377a77990656b9574fabed56ac18b73203cd0cdcb231a",
+      "screenshot": "3c3e9a4f-898b-4099-82d6-3cea971ea881-room-375-look-1.png",
+      "screenshot_sha256": "fef8e8c9dd40e414ac286c391cea8e2ed7d2101cf26698a0a0f6c996267f3ded",
+      "geometry": {
+        "width": 375,
+        "viewport": 375,
+        "height": 812
+      },
+      "literalTextParity": true,
+      "identicalRenderedPermutation": true,
+      "legalHintPresent": false,
+      "legalRoutePresent": true,
+      "noDashboardRail": true
+    },
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "id": "wait-1",
+      "text_sha256": "6669d55a0b484b7357f72cd70706fb35c6cfdab07edf4f93e7888da78964a850",
+      "screenshot": "3c3e9a4f-898b-4099-82d6-3cea971ea881-room-375-wait-1.png",
+      "screenshot_sha256": "e330c436b0cfa76be6ae958aad3f9990d49d7cadf1df2ff09c4180ffe0a59e27",
+      "geometry": {
+        "width": 375,
+        "viewport": 375,
+        "height": 812
+      },
+      "literalTextParity": true,
+      "identicalRenderedPermutation": true,
+      "legalHintPresent": true,
+      "legalRoutePresent": true,
+      "noDashboardRail": true
+    },
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "id": "move-1",
+      "text_sha256": "47231f6d6dc1cee4d19fdf07ca4580ebae5aea45db12cac25f2caa141280ffed",
+      "screenshot": "3c3e9a4f-898b-4099-82d6-3cea971ea881-room-375-move-1.png",
+      "screenshot_sha256": "d56b1ecd6a6dadeaba3046917956e31d65ffcc4756940b90ff5df2a9ab173041",
+      "geometry": {
+        "width": 375,
+        "viewport": 375,
+        "height": 812
+      },
+      "literalTextParity": true,
+      "identicalRenderedPermutation": true,
+      "legalHintPresent": true,
+      "legalRoutePresent": true,
+      "noDashboardRail": true
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "id": "look-0",
+      "text_sha256": "f32597344879bdd8982377a77990656b9574fabed56ac18b73203cd0cdcb231a",
+      "screenshot": "3c3e9a4f-898b-4099-82d6-3cea971ea881-room-1365-look-0.png",
+      "screenshot_sha256": "f8c0cd0317af4a45c261da5b9b3b489bea8995351fec5fbfb673e20862b1acb9",
+      "geometry": {
+        "width": 1365,
+        "viewport": 1365,
+        "height": 900
+      },
+      "literalTextParity": true,
+      "identicalRenderedPermutation": true,
+      "legalHintPresent": false,
+      "legalRoutePresent": true,
+      "noDashboardRail": true
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "id": "wait-0",
+      "text_sha256": "6669d55a0b484b7357f72cd70706fb35c6cfdab07edf4f93e7888da78964a850",
+      "screenshot": "3c3e9a4f-898b-4099-82d6-3cea971ea881-room-1365-wait-0.png",
+      "screenshot_sha256": "8a482e78dda88f03285374cfed3ca166459c874ff44fd682b21383e0c36a6e9a",
+      "geometry": {
+        "width": 1365,
+        "viewport": 1365,
+        "height": 900
+      },
+      "literalTextParity": true,
+      "identicalRenderedPermutation": true,
+      "legalHintPresent": true,
+      "legalRoutePresent": true,
+      "noDashboardRail": true
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "id": "move-0",
+      "text_sha256": "47231f6d6dc1cee4d19fdf07ca4580ebae5aea45db12cac25f2caa141280ffed",
+      "screenshot": "3c3e9a4f-898b-4099-82d6-3cea971ea881-room-1365-move-0.png",
+      "screenshot_sha256": "04bd1e1fbdd2656986179873f6566c883deb01dfaf01d8a8cd1347c1241c614d",
+      "geometry": {
+        "width": 1365,
+        "viewport": 1365,
+        "height": 900
+      },
+      "literalTextParity": true,
+      "identicalRenderedPermutation": true,
+      "legalHintPresent": true,
+      "legalRoutePresent": true,
+      "noDashboardRail": true
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "id": "look-1",
+      "text_sha256": "f32597344879bdd8982377a77990656b9574fabed56ac18b73203cd0cdcb231a",
+      "screenshot": "3c3e9a4f-898b-4099-82d6-3cea971ea881-room-1365-look-1.png",
+      "screenshot_sha256": "f8c0cd0317af4a45c261da5b9b3b489bea8995351fec5fbfb673e20862b1acb9",
+      "geometry": {
+        "width": 1365,
+        "viewport": 1365,
+        "height": 900
+      },
+      "literalTextParity": true,
+      "identicalRenderedPermutation": true,
+      "legalHintPresent": false,
+      "legalRoutePresent": true,
+      "noDashboardRail": true
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "id": "wait-1",
+      "text_sha256": "6669d55a0b484b7357f72cd70706fb35c6cfdab07edf4f93e7888da78964a850",
+      "screenshot": "3c3e9a4f-898b-4099-82d6-3cea971ea881-room-1365-wait-1.png",
+      "screenshot_sha256": "8a482e78dda88f03285374cfed3ca166459c874ff44fd682b21383e0c36a6e9a",
+      "geometry": {
+        "width": 1365,
+        "viewport": 1365,
+        "height": 900
+      },
+      "literalTextParity": true,
+      "identicalRenderedPermutation": true,
+      "legalHintPresent": true,
+      "legalRoutePresent": true,
+      "noDashboardRail": true
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "id": "move-1",
+      "text_sha256": "47231f6d6dc1cee4d19fdf07ca4580ebae5aea45db12cac25f2caa141280ffed",
+      "screenshot": "3c3e9a4f-898b-4099-82d6-3cea971ea881-room-1365-move-1.png",
+      "screenshot_sha256": "04bd1e1fbdd2656986179873f6566c883deb01dfaf01d8a8cd1347c1241c614d",
+      "geometry": {
+        "width": 1365,
+        "viewport": 1365,
+        "height": 900
+      },
+      "literalTextParity": true,
+      "identicalRenderedPermutation": true,
+      "legalHintPresent": true,
+      "legalRoutePresent": true,
+      "noDashboardRail": true
+    }
+  ],
+  "controls": {
+    "outboundApplicationPositiveControl": true,
+    "outboundApplicationFetches": 0,
+    "outboundBrowserPositiveControl": true,
+    "blockedExternalBrowserRequests": 1,
+    "unexpectedOutboundBrowserRequests": 0,
+    "sourceHashesUnchanged": true,
+    "listenerClosed": true
+  },
+  "limits": [
+    "Real Worker gateway and DO handlers with local in-memory platform storage, not workerd or hosted SQL.",
+    "Read-only local HTML wrapper around unchanged authenticated play_text, not an official client or human PLAY.",
+    "CSS viewports and automated geometry/text checks, not physical devices or human comprehension/assistive technology."
+  ],
+  "run_id": "3c3e9a4f-898b-4099-82d6-3cea971ea881"
+}
