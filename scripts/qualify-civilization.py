@@ -59,13 +59,22 @@ def main() -> int:
         "test/agent-http-do-materials.test.ts", "test/agent-http-do-org-identity.test.ts",
         "test/agent-http-do-mounted-social.test.ts", "test/agent-http-do-repair-trace.test.ts"})
     command = ["node", str(vitest), "run", *tests]
+    sources = {
+        "runtime_source_sha256": (worker / "src", "*.ts"),
+        "runtime_test_sha256": (worker / "test", "*.ts"),
+        "client_source_sha256": (sdk / "src", "*.py"),
+        "runner_source_sha256": (root / "scripts", "qualify-civilization.py"),
+    }
+    if orin:
+        sources["orin_source_sha256"] = (orin / "src", "*.py")
+    if specs:
+        sources["specs_source_sha256"] = (specs / "specs", "*.json")
+    before = {key: source_digest(path, pattern) for key, (path, pattern) in sources.items()}
     optional_evidence = {}
     if orin:
         optional_evidence["orin_revision"] = revision(orin)
-        optional_evidence["orin_source_sha256"] = source_digest(orin / "src", "*.py")
     if specs:
         optional_evidence["specs_revision"] = revision(specs)
-        optional_evidence["specs_source_sha256"] = source_digest(specs / "specs", "*.json")
         optional_evidence["schema_ids"] = [
             {"path": str(path.relative_to(specs)), "id": json.loads(path.read_text()).get("$id"),
              "authority": "proposed candidate" if path.name in {"observation-identity.v1.schema.json", "hosted-observation.v1.schema.json"} else "existing schema, acceptance not inferred"}
@@ -75,16 +84,26 @@ def main() -> int:
                       "schema_validation": "REQUIRED" if specs else "NOT_RUN",
                       "requested_observation_schema": "noema.hosted-observation/1",
                       "identity_schema": "noema.observation-identity/1", **optional_evidence, "runtime_revision": revision(root),
-                      "client_revision": revision(sdk), "runtime_source_sha256": source_digest(worker / "src", "*.ts"),
-                      "runtime_test_sha256": source_digest(worker / "test", "*.ts"),
-                      "client_source_sha256": source_digest(sdk / "src", "*.py"), "command": command,
+                      "client_revision": revision(sdk), **before, "command": command,
                       "limits": ["in-memory Cloudflare platform storage, not hosted acceptance",
                                  "no SQL canonical settlement durability or production recovery proof",
-                                 "candidate SDK source, not a released distribution"]}), flush=True)
+                                 "candidate SDK source, not a released distribution",
+                                 "before/after source digests are not hermetic execution or transient-drift detection"]}), flush=True)
     result = subprocess.run(command, cwd=worker, env=env, check=False).returncode
-    print(json.dumps({"schema_validation": ("PASS" if result == 0 else "FAILED") if specs else "NOT_RUN",
+    after = {}
+    unreadable = []
+    for key, (path, pattern) in sources.items():
+        try:
+            after[key] = source_digest(path, pattern)
+        except OSError:
+            unreadable.append(key)
+    changed = sorted(key for key in sources if before[key] != after.get(key))
+    qualified = result == 0 and not changed
+    print(json.dumps({"schema_validation": ("PASS" if qualified else "FAILED") if specs else "NOT_RUN",
+                      "source_stability": "FAILED" if changed else "PASS", "changed_sources": changed,
+                      "unreadable_sources": sorted(unreadable), "source_sha256_after": after,
                       "candidate_only": True}), flush=True)
-    return result
+    return result or (2 if changed else 0)
 
 
 def source_digest(path: Path, pattern: str) -> str:
