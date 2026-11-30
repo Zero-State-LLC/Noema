@@ -69,7 +69,7 @@ import {
   shouldRestoreFromHead,
   worldFromHead,
 } from "./settle";
-import { checkExpectedHead, isContentionSettlementFail } from "./settle-fence";
+import { checkExpectedHead, isContentionSettlementFail, planTempoCommitFailure, isTransientStoreSettlementFail, SETTLEMENT_RETRY } from "./settle-fence";
 import { buildRollbackEvidence } from "./rollback-evidence";
 import { buildCompatibilityEvidence } from "./compatibility-evidence";
 import {
@@ -108,6 +108,7 @@ import {
   operatorTempoTrigger,
   pinPlayerTempo,
   publicTempoProjection,
+  reopenTempoAfterContention,
   type TempoMode,
 } from "./player-tempo";
 
@@ -277,6 +278,22 @@ export class NoemaWorldDO {
   private previews: Record<string, GenesisResult> = {};
   private requestedWorldId: string | null = null;
   private allowCanonicalBootstrap = false;
+  private tempoContentionHead: Awaited<ReturnType<typeof getWorldHead>> | null = null;
+
+  /** Noema#983: after a lost tempo-commit race, rebase on the durable head and make the batch retryable. */
+  private afterTempoContention(now: number): boolean {
+    const head = this.tempoContentionHead;
+    this.tempoContentionHead = null;
+    if (!head || !this.world) return false;
+    const tempo = this.world.player_tempo;
+    const rebased = worldFromHead(head, this.world);
+    if (rebased !== this.world) {
+      rebased.player_tempo = tempo;
+      this.world = rebased;
+      migrateWorldRuntime(this.world);
+    }
+    return reopenTempoAfterContention(this.world, now);
+  }
   /** §4A hold: last served headline, presentation-only. WATCH stays non-mutating (no storage write). */
   private watchHeld: HeldHeadline | null = null;
   /** Limiter instance only: a sweep alarm is known to be pending, so hits skip the alarm read. */
@@ -1032,7 +1049,9 @@ export class NoemaWorldDO {
             { admission: "hosted" },
           );
           if (!resolved.ok) {
+            this.afterTempoContention(now);
             await this.save();
+            await this.scheduleTempoAlarm(now);
             return Response.json({ error: resolved.result.error }, { status: 409 });
           }
         }
@@ -1637,21 +1656,33 @@ export class NoemaWorldDO {
       if (!committed.ok) {
         // Soft-restore sequence drift (PR #363). Contention races stay ACTIVE with resync.
         // Other durable failures still INCIDENT via resolveSoftSettlementFailure.
-        if (isContentionSettlementFail(committed.code)) {
+        if (isContentionSettlementFail(committed.code) || isTransientStoreSettlementFail(committed.code)) {
+          // A timeout rolls back, but a gateway 5xx can hide a committed RPC.
+          // Either requires a readable authoritative head before retrying.
+          const transient = !isContentionSettlementFail(committed.code);
           const head = await getWorldHead(this.env, w.world_id);
-          if (head && typeof head.revision === "number") {
+          if (head && head.state_json && typeof head.revision === "number") {
             this.world = worldFromHead(head, before);
             migrateWorldRuntime(this.world);
             this.meta!.revision = head.revision;
           } else {
+            // A gateway failure can hide a commit. Without a readable head there
+            // is no authoritative boundary to adopt, so never report HEALTHY.
             this.world = before;
+            this.meta!.status = "INCIDENT";
+            this.meta!.settlement_health = "BLOCKING";
+            this.meta!.settlement_ok = false;
+            await this.state.storage.put("world_meta", this.meta);
+            await this.save();
+            return { ok: false, request_id: envl.request_id || "unknown",
+              error: { code: committed.code, message: "Canonical head unavailable after settlement failure; world entered INCIDENT." } };
           }
           // Prefer SETTLEMENT_RESYNC for sequence-class soft codes; else race message.
           const soft = await resolveSoftSettlementFailure({
             code: committed.code,
             before: this.world,
             request_id: envl.request_id || "unknown",
-            getHead: (worldId) => getWorldHead(this.env, worldId),
+            getHead: async () => head,
             writer_generation: this.meta!.writer_generation || "do.1",
           });
           if (soft.mode === "soft_restore") {
@@ -1675,10 +1706,9 @@ export class NoemaWorldDO {
           return {
             ok: false,
             request_id: envl.request_id || "unknown",
-            error: {
-              code: committed.code,
-              message: "That action lost the settlement race. Observe and try again.",
-            },
+            error: transient
+              ? { code: SETTLEMENT_RETRY, message: "The world store was briefly unavailable. Observe and try again." }
+              : { code: committed.code, message: "That action lost the settlement race. Observe and try again." },
           };
         }
         const soft = await resolveSoftSettlementFailure({
@@ -1811,6 +1841,18 @@ export class NoemaWorldDO {
       allow_bootstrap: bootstrapEmpty,
     });
     if (!committed.ok) {
+      const head = isContentionSettlementFail(committed.code)
+        ? await getWorldHead(this.env, this.world!.world_id) : null;
+      const plan = planTempoCommitFailure(committed.code, head?.state_json ? head : null);
+      if (plan.mode === "resync") {
+        // Lost race (Noema#983): stay ACTIVE and adopt the durable revision. The caller's
+        // failClosed restores the pre-cycle runtime; afterTempoContention() then rebases on
+        // the head and reopens COLLECT so the next alarm retries the same batch.
+        this.meta!.revision = plan.revision;
+        this.tempoContentionHead = head;
+        await this.state.storage.put("world_meta", this.meta);
+        return false;
+      }
       this.meta!.settlement_ok = false;
       this.meta!.settlement_health = "BLOCKING";
       this.meta!.status = "INCIDENT";
@@ -1845,6 +1887,7 @@ export class NoemaWorldDO {
         { admission: "hosted" },
       );
       if (!resolved.ok) {
+        this.afterTempoContention(now);
         await this.save();
         await this.scheduleTempoAlarm(now);
         return;
