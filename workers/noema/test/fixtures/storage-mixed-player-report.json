@@ -1,0 +1,147 @@
+{
+  "schema": "offline-mixed-player-cache/v1",
+  "metric": "JSON UTF-8 bytes, not platform serialization or production capacity",
+  "samples": [
+    {
+      "player": 0,
+      "command": "LOOK",
+      "bytes": 94400
+    },
+    {
+      "player": 1,
+      "command": "LOOK",
+      "bytes": 94617
+    },
+    {
+      "player": 2,
+      "command": "LOOK",
+      "bytes": 94055
+    },
+    {
+      "player": 3,
+      "command": "LOOK",
+      "bytes": 94056
+    },
+    {
+      "player": 4,
+      "command": "LOOK",
+      "bytes": 94056
+    },
+    {
+      "player": 5,
+      "command": "LOOK",
+      "bytes": 94056
+    },
+    {
+      "player": 0,
+      "command": "LOOK",
+      "bytes": 94401
+    },
+    {
+      "player": 1,
+      "command": "LOOK",
+      "bytes": 94618
+    },
+    {
+      "player": 2,
+      "command": "LOOK",
+      "bytes": 94056
+    },
+    {
+      "player": 3,
+      "command": "LOOK",
+      "bytes": 94056
+    },
+    {
+      "player": 4,
+      "command": "LOOK",
+      "bytes": 94056
+    },
+    {
+      "player": 5,
+      "command": "LOOK",
+      "bytes": 94056
+    },
+    {
+      "player": 0,
+      "command": "LOOK",
+      "bytes": 94401
+    },
+    {
+      "player": 1,
+      "command": "LOOK",
+      "bytes": 94618
+    },
+    {
+      "player": 2,
+      "command": "LOOK",
+      "bytes": 94056
+    },
+    {
+      "player": 3,
+      "command": "LOOK",
+      "bytes": 94056
+    },
+    {
+      "player": 4,
+      "command": "LOOK",
+      "bytes": 94056
+    },
+    {
+      "player": 5,
+      "command": "LOOK",
+      "bytes": 94056
+    },
+    {
+      "player": 0,
+      "command": "MOVE",
+      "bytes": 7318
+    },
+    {
+      "player": 1,
+      "command": "MOVE",
+      "bytes": 10486
+    },
+    {
+      "player": 2,
+      "command": "MOVE",
+      "bytes": 12849
+    },
+    {
+      "player": 3,
+      "command": "MOVE",
+      "bytes": 13838
+    },
+    {
+      "player": 4,
+      "command": "MOVE",
+      "bytes": 14825
+    },
+    {
+      "player": 5,
+      "command": "MOVE",
+      "bytes": 15812
+    }
+  ],
+  "measured": {
+    "entries": 24,
+    "world_bytes": 1812748,
+    "base_world_bytes": 41185,
+    "cache_object_bytes": 1771565,
+    "cache_incremental_bytes": 1771563,
+    "cache_fraction": 0.97728,
+    "result_bytes": {
+      "min": 7318,
+      "max": 94618,
+      "sum": 1770854
+    },
+    "hypothetical_without_observation_world_bytes": 56312,
+    "exact_split": {
+      "world_value_bytes": 41185,
+      "cache_value_bytes": 1771565,
+      "largest_result_bytes": 94618
+    },
+    "illustrative_budget_bytes": 131072,
+    "over_budget_bytes": 1681676
+  }
+}
