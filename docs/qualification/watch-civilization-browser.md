@@ -1,0 +1,27 @@
+# WATCH civilization browser qualification
+
+**Status:** Draft source qualification, 2026-11-30. OBSERVED local browser evidence, not a production rollout or accessibility certification.
+
+## Interface and environment
+
+The actual candidate `watchHtml`, compiled follow logic and existing 3D bundles were served by `workers/noema/test/watch-follow-preview.mjs` on loopback. Every page carried the visible **SYNTHETIC LOCAL WATCH FIXTURE. Not a live world.** marker and `world.synthetic-watch-preview`. No production world commands, credentials or backend proxy were used. The preview's unimplemented shell health endpoint can show `offline`; that is not an observation of production health.
+
+Browser: the installed Brave/Chromium desktop browser, through the existing browser tool. Desktop CSS viewport was 1201 by 687 with device-pixel ratio 2. Responsive checks used same-origin iframes loading the actual page at CSS widths 320, 375, 414 and 768. These are rendered-browser layout checks, not physical mobile, touch or assistive-technology qualification.
+
+## OBSERVED checks
+
+- Desktop 3D rendered the bounded synthetic topology and two public inhabitants. Native roster controls were present, with `aria-pressed`, public names and public offices only. Clicking Rivet followed the visible Generator Hall location, selected followed history and updated the pressed state.
+- Duplicate labels, removal and hidden-location fixtures each cleared the followed location and history instead of resurrecting a last-known location. The page stated that the inhabitant was absent or not unambiguously public.
+- Stale evidence and HTTP 503 cleared current follow evidence and exposed unavailable/stale wording. A repeated public head is described as unchanged, not proof of health or quiescence.
+- A hostile public-label fixture displayed `<img src=x onerror=alert(1)>` and escaped script text literally. No `img` or `script` nodes appeared in the history output.
+- At all four narrow iframe widths, document scroll width equaled the CSS viewport width. The two public roster targets remained at least 46.75 CSS pixels high. Existing TEXT disclosure remained available.
+- The explicit test-only flags `preview_no_webgl=1&preview_reduce_motion=1` ran before the actual product scripts at the real public preview URL. Browser `matchMedia` reported reduced motion and WebGL contexts were unavailable. The actual page showed the 3D-unavailable explanation and populated the text map from `/v1/watch/live`, including public sites, routes, deeds and native follow controls. At width 375 it had no horizontal overflow. No product IO, location or UI implementation was replaced by the test fixture.
+- Follow selection did not add a Controller or private telemetry endpoint. Only the existing public live/map read paths and explicit test-fixture controls were used.
+
+Browser receipts were captured between 15:41Z and 15:52Z on 2026-11-30. In-session screenshots show the actual desktop 3D view and narrow rendered page. They are local review artifacts, not a hosted deployment identity. Source qualification is bound to the eventual candidate commit in the consolidated delivery packet.
+
+## Limitations and remaining gates
+
+The browser driver's synthetic Enter action did not reliably perform a native button default action. No keyboard-only acceptance or screen-reader qualification is claimed from that action, native element semantics or DOM tests. Outstanding WATCH acceptance issues #783 and #784 remain independent gates. Actual assistive-technology testing, physical low-performance/mobile devices, sustained spectator load, production freshness and live consequence attribution are NOT_COMPUTABLE from this local fixture campaign.
+
+The WebGL-unavailable environment is deliberately forced by the test-only preview. It establishes the actual fallback path with public data, not hardware performance. No new public projection fields, private goals, relationship memory, prompts, predictions or operator controls are introduced by this UI slice.

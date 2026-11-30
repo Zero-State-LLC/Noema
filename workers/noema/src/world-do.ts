@@ -1,3 +1,4 @@
+import { publishObservationIdentity } from "./observation-identity";
 import { enrichEntity, normalizeStructuredCommand } from "./actions";
 import { isHiddenRoom } from "./construction";
 import { persistDeepTime } from "./deep-time";
@@ -318,6 +319,8 @@ export class NoemaWorldDO {
   }
   /** §4A hold: last served headline, presentation-only. WATCH stays non-mutating (no storage write). */
   private watchHeld: HeldHeadline | null = null;
+  /** Share only an unfinished public build. No completed snapshot or TTL cache. */
+  private watchSnapshotInFlight: Promise<ReturnType<typeof buildWatchLive>> | null = null;
   /** Limiter instance only: a sweep alarm is known to be pending, so hits skip the alarm read. */
   private rateLimitSweepArmed = false;
   /** D6 push pacing: last pushed snapshot, its public sequence, and a pending paced push. */
@@ -351,7 +354,16 @@ export class NoemaWorldDO {
     return null;
   }
 
-  private async watchSnapshot() {
+  private watchSnapshot(): Promise<ReturnType<typeof buildWatchLive>> {
+    if (this.watchSnapshotInFlight) return this.watchSnapshotInFlight;
+    const pending = this.buildWatchSnapshot().finally(() => {
+      if (this.watchSnapshotInFlight === pending) this.watchSnapshotInFlight = null;
+    });
+    this.watchSnapshotInFlight = pending;
+    return pending;
+  }
+
+  private async buildWatchSnapshot() {
     await this.load();
     const marker =
       this.meta!.status === "PAUSED"
@@ -1350,6 +1362,22 @@ export class NoemaWorldDO {
     const agent = requireAgentPlayer(body.principal);
     if (agent instanceof Response) return agent;
     const command = body.envelope;
+    const selectedObservation = Object.prototype.hasOwnProperty.call(
+      command.arguments || {}, "observation_schema",
+    );
+    if (selectedObservation && (
+      command.command !== "OBSERVE" ||
+      command.arguments?.observation_schema !== "noema.hosted-observation/1"
+    )) {
+      return Response.json({
+        ok: false,
+        request_id: command.request_id || "unknown",
+        error: {
+          code: "INVALID_REQUEST",
+          message: "observation_schema requires OBSERVE and noema.hosted-observation/1.",
+        },
+      }, { status: 400 });
+    }
     const parsed = normalizeStructuredCommand(command.command, command.arguments || {});
     if (
       typeof command.arguments?.line === "string" ||
@@ -1407,7 +1435,12 @@ export class NoemaWorldDO {
         }, { status: 403 });
       }
 
-      const result = await this.applyCommand(agent, body.envelope);
+      const applied = await this.applyCommand(agent, body.envelope);
+      // The closed legacy wire contract is unchanged unless the caller explicitly
+      // selects the proposed hosted schema for this read-only OBSERVE request.
+      const result = selectedObservation
+        ? publishObservationIdentity(applied, agent, this.world, this.meta)
+        : applied;
       return Response.json(result, { status: commandResultHttpStatus(result) });
     } catch (e) {
       if (e instanceof WorldHeadUnavailableError) {
