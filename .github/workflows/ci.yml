@@ -5,6 +5,12 @@ on:
     branches: [ main ]
   pull_request:
     branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact 40-character commit SHA selected by the workflow ref
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -22,6 +28,20 @@ jobs:
       NOEMA_ESBUILD: ${{ github.workspace }}/workers/noema/node_modules/.bin/esbuild
       WRANGLER_SEND_METRICS: 'false'
     steps:
+    - name: Verify manually selected source
+      env:
+        CI_EVENT: ${{ github.event_name }}
+        EXPECTED_SHA: ${{ inputs.expected_sha }}
+        ACTUAL_SHA: ${{ github.sha }}
+      run: |
+        set -euo pipefail
+        if [[ "$CI_EVENT" == "workflow_dispatch" ]]; then
+          if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || [[ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]]; then
+            echo "Manual CI source binding rejected" >&2
+            exit 1
+          fi
+        fi
+        printf 'Test-only CI source: %s\n' "$ACTUAL_SHA"
     - uses: actions/checkout@v4
     - name: Set up Python
       uses: actions/setup-python@v5
@@ -81,6 +101,20 @@ jobs:
     env:
       WRANGLER_SEND_METRICS: 'false'
     steps:
+    - name: Verify manually selected source
+      env:
+        CI_EVENT: ${{ github.event_name }}
+        EXPECTED_SHA: ${{ inputs.expected_sha }}
+        ACTUAL_SHA: ${{ github.sha }}
+      run: |
+        set -euo pipefail
+        if [[ "$CI_EVENT" == "workflow_dispatch" ]]; then
+          if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || [[ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]]; then
+            echo "Manual CI source binding rejected" >&2
+            exit 1
+          fi
+        fi
+        printf 'Test-only CI source: %s\n' "$ACTUAL_SHA"
     - uses: actions/checkout@v4
     - name: Set up Node
       uses: actions/setup-node@v4
