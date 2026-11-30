@@ -182,7 +182,8 @@ describe("isolated G5 tempo pin admission", () => {
     const retained=structuredClone(bag.get("world"));const priorAlarms=[...alarms];const priorAttempts=attempts;
     failing=true;vi.setSystemTime(new Date(Date.now()+1000));
     const r=await object.fetch(request());expect(r.status).toBe(503);const body=await r.json();expect(body).toMatchObject({error:{code:"CONFLICT"}});expect(body).not.toMatchObject({ok:true});
-    expect(attempts-priorAttempts).toBe(fault==="TOOBIG"?2:1);expect(bag.get("world")).toEqual(retained);expect(alarms).toEqual(priorAlarms);
+    // #986: no safe message-tail reduction means no redundant TOOBIG retry.
+    expect(attempts-priorAttempts).toBe(1);expect(bag.get("world")).toEqual(retained);expect(alarms).toEqual(priorAlarms);
     expect(JSON.stringify(body)).not.toContain(fault);
   });
   tempoCase.each([undefined,null,7,false,[],{},{toString:"not-a-function"}].map(world_id=>({world_id})))("rejects non-string gateway world_id (%j)",async ({world_id})=>{
