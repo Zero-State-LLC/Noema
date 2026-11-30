@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 from pathlib import Path
 
 from validate_study_privacy_redaction import scan_text
 
 MAX_BYTES = 2 * 1024 * 1024
+MAX_DEPTH = 64
+MAX_NODES = 100_000
 BINDINGS = ("run_id", "source_commit", "worker", "worker_version", "target_world", "configured_default_world")
 SECTIONS = {
     "g1": "g1_isolation", "g2": "g2_s3_readback", "g3": "g3_watch_home",
@@ -26,15 +29,66 @@ G3_FLAGS = (
 )
 
 
+def unique_object(pairs: list[tuple[str, object]]) -> dict:
+    """Reject duplicate decoded keys, including escaped aliases, at every depth."""
+    obj: dict = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("duplicate key")
+        obj[key] = value
+    return obj
+
+
+def bounded_json(text: str) -> dict:
+    # Bound depth before recursive JSON decoding. Brackets inside strings do not
+    # count, including escaped quotes and backslashes. Syntax remains json's job.
+    depth = 0
+    quoted = escaped = False
+    for char in text:
+        if quoted:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                quoted = False
+        elif char == '"':
+            quoted = True
+        elif char in "[{":
+            depth += 1
+            if depth > MAX_DEPTH:
+                raise ValueError("input too deep")
+        elif char in "]}":
+            depth -= 1
+    obj = json.loads(text, object_pairs_hook=unique_object)
+    if not isinstance(obj, dict):
+        raise ValueError("input must be an object")
+    pending: list[object] = [obj]
+    nodes = 0
+    while pending:
+        value = pending.pop()
+        nodes += 1
+        if nodes > MAX_NODES:
+            raise ValueError("input too complex")
+        if isinstance(value, dict):
+            pending.extend(value.keys())
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+        elif isinstance(value, str):
+            value.encode("utf-8", errors="strict")
+        elif isinstance(value, float) and not math.isfinite(value):
+            raise ValueError("nonfinite number")
+    return obj
+
+
 def read_object(path: Path) -> dict:
     with path.open("rb") as source:
         raw = source.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
         raise ValueError("input too large")
-    obj = json.loads(raw)
-    if not isinstance(obj, dict):
-        raise ValueError("input must be an object")
-    return obj
+    # Strict UTF-8 only, no BOM or automatic UTF-16/32 detection.
+    return bounded_json(raw.decode("utf-8", errors="strict"))
 
 
 def verify(receipt: dict, manifest: dict) -> list[str]:
@@ -71,6 +125,14 @@ def verify(receipt: dict, manifest: dict) -> list[str]:
         errors.append("required_verdict")
     gates = receipt.get("gates")
     required_checks = manifest.get("required_checks")
+    required_gates = set(SECTIONS) - {"g3"}
+    if (not isinstance(required_checks, dict)
+            or set(required_checks) != required_gates
+            or any(not isinstance(names, list) or not names
+                   or any(not isinstance(name, str) or not name.strip() for name in names)
+                   or len(names) != len(set(names))
+                   for names in required_checks.values())):
+        errors.append("manifest_required_checks")
     for gate, key in SECTIONS.items():
         if not isinstance(gates, dict) or gates.get(gate) != "passed":
             errors.append(f"gate_{gate}")
@@ -91,7 +153,10 @@ def verify(receipt: dict, manifest: dict) -> list[str]:
             if not isinstance(checks, dict) or not checks or any(value is not True for value in checks.values()):
                 errors.append(f"checks_{gate}")
     control = receipt.get("production_worker_version_control")
-    if not isinstance(control, dict) or control.get("unchanged") is not True or not control.get("production_version_before") or control.get("production_version_before") != control.get("production_version_after"):
+    if (not isinstance(control, dict) or control.get("unchanged") is not True
+            or not isinstance(control.get("production_version_before"), str)
+            or not control["production_version_before"].strip()
+            or control.get("production_version_before") != control.get("production_version_after")):
         errors.append("production_version_control")
     teardown = receipt.get("teardown")
     if not isinstance(teardown, dict) or teardown.get("deleted") is not True or teardown.get("secrets_scrubbed") is not True:
