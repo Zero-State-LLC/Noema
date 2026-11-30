@@ -18,6 +18,18 @@ The five executable source/test/preview files are byte-identical to the broader 
 
 Unchanged: `world-do.ts`, world reducers, public projection builders, observation types/schemas, Gateway auth, SDK, settlement, databases, migrations, world writers, production pins and deployed assets. In-flight projection coalescing stays with the broader runtime candidate, not this UI-only extraction. No new service, package or paid job.
 
+## Exact independent qualification
+
+OBSERVED on 2026-11-30, executable source `c7294a8ad2544016df1c13f902fb2f44ba262b9f`:
+
+- `cd workers/noema && npx tsc --noEmit`: exit0.
+- `node test/watch-follow-preview.mjs --check`: actual HTML, three stage bundles, 13 bounded scenarios, four explicit environment combinations and mutation refusal PASS.
+- `npx vitest run --maxWorkers=4`: 3203 passed, 22 existing conditional skips, 195.16s. This is the full default native selection, not only changed files.
+- Owning `go REVIEW` guard with the existing Python environment: 612 passed, 46 conditional skips, 135.38s. AGENTS and machine checks passed. The first invocation lacked the executable named `python`; retry used the existing virtual environment without changing tests or installing anything.
+- Actual Brave at16:41:23Z, loopback8799, explicitly synthetic fixture, WebGL unavailable and reduced motion: canonical fixture identity displayed, TEXT map present, `Following Rivet` after page control activation, no horizontal overflow. Retained unchanged heads say only `unchanged public head`. The intentional hidden-tab polling guard initially deferred initialization until the requested tab was made visible and reloaded cleanly. Diagnostic-only evaluation was discarded by that reload. No assistive-technology or production health claim.
+
+Fresh independent review and GitHub exact-head checks remain required before protected landing. These receipts do not assert deployment, production load capacity or new exposure approval.
+
 ## Integration and rollback
 
 The broader runtime PR1008 retains its distinct identity, read-coalescing and civilization acceptance work. The WATCH bytes are identical across the two branches, so a protected landing here is not authority to accept Draft RFC0145 or promote other dependencies. Reconcile current main into the broader candidate after a real merge and verify the resulting diff instead of applying duplicate changes.
