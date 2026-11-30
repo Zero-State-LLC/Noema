@@ -1,0 +1,3834 @@
+{
+  "fixture_kind": "offline-storage-qualification-v1",
+  "world": {
+    "world_id": "test.hosted-canonical.transport-boundary",
+    "world_name": "Bounded storage qualification",
+    "cycle": 0,
+    "sequence": 7,
+    "entry_room_id": "room.a",
+    "rooms": {
+      "room.a": {
+        "room_id": "room.a",
+        "name": "Arrival",
+        "description": "A public arrival room.",
+        "exits": [
+          {
+            "direction": "east",
+            "to_room_id": "room.b"
+          }
+        ],
+        "entities": [
+          {
+            "entity_id": "entity.fixture.0",
+            "label": "Fixture site 0",
+            "entity_type": "SITE",
+            "condition": 40
+          },
+          {
+            "entity_id": "entity.fixture.1",
+            "label": "Fixture site 1",
+            "entity_type": "SITE",
+            "condition": 40
+          },
+          {
+            "entity_id": "entity.fixture.2",
+            "label": "Fixture site 2",
+            "entity_type": "SITE",
+            "condition": 40
+          },
+          {
+            "entity_id": "entity.fixture.3",
+            "label": "Fixture site 3",
+            "entity_type": "SITE",
+            "condition": 40
+          },
+          {
+            "entity_id": "entity.fixture.4",
+            "label": "Fixture site 4",
+            "entity_type": "SITE",
+            "condition": 40
+          },
+          {
+            "entity_id": "entity.fixture.5",
+            "label": "Fixture site 5",
+            "entity_type": "SITE",
+            "condition": 40
+          },
+          {
+            "entity_id": "entity.fixture.6",
+            "label": "Fixture site 6",
+            "entity_type": "SITE",
+            "condition": 40
+          },
+          {
+            "entity_id": "entity.fixture.7",
+            "label": "Fixture site 7",
+            "entity_type": "SITE",
+            "condition": 40
+          },
+          {
+            "entity_id": "entity.fixture.8",
+            "label": "Fixture site 8",
+            "entity_type": "SITE",
+            "condition": 40
+          },
+          {
+            "entity_id": "entity.fixture.9",
+            "label": "Fixture site 9",
+            "entity_type": "SITE",
+            "condition": 40
+          },
+          {
+            "entity_id": "entity.fixture.10",
+            "label": "Fixture site 10",
+            "entity_type": "SITE",
+            "condition": 40
+          },
+          {
+            "entity_id": "entity.fixture.11",
+            "label": "Fixture site 11",
+            "entity_type": "SITE",
+            "condition": 40
+          },
+          {
+            "entity_id": "entity.fixture.12",
+            "label": "Fixture site 12",
+            "entity_type": "SITE",
+            "condition": 40
+          },
+          {
+            "entity_id": "entity.fixture.13",
+            "label": "Fixture site 13",
+            "entity_type": "SITE",
+            "condition": 40
+          },
+          {
+            "entity_id": "entity.fixture.14",
+            "label": "Fixture site 14",
+            "entity_type": "SITE",
+            "condition": 40
+          },
+          {
+            "entity_id": "entity.fixture.15",
+            "label": "Fixture site 15",
+            "entity_type": "SITE",
+            "condition": 40
+          }
+        ]
+      },
+      "room.b": {
+        "room_id": "room.b",
+        "name": "East",
+        "description": "A public eastern room.",
+        "exits": [
+          {
+            "direction": "west",
+            "to_room_id": "room.a"
+          }
+        ],
+        "entities": []
+      },
+      "room.hidden": {
+        "room_id": "room.hidden",
+        "name": "PRIVATE_ROOM_SENTINEL",
+        "description": "Hidden.",
+        "exits": [],
+        "entities": [],
+        "hidden": true,
+        "tags": [
+          "hidden"
+        ]
+      }
+    },
+    "players": {
+      "player.storage-0": {
+        "room_id": "room.b",
+        "entered": true,
+        "budgets": {
+          "attention": 5,
+          "compute": 64,
+          "energy": 28,
+          "influence": 40,
+          "storage": 12
+        },
+        "handle": "storage-0",
+        "actor_kind": "system",
+        "lifecycle_status": "ACTIVE",
+        "controlling_session_id": "sess.7749d095377c",
+        "last_seen_ms": 1795910400000,
+        "controller_type": "agent",
+        "practice": {
+          "catalog_id": "mastery-catalog/gc1-s1",
+          "tracks": {
+            "track.explorer.01": [
+              "room.a"
+            ],
+            "track.surveyor.01": [
+              "entity.fixture.0"
+            ]
+          },
+          "recognition": {
+            "track.explorer.01": [
+              "room.a"
+            ],
+            "track.surveyor.01": [
+              "entity.fixture.0"
+            ]
+          },
+          "last_work_cycle": {
+            "track.explorer.01": 0,
+            "track.surveyor.01": 0
+          },
+          "latent_progress": {
+            "track.explorer.01": 0,
+            "track.surveyor.01": 0
+          },
+          "counterparties": {}
+        },
+        "trade_memory": {
+          "catalog_id": "social-memory-catalog/gc3-s0",
+          "edges": {
+            "player.storage-0": [
+              "RELIABLE"
+            ]
+          }
+        },
+        "danger_memory": {
+          "catalog_id": "social-memory-catalog/gc3-s1",
+          "edges": {}
+        },
+        "deceptive_memory": {
+          "catalog_id": "social-memory-catalog/gc3-s6",
+          "edges": {}
+        },
+        "discovery": {
+          "catalog_id": "discovery-catalog/gc6-s0",
+          "archives": {},
+          "inspects": {
+            "entity.fixture.0": "OPERATING"
+          }
+        },
+        "material_lots": [
+          {
+            "material": "FERROUS_ORE",
+            "amount": 1,
+            "grade": "SOUND",
+            "origin_room_id": "room.a"
+          }
+        ]
+      },
+      "player.storage-1": {
+        "room_id": "room.a",
+        "entered": true,
+        "budgets": {
+          "attention": 8,
+          "compute": 64,
+          "energy": 31,
+          "influence": 40,
+          "storage": 12
+        },
+        "handle": "storage-1",
+        "actor_kind": "system",
+        "lifecycle_status": "ACTIVE",
+        "controlling_session_id": "sess.bac9afb805ff",
+        "last_seen_ms": 1795910400000,
+        "controller_type": "agent",
+        "practice": {
+          "catalog_id": "mastery-catalog/gc1-s1",
+          "tracks": {},
+          "recognition": {}
+        },
+        "trade_memory": {
+          "catalog_id": "social-memory-catalog/gc3-s0",
+          "edges": {
+            "player.storage-0": [
+              "RELIABLE"
+            ]
+          }
+        },
+        "danger_memory": {
+          "catalog_id": "social-memory-catalog/gc3-s1",
+          "edges": {}
+        },
+        "deceptive_memory": {
+          "catalog_id": "social-memory-catalog/gc3-s6",
+          "edges": {}
+        },
+        "discovery": {
+          "catalog_id": "discovery-catalog/gc6-s0",
+          "archives": {},
+          "inspects": {}
+        },
+        "material_lots": [
+          {
+            "material": "FERROUS_ORE",
+            "amount": 2,
+            "grade": "SOUND",
+            "origin_room_id": "room.a"
+          }
+        ]
+      },
+      "player.storage-2": {
+        "room_id": "room.a",
+        "entered": true,
+        "budgets": {
+          "attention": 8,
+          "compute": 64,
+          "energy": 32,
+          "influence": 40,
+          "storage": 12
+        },
+        "handle": "storage-2",
+        "actor_kind": "system",
+        "lifecycle_status": "ACTIVE",
+        "controlling_session_id": "sess.9c91660b1f3d",
+        "last_seen_ms": 1795910400000,
+        "controller_type": "agent",
+        "practice": {
+          "catalog_id": "mastery-catalog/gc1-s1",
+          "tracks": {},
+          "recognition": {}
+        },
+        "trade_memory": {
+          "catalog_id": "social-memory-catalog/gc3-s0",
+          "edges": {
+            "player.storage-0": [
+              "RELIABLE"
+            ]
+          }
+        },
+        "danger_memory": {
+          "catalog_id": "social-memory-catalog/gc3-s1",
+          "edges": {}
+        },
+        "deceptive_memory": {
+          "catalog_id": "social-memory-catalog/gc3-s6",
+          "edges": {}
+        },
+        "discovery": {
+          "catalog_id": "discovery-catalog/gc6-s0",
+          "archives": {},
+          "inspects": {}
+        },
+        "material_lots": [
+          {
+            "material": "FERROUS_ORE",
+            "amount": 3,
+            "grade": "SOUND",
+            "origin_room_id": "room.a"
+          }
+        ]
+      },
+      "player.storage-3": {
+        "room_id": "room.a",
+        "entered": true,
+        "budgets": {
+          "attention": 8,
+          "compute": 64,
+          "energy": 33,
+          "influence": 40,
+          "storage": 12
+        },
+        "handle": "storage-3",
+        "actor_kind": "system",
+        "lifecycle_status": "ACTIVE",
+        "controlling_session_id": "sess.b6af569edbe2",
+        "last_seen_ms": 1795910400000,
+        "controller_type": "agent",
+        "practice": {
+          "catalog_id": "mastery-catalog/gc1-s1",
+          "tracks": {},
+          "recognition": {}
+        },
+        "trade_memory": {
+          "catalog_id": "social-memory-catalog/gc3-s0",
+          "edges": {
+            "player.storage-0": [
+              "RELIABLE"
+            ]
+          }
+        },
+        "danger_memory": {
+          "catalog_id": "social-memory-catalog/gc3-s1",
+          "edges": {}
+        },
+        "deceptive_memory": {
+          "catalog_id": "social-memory-catalog/gc3-s6",
+          "edges": {}
+        },
+        "discovery": {
+          "catalog_id": "discovery-catalog/gc6-s0",
+          "archives": {},
+          "inspects": {}
+        },
+        "material_lots": [
+          {
+            "material": "FERROUS_ORE",
+            "amount": 4,
+            "grade": "SOUND",
+            "origin_room_id": "room.a"
+          }
+        ]
+      },
+      "player.storage-4": {
+        "room_id": "room.a",
+        "entered": true,
+        "budgets": {
+          "attention": 8,
+          "compute": 64,
+          "energy": 34,
+          "influence": 40,
+          "storage": 12
+        },
+        "handle": "storage-4",
+        "actor_kind": "system",
+        "lifecycle_status": "ACTIVE",
+        "controlling_session_id": "sess.1b962f0f4b14",
+        "last_seen_ms": 1795910400000,
+        "controller_type": "agent",
+        "practice": {
+          "catalog_id": "mastery-catalog/gc1-s1",
+          "tracks": {},
+          "recognition": {}
+        },
+        "trade_memory": {
+          "catalog_id": "social-memory-catalog/gc3-s0",
+          "edges": {
+            "player.storage-0": [
+              "RELIABLE"
+            ]
+          }
+        },
+        "danger_memory": {
+          "catalog_id": "social-memory-catalog/gc3-s1",
+          "edges": {}
+        },
+        "deceptive_memory": {
+          "catalog_id": "social-memory-catalog/gc3-s6",
+          "edges": {}
+        },
+        "discovery": {
+          "catalog_id": "discovery-catalog/gc6-s0",
+          "archives": {},
+          "inspects": {}
+        },
+        "material_lots": [
+          {
+            "material": "FERROUS_ORE",
+            "amount": 5,
+            "grade": "SOUND",
+            "origin_room_id": "room.a"
+          }
+        ]
+      },
+      "player.storage-5": {
+        "room_id": "room.a",
+        "entered": true,
+        "budgets": {
+          "attention": 8,
+          "compute": 64,
+          "energy": 35,
+          "influence": 40,
+          "storage": 12
+        },
+        "handle": "storage-5",
+        "actor_kind": "system",
+        "lifecycle_status": "ACTIVE",
+        "controlling_session_id": "sess.7ed56d785767",
+        "last_seen_ms": 1795910400000,
+        "controller_type": "agent",
+        "material_lots": [
+          {
+            "material": "FERROUS_ORE",
+            "amount": 6,
+            "grade": "SOUND",
+            "origin_room_id": "room.a"
+          }
+        ],
+        "trade_memory": {
+          "catalog_id": "social-memory-catalog/gc3-s0",
+          "edges": {
+            "player.storage-0": [
+              "RELIABLE"
+            ]
+          }
+        },
+        "practice": {
+          "catalog_id": "mastery-catalog/gc1-s1",
+          "tracks": {},
+          "recognition": {}
+        },
+        "danger_memory": {
+          "catalog_id": "social-memory-catalog/gc3-s1",
+          "edges": {}
+        },
+        "deceptive_memory": {
+          "catalog_id": "social-memory-catalog/gc3-s6",
+          "edges": {}
+        },
+        "discovery": {
+          "catalog_id": "discovery-catalog/gc6-s0",
+          "archives": {},
+          "inspects": {}
+        }
+      },
+      "player.idle": {
+        "room_id": "room.a",
+        "entered": false,
+        "budgets": {
+          "attention": 8,
+          "compute": 64,
+          "energy": 30,
+          "influence": 40,
+          "storage": 12
+        },
+        "handle": "storage-0",
+        "actor_kind": "system",
+        "lifecycle_status": "ACTIVE",
+        "controlling_session_id": "sess.7749d095377c",
+        "last_seen_ms": 1795910400000,
+        "controller_type": "agent",
+        "practice": {
+          "catalog_id": "mastery-catalog/gc1-s1",
+          "tracks": {},
+          "recognition": {}
+        },
+        "trade_memory": {
+          "catalog_id": "social-memory-catalog/gc3-s0",
+          "edges": {
+            "player.storage-0": [
+              "RELIABLE"
+            ]
+          }
+        },
+        "danger_memory": {
+          "catalog_id": "social-memory-catalog/gc3-s1",
+          "edges": {}
+        },
+        "deceptive_memory": {
+          "catalog_id": "social-memory-catalog/gc3-s6",
+          "edges": {}
+        },
+        "discovery": {
+          "catalog_id": "discovery-catalog/gc6-s0",
+          "archives": {},
+          "inspects": {}
+        },
+        "material_lots": [
+          {
+            "material": "FERROUS_ORE",
+            "amount": 1,
+            "grade": "SOUND",
+            "origin_room_id": "room.a"
+          }
+        ]
+      }
+    },
+    "trades": {
+      "trade.fixture": {
+        "trade_id": "trade.fixture",
+        "proposer_id": "player.storage-0",
+        "counterparty_id": "player.storage-1",
+        "offered": {
+          "energy": 2
+        },
+        "requested": {
+          "influence": 1
+        },
+        "reserved": {
+          "energy": 2
+        },
+        "status": "OPEN"
+      }
+    },
+    "messages": [
+      {
+        "message_id": "msg.5",
+        "sender_id": "player.storage-0",
+        "recipient_id": "player.idle",
+        "text": "retained 5",
+        "status": "DELIVERED",
+        "delivered_cycle": 0
+      },
+      {
+        "message_id": "msg.6",
+        "sender_id": "player.storage-0",
+        "recipient_id": "player.idle",
+        "text": "retained 6",
+        "status": "DELIVERED",
+        "delivered_cycle": 0
+      },
+      {
+        "message_id": "msg.7",
+        "sender_id": "player.storage-0",
+        "recipient_id": "player.idle",
+        "text": "retained 7",
+        "status": "DELIVERED",
+        "delivered_cycle": 0
+      },
+      {
+        "message_id": "msg.8",
+        "sender_id": "player.storage-0",
+        "recipient_id": "player.idle",
+        "text": "retained 8",
+        "status": "DELIVERED",
+        "delivered_cycle": 0
+      },
+      {
+        "message_id": "msg.9",
+        "sender_id": "player.storage-0",
+        "recipient_id": "player.idle",
+        "text": "retained 9",
+        "status": "DELIVERED",
+        "delivered_cycle": 0
+      },
+      {
+        "message_id": "msg.10",
+        "sender_id": "player.storage-0",
+        "recipient_id": "player.idle",
+        "text": "retained 10",
+        "status": "DELIVERED",
+        "delivered_cycle": 0
+      },
+      {
+        "message_id": "msg.11",
+        "sender_id": "player.storage-0",
+        "recipient_id": "player.idle",
+        "text": "retained 11",
+        "status": "DELIVERED",
+        "delivered_cycle": 0
+      },
+      {
+        "message_id": "msg.12",
+        "sender_id": "player.storage-0",
+        "recipient_id": "player.idle",
+        "text": "retained 12",
+        "status": "DELIVERED",
+        "delivered_cycle": 0
+      },
+      {
+        "message_id": "msg.13",
+        "sender_id": "player.storage-0",
+        "recipient_id": "player.idle",
+        "text": "retained 13",
+        "status": "DELIVERED",
+        "delivered_cycle": 0
+      },
+      {
+        "message_id": "msg.14",
+        "sender_id": "player.storage-0",
+        "recipient_id": "player.idle",
+        "text": "retained 14",
+        "status": "DELIVERED",
+        "delivered_cycle": 0
+      },
+      {
+        "message_id": "msg.15",
+        "sender_id": "player.storage-0",
+        "recipient_id": "player.idle",
+        "text": "retained 15",
+        "status": "DELIVERED",
+        "delivered_cycle": 0
+      },
+      {
+        "message_id": "msg.16",
+        "sender_id": "player.storage-0",
+        "recipient_id": "player.idle",
+        "text": "retained 16",
+        "status": "DELIVERED",
+        "delivered_cycle": 0
+      },
+      {
+        "message_id": "msg.17",
+        "sender_id": "player.storage-0",
+        "recipient_id": "player.idle",
+        "text": "retained 17",
+        "status": "DELIVERED",
+        "delivered_cycle": 0
+      },
+      {
+        "message_id": "msg.18",
+        "sender_id": "player.storage-0",
+        "recipient_id": "player.idle",
+        "text": "retained 18",
+        "status": "DELIVERED",
+        "delivered_cycle": 0
+      },
+      {
+        "message_id": "msg.19",
+        "sender_id": "player.storage-0",
+        "recipient_id": "player.idle",
+        "text": "retained 19",
+        "status": "DELIVERED",
+        "delivered_cycle": 0
+      },
+      {
+        "message_id": "msg.20",
+        "sender_id": "player.storage-0",
+        "recipient_id": "player.idle",
+        "text": "retained 20",
+        "status": "DELIVERED",
+        "delivered_cycle": 0
+      },
+      {
+        "message_id": "msg.21",
+        "sender_id": "player.storage-0",
+        "recipient_id": "player.idle",
+        "text": "retained 21",
+        "status": "DELIVERED",
+        "delivered_cycle": 0
+      },
+      {
+        "message_id": "msg.22",
+        "sender_id": "player.storage-0",
+        "recipient_id": "player.idle",
+        "text": "retained 22",
+        "status": "DELIVERED",
+        "delivered_cycle": 0
+      },
+      {
+        "message_id": "msg.23",
+        "sender_id": "player.storage-0",
+        "recipient_id": "player.idle",
+        "text": "retained 23",
+        "status": "DELIVERED",
+        "delivered_cycle": 0
+      },
+      {
+        "message_id": "msg.24",
+        "sender_id": "player.storage-0",
+        "recipient_id": "player.idle",
+        "text": "retained 24",
+        "status": "DELIVERED",
+        "delivered_cycle": 0
+      }
+    ],
+    "organizations": {},
+    "seen_idempotency": {},
+    "unsettled": [],
+    "reconstructions": {},
+    "contracts": {},
+    "items": {},
+    "stalls": {},
+    "clearing_tape": [],
+    "culture": {
+      "catalog_id": "culture-catalog/gc9-s0",
+      "sites": {
+        "entity.fixture.0": {
+          "repair_ids": [],
+          "accessors": [
+            "player.storage-0"
+          ],
+          "repair_cycles": [],
+          "last_observed_cycle": 0,
+          "repairs": []
+        }
+      }
+    },
+    "contests": {},
+    "agreements": {},
+    "access_restrictions": [],
+    "pressure": {
+      "catalog_id": "pressure-catalog/gc10-s1",
+      "schedule_activations": 0,
+      "class_activations": {
+        "infrastructure_failure": 0,
+        "resource_scarcity": 0,
+        "access_restriction": 0
+      },
+      "last_by_class": {},
+      "public_pulses": []
+    },
+    "rumor": {
+      "catalog_id": "communication-catalog/gc5-s2",
+      "claims": {},
+      "transmissions": [],
+      "holders": {}
+    },
+    "institution_pulses": [],
+    "institution_pulse_sites": {},
+    "public_social_events": [],
+    "pending_messages": [],
+    "co_evolution": {
+      "harvest_pressure": {},
+      "regen_mod": {},
+      "deep_time": {
+        "scars": [],
+        "evidence_fragments": [],
+        "trajectory_digest": {},
+        "norm_ratchets": {},
+        "lore_attractors": []
+      }
+    },
+    "scars": [],
+    "evidence_fragments": [],
+    "trajectory_digest": {},
+    "norm_ratchets": {},
+    "lore_attractors": []
+  },
+  "samples": [
+    {
+      "command": "LOOK",
+      "result": {
+        "ok": true,
+        "request_id": "http.7",
+        "observation": {
+          "cycle": 0,
+          "sequence": 6,
+          "world_name": "Bounded storage qualification",
+          "location": {
+            "room_id": "room.a",
+            "name": "Arrival",
+            "description": "A public arrival room.",
+            "condition": "Infrastructure shows damage.",
+            "exits": [
+              {
+                "direction": "east",
+                "to_room_id": "room.b",
+                "to_room_name": "East",
+                "two_way": true
+              }
+            ],
+            "entities": [
+              {
+                "entity_id": "entity.fixture.0",
+                "label": "Fixture site 0",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.1",
+                "label": "Fixture site 1",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.2",
+                "label": "Fixture site 2",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.3",
+                "label": "Fixture site 3",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.4",
+                "label": "Fixture site 4",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.5",
+                "label": "Fixture site 5",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.6",
+                "label": "Fixture site 6",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.7",
+                "label": "Fixture site 7",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.8",
+                "label": "Fixture site 8",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.9",
+                "label": "Fixture site 9",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.10",
+                "label": "Fixture site 10",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.11",
+                "label": "Fixture site 11",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.12",
+                "label": "Fixture site 12",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.13",
+                "label": "Fixture site 13",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.14",
+                "label": "Fixture site 14",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.15",
+                "label": "Fixture site 15",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              }
+            ],
+            "traces": [],
+            "co_evolution": {
+              "harvest_pressure": 0,
+              "regen_mod": 0,
+              "protocol_strength": 0
+            },
+            "genesis_evolutions": []
+          },
+          "situation": {
+            "place": "Arrival",
+            "strain": "Fixture site 0 condition 40."
+          },
+          "pressure": "Infrastructure shows damage.",
+          "player_id": "player.storage-0",
+          "budgets": {
+            "attention": 7,
+            "compute": 64,
+            "energy": 30,
+            "influence": 40,
+            "storage": 12
+          },
+          "messages": [],
+          "trades": [
+            {
+              "trade_id": "trade.fixture",
+              "proposer_id": "player.storage-0",
+              "counterparty_id": "player.storage-1",
+              "offered": {
+                "energy": 2
+              },
+              "requested": {
+                "influence": 1
+              },
+              "status": "OPEN",
+              "role": "proposer"
+            }
+          ],
+          "organizations": [],
+          "signaling_quality": 1,
+          "drift_alerts": [],
+          "cascading_risk": 0.4,
+          "protocol_strength": 0,
+          "compositionality": 0,
+          "reputation_summary": {
+            "self_image": 0,
+            "self_second_order": 0
+          },
+          "active_norms": {
+            "org_create_influence": 5,
+            "harvest_pressure": 0
+          },
+          "scars": [],
+          "historical_context": {
+            "fragments": 0,
+            "reconstruction_confidence": 0
+          },
+          "path_dependence_index": 0,
+          "lore_attractors": [],
+          "in_world": true,
+          "players_here": [
+            {
+              "player_id": "player.storage-1",
+              "handle": "storage-1"
+            },
+            {
+              "player_id": "player.storage-2",
+              "handle": "storage-2"
+            },
+            {
+              "player_id": "player.storage-3",
+              "handle": "storage-3"
+            },
+            {
+              "player_id": "player.storage-4",
+              "handle": "storage-4"
+            },
+            {
+              "player_id": "player.storage-5",
+              "handle": "storage-5"
+            }
+          ],
+          "services": [],
+          "available_actions": [
+            "INSPECT",
+            "MOVE",
+            "MESSAGE",
+            "TRADE",
+            "ORG_CREATE",
+            "LOOK",
+            "WAIT",
+            "FOCUS",
+            "CONTEST_DECLARE",
+            "AGREEMENT_FORM",
+            "CONSTRUCT"
+          ],
+          "affordances": [
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 0",
+              "cmd": "inspect Fixture site 0",
+              "target_id": "entity.fixture.0",
+              "target_label": "Fixture site 0",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 1",
+              "cmd": "inspect Fixture site 1",
+              "target_id": "entity.fixture.1",
+              "target_label": "Fixture site 1",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 2",
+              "cmd": "inspect Fixture site 2",
+              "target_id": "entity.fixture.2",
+              "target_label": "Fixture site 2",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 3",
+              "cmd": "inspect Fixture site 3",
+              "target_id": "entity.fixture.3",
+              "target_label": "Fixture site 3",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 4",
+              "cmd": "inspect Fixture site 4",
+              "target_id": "entity.fixture.4",
+              "target_label": "Fixture site 4",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 5",
+              "cmd": "inspect Fixture site 5",
+              "target_id": "entity.fixture.5",
+              "target_label": "Fixture site 5",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 6",
+              "cmd": "inspect Fixture site 6",
+              "target_id": "entity.fixture.6",
+              "target_label": "Fixture site 6",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 7",
+              "cmd": "inspect Fixture site 7",
+              "target_id": "entity.fixture.7",
+              "target_label": "Fixture site 7",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 8",
+              "cmd": "inspect Fixture site 8",
+              "target_id": "entity.fixture.8",
+              "target_label": "Fixture site 8",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 9",
+              "cmd": "inspect Fixture site 9",
+              "target_id": "entity.fixture.9",
+              "target_label": "Fixture site 9",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 10",
+              "cmd": "inspect Fixture site 10",
+              "target_id": "entity.fixture.10",
+              "target_label": "Fixture site 10",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 11",
+              "cmd": "inspect Fixture site 11",
+              "target_id": "entity.fixture.11",
+              "target_label": "Fixture site 11",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 12",
+              "cmd": "inspect Fixture site 12",
+              "target_id": "entity.fixture.12",
+              "target_label": "Fixture site 12",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 13",
+              "cmd": "inspect Fixture site 13",
+              "target_id": "entity.fixture.13",
+              "target_label": "Fixture site 13",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 14",
+              "cmd": "inspect Fixture site 14",
+              "target_id": "entity.fixture.14",
+              "target_label": "Fixture site 14",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 15",
+              "cmd": "inspect Fixture site 15",
+              "target_id": "entity.fixture.15",
+              "target_label": "Fixture site 15",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "MOVE",
+              "verb": "MOVE",
+              "label": "Move east · East",
+              "cmd": "move east",
+              "target_id": "east",
+              "requires": {
+                "energy": 2
+              },
+              "available": true,
+              "kind": "move"
+            },
+            {
+              "action": "MESSAGE",
+              "verb": "MESSAGE",
+              "label": "Message storage-1",
+              "cmd": "message storage-1 \"hello\"",
+              "target_id": "player.storage-1",
+              "target_label": "storage-1",
+              "requires": {
+                "compute": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "TRADE",
+              "verb": "TRADE",
+              "label": "Trade with storage-1",
+              "cmd": "trade storage-1 offer=energy:1 want=energy:1",
+              "target_id": "player.storage-1",
+              "target_label": "storage-1",
+              "requires": {
+                "compute": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "MESSAGE",
+              "verb": "MESSAGE",
+              "label": "Message storage-2",
+              "cmd": "message storage-2 \"hello\"",
+              "target_id": "player.storage-2",
+              "target_label": "storage-2",
+              "requires": {
+                "compute": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "TRADE",
+              "verb": "TRADE",
+              "label": "Trade with storage-2",
+              "cmd": "trade storage-2 offer=energy:1 want=energy:1",
+              "target_id": "player.storage-2",
+              "target_label": "storage-2",
+              "requires": {
+                "compute": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "MESSAGE",
+              "verb": "MESSAGE",
+              "label": "Message storage-3",
+              "cmd": "message storage-3 \"hello\"",
+              "target_id": "player.storage-3",
+              "target_label": "storage-3",
+              "requires": {
+                "compute": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "TRADE",
+              "verb": "TRADE",
+              "label": "Trade with storage-3",
+              "cmd": "trade storage-3 offer=energy:1 want=energy:1",
+              "target_id": "player.storage-3",
+              "target_label": "storage-3",
+              "requires": {
+                "compute": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "MESSAGE",
+              "verb": "MESSAGE",
+              "label": "Message storage-4",
+              "cmd": "message storage-4 \"hello\"",
+              "target_id": "player.storage-4",
+              "target_label": "storage-4",
+              "requires": {
+                "compute": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "TRADE",
+              "verb": "TRADE",
+              "label": "Trade with storage-4",
+              "cmd": "trade storage-4 offer=energy:1 want=energy:1",
+              "target_id": "player.storage-4",
+              "target_label": "storage-4",
+              "requires": {
+                "compute": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "MESSAGE",
+              "verb": "MESSAGE",
+              "label": "Message storage-5",
+              "cmd": "message storage-5 \"hello\"",
+              "target_id": "player.storage-5",
+              "target_label": "storage-5",
+              "requires": {
+                "compute": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "TRADE",
+              "verb": "TRADE",
+              "label": "Trade with storage-5",
+              "cmd": "trade storage-5 offer=energy:1 want=energy:1",
+              "target_id": "player.storage-5",
+              "target_label": "storage-5",
+              "requires": {
+                "compute": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "TRADE_CANCEL",
+              "verb": "TRADE",
+              "label": "Cancel trade.fixture",
+              "cmd": "cancel trade.fixture",
+              "target_id": "trade.fixture",
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "ORG_CREATE",
+              "verb": "COMMIT",
+              "operation": "ORG_CREATE",
+              "label": "Form organization",
+              "cmd": "form My Compact charter=\"local coordination\"",
+              "requires": {
+                "influence": 5,
+                "compute": 2
+              },
+              "available": true,
+              "kind": "org"
+            },
+            {
+              "action": "LOOK",
+              "verb": "LOOK",
+              "label": "Look around",
+              "cmd": "look",
+              "requires": {
+                "attention": 1
+              },
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "WAIT",
+              "verb": "WAIT",
+              "label": "Wait",
+              "cmd": "wait",
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "FOCUS",
+              "verb": "COMMIT",
+              "operation": "FOCUS",
+              "label": "Focus on the rooms.",
+              "cmd": "focus explorer",
+              "track": "explorer",
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "FOCUS",
+              "verb": "COMMIT",
+              "operation": "FOCUS",
+              "label": "Focus on survey work.",
+              "cmd": "focus surveyor",
+              "track": "surveyor",
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "FOCUS",
+              "verb": "COMMIT",
+              "operation": "FOCUS",
+              "label": "Focus on exchanges.",
+              "cmd": "focus broker",
+              "track": "broker",
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "FOCUS",
+              "verb": "COMMIT",
+              "operation": "FOCUS",
+              "label": "Focus on infrastructure.",
+              "cmd": "focus engineer",
+              "track": "engineer",
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "CONTEST_DECLARE",
+              "verb": "COMMIT",
+              "operation": "CONTEST_DECLARE",
+              "label": "Contest access contest · this room",
+              "cmd": "contest access here stake=energy:6,influence:8",
+              "target_id": "room.a",
+              "target_label": "this room",
+              "contest_form": "ACCESS_CONTEST",
+              "target": {
+                "kind": "ROOM",
+                "room_id": "room.a"
+              },
+              "stake": {
+                "energy": 6,
+                "influence": 8
+              },
+              "requires": {
+                "compute": 2,
+                "influence": 9,
+                "energy": 6
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "CONTEST_DECLARE",
+              "verb": "COMMIT",
+              "operation": "CONTEST_DECLARE",
+              "label": "Contest access contest · East",
+              "cmd": "contest access east stake=energy:6,influence:8",
+              "target_id": "east",
+              "target_label": "East",
+              "contest_form": "ACCESS_CONTEST",
+              "target": {
+                "kind": "EXIT",
+                "exit_id": "east"
+              },
+              "stake": {
+                "energy": 6,
+                "influence": 8
+              },
+              "requires": {
+                "compute": 2,
+                "influence": 9,
+                "energy": 6
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "CONTEST_DECLARE",
+              "verb": "COMMIT",
+              "operation": "CONTEST_DECLARE",
+              "label": "Contest presence pressure · storage-1",
+              "cmd": "contest presence storage-1 stake=energy:12,influence:10,compute:4",
+              "target_id": "player.storage-1",
+              "target_label": "storage-1",
+              "contest_form": "PRESENCE_PRESSURE",
+              "target": {
+                "kind": "AGENT",
+                "agent_id": "player.storage-1"
+              },
+              "stake": {
+                "energy": 12,
+                "influence": 10,
+                "compute": 4
+              },
+              "requires": {
+                "compute": 6,
+                "influence": 11,
+                "energy": 12
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "CONTEST_DECLARE",
+              "verb": "COMMIT",
+              "operation": "CONTEST_DECLARE",
+              "label": "Contest presence pressure · storage-2",
+              "cmd": "contest presence storage-2 stake=energy:12,influence:10,compute:4",
+              "target_id": "player.storage-2",
+              "target_label": "storage-2",
+              "contest_form": "PRESENCE_PRESSURE",
+              "target": {
+                "kind": "AGENT",
+                "agent_id": "player.storage-2"
+              },
+              "stake": {
+                "energy": 12,
+                "influence": 10,
+                "compute": 4
+              },
+              "requires": {
+                "compute": 6,
+                "influence": 11,
+                "energy": 12
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "CONTEST_DECLARE",
+              "verb": "COMMIT",
+              "operation": "CONTEST_DECLARE",
+              "label": "Contest presence pressure · storage-3",
+              "cmd": "contest presence storage-3 stake=energy:12,influence:10,compute:4",
+              "target_id": "player.storage-3",
+              "target_label": "storage-3",
+              "contest_form": "PRESENCE_PRESSURE",
+              "target": {
+                "kind": "AGENT",
+                "agent_id": "player.storage-3"
+              },
+              "stake": {
+                "energy": 12,
+                "influence": 10,
+                "compute": 4
+              },
+              "requires": {
+                "compute": 6,
+                "influence": 11,
+                "energy": 12
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "CONTEST_DECLARE",
+              "verb": "COMMIT",
+              "operation": "CONTEST_DECLARE",
+              "label": "Contest presence pressure · storage-4",
+              "cmd": "contest presence storage-4 stake=energy:12,influence:10,compute:4",
+              "target_id": "player.storage-4",
+              "target_label": "storage-4",
+              "contest_form": "PRESENCE_PRESSURE",
+              "target": {
+                "kind": "AGENT",
+                "agent_id": "player.storage-4"
+              },
+              "stake": {
+                "energy": 12,
+                "influence": 10,
+                "compute": 4
+              },
+              "requires": {
+                "compute": 6,
+                "influence": 11,
+                "energy": 12
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "CONTEST_DECLARE",
+              "verb": "COMMIT",
+              "operation": "CONTEST_DECLARE",
+              "label": "Contest presence pressure · storage-5",
+              "cmd": "contest presence storage-5 stake=energy:12,influence:10,compute:4",
+              "target_id": "player.storage-5",
+              "target_label": "storage-5",
+              "contest_form": "PRESENCE_PRESSURE",
+              "target": {
+                "kind": "AGENT",
+                "agent_id": "player.storage-5"
+              },
+              "stake": {
+                "energy": 12,
+                "influence": 10,
+                "compute": 4
+              },
+              "requires": {
+                "compute": 6,
+                "influence": 11,
+                "energy": 12
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "AGREEMENT_FORM",
+              "verb": "COMMIT",
+              "operation": "AGREEMENT_FORM",
+              "label": "Offer trade to storage-1",
+              "cmd": "form agreement trade with storage-1",
+              "target_id": "player.storage-1",
+              "target_label": "storage-1",
+              "player_id": "player.storage-1",
+              "agreement_type": "TRADE",
+              "party_ids": [
+                "player.storage-1"
+              ],
+              "requires": {
+                "compute": 2,
+                "influence": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "AGREEMENT_FORM",
+              "verb": "COMMIT",
+              "operation": "AGREEMENT_FORM",
+              "label": "Offer non aggression to storage-1",
+              "cmd": "form agreement non_aggression with storage-1",
+              "target_id": "player.storage-1",
+              "target_label": "storage-1",
+              "player_id": "player.storage-1",
+              "agreement_type": "NON_AGGRESSION",
+              "party_ids": [
+                "player.storage-1"
+              ],
+              "requires": {
+                "compute": 2,
+                "influence": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "AGREEMENT_FORM",
+              "verb": "COMMIT",
+              "operation": "AGREEMENT_FORM",
+              "label": "Offer access to storage-1",
+              "cmd": "form agreement access with storage-1",
+              "target_id": "player.storage-1",
+              "target_label": "storage-1",
+              "player_id": "player.storage-1",
+              "agreement_type": "ACCESS",
+              "party_ids": [
+                "player.storage-1"
+              ],
+              "requires": {
+                "compute": 2,
+                "influence": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "AGREEMENT_FORM",
+              "verb": "COMMIT",
+              "operation": "AGREEMENT_FORM",
+              "label": "Offer resource commitment to storage-1",
+              "cmd": "form agreement commitment with storage-1",
+              "target_id": "player.storage-1",
+              "target_label": "storage-1",
+              "player_id": "player.storage-1",
+              "agreement_type": "RESOURCE_COMMITMENT",
+              "party_ids": [
+                "player.storage-1"
+              ],
+              "requires": {
+                "compute": 2,
+                "influence": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "AGREEMENT_FORM",
+              "verb": "COMMIT",
+              "operation": "AGREEMENT_FORM",
+              "label": "Offer mutual defense to storage-1",
+              "cmd": "form agreement defense with storage-1",
+              "target_id": "player.storage-1",
+              "target_label": "storage-1",
+              "player_id": "player.storage-1",
+              "agreement_type": "MUTUAL_DEFENSE",
+              "party_ids": [
+                "player.storage-1"
+              ],
+              "requires": {
+                "compute": 2,
+                "influence": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "AGREEMENT_FORM",
+              "verb": "COMMIT",
+              "operation": "AGREEMENT_FORM",
+              "label": "Offer trade to storage-2",
+              "cmd": "form agreement trade with storage-2",
+              "target_id": "player.storage-2",
+              "target_label": "storage-2",
+              "player_id": "player.storage-2",
+              "agreement_type": "TRADE",
+              "party_ids": [
+                "player.storage-2"
+              ],
+              "requires": {
+                "compute": 2,
+                "influence": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "AGREEMENT_FORM",
+              "verb": "COMMIT",
+              "operation": "AGREEMENT_FORM",
+              "label": "Offer non aggression to storage-2",
+              "cmd": "form agreement non_aggression with storage-2",
+              "target_id": "player.storage-2",
+              "target_label": "storage-2",
+              "player_id": "player.storage-2",
+              "agreement_type": "NON_AGGRESSION",
+              "party_ids": [
+                "player.storage-2"
+              ],
+              "requires": {
+                "compute": 2,
+                "influence": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "AGREEMENT_FORM",
+              "verb": "COMMIT",
+              "operation": "AGREEMENT_FORM",
+              "label": "Offer access to storage-2",
+              "cmd": "form agreement access with storage-2",
+              "target_id": "player.storage-2",
+              "target_label": "storage-2",
+              "player_id": "player.storage-2",
+              "agreement_type": "ACCESS",
+              "party_ids": [
+                "player.storage-2"
+              ],
+              "requires": {
+                "compute": 2,
+                "influence": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "AGREEMENT_FORM",
+              "verb": "COMMIT",
+              "operation": "AGREEMENT_FORM",
+              "label": "Offer resource commitment to storage-2",
+              "cmd": "form agreement commitment with storage-2",
+              "target_id": "player.storage-2",
+              "target_label": "storage-2",
+              "player_id": "player.storage-2",
+              "agreement_type": "RESOURCE_COMMITMENT",
+              "party_ids": [
+                "player.storage-2"
+              ],
+              "requires": {
+                "compute": 2,
+                "influence": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "AGREEMENT_FORM",
+              "verb": "COMMIT",
+              "operation": "AGREEMENT_FORM",
+              "label": "Offer mutual defense to storage-2",
+              "cmd": "form agreement defense with storage-2",
+              "target_id": "player.storage-2",
+              "target_label": "storage-2",
+              "player_id": "player.storage-2",
+              "agreement_type": "MUTUAL_DEFENSE",
+              "party_ids": [
+                "player.storage-2"
+              ],
+              "requires": {
+                "compute": 2,
+                "influence": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct relay",
+              "cmd": "construct relay",
+              "class": "relay",
+              "requires": {
+                "energy": 8,
+                "compute": 4,
+                "storage": 4,
+                "influence": 2
+              },
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct generator",
+              "cmd": "construct generator",
+              "class": "generator",
+              "requires": {
+                "energy": 8,
+                "compute": 3,
+                "storage": 5,
+                "influence": 0
+              },
+              "available": false,
+              "reason": "You do not have materials in hold.",
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct storage bay",
+              "cmd": "construct storage bay",
+              "class": "storage_bay",
+              "requires": {
+                "energy": 5,
+                "compute": 2,
+                "storage": 6,
+                "influence": 0
+              },
+              "available": false,
+              "reason": "You do not have materials in hold.",
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct production node",
+              "cmd": "construct production node",
+              "class": "production_node",
+              "requires": {
+                "energy": 7,
+                "compute": 3,
+                "storage": 4,
+                "influence": 0
+              },
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct route link",
+              "cmd": "construct route link",
+              "class": "route_link",
+              "requires": {
+                "energy": 8,
+                "compute": 4,
+                "storage": 4,
+                "influence": 2
+              },
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct workshop",
+              "cmd": "construct workshop",
+              "class": "workshop",
+              "requires": {
+                "energy": 6,
+                "compute": 3,
+                "storage": 5,
+                "influence": 0
+              },
+              "available": false,
+              "reason": "You do not have materials in hold.",
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct defensive work",
+              "cmd": "construct defensive work",
+              "class": "defensive_work",
+              "requires": {
+                "energy": 7,
+                "compute": 3,
+                "storage": 4,
+                "influence": 3
+              },
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct archive annex",
+              "cmd": "construct archive annex",
+              "class": "archive_annex",
+              "requires": {
+                "energy": 6,
+                "compute": 4,
+                "storage": 4,
+                "influence": 2
+              },
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct barter stall",
+              "cmd": "construct barter stall",
+              "class": "barter_stall",
+              "requires": {
+                "energy": 6,
+                "compute": 3,
+                "storage": 4,
+                "influence": 2
+              },
+              "available": true,
+              "kind": "utility"
+            }
+          ],
+          "consequence": "You take in Arrival.",
+          "practice_lines": [
+            "You have been learning the rooms."
+          ],
+          "inherited_lines": [],
+          "focus_lines": [],
+          "lot_lines": [
+            "Carrying lots costs extra to move."
+          ],
+          "inventory": [],
+          "equipment": {},
+          "material_lots": [
+            {
+              "material": "FERROUS_ORE",
+              "amount": 1,
+              "grade": "SOUND",
+              "origin_room_id": "room.a"
+            }
+          ],
+          "shop_listings": [],
+          "open_contracts": [],
+          "unlocked_affordances": [],
+          "social_memory_lines": [
+            "You have traded with storage-0."
+          ],
+          "culture_lines": [],
+          "discovery_lines": [],
+          "office_lines": [],
+          "rumor_lines": [],
+          "board_lines": [],
+          "shout_lines": [],
+          "notice_lines": [],
+          "channel_lines": [],
+          "trade_notice_lines": [],
+          "report_lines": [],
+          "unclaimed_lines": [],
+          "reconstruction_lines": [],
+          "contests": [],
+          "play_text": "Arrival\nA public arrival room.\nPRESSURE\nInfrastructure shows damage.\nHERE\nFixture site 0 condition 40%\nFixture site 1 condition 40%\nFixture site 10 condition 40%\nFixture site 11 condition 40%\nFixture site 12 condition 40%\nFixture site 13 condition 40%\nFixture site 14 condition 40%\nFixture site 15 condition 40%\nFixture site 2 condition 40%\nFixture site 3 condition 40%\nFixture site 4 condition 40%\nFixture site 5 condition 40%\nFixture site 6 condition 40%\nFixture site 7 condition 40%\nFixture site 8 condition 40%\nFixture site 9 condition 40%\nEXITS\neast — East\nSTATUS\nEnergy 30\nAttention 7\nCompute 64\nStorage 12\nInfluence 40\nWork You have been learning the rooms.\nHAPPENED\nYou take in Arrival."
+        },
+        "events": [
+          {
+            "event_id": "evt.obs.98a400f9-71df-4f10-bab4-05828e44223a",
+            "event_type": "LOOK",
+            "sequence": 6,
+            "payload": {
+              "player_id": "player.storage-0",
+              "room_id": "room.a",
+              "cost_paid": {
+                "attention": 1
+              }
+            }
+          },
+          {
+            "event_id": "evt.obs.7c1e1e21-f999-451a-b6d5-1f5d5c01d279",
+            "event_type": "OBSERVATION_GENERATED",
+            "sequence": 6,
+            "payload": {
+              "observation_id": "obs.6",
+              "player_id": "player.storage-0",
+              "kind": "LOOK",
+              "room_id": "room.a",
+              "source_event_id": "evt.obs.98a400f9-71df-4f10-bab4-05828e44223a"
+            }
+          }
+        ],
+        "provenance": {
+          "player_id": "player.storage-0",
+          "controller_id": "ctrl.agent.storage-0",
+          "session_id": "sess.7749d095377c",
+          "agent_id": "agent.storage-0"
+        },
+        "settled": true
+      }
+    },
+    {
+      "command": "INSPECT",
+      "result": {
+        "ok": true,
+        "request_id": "http.8",
+        "observation": {
+          "cycle": 0,
+          "sequence": 6,
+          "world_name": "Bounded storage qualification",
+          "location": {
+            "room_id": "room.a",
+            "name": "Arrival",
+            "description": "A public arrival room. You inspect Fixture Site 0: Fixture Site 0 condition 40%.",
+            "condition": "Infrastructure shows damage.",
+            "exits": [
+              {
+                "direction": "east",
+                "to_room_id": "room.b",
+                "to_room_name": "East",
+                "two_way": true
+              }
+            ],
+            "entities": [
+              {
+                "entity_id": "entity.fixture.0",
+                "label": "Fixture site 0",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.1",
+                "label": "Fixture site 1",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.2",
+                "label": "Fixture site 2",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.3",
+                "label": "Fixture site 3",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.4",
+                "label": "Fixture site 4",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.5",
+                "label": "Fixture site 5",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.6",
+                "label": "Fixture site 6",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.7",
+                "label": "Fixture site 7",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.8",
+                "label": "Fixture site 8",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.9",
+                "label": "Fixture site 9",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.10",
+                "label": "Fixture site 10",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.11",
+                "label": "Fixture site 11",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.12",
+                "label": "Fixture site 12",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.13",
+                "label": "Fixture site 13",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.14",
+                "label": "Fixture site 14",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              },
+              {
+                "entity_id": "entity.fixture.15",
+                "label": "Fixture site 15",
+                "entity_type": "SITE",
+                "condition": 40,
+                "repairable": false,
+                "harvestable": false
+              }
+            ],
+            "traces": [],
+            "co_evolution": {
+              "harvest_pressure": 0,
+              "regen_mod": 0,
+              "protocol_strength": 0
+            },
+            "genesis_evolutions": []
+          },
+          "situation": {
+            "place": "Arrival",
+            "strain": "Fixture site 0 condition 40."
+          },
+          "pressure": "Infrastructure shows damage.",
+          "player_id": "player.storage-0",
+          "budgets": {
+            "attention": 5,
+            "compute": 64,
+            "energy": 30,
+            "influence": 40,
+            "storage": 12
+          },
+          "messages": [],
+          "trades": [
+            {
+              "trade_id": "trade.fixture",
+              "proposer_id": "player.storage-0",
+              "counterparty_id": "player.storage-1",
+              "offered": {
+                "energy": 2
+              },
+              "requested": {
+                "influence": 1
+              },
+              "status": "OPEN",
+              "role": "proposer"
+            }
+          ],
+          "organizations": [],
+          "signaling_quality": 1,
+          "drift_alerts": [],
+          "cascading_risk": 0.4,
+          "protocol_strength": 0,
+          "compositionality": 0,
+          "reputation_summary": {
+            "self_image": 0,
+            "self_second_order": 0
+          },
+          "active_norms": {
+            "org_create_influence": 5,
+            "harvest_pressure": 0
+          },
+          "scars": [],
+          "historical_context": {
+            "fragments": 0,
+            "reconstruction_confidence": 0
+          },
+          "path_dependence_index": 0,
+          "lore_attractors": [],
+          "in_world": true,
+          "players_here": [
+            {
+              "player_id": "player.storage-1",
+              "handle": "storage-1"
+            },
+            {
+              "player_id": "player.storage-2",
+              "handle": "storage-2"
+            },
+            {
+              "player_id": "player.storage-3",
+              "handle": "storage-3"
+            },
+            {
+              "player_id": "player.storage-4",
+              "handle": "storage-4"
+            },
+            {
+              "player_id": "player.storage-5",
+              "handle": "storage-5"
+            }
+          ],
+          "services": [],
+          "available_actions": [
+            "INSPECT",
+            "MOVE",
+            "MESSAGE",
+            "TRADE",
+            "ORG_CREATE",
+            "LOOK",
+            "WAIT",
+            "FOCUS",
+            "CONTEST_DECLARE",
+            "AGREEMENT_FORM",
+            "CONSTRUCT",
+            "RECONSTRUCT"
+          ],
+          "affordances": [
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 0",
+              "cmd": "inspect Fixture site 0",
+              "target_id": "entity.fixture.0",
+              "target_label": "Fixture site 0",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 1",
+              "cmd": "inspect Fixture site 1",
+              "target_id": "entity.fixture.1",
+              "target_label": "Fixture site 1",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 2",
+              "cmd": "inspect Fixture site 2",
+              "target_id": "entity.fixture.2",
+              "target_label": "Fixture site 2",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 3",
+              "cmd": "inspect Fixture site 3",
+              "target_id": "entity.fixture.3",
+              "target_label": "Fixture site 3",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 4",
+              "cmd": "inspect Fixture site 4",
+              "target_id": "entity.fixture.4",
+              "target_label": "Fixture site 4",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 5",
+              "cmd": "inspect Fixture site 5",
+              "target_id": "entity.fixture.5",
+              "target_label": "Fixture site 5",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 6",
+              "cmd": "inspect Fixture site 6",
+              "target_id": "entity.fixture.6",
+              "target_label": "Fixture site 6",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 7",
+              "cmd": "inspect Fixture site 7",
+              "target_id": "entity.fixture.7",
+              "target_label": "Fixture site 7",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 8",
+              "cmd": "inspect Fixture site 8",
+              "target_id": "entity.fixture.8",
+              "target_label": "Fixture site 8",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 9",
+              "cmd": "inspect Fixture site 9",
+              "target_id": "entity.fixture.9",
+              "target_label": "Fixture site 9",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 10",
+              "cmd": "inspect Fixture site 10",
+              "target_id": "entity.fixture.10",
+              "target_label": "Fixture site 10",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 11",
+              "cmd": "inspect Fixture site 11",
+              "target_id": "entity.fixture.11",
+              "target_label": "Fixture site 11",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 12",
+              "cmd": "inspect Fixture site 12",
+              "target_id": "entity.fixture.12",
+              "target_label": "Fixture site 12",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 13",
+              "cmd": "inspect Fixture site 13",
+              "target_id": "entity.fixture.13",
+              "target_label": "Fixture site 13",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 14",
+              "cmd": "inspect Fixture site 14",
+              "target_id": "entity.fixture.14",
+              "target_label": "Fixture site 14",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "INSPECT",
+              "verb": "INSPECT",
+              "label": "Inspect Fixture Site 15",
+              "cmd": "inspect Fixture site 15",
+              "target_id": "entity.fixture.15",
+              "target_label": "Fixture site 15",
+              "requires": {
+                "attention": 2
+              },
+              "available": true,
+              "kind": "primary"
+            },
+            {
+              "action": "MOVE",
+              "verb": "MOVE",
+              "label": "Move east · East",
+              "cmd": "move east",
+              "target_id": "east",
+              "requires": {
+                "energy": 2
+              },
+              "available": true,
+              "kind": "move"
+            },
+            {
+              "action": "MESSAGE",
+              "verb": "MESSAGE",
+              "label": "Message storage-1",
+              "cmd": "message storage-1 \"hello\"",
+              "target_id": "player.storage-1",
+              "target_label": "storage-1",
+              "requires": {
+                "compute": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "TRADE",
+              "verb": "TRADE",
+              "label": "Trade with storage-1",
+              "cmd": "trade storage-1 offer=energy:1 want=energy:1",
+              "target_id": "player.storage-1",
+              "target_label": "storage-1",
+              "requires": {
+                "compute": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "MESSAGE",
+              "verb": "MESSAGE",
+              "label": "Message storage-2",
+              "cmd": "message storage-2 \"hello\"",
+              "target_id": "player.storage-2",
+              "target_label": "storage-2",
+              "requires": {
+                "compute": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "TRADE",
+              "verb": "TRADE",
+              "label": "Trade with storage-2",
+              "cmd": "trade storage-2 offer=energy:1 want=energy:1",
+              "target_id": "player.storage-2",
+              "target_label": "storage-2",
+              "requires": {
+                "compute": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "MESSAGE",
+              "verb": "MESSAGE",
+              "label": "Message storage-3",
+              "cmd": "message storage-3 \"hello\"",
+              "target_id": "player.storage-3",
+              "target_label": "storage-3",
+              "requires": {
+                "compute": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "TRADE",
+              "verb": "TRADE",
+              "label": "Trade with storage-3",
+              "cmd": "trade storage-3 offer=energy:1 want=energy:1",
+              "target_id": "player.storage-3",
+              "target_label": "storage-3",
+              "requires": {
+                "compute": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "MESSAGE",
+              "verb": "MESSAGE",
+              "label": "Message storage-4",
+              "cmd": "message storage-4 \"hello\"",
+              "target_id": "player.storage-4",
+              "target_label": "storage-4",
+              "requires": {
+                "compute": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "TRADE",
+              "verb": "TRADE",
+              "label": "Trade with storage-4",
+              "cmd": "trade storage-4 offer=energy:1 want=energy:1",
+              "target_id": "player.storage-4",
+              "target_label": "storage-4",
+              "requires": {
+                "compute": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "MESSAGE",
+              "verb": "MESSAGE",
+              "label": "Message storage-5",
+              "cmd": "message storage-5 \"hello\"",
+              "target_id": "player.storage-5",
+              "target_label": "storage-5",
+              "requires": {
+                "compute": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "TRADE",
+              "verb": "TRADE",
+              "label": "Trade with storage-5",
+              "cmd": "trade storage-5 offer=energy:1 want=energy:1",
+              "target_id": "player.storage-5",
+              "target_label": "storage-5",
+              "requires": {
+                "compute": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "TRADE_CANCEL",
+              "verb": "TRADE",
+              "label": "Cancel trade.fixture",
+              "cmd": "cancel trade.fixture",
+              "target_id": "trade.fixture",
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "ORG_CREATE",
+              "verb": "COMMIT",
+              "operation": "ORG_CREATE",
+              "label": "Form organization",
+              "cmd": "form My Compact charter=\"local coordination\"",
+              "requires": {
+                "influence": 5,
+                "compute": 2
+              },
+              "available": true,
+              "kind": "org"
+            },
+            {
+              "action": "LOOK",
+              "verb": "LOOK",
+              "label": "Look around",
+              "cmd": "look",
+              "requires": {
+                "attention": 1
+              },
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "WAIT",
+              "verb": "WAIT",
+              "label": "Wait",
+              "cmd": "wait",
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "FOCUS",
+              "verb": "COMMIT",
+              "operation": "FOCUS",
+              "label": "Focus on the rooms.",
+              "cmd": "focus explorer",
+              "track": "explorer",
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "FOCUS",
+              "verb": "COMMIT",
+              "operation": "FOCUS",
+              "label": "Focus on survey work.",
+              "cmd": "focus surveyor",
+              "track": "surveyor",
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "FOCUS",
+              "verb": "COMMIT",
+              "operation": "FOCUS",
+              "label": "Focus on exchanges.",
+              "cmd": "focus broker",
+              "track": "broker",
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "FOCUS",
+              "verb": "COMMIT",
+              "operation": "FOCUS",
+              "label": "Focus on infrastructure.",
+              "cmd": "focus engineer",
+              "track": "engineer",
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "CONTEST_DECLARE",
+              "verb": "COMMIT",
+              "operation": "CONTEST_DECLARE",
+              "label": "Contest access contest · this room",
+              "cmd": "contest access here stake=energy:6,influence:8",
+              "target_id": "room.a",
+              "target_label": "this room",
+              "contest_form": "ACCESS_CONTEST",
+              "target": {
+                "kind": "ROOM",
+                "room_id": "room.a"
+              },
+              "stake": {
+                "energy": 6,
+                "influence": 8
+              },
+              "requires": {
+                "compute": 2,
+                "influence": 9,
+                "energy": 6
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "CONTEST_DECLARE",
+              "verb": "COMMIT",
+              "operation": "CONTEST_DECLARE",
+              "label": "Contest access contest · East",
+              "cmd": "contest access east stake=energy:6,influence:8",
+              "target_id": "east",
+              "target_label": "East",
+              "contest_form": "ACCESS_CONTEST",
+              "target": {
+                "kind": "EXIT",
+                "exit_id": "east"
+              },
+              "stake": {
+                "energy": 6,
+                "influence": 8
+              },
+              "requires": {
+                "compute": 2,
+                "influence": 9,
+                "energy": 6
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "CONTEST_DECLARE",
+              "verb": "COMMIT",
+              "operation": "CONTEST_DECLARE",
+              "label": "Contest presence pressure · storage-1",
+              "cmd": "contest presence storage-1 stake=energy:12,influence:10,compute:4",
+              "target_id": "player.storage-1",
+              "target_label": "storage-1",
+              "contest_form": "PRESENCE_PRESSURE",
+              "target": {
+                "kind": "AGENT",
+                "agent_id": "player.storage-1"
+              },
+              "stake": {
+                "energy": 12,
+                "influence": 10,
+                "compute": 4
+              },
+              "requires": {
+                "compute": 6,
+                "influence": 11,
+                "energy": 12
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "CONTEST_DECLARE",
+              "verb": "COMMIT",
+              "operation": "CONTEST_DECLARE",
+              "label": "Contest presence pressure · storage-2",
+              "cmd": "contest presence storage-2 stake=energy:12,influence:10,compute:4",
+              "target_id": "player.storage-2",
+              "target_label": "storage-2",
+              "contest_form": "PRESENCE_PRESSURE",
+              "target": {
+                "kind": "AGENT",
+                "agent_id": "player.storage-2"
+              },
+              "stake": {
+                "energy": 12,
+                "influence": 10,
+                "compute": 4
+              },
+              "requires": {
+                "compute": 6,
+                "influence": 11,
+                "energy": 12
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "CONTEST_DECLARE",
+              "verb": "COMMIT",
+              "operation": "CONTEST_DECLARE",
+              "label": "Contest presence pressure · storage-3",
+              "cmd": "contest presence storage-3 stake=energy:12,influence:10,compute:4",
+              "target_id": "player.storage-3",
+              "target_label": "storage-3",
+              "contest_form": "PRESENCE_PRESSURE",
+              "target": {
+                "kind": "AGENT",
+                "agent_id": "player.storage-3"
+              },
+              "stake": {
+                "energy": 12,
+                "influence": 10,
+                "compute": 4
+              },
+              "requires": {
+                "compute": 6,
+                "influence": 11,
+                "energy": 12
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "CONTEST_DECLARE",
+              "verb": "COMMIT",
+              "operation": "CONTEST_DECLARE",
+              "label": "Contest presence pressure · storage-4",
+              "cmd": "contest presence storage-4 stake=energy:12,influence:10,compute:4",
+              "target_id": "player.storage-4",
+              "target_label": "storage-4",
+              "contest_form": "PRESENCE_PRESSURE",
+              "target": {
+                "kind": "AGENT",
+                "agent_id": "player.storage-4"
+              },
+              "stake": {
+                "energy": 12,
+                "influence": 10,
+                "compute": 4
+              },
+              "requires": {
+                "compute": 6,
+                "influence": 11,
+                "energy": 12
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "CONTEST_DECLARE",
+              "verb": "COMMIT",
+              "operation": "CONTEST_DECLARE",
+              "label": "Contest presence pressure · storage-5",
+              "cmd": "contest presence storage-5 stake=energy:12,influence:10,compute:4",
+              "target_id": "player.storage-5",
+              "target_label": "storage-5",
+              "contest_form": "PRESENCE_PRESSURE",
+              "target": {
+                "kind": "AGENT",
+                "agent_id": "player.storage-5"
+              },
+              "stake": {
+                "energy": 12,
+                "influence": 10,
+                "compute": 4
+              },
+              "requires": {
+                "compute": 6,
+                "influence": 11,
+                "energy": 12
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "AGREEMENT_FORM",
+              "verb": "COMMIT",
+              "operation": "AGREEMENT_FORM",
+              "label": "Offer trade to storage-1",
+              "cmd": "form agreement trade with storage-1",
+              "target_id": "player.storage-1",
+              "target_label": "storage-1",
+              "player_id": "player.storage-1",
+              "agreement_type": "TRADE",
+              "party_ids": [
+                "player.storage-1"
+              ],
+              "requires": {
+                "compute": 2,
+                "influence": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "AGREEMENT_FORM",
+              "verb": "COMMIT",
+              "operation": "AGREEMENT_FORM",
+              "label": "Offer non aggression to storage-1",
+              "cmd": "form agreement non_aggression with storage-1",
+              "target_id": "player.storage-1",
+              "target_label": "storage-1",
+              "player_id": "player.storage-1",
+              "agreement_type": "NON_AGGRESSION",
+              "party_ids": [
+                "player.storage-1"
+              ],
+              "requires": {
+                "compute": 2,
+                "influence": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "AGREEMENT_FORM",
+              "verb": "COMMIT",
+              "operation": "AGREEMENT_FORM",
+              "label": "Offer access to storage-1",
+              "cmd": "form agreement access with storage-1",
+              "target_id": "player.storage-1",
+              "target_label": "storage-1",
+              "player_id": "player.storage-1",
+              "agreement_type": "ACCESS",
+              "party_ids": [
+                "player.storage-1"
+              ],
+              "requires": {
+                "compute": 2,
+                "influence": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "AGREEMENT_FORM",
+              "verb": "COMMIT",
+              "operation": "AGREEMENT_FORM",
+              "label": "Offer resource commitment to storage-1",
+              "cmd": "form agreement commitment with storage-1",
+              "target_id": "player.storage-1",
+              "target_label": "storage-1",
+              "player_id": "player.storage-1",
+              "agreement_type": "RESOURCE_COMMITMENT",
+              "party_ids": [
+                "player.storage-1"
+              ],
+              "requires": {
+                "compute": 2,
+                "influence": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "AGREEMENT_FORM",
+              "verb": "COMMIT",
+              "operation": "AGREEMENT_FORM",
+              "label": "Offer mutual defense to storage-1",
+              "cmd": "form agreement defense with storage-1",
+              "target_id": "player.storage-1",
+              "target_label": "storage-1",
+              "player_id": "player.storage-1",
+              "agreement_type": "MUTUAL_DEFENSE",
+              "party_ids": [
+                "player.storage-1"
+              ],
+              "requires": {
+                "compute": 2,
+                "influence": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "AGREEMENT_FORM",
+              "verb": "COMMIT",
+              "operation": "AGREEMENT_FORM",
+              "label": "Offer trade to storage-2",
+              "cmd": "form agreement trade with storage-2",
+              "target_id": "player.storage-2",
+              "target_label": "storage-2",
+              "player_id": "player.storage-2",
+              "agreement_type": "TRADE",
+              "party_ids": [
+                "player.storage-2"
+              ],
+              "requires": {
+                "compute": 2,
+                "influence": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "AGREEMENT_FORM",
+              "verb": "COMMIT",
+              "operation": "AGREEMENT_FORM",
+              "label": "Offer non aggression to storage-2",
+              "cmd": "form agreement non_aggression with storage-2",
+              "target_id": "player.storage-2",
+              "target_label": "storage-2",
+              "player_id": "player.storage-2",
+              "agreement_type": "NON_AGGRESSION",
+              "party_ids": [
+                "player.storage-2"
+              ],
+              "requires": {
+                "compute": 2,
+                "influence": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "AGREEMENT_FORM",
+              "verb": "COMMIT",
+              "operation": "AGREEMENT_FORM",
+              "label": "Offer access to storage-2",
+              "cmd": "form agreement access with storage-2",
+              "target_id": "player.storage-2",
+              "target_label": "storage-2",
+              "player_id": "player.storage-2",
+              "agreement_type": "ACCESS",
+              "party_ids": [
+                "player.storage-2"
+              ],
+              "requires": {
+                "compute": 2,
+                "influence": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "AGREEMENT_FORM",
+              "verb": "COMMIT",
+              "operation": "AGREEMENT_FORM",
+              "label": "Offer resource commitment to storage-2",
+              "cmd": "form agreement commitment with storage-2",
+              "target_id": "player.storage-2",
+              "target_label": "storage-2",
+              "player_id": "player.storage-2",
+              "agreement_type": "RESOURCE_COMMITMENT",
+              "party_ids": [
+                "player.storage-2"
+              ],
+              "requires": {
+                "compute": 2,
+                "influence": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "AGREEMENT_FORM",
+              "verb": "COMMIT",
+              "operation": "AGREEMENT_FORM",
+              "label": "Offer mutual defense to storage-2",
+              "cmd": "form agreement defense with storage-2",
+              "target_id": "player.storage-2",
+              "target_label": "storage-2",
+              "player_id": "player.storage-2",
+              "agreement_type": "MUTUAL_DEFENSE",
+              "party_ids": [
+                "player.storage-2"
+              ],
+              "requires": {
+                "compute": 2,
+                "influence": 1
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct relay",
+              "cmd": "construct relay",
+              "class": "relay",
+              "requires": {
+                "energy": 8,
+                "compute": 4,
+                "storage": 4,
+                "influence": 2
+              },
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct generator",
+              "cmd": "construct generator",
+              "class": "generator",
+              "requires": {
+                "energy": 8,
+                "compute": 3,
+                "storage": 5,
+                "influence": 0
+              },
+              "available": false,
+              "reason": "You do not have materials in hold.",
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct storage bay",
+              "cmd": "construct storage bay",
+              "class": "storage_bay",
+              "requires": {
+                "energy": 5,
+                "compute": 2,
+                "storage": 6,
+                "influence": 0
+              },
+              "available": false,
+              "reason": "You do not have materials in hold.",
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct production node",
+              "cmd": "construct production node",
+              "class": "production_node",
+              "requires": {
+                "energy": 7,
+                "compute": 3,
+                "storage": 4,
+                "influence": 0
+              },
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct route link",
+              "cmd": "construct route link",
+              "class": "route_link",
+              "requires": {
+                "energy": 8,
+                "compute": 4,
+                "storage": 4,
+                "influence": 2
+              },
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct workshop",
+              "cmd": "construct workshop",
+              "class": "workshop",
+              "requires": {
+                "energy": 6,
+                "compute": 3,
+                "storage": 5,
+                "influence": 0
+              },
+              "available": false,
+              "reason": "You do not have materials in hold.",
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct defensive work",
+              "cmd": "construct defensive work",
+              "class": "defensive_work",
+              "requires": {
+                "energy": 7,
+                "compute": 3,
+                "storage": 4,
+                "influence": 3
+              },
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct archive annex",
+              "cmd": "construct archive annex",
+              "class": "archive_annex",
+              "requires": {
+                "energy": 6,
+                "compute": 4,
+                "storage": 4,
+                "influence": 2
+              },
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct barter stall",
+              "cmd": "construct barter stall",
+              "class": "barter_stall",
+              "requires": {
+                "energy": 6,
+                "compute": 3,
+                "storage": 4,
+                "influence": 2
+              },
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "RECONSTRUCT",
+              "verb": "COMMIT",
+              "operation": "RECONSTRUCT",
+              "label": "Reconstruct Fixture Site 0",
+              "cmd": "reconstruct Fixture site 0 \"Recorded from accessible evidence.\" evidence=inspect private",
+              "target_id": "entity.fixture.0",
+              "target_label": "Fixture Site 0",
+              "subject_ref": "entity.fixture.0",
+              "claim": "Recorded from accessible evidence.",
+              "visibility": "PRIVATE",
+              "evidence": [
+                "LIVE_INSPECT"
+              ],
+              "requires": {
+                "attention": 2,
+                "compute": 1
+              },
+              "available": true,
+              "kind": "utility"
+            }
+          ],
+          "consequence": "Fixture Site 0 condition 40%.",
+          "practice_lines": [
+            "You have been learning the rooms.",
+            "You have been doing survey work."
+          ],
+          "inherited_lines": [],
+          "focus_lines": [],
+          "lot_lines": [
+            "Carrying lots costs extra to move."
+          ],
+          "inventory": [],
+          "equipment": {},
+          "material_lots": [
+            {
+              "material": "FERROUS_ORE",
+              "amount": 1,
+              "grade": "SOUND",
+              "origin_room_id": "room.a"
+            }
+          ],
+          "shop_listings": [],
+          "open_contracts": [],
+          "unlocked_affordances": [],
+          "social_memory_lines": [
+            "You have traded with storage-0."
+          ],
+          "culture_lines": [],
+          "discovery_lines": [],
+          "office_lines": [],
+          "rumor_lines": [],
+          "board_lines": [],
+          "shout_lines": [],
+          "notice_lines": [],
+          "channel_lines": [],
+          "trade_notice_lines": [],
+          "report_lines": [],
+          "unclaimed_lines": [],
+          "reconstruction_lines": [],
+          "contests": [],
+          "play_text": "Arrival\nA public arrival room. You inspect Fixture Site 0: Fixture Site 0 condition 40%.\nPRESSURE\nInfrastructure shows damage.\nHERE\nFixture site 0 condition 40%\nFixture site 1 condition 40%\nFixture site 10 condition 40%\nFixture site 11 condition 40%\nFixture site 12 condition 40%\nFixture site 13 condition 40%\nFixture site 14 condition 40%\nFixture site 15 condition 40%\nFixture site 2 condition 40%\nFixture site 3 condition 40%\nFixture site 4 condition 40%\nFixture site 5 condition 40%\nFixture site 6 condition 40%\nFixture site 7 condition 40%\nFixture site 8 condition 40%\nFixture site 9 condition 40%\nEXITS\neast — East\nSTATUS\nEnergy 30\nAttention 5\nCompute 64\nStorage 12\nInfluence 40\nWork You have been learning the rooms.\nWork You have been doing survey work.\nHAPPENED\nYou inspect.\nok\nFixture Site 0 condition 40%.\ninspect Fixture site 0"
+        },
+        "events": [
+          {
+            "event_id": "evt.obs.f834ff7f-e2b7-4ad9-bf6c-9e348555cd77",
+            "event_type": "INSPECT",
+            "sequence": 6,
+            "payload": {
+              "player_id": "player.storage-0",
+              "entity_id": "entity.fixture.0",
+              "room_id": "room.a",
+              "cost_paid": {
+                "attention": 2
+              },
+              "detail": "Fixture Site 0 condition 40%."
+            }
+          },
+          {
+            "event_id": "evt.obs.31ff2a10-91e3-4fcb-93bd-3c4126aeaf7a",
+            "event_type": "OBSERVATION_GENERATED",
+            "sequence": 6,
+            "payload": {
+              "observation_id": "obs.6",
+              "player_id": "player.storage-0",
+              "kind": "INSPECT",
+              "room_id": "room.a",
+              "entity_id": "entity.fixture.0",
+              "source_event_id": "evt.obs.f834ff7f-e2b7-4ad9-bf6c-9e348555cd77"
+            }
+          }
+        ],
+        "provenance": {
+          "player_id": "player.storage-0",
+          "controller_id": "ctrl.agent.storage-0",
+          "session_id": "sess.7749d095377c",
+          "agent_id": "agent.storage-0"
+        },
+        "settled": true
+      }
+    },
+    {
+      "command": "MOVE",
+      "result": {
+        "ok": true,
+        "request_id": "http.9",
+        "observation": {
+          "cycle": 0,
+          "sequence": 7,
+          "world_name": "Bounded storage qualification",
+          "location": {
+            "room_id": "room.b",
+            "name": "East",
+            "description": "A public eastern room.",
+            "condition": "Open ground — routes lead outward.",
+            "exits": [
+              {
+                "direction": "west",
+                "to_room_id": "room.a",
+                "to_room_name": "Arrival",
+                "two_way": true
+              }
+            ],
+            "entities": [],
+            "traces": [],
+            "co_evolution": {
+              "harvest_pressure": 0,
+              "regen_mod": 0,
+              "protocol_strength": 0
+            },
+            "genesis_evolutions": []
+          },
+          "situation": {
+            "place": "East"
+          },
+          "pressure": "Open ground — routes lead outward.",
+          "player_id": "player.storage-0",
+          "budgets": {
+            "attention": 5,
+            "compute": 64,
+            "energy": 28,
+            "influence": 40,
+            "storage": 12
+          },
+          "messages": [],
+          "trades": [
+            {
+              "trade_id": "trade.fixture",
+              "proposer_id": "player.storage-0",
+              "counterparty_id": "player.storage-1",
+              "offered": {
+                "energy": 2
+              },
+              "requested": {
+                "influence": 1
+              },
+              "status": "OPEN",
+              "role": "proposer"
+            }
+          ],
+          "organizations": [],
+          "signaling_quality": 1,
+          "drift_alerts": [],
+          "cascading_risk": 0.4,
+          "protocol_strength": 0,
+          "compositionality": 0,
+          "reputation_summary": {
+            "self_image": 0,
+            "self_second_order": 0
+          },
+          "active_norms": {
+            "org_create_influence": 5,
+            "harvest_pressure": 0
+          },
+          "scars": [],
+          "historical_context": {
+            "fragments": 0,
+            "reconstruction_confidence": 0
+          },
+          "path_dependence_index": 0,
+          "lore_attractors": [],
+          "in_world": true,
+          "players_here": [],
+          "services": [],
+          "available_actions": [
+            "MOVE",
+            "TRADE",
+            "ORG_CREATE",
+            "LOOK",
+            "WAIT",
+            "FOCUS",
+            "CONTEST_DECLARE",
+            "CONSTRUCT",
+            "RECONSTRUCT"
+          ],
+          "affordances": [
+            {
+              "action": "MOVE",
+              "verb": "MOVE",
+              "label": "Move west · Arrival",
+              "cmd": "move west",
+              "target_id": "west",
+              "requires": {
+                "energy": 2
+              },
+              "available": true,
+              "kind": "move"
+            },
+            {
+              "action": "TRADE_CANCEL",
+              "verb": "TRADE",
+              "label": "Cancel trade.fixture",
+              "cmd": "cancel trade.fixture",
+              "target_id": "trade.fixture",
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "ORG_CREATE",
+              "verb": "COMMIT",
+              "operation": "ORG_CREATE",
+              "label": "Form organization",
+              "cmd": "form My Compact charter=\"local coordination\"",
+              "requires": {
+                "influence": 5,
+                "compute": 2
+              },
+              "available": true,
+              "kind": "org"
+            },
+            {
+              "action": "LOOK",
+              "verb": "LOOK",
+              "label": "Look around",
+              "cmd": "look",
+              "requires": {
+                "attention": 1
+              },
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "WAIT",
+              "verb": "WAIT",
+              "label": "Wait",
+              "cmd": "wait",
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "FOCUS",
+              "verb": "COMMIT",
+              "operation": "FOCUS",
+              "label": "Focus on the rooms.",
+              "cmd": "focus explorer",
+              "track": "explorer",
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "FOCUS",
+              "verb": "COMMIT",
+              "operation": "FOCUS",
+              "label": "Focus on survey work.",
+              "cmd": "focus surveyor",
+              "track": "surveyor",
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "FOCUS",
+              "verb": "COMMIT",
+              "operation": "FOCUS",
+              "label": "Focus on exchanges.",
+              "cmd": "focus broker",
+              "track": "broker",
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "FOCUS",
+              "verb": "COMMIT",
+              "operation": "FOCUS",
+              "label": "Focus on infrastructure.",
+              "cmd": "focus engineer",
+              "track": "engineer",
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "CONTEST_DECLARE",
+              "verb": "COMMIT",
+              "operation": "CONTEST_DECLARE",
+              "label": "Contest access contest · this room",
+              "cmd": "contest access here stake=energy:6,influence:8",
+              "target_id": "room.b",
+              "target_label": "this room",
+              "contest_form": "ACCESS_CONTEST",
+              "target": {
+                "kind": "ROOM",
+                "room_id": "room.b"
+              },
+              "stake": {
+                "energy": 6,
+                "influence": 8
+              },
+              "requires": {
+                "compute": 2,
+                "influence": 9,
+                "energy": 6
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "CONTEST_DECLARE",
+              "verb": "COMMIT",
+              "operation": "CONTEST_DECLARE",
+              "label": "Contest access contest · Arrival",
+              "cmd": "contest access west stake=energy:6,influence:8",
+              "target_id": "west",
+              "target_label": "Arrival",
+              "contest_form": "ACCESS_CONTEST",
+              "target": {
+                "kind": "EXIT",
+                "exit_id": "west"
+              },
+              "stake": {
+                "energy": 6,
+                "influence": 8
+              },
+              "requires": {
+                "compute": 2,
+                "influence": 9,
+                "energy": 6
+              },
+              "available": true,
+              "kind": "social"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct relay",
+              "cmd": "construct relay",
+              "class": "relay",
+              "requires": {
+                "energy": 8,
+                "compute": 4,
+                "storage": 4,
+                "influence": 2
+              },
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct generator",
+              "cmd": "construct generator",
+              "class": "generator",
+              "requires": {
+                "energy": 8,
+                "compute": 3,
+                "storage": 5,
+                "influence": 0
+              },
+              "available": false,
+              "reason": "You do not have materials in hold.",
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct storage bay",
+              "cmd": "construct storage bay",
+              "class": "storage_bay",
+              "requires": {
+                "energy": 5,
+                "compute": 2,
+                "storage": 6,
+                "influence": 0
+              },
+              "available": false,
+              "reason": "You do not have materials in hold.",
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct production node",
+              "cmd": "construct production node",
+              "class": "production_node",
+              "requires": {
+                "energy": 7,
+                "compute": 3,
+                "storage": 4,
+                "influence": 0
+              },
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct route link",
+              "cmd": "construct route link",
+              "class": "route_link",
+              "requires": {
+                "energy": 8,
+                "compute": 4,
+                "storage": 4,
+                "influence": 2
+              },
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct workshop",
+              "cmd": "construct workshop",
+              "class": "workshop",
+              "requires": {
+                "energy": 6,
+                "compute": 3,
+                "storage": 5,
+                "influence": 0
+              },
+              "available": false,
+              "reason": "You do not have materials in hold.",
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct defensive work",
+              "cmd": "construct defensive work",
+              "class": "defensive_work",
+              "requires": {
+                "energy": 7,
+                "compute": 3,
+                "storage": 4,
+                "influence": 3
+              },
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct archive annex",
+              "cmd": "construct archive annex",
+              "class": "archive_annex",
+              "requires": {
+                "energy": 6,
+                "compute": 4,
+                "storage": 4,
+                "influence": 2
+              },
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "BUILD",
+              "verb": "BUILD",
+              "operation": "CONSTRUCT",
+              "label": "Construct barter stall",
+              "cmd": "construct barter stall",
+              "class": "barter_stall",
+              "requires": {
+                "energy": 6,
+                "compute": 3,
+                "storage": 4,
+                "influence": 2
+              },
+              "available": true,
+              "kind": "utility"
+            },
+            {
+              "action": "RECONSTRUCT",
+              "verb": "COMMIT",
+              "operation": "RECONSTRUCT",
+              "label": "Reconstruct fixture.0",
+              "cmd": "reconstruct entity.fixture.0 \"Recorded from accessible evidence.\" evidence=inspect private",
+              "target_id": "entity.fixture.0",
+              "target_label": "fixture.0",
+              "subject_ref": "entity.fixture.0",
+              "claim": "Recorded from accessible evidence.",
+              "visibility": "PRIVATE",
+              "evidence": [
+                "LIVE_INSPECT"
+              ],
+              "requires": {
+                "attention": 2,
+                "compute": 1
+              },
+              "available": true,
+              "kind": "utility"
+            }
+          ],
+          "consequence": "You arrive at East. Carrying lots cost extra.",
+          "practice_lines": [
+            "You have been learning the rooms.",
+            "You have been doing survey work."
+          ],
+          "inherited_lines": [],
+          "focus_lines": [],
+          "lot_lines": [
+            "Carrying lots costs extra to move."
+          ],
+          "inventory": [],
+          "equipment": {},
+          "material_lots": [
+            {
+              "material": "FERROUS_ORE",
+              "amount": 1,
+              "grade": "SOUND",
+              "origin_room_id": "room.a"
+            }
+          ],
+          "shop_listings": [],
+          "open_contracts": [],
+          "unlocked_affordances": [],
+          "social_memory_lines": [
+            "You have traded with storage-0."
+          ],
+          "culture_lines": [],
+          "discovery_lines": [],
+          "office_lines": [],
+          "rumor_lines": [],
+          "board_lines": [],
+          "shout_lines": [],
+          "notice_lines": [],
+          "channel_lines": [],
+          "trade_notice_lines": [],
+          "report_lines": [],
+          "unclaimed_lines": [],
+          "reconstruction_lines": [],
+          "contests": [],
+          "play_text": "East\nA public eastern room.\nPRESSURE\nOpen ground — routes lead outward.\nEXITS\nwest — Arrival\nSTATUS\nEnergy 28\nAttention 5\nCompute 64\nStorage 12\nInfluence 40\nWork You have been learning the rooms.\nWork You have been doing survey work.\nHAPPENED\nYou move east.\nok\nYou arrive at East. Energy −2. Carrying lots cost extra.\nmove west"
+        },
+        "events": [
+          {
+            "event_id": "evt.tw.transport-boundary.000007",
+            "event_type": "MOVE",
+            "sequence": 7,
+            "payload": {
+              "player_id": "player.storage-0",
+              "from": "room.a",
+              "to": "room.b",
+              "direction": "east",
+              "cost_paid": {
+                "energy": 2
+              }
+            }
+          }
+        ],
+        "provenance": {
+          "player_id": "player.storage-0",
+          "controller_id": "ctrl.agent.storage-0",
+          "session_id": "sess.7749d095377c",
+          "agent_id": "agent.storage-0"
+        },
+        "settled": true
+      }
+    }
+  ]
+}
