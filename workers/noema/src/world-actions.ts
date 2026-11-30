@@ -906,6 +906,11 @@ function failedAction(
       in_world: current.in_world,
       location: current.location,
       budgets: current.budgets,
+      // A refusal changes no holdings. Reuse the existing self-only projection.
+      inventory: current.inventory,
+      equipment: current.equipment,
+      material_lots: current.material_lots,
+      lot_lines: current.lot_lines,
       available_actions: current.available_actions,
       affordances: current.affordances,
     };
@@ -1124,6 +1129,7 @@ export function buildObservation(
     hearsayBlockedThisCycle: (w.co_evolution?.last_quarantine_cycle || -1) === w.cycle,
     items: w.items,
     materialLots: pl.material_lots,
+    legacyMaterialGrade: pl.lot_grades?.storage,
     stalls: w.stalls,
     crimeResidues: w.crime_residues,
     crimeDetections: w.crime_detections,
@@ -5879,7 +5885,7 @@ async function applyWorldCommandOnce(
       const storageCap = effectiveStorageCapacity(w.items, principal.player_id);
       const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
       const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
-      const consumed = consumeMaterialLots(reconciled, { [mat]: REFINE_INPUT_SOUND }, { minGrade: "SOUND" });
+      const consumed = consumeMaterialLots(reconciled, { [mat]: REFINE_INPUT_SOUND }, { exactGrade: "SOUND" });
       if (!consumed.ok) {
         return fail(
           request_id,

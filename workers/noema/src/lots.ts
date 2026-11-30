@@ -232,7 +232,7 @@ export type ConsumeMaterialResult =
 export function consumeMaterialLots(
   lots: MaterialLot[] | undefined,
   requirements: Partial<Record<MaterialArchetype, number>>,
-  options?: { minGrade?: LotGrade; preferRefined?: boolean },
+  options?: { minGrade?: LotGrade; exactGrade?: LotGrade; preferRefined?: boolean },
 ): ConsumeMaterialResult {
   const minRank = GRADE_RANK[options?.minGrade || "WORN"];
   const working = normalizeMaterialLots(lots).map((l) => ({ ...l }));
@@ -245,7 +245,8 @@ export function consumeMaterialLots(
     const need = Math.max(0, Math.floor(Number(requirements[mat]) || 0));
     if (need <= 0) continue;
     const matching = working
-      .filter((l) => l.material === mat && GRADE_RANK[l.grade] >= minRank && l.amount > 0)
+      .filter((l) => l.material === mat && GRADE_RANK[l.grade] >= minRank &&
+        (!options?.exactGrade || l.grade === options.exactGrade) && l.amount > 0)
       .sort((a, b) =>
         options?.preferRefined
           ? GRADE_RANK[b.grade] - GRADE_RANK[a.grade]
