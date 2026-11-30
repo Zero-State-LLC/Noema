@@ -28,7 +28,13 @@ OBSERVED on 2026-11-30, executable source `c7294a8ad2544016df1c13f902fb2f44ba262
 - Owning `go REVIEW` guard with the existing Python environment: 612 passed, 46 conditional skips, 135.38s. AGENTS and machine checks passed. The first invocation lacked the executable named `python`; retry used the existing virtual environment without changing tests or installing anything.
 - Actual Brave at16:41:23Z, loopback8799, explicitly synthetic fixture, WebGL unavailable and reduced motion: canonical fixture identity displayed, TEXT map present, `Following Rivet` after page control activation, no horizontal overflow. Retained unchanged heads say only `unchanged public head`. The intentional hidden-tab polling guard initially deferred initialization until the requested tab was made visible and reloaded cleanly. Diagnostic-only evaluation was discarded by that reload. No assistive-technology or production health claim.
 
-Fresh independent review and GitHub exact-head checks remain required before protected landing. These receipts do not assert deployment, production load capacity or new exposure approval.
+Fresh independent review and exact-head checks have since passed, as recorded below. These receipts do not assert deployment, production load capacity or new exposure approval.
+
+## Independent review and protected landing status
+
+OBSERVED at16:45Z: exact head `ee0cdd5bc49dd76dc55000509adec9aa6882b76c` in PR1009 has successful build and Worker regression checks, plus fresh independent source review7285156886 reporting no major issues. The optional Supabase Preview check is skipped, not a hosted deployment receipt. GitHub still reports REVIEW_REQUIRED.
+
+The standing-grant normal `gh pr merge --auto --squash --match-head-commit ee0cdd5...` path was attempted and refused with `Auto merge is not allowed for this repository`. No repository setting, review rule or protection was changed. No admin/direct merge was substituted. PR1009 remains OPEN, source-qualified and awaiting an eligible review and operator landing path. This documentation-only continuation does not change the executable bytes qualified atc7294a8 and independently reviewed atee0cdd5.
 
 ## Integration and rollback
 
