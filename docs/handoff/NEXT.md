@@ -1,5 +1,15 @@
 # Next
 
+## Current handoff: repeated local qualification gate (2026-11-30 18:11Z)
+
+- Owner decisions are applied. Specs483 merged `abb7d18795299a4e22595678a4a88bce2007f198` with Accepted0145/0147 and Draft0146 only. WATCH1009 externally merged `56b7d874dda23eeb4b61dd7de3b1f949e0c15037`; runtime d408 reconciles its five executable/test/preview files byte-for-byte. No package, deployment or fleet activation follows from either source merge.
+- Runtime PR1008 source `ea7db6dc7853ba180066a0f2df30eda4173af3b4` fixes INCIDENT read replay, cached replay alarm cancellation, and successful canonical recovery rearm. Original assertion REDs and archived policy proposal remain preserved. Root46/6 focused tests and TypeScript pass; owning Python629/46 conditional skips pass. Fresh independent receipt7287445463 explicitly clears ea7db6dc78, and required build/Worker CI run46480910472 succeeds. Remote full native3333/2 conditional skips and compiler pass, but that CI skips the candidate SDK HTTP case and uses historical Specs5ac5a5c.
+- Full paired local campaign is **BLOCKED**, not passing: sequential actual SDK/Orin/accepted-Specs run66 passed/1 frontier test exceeded unchanged5000ms deadline, zero skips. Aggregate schema_validation FAILED despite its SDK case passing; six-domain source stability PASS. This is the second same-cause deadline failure, **Noema#1013**. No third blind rerun, assertion weakening or larger timeout. d408 native single-worker partial retry was cancelled before new source mutation and is not a PASS. Exact sources, log hashes and unsuccessful attempts: `docs/qualification/civilization-owner-decisions-receipt.json`.
+- Next work, after the repeated-failure stop gate is cleared: diagnose bounded qualification-worker scheduling on a suitable runner without changing test selection/deadlines or failure propagation, then rerun the actual paired campaign. Do not repeat already accepted policy questions. Runtime auto-merge remains disabled, so no direct/admin merge substitutes for the standing grant. Recovery1004 remains independently CHANGES_REQUESTED; Draft0146 mechanic acceptance, real accessibility783/784, release/deploy/migration and fleet/canary gates remain separate.
+- Implementers were awaited and stopped. No production, repository-setting, secret, package, database or service change occurred. Earlier records below are historical, not clearance of changed source.
+
+## Historical accepted-decision continuation
+
 ## Accepted owner decisions and source alignment (2026-11-30 17:36Z)
 
 - Owner accepted all four recommendations at 2026-11-30T17:27:18.861Z. Canonical Specs PR483 source41f73d986f259af8184a134db10b9434572b89cb now records Accepted RFC0145 identity and Accepted RFC0147 lifecycle. RFC0146 agreement performance/expiry remains separately reviewed Draft only, not an accepted mechanic. Do not ask again for the already accepted identity/lifecycle policy choices.

@@ -2,6 +2,12 @@
 
 Recorded 2026-11-30. Operator accepted the four presented recommendations at **2026-11-30T17:27:18.861Z**. This source record implements only those decisions, not a release or deployment.
 
+## Current verdict, 2026-11-30 18:11Z
+
+Runtime source `ea7db6dc7853ba180066a0f2df30eda4173af3b4` repairs all three reproduced review findings. Fresh independent Codex receipt7287445463 at18:10:00Z explicitly reviewed ea7db6dc78 and found no major issues. Required build and Worker regression succeeded in run46480910472. Remote full native **3333 passed / 2 conditional skips**,367 files passed/1 skipped,92.24s, and native typecheck passed. CI uses historical Specs pin5ac5a5c and skips the candidate SDK HTTP case, so it does not replace the paired local qualification.
+
+Root focused **46 tests / 6 files** and TypeScript pass; owning Python **629 passed / 46 conditional skips**,69.42s. These focused totals overlap full suites. The sequential actual SDK/Orin/accepted-Specs campaign still hit the unchanged frontier constructed-route5000ms deadline: **66 passed / 1 timed out**,16 files, zero skips,17.15s. Its SDK/schema case passed, but aggregate `schema_validation` correctly remains FAILED; six-domain source stability PASS is not aggregate success. This is the second same-cause local deadline failure, recorded as **Noema#1013**. No third blind retry, deadline increase, skipped assertion or dependency installation was substituted. Full paired qualification remains **BLOCKED** pending a suitable runner and bounded concurrency diagnosis. Source/log fingerprints and every failed/partial attempt are in `civilization-owner-decisions-receipt.json`.
+
 ## Authority and boundaries
 
 Canonical Specs source **41f73d986f259af8184a134db10b9434572b89cb**, PR483, records:
@@ -17,7 +23,7 @@ See Specs `docs/integration/OWNER-DECISIONS-2026-11-30.md` for exact scope. Hist
 
 `workers/noema/src/world-do.ts` now preserves generic INCIDENT pending tempo and identities without advancing the admission clock, including alarm-driven and read-driven paths. No existing explicit qualified generic completion policy exists, so this does not add an allow-completion switch. Already-admitted PAUSED work still completes deterministically. New mutations remain denied by the existing operational gate.
 
-Held INCIDENT alarms are deleted rather than spun. Successful authenticated close/resume rearms overdue retained COLLECT/PRESENT work; failed or unauthorized lifecycle calls do not rearm it. Canonical read/commit, writer-fence and recovery/backoff functions remain authoritative and unchanged. An unavailable canonical head still prevents settlement. Authentication of close/resume is not itself a claim that production authority/recovery is qualified.
+Held INCIDENT alarms are deleted rather than spun. Successful authenticated close/resume and successful canonical recovery rearms overdue retained COLLECT/PRESENT work; failed or unauthorized lifecycle calls do not rearm it. Canonical read/commit, writer-fence and recovery/backoff functions remain authoritative and unchanged. An unavailable canonical head still prevents settlement. Authentication of close/resume is not itself a claim that production authority/recovery is qualified.
 
 `workers/noema/test/civilization-lifecycle-policy.test.ts` adds separate accepted-policy conformance. The complete original universal-hold proposal is unchanged at `workers/noema/test/proposals/civilization-lifecycle-hold.ts.fixture`, SHA256 `39890aa0355c2b90c1955c75195c1679a4ea49653dc2597f3191cc37b137035c`. Its historical two RED assertions are not relabeled passing. The PAUSED universal-hold hypothesis was not selected by the owner.
 
@@ -77,7 +83,7 @@ Runtime integration `d408f75bdb30c9495b1f4630d8344e0917dd8ccb` reconciles landed
 
 ## Remaining continuation
 
-1. Finish full exact-source validation and independent review of this runtime repair. The accepted/Draft Specs package is already merged and independently cleared.
+1. Respect the repeated-failure stop gate: Noema#1013 needs a suitable qualification runner and bounded worker diagnosis before another paired campaign. Preserve all selected assertions, original deadlines and source-failure propagation. Runtime source has fresh independent clearance and required CI success, but the failed local aggregate remains BLOCKED. The accepted/Draft Specs package is already merged and independently cleared.
 2. Obtain eligible protected review and normal landing, not a direct/admin substitute for disabled auto-merge.
 3. Review Draft0146's explicit attribution, action-slot/deadline trade-off, terminal mapping, opt-in versioning and finite persistence design before any mechanic acceptance or implementation.
 4. Separately authorize/qualify recovery deployment ordering, release, migration and canary/fleet installation. Accessibility783/784, new exposure and research promotion remain open.

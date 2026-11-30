@@ -1,8 +1,12 @@
 # Living civilization source verdict and next work order
 
-## Current accepted-decision continuation
+## Current source verdict and qualification blocker, 2026-11-30 18:11Z
 
-Owner acceptance at 2026-11-30T17:27:18.861Z is recorded in Specs `41f73d986f259af8184a134db10b9434572b89cb`: RFC0145 and RFC0147 Accepted, RFC0146 Draft only. Runtime lifecycle source is being requalified independently. Current evidence and remaining gates are in `../qualification/civilization-owner-decisions.md`. The historical clearance below does not cover changed application bytes. No deployment, release, fleet activation or protected-approval bypass is authorized.
+Owner acceptance at2026-11-30T17:27:18.861Z is applied in merged Specs483/abb7d18: RFC0145 and RFC0147 Accepted, RFC0146 Draft only. WATCH1009 externally landed56b7d87 and is reconciled byte-for-byte. Runtime PR1008 source `ea7db6dc7853ba180066a0f2df30eda4173af3b4` fixes three independently reproduced replay/alarm/recovery findings. Fresh Codex receipt7287445463 at18:10:00Z explicitly reviewed ea7db6dc78 and reported no major issues. All three proven repaired threads are resolved. Required build and Worker regression succeed in run46480910472, remote full native3333/2 conditional skips and compiler pass. This is source clearance, not formal approval, deployment or full paired-campaign qualification.
+
+The actual paired local SDK/Orin/accepted-Specs run remains **BLOCKED**:66 passed/1 unchanged5000ms frontier deadline timeout, zero skips, after a second same-cause failure despite sequential scheduling. Its SDK case passed, but aggregate schema_validation remains FAILED. Six-domain source stability PASS does not erase the failure. Noema#1013 records the stop gate and suitable-runner/bounded-worker next order. Remote CI uses Specs5ac5a5c and skips the candidate SDK case, so cannot substitute for this failed paired run. Root46 focused tests and compiler, and owning Python629/46 conditional skips, pass on repaired bytes. Exact fingerprints, logs, historical failures and nonclaims: `../qualification/civilization-owner-decisions-receipt.json`.
+
+No third blind local retry, timeout inflation, skipped assertion, direct/admin merge substitute or rollout is authorized by these receipts. Runtime auto-merge remains disabled. Recovery1004 has independently requested changes. No deployment, release, fleet activation, new exposure, accessibility or research promotion is implied. Clear the repeated-failure gate before diagnosing bounded qualification concurrency and repeating the paired campaign. All implementers were awaited and stopped.
 
 ## Historical reviewed source verdict
 
