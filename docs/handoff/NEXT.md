@@ -2,6 +2,14 @@
 
 The current hand-off: latest review verdict and the next work order. Whoever finishes a slice or a review overwrites this file. Read it at the start of a session.
 
+## PR985 local main integration (2026-11-30)
+
+- Assigned worktree `noema-settle-timeout`, branch `fix/983-settle-transient-store`. Initial tracked state clean, pre-existing untracked `workers/noema/node_modules` preserved.
+- Merged fetched `origin/main` `1d8b3f6` without rewriting history. One content conflict: `workers/noema/src/world-do.ts`, player-action failed-settlement recovery block.
+- Resolution retains PR985's transient timeout/bodyless HTTP 5xx classifier and `SETTLEMENT_RETRY` response, while adopting main's `readWorldHead(..., { mode: "state" })` and explicit failed-read rollback/resync return. Failed reads are not treated as absent durable heads. Main's unrelated hydration, backoff, storage and materials changes are retained.
+- Validation: targeted Vitest, eight files, 60 tests passed (transient-store, world-head-hydrate, settle-head, settlement-chain, storage-post-ack-failure, storage-resume-identity, storage-size-preservation, compaction-player-preservation-986). `npm run typecheck` passed. Generated declarations restored rather than committing tool-version churn.
+- Local integration only. No push, PR merge, production action, or other worktree change authorized. Root coordinator owns subsequent integration.
+
 ## Current state (2026-11-27)
 
 - **Live production (`world.perihelion-reach-3`):** Worker `0d3f69a5-fb18-4062-93ed-5661e9f50427` (`deployed_at: 2026-11-27T14:25:29.225Z`, source `c13d58064a1ff0c1204984a094b6b9107369aab1`), verified live on `/version`, `/watch` (`watch-stage.js?v=3e1f1981119f`, `watch-room-stage.js?v=4163a1542398`, `three-vendor.js?v=73691b7e9de9`, 0 console/WebGL errors).

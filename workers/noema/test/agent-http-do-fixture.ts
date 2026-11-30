@@ -33,6 +33,9 @@ export function harness(initialWorld: WorldRuntime = fixtureWorld(), emptyActive
   const accepted: Array<{ name: string; socket: WebSocket }> = [];
   const alarms: Array<{ name: string; at: number | null }> = [];
   const instances = new Map<string, NoemaWorldDO>();
+  let worldByteCap = Infinity;
+  let worldWriteError: string | undefined;
+  const worldWriteBytes: number[] = [];
   const stores = new Map<string, DurableObjectState>();
   // Deliberately partial Cloudflare platform fakes. All application handlers are real.
   const env = {
@@ -60,10 +63,14 @@ export function harness(initialWorld: WorldRuntime = fixtureWorld(), emptyActive
               state = { storage: {
                 async get(key: string) { return structuredClone(bag.get(key)); },
                 async put(key: string | Record<string, unknown>, value?: unknown) {
-                  if (typeof key === "string") {
-                    writes.push({ name, key });
-                    bag.set(key, structuredClone(value));
-                  } else for (const [k, v] of Object.entries(key)) {
+                  const entries = typeof key === "string" ? [[key, value] as const] : Object.entries(key);
+                  for (const [k, v] of entries) {
+                    if (name === WORLD && k === "world") {
+                      const bytes = new TextEncoder().encode(JSON.stringify(v)).byteLength;
+                      worldWriteBytes.push(bytes);
+                      if (worldWriteError) throw new Error(worldWriteError);
+                      if (bytes > worldByteCap) throw new Error("string or blob too big: SQLITE_TOOBIG");
+                    }
                     writes.push({ name, key: k });
                     bag.set(k, structuredClone(v));
                   }
@@ -95,6 +102,15 @@ export function harness(initialWorld: WorldRuntime = fixtureWorld(), emptyActive
     hit("/v1/command", { request_id: `http.${++requestId}`, command, arguments: args, ...extra }, token);
   const agent = () => mintControllerToken(env, { handle: "Boundary", controllerType: "agent", playerId: "player.boundary" });
   return { env, calls, writes, accepted, alarms, hit, command, agent, restart: () => instances.clear(),
+    worldWriteBytes,
+    setWorldByteCap: (bytes: number) => { worldByteCap = bytes; worldWriteBytes.length = 0; },
+    setWorldWriteError: (error?: string) => { worldWriteError = error; worldWriteBytes.length = 0; },
+    seedWorld: async (world: WorldRuntime) => {
+      const store = stores.get(WORLD);
+      if (!store) throw new Error("Instantiate the world before seeding");
+      await store.storage.put("world", structuredClone(world));
+      instances.clear();
+    },
     runAlarm: async (name = WORLD) => {
       const instance = instances.get(name);
       if (!instance) throw new Error(`DO ${name} not instantiated`);

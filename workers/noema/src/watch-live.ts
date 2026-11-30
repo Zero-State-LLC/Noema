@@ -699,7 +699,7 @@ function isConcreteDeed(ev: WatchEvent): boolean {
 
 function preferDeedOverAmbient(top: WatchEvent, window: WatchEvent[]): WatchEvent {
   if (!isAmbientPulse(top)) return top;
-  const deed = window.find(isConcreteDeed);
+  const deed = rankEvents(window.filter(isConcreteDeed))[0];
   return deed || top;
 }
 
