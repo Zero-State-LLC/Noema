@@ -1,0 +1,31 @@
+{
+  "format": "noema.civilization-runner-workers/1",
+  "recorded_at": "2026-11-30T18:36:00Z",
+  "authorization": {"at": "2026-11-30T18:24:01.882Z", "request": "diagnose and fix failures"},
+  "runner_source_commit": "1fa8efede40280b1fe9777e3250a2d6abb65a158",
+  "application_source_commit": "ea7db6dc7853ba180066a0f2df30eda4173af3b4",
+  "hosted_application_and_typescript_tests_unchanged": true,
+  "diagnosis": "Unbounded Vitest child concurrency can exceed unchanged per-test deadlines even when the parent campaign runs alone. Bounded workers remedy the reproduced campaign; arbitrary host saturation is not ruled out.",
+  "repair": {"default_max_workers": 2, "positive_override": "--max-workers N", "metadata": "max_workers", "timeout_changed": false, "selection_narrowed": false, "assertions_weakened": false, "automatic_retries_added": false},
+  "assertion_first": {"red": "Actual main command missing --maxWorkers=2", "red_failed": 1, "owned_controls_passed": 13, "prior_runner_controls_passed": 16},
+  "actual_paired_campaigns": [
+    {"max_workers": 2, "source_scope": "d7f4ddd plus exact subsequently committed runner diff", "passed": 67, "files": 16, "skipped": 0, "seconds": 18.89, "constructed_route_ms": 1257, "schema_validation": "PASS", "source_stability": "PASS", "log": "civilization-worker-cap-paired.log", "log_sha256": "565b8b393fb227890391b869468bb0f97a43a2135122dd0b5f38cdc4ab166ba1"},
+    {"max_workers": 1, "source_commit": "1fa8efede40280b1fe9777e3250a2d6abb65a158", "passed": 67, "files": 16, "skipped": 0, "seconds": 31.70, "constructed_route_ms": 1029, "schema_validation": "PASS", "source_stability": "PASS", "log": "civilization-worker-cap-paired-serial.log", "log_sha256": "22197f338e717a612dc2e4d2855e78e96e80915e4ee822c7e34fa3895ee9307f"}
+  ],
+  "stable_sources": {
+    "runtime_source_sha256": "e55505a2f0afa3ecf87de2a040c0d7ecc6d57a3c2ae24bc586d4e9c86295d04f",
+    "runtime_test_sha256": "873991e8b4498aca406fd88bc15c053218bb62c7f800963f15fb1feeb6bf5468",
+    "client_source_sha256": "862056f0e6e234c80dd4463f198e5db4a6c12d73ca2ff9853e4d04d070959c22",
+    "runner_source_sha256": "648fea1f4086eb9425225efa344a0c81f18e5f6bf719bc850e961a818fc5745d",
+    "orin_source_sha256": "ade92f4d5505e88dd1c687fd23904548a3a9b61d8c76c68d3dd48cd56a85b5e3",
+    "specs_source_sha256": "687f4fab783d0b35ed6e57a9b94c32c36ec4281937afc6b6bc178ac29b771cdd"
+  },
+  "paired_revisions": {"client": "d172ded94e3fd67229ccb97b8a386a8a15b878be", "orin": "75a3645ebfbd9329f4e173732893554f5e372d42", "specs_reviewed_source": "41f73d986f259af8184a134db10b9434572b89cb", "specs_merged_authority": "abb7d18795299a4e22595678a4a88bce2007f198"},
+  "independent_review": {"source_commit": "1fa8efede40280b1fe9777e3250a2d6abb65a158", "receipt": 7288081562, "at": "2026-11-30T18:35:43Z", "verdict": "no major issues", "formal_approval_inferred": false},
+  "source_ci": {"run": 46485663214, "build": "SUCCESS", "Worker regression": "SUCCESS", "optional_preview": "SKIPPED"},
+  "complete_local_native": {"passed": 3312, "skipped": 23, "passed_files": 365, "skipped_files": 3, "seconds": 257.32, "max_workers": 2, "typescript": "PASS", "command": "node node_modules/typescript/bin/tsc --noEmit && node node_modules/vitest/vitest.mjs run --maxWorkers=2", "selection_and_deadlines_unchanged": true, "scope": "default full local native environment, not configured paired SDK/schema campaign", "log": "civilization-worker-cap-full-native.log", "log_sha256": "7f78f18436eab6fb873165ddce5711b45b8bcf568c9f1a9ae1f445df5765bc1d"},
+  "owning_python_initial": {"passed": 641, "failed": 1, "skipped": 46, "failure": "test_http_rejects_oversized_request_body ConnectionResetError during upload", "issue": "Noema#1014", "log_sha256": "8bd7cf52817ae7217eb8d2f814da8870bcaf2a74e127b98aa14201a0992b0683", "status": "PRESERVED_FAILURE_SEPARATE_REPAIR_PENDING"},
+  "owning_python_http_candidate": {"base_commit": "1fa8efede40280b1fe9777e3250a2d6abb65a158", "candidate_committed": false, "passed": 651, "failed": 1, "skipped": 46, "seconds": 71.56, "failure": "test_http_rejects_oversized_request_body receives 413 headers then ConnectionResetError54 reading JSON body at line446", "candidate_source_sha256": "2c53cb14bb786528e86faef05f8874501f7ef3c146dde50779ea648d4d00faef", "candidate_test_sha256": "936b7aa808354e520ac4391e40852abd15bac11ec1fe69bd29c3665dc519fed4", "log": "civilization-http-body-owning-python-green.log", "log_sha256": "94bd987f7f29bd08e872e556e18572c5ddfb394b1b29a5645c9b3bf42dd25187", "log_filename_is_not_verdict": true, "issue": "Noema#1014", "status": "FAILED_REPEATED_CAUSE_STOP_GATE", "focused_macos_passed": 25, "focused_linux_passed": 10, "focused_success_does_not_clear_full_guard": true},
+  "historical_failed_receipts": "civilization-owner-decisions-receipt.json",
+  "limits": ["in-memory Cloudflare platform fixture, not canonical SQL durability", "before/after source stability is not hermetic execution", "no production, release, deployment, installation, fleet or settings change", "runner repair is not proof of a fixed offline HTTP transport race"]
+}
