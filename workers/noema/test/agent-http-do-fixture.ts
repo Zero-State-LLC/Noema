@@ -157,5 +157,11 @@ export function harness(initialWorld: WorldRuntime = fixtureWorld(), emptyActive
         ? await loadWorldSnapshot<WorldRuntime>(storage)
         : await storage?.get<WorldRuntime>("world"));
     },
-    persistedMeta: async (name = WORLD) => structuredClone(await stores.get(name)?.storage.get<Record<string, unknown>>("world_meta")) };
+    persistedMeta: async (name = WORLD) => structuredClone(await stores.get(name)?.storage.get<Record<string, unknown>>("world_meta")),
+    liveWorld: (name = WORLD) => {
+      const instance = instances.get(name);
+      if (!instance) throw new Error("DO not instantiated");
+      return (instance as unknown as { world: WorldRuntime | null }).world;
+    },
+  };
 }

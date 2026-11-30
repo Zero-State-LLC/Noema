@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { serialize } from "node:v8";
 import { describe, expect, it } from "vitest";
+import type { WorldRuntime } from "../src/world-actions";
 import { storageFleet } from "./storage-qualification-fixture";
 
 // Unlike older preservation fixtures, this exercises native per-value limits on
@@ -55,4 +56,24 @@ describe("lossless oversized world persistence (#986)", () => {
     expect((await h.send("LOOK")).result).toMatchObject({ ok: false, error: { code: "COMMAND_FAILED" } });
     expect(controls.rawEntries()).toEqual(before);
   });
+
+  it.each([
+    ["Set", () => new Set(["x".repeat(20000)])],
+    ["Map", () => new Map([["big", "x".repeat(20000)]])],
+    ["Uint8Array", () => new Uint8Array(20000)],
+  ] as const)("rolls back the live world and returns COMMAND_FAILED when an oversized %s cannot persist", async (_name, make) => {
+    const h = await storageFleet();
+    expect((await h.send("LOOK")).result.ok).toBe(true);
+    const seeded = structuredClone(await h.persistedWorld())! as WorldRuntime & { probe?: unknown };
+    const sequence = seeded.sequence;
+    seeded.probe = make();
+    await h.seedWorld(seeded);
+    h.enableSnapshotStorage(8 * 1024);
+    const moved = await h.send("MOVE", { direction: "east" });
+    expect(moved.result).toMatchObject({ ok: false, error: { code: "COMMAND_FAILED" } });
+    expect(h.liveWorld()?.sequence).toBe(sequence);
+    expect((h.liveWorld() as WorldRuntime & { probe?: unknown }).probe).toEqual(seeded.probe);
+    expect((await h.persistedWorld())!.sequence).toBe(sequence);
+    expect(await h.persistedWorld()).toEqual(seeded);
+  }, 30_000);
 });

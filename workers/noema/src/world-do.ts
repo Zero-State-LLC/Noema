@@ -1502,6 +1502,19 @@ export class NoemaWorldDO {
     }
   }
 
+
+  /** Persist current memory, or restore `prior` so a failed write cannot remain live. */
+  private async persistOrRestore(prior: WorldState): Promise<boolean> {
+    try {
+      const persisted = await this.save();
+      if (!persisted) this.world = prior;
+      return persisted;
+    } catch (error) {
+      this.world = prior;
+      throw error;
+    }
+  }
+
   private async save(): Promise<boolean> {
     if (!this.world) return true;
     try {
@@ -1689,7 +1702,7 @@ export class NoemaWorldDO {
           const headRead = await readWorldHead(this.env, w.world_id, { mode: "state" });
           if (!headRead.ok) {
             this.world = before;
-            await this.save();
+            try { await this.persistOrRestore(before); } catch { /* already restored */ }
             return settlementResyncResult(envl.request_id);
           }
           const head = headRead.head;
@@ -1717,7 +1730,7 @@ export class NoemaWorldDO {
               this.meta!.revision = soft.metaPatch.revision;
             }
             await this.state.storage.put("world_meta", this.meta);
-            await this.save();
+            try { await this.persistOrRestore(before); } catch { /* already restored */ }
             return soft.result;
           }
           // Contention without soft code: no INCIDENT, ask retry
@@ -1725,7 +1738,7 @@ export class NoemaWorldDO {
           this.meta!.settlement_health = "HEALTHY";
           this.meta!.status = "ACTIVE";
           await this.state.storage.put("world_meta", this.meta);
-          await this.save();
+          try { await this.persistOrRestore(before); } catch { /* already restored */ }
           return {
             ok: false,
             request_id: envl.request_id || "unknown",
@@ -1751,7 +1764,7 @@ export class NoemaWorldDO {
           this.meta!.settlement_health = nextSettlementHealth(health, false);
         }
         await this.state.storage.put("world_meta", this.meta);
-        await this.save();
+        try { await this.persistOrRestore(before); } catch { /* already restored */ }
         return soft.result;
       }
       this.meta!.revision = committed.revision;
@@ -1786,7 +1799,12 @@ export class NoemaWorldDO {
     if (keys.length > 200) {
       for (const k of keys.slice(0, keys.length - 200)) delete w.seen_idempotency[k];
     }
-    const persisted = await this.save();
+    let persisted = false;
+    try {
+      persisted = await this.persistOrRestore(before);
+    } catch {
+      persisted = false;
+    }
     if (!persisted) {
       return {
         ok: false,

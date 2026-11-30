@@ -177,7 +177,7 @@ describe("native world snapshot storage", () => {
   });
   it("retains native exotic leaves and acyclic aliases but rejects oversized cycles", async () => {
     const store = new Store();
-    const world = { ...largeWorld(), date: new Date(0), bytes: new Uint8Array([1, 2]), map: new Map([["a", undefined]]) };
+    const world = { ...largeWorld(), date: new Date(0), bytes: new Uint8Array([1, 2]), map: new Map([["a", undefined]]), set: new Set(["a"]) };
     await saveWorldSnapshot(store, world);
     expect(await loadWorldSnapshot(store)).toEqual(world);
     const shared = { a: 1 };
@@ -188,9 +188,13 @@ describe("native world snapshot storage", () => {
     await expect(saveWorldSnapshot(store, cycle)).rejects.toThrow("Unsupported");
     expect(await loadWorldSnapshot(store)).toEqual(aliased);
   });
-  it("rejects unsupported oversized exotic values without replacing prior state", async () => {
+  it.each([
+    ["Map", () => new Map([["big", "x".repeat(3000)]])],
+    ["Set", () => new Set(["x".repeat(3000)])],
+    ["Uint8Array", () => new Uint8Array(5000)],
+  ] as const)("rejects an unsupported oversized %s without replacing prior state", async (_name, make) => {
     const store = new Store(); await saveWorldSnapshot(store, { prior: true });
-    await expect(saveWorldSnapshot(store, new Map([["big", "x".repeat(3000)]]))).rejects.toThrow("Unsupported");
+    await expect(saveWorldSnapshot(store, make())).rejects.toThrow("Unsupported");
     expect(await loadWorldSnapshot(store)).toEqual({ prior: true });
   });
 });
