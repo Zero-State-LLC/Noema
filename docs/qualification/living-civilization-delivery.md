@@ -99,6 +99,12 @@ Only concurrent in-flight WATCH projections share a promise. No TTL/result cache
 
 Actual candidate HTML and 3D bundles were inspected in a browser with explicitly synthetic loopback fixtures. Desktop follow/history, removed/hidden actors, stale/unavailable states, hostile labels, 320/375/414/768 responsive layouts and no-WebGL/reduced-motion TEXT fallback were exercised. No public-world state was used as a conformance target. [Browser receipts](watch-civilization-browser.md) distinguish actual observations from driver limitations. Keyboard-only activation and real assistive-technology acceptance remain unqualified; #783/#784 remain open. Physical mobile and sustained spectator load are NOT_COMPUTABLE here.
 
+### Resilience continuation and lifecycle policy boundary
+
+The 2026-11-30 continuation adds [mixed-source receipt rejection](civilization-source-stability.md) and [bounded spectator contention](civilization-spectator-contention.md). Source-stability assertions captured RED before repair and now cover before/after changes or unreadable inputs across six source domains. This is not hermetic execution or detection of a transient edit restored before the final digest. Actual Gateway/DO spectator bursts of 1, 8 and 32 requests preserve lawful writes, replay identities and privacy while sharing one concurrent digest read and projection build. These bounded platform-fixture counters do not establish production latency or sustained load capacity.
+
+Owner decision **Noema#1010** records an unresolved lifecycle boundary, not a confirmed runtime defect. Proposed overdue-alarm hold assertions observed completion of an already-admitted action after PAUSED or INCIDENT. The complete existing WORLD-OPERATIONS contract explicitly permits already-accepted in-flight reductions to complete or fail. Whether COLLECT admission qualifies, and which generic incident policy permits completion, requires owner clarification. No blanket alarm guard or other lifecycle source change was made. Proposed hold assertions must remain identifiable as unaccepted policy evidence, never reported as repaired or qualified behavior.
+
 ### Source qualification
 
 - Latest owning runtime Python REVIEW guard at expanded source97bfa32: **614 passed,46 conditional skips**,38.16s at16:46:07Z. AGENTS and agent-machine checks passed. The two additional passes are runner-selection regressions, not extra gameplay scenarios. Exact source hashes and compatible candidate identities are preserved in [expanded receipt](civilization-expanded-receipt.json).
@@ -133,8 +139,9 @@ At every stage collect exact source/deployment/client/schema identities, timesta
 1. Accept or revise RFC0145's negotiated hosted identity contract, not an unconditional generic extension.
 2. Resolve independent source reviews and compatible dependency landing order. Independent public-only WATCH PR1009 does not depend on accepting RFC0145. No review/protection bypass is requested or inferred.
 3. Decide Specs#484's evidenced resource-commitment performance/expiry gap before any new canonical implementation. Existing limited behavior may instead be retained and documented.
-4. Select the separately qualified recovery integration, rather than merging conflicting old PRs for convenience.
-5. Authorize any new public institutions/economy/history projection only after field-level privacy contracts. Existing WATCH improvements need no new private data path.
-6. Separately authorize release, deployment, migration, installation, named canary and any later research promotion. Paid infrastructure/generation remains outside this source grant.
+4. Clarify Noema#1010's lifecycle treatment of COLLECT-admitted actions and incident completion policy before requiring a universal hold or changing alarm/resume semantics. Source qualification does not accept that proposed policy.
+5. Select the separately qualified recovery integration, rather than merging conflicting old PRs for convenience.
+6. Authorize any new public institutions/economy/history projection only after field-level privacy contracts. Existing WATCH improvements need no new private data path.
+7. Separately authorize release, deployment, migration, installation, named canary and any later research promotion. Paid infrastructure/generation remains outside this source grant.
 
 OBSERVED means bounded command/browser evidence above. INFERRED means a design judgment, not a settled fact. SPECULATIVE covers future product/research benefit. Live and causal effectiveness remain NOT_COMPUTABLE. Next work is exact-head review/repair and gated owner decisions, not uncontrolled production experimentation.
