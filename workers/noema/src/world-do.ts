@@ -1657,23 +1657,32 @@ export class NoemaWorldDO {
         // Soft-restore sequence drift (PR #363). Contention races stay ACTIVE with resync.
         // Other durable failures still INCIDENT via resolveSoftSettlementFailure.
         if (isContentionSettlementFail(committed.code) || isTransientStoreSettlementFail(committed.code)) {
-          // Noema#983: a transient store failure (statement timeout) rolled the RPC back; the head did not
-          // move. Same handling as a lost race: resync from the head, stay ACTIVE, ask the actor to retry.
+          // A timeout rolls back, but a gateway 5xx can hide a committed RPC.
+          // Either requires a readable authoritative head before retrying.
           const transient = !isContentionSettlementFail(committed.code);
           const head = await getWorldHead(this.env, w.world_id);
-          if (head && typeof head.revision === "number") {
+          if (head && head.state_json && typeof head.revision === "number") {
             this.world = worldFromHead(head, before);
             migrateWorldRuntime(this.world);
             this.meta!.revision = head.revision;
           } else {
+            // A gateway failure can hide a commit. Without a readable head there
+            // is no authoritative boundary to adopt, so never report HEALTHY.
             this.world = before;
+            this.meta!.status = "INCIDENT";
+            this.meta!.settlement_health = "BLOCKING";
+            this.meta!.settlement_ok = false;
+            await this.state.storage.put("world_meta", this.meta);
+            await this.save();
+            return { ok: false, request_id: envl.request_id || "unknown",
+              error: { code: committed.code, message: "Canonical head unavailable after settlement failure; world entered INCIDENT." } };
           }
           // Prefer SETTLEMENT_RESYNC for sequence-class soft codes; else race message.
           const soft = await resolveSoftSettlementFailure({
             code: committed.code,
             before: this.world,
             request_id: envl.request_id || "unknown",
-            getHead: (worldId) => getWorldHead(this.env, worldId),
+            getHead: async () => head,
             writer_generation: this.meta!.writer_generation || "do.1",
           });
           if (soft.mode === "soft_restore") {
@@ -1832,16 +1841,15 @@ export class NoemaWorldDO {
       allow_bootstrap: bootstrapEmpty,
     });
     if (!committed.ok) {
-      const plan = planTempoCommitFailure(
-        committed.code,
-        isContentionSettlementFail(committed.code) ? await getWorldHead(this.env, this.world!.world_id) : null,
-      );
+      const head = isContentionSettlementFail(committed.code)
+        ? await getWorldHead(this.env, this.world!.world_id) : null;
+      const plan = planTempoCommitFailure(committed.code, head?.state_json ? head : null);
       if (plan.mode === "resync") {
         // Lost race (Noema#983): stay ACTIVE and adopt the durable revision. The caller's
         // failClosed restores the pre-cycle runtime; afterTempoContention() then rebases on
         // the head and reopens COLLECT so the next alarm retries the same batch.
         this.meta!.revision = plan.revision;
-        this.tempoContentionHead = await getWorldHead(this.env, this.world!.world_id);
+        this.tempoContentionHead = head;
         await this.state.storage.put("world_meta", this.meta);
         return false;
       }
