@@ -1,4 +1,5 @@
 import { publishObservationIdentity } from "./observation-identity";
+import { loadWorldSnapshot, saveWorldSnapshot } from "./world-storage";
 import { enrichEntity, normalizeStructuredCommand } from "./actions";
 import { isHiddenRoom } from "./construction";
 import { persistDeepTime } from "./deep-time";
@@ -346,7 +347,7 @@ export class NoemaWorldDO {
       return Response.json({ error: { code: "WORLD_FORBIDDEN" } }, { status: 403 });
     }
     // A named DO is not a bound ledger: check retained and loaded identity before load() can save.
-    const stored = await this.state.storage.get<WorldState>("world");
+    const stored = await loadWorldSnapshot<WorldState>(this.state.storage);
     if ((stored && stored.world_id !== admitted) || (this.world && this.world.world_id !== admitted)) {
       return Response.json({ error: { code: "WORLD_FORBIDDEN" } }, { status: 403 });
     }
@@ -545,7 +546,7 @@ export class NoemaWorldDO {
         (attachment as { world_id?: unknown }).world_id !== admitted) {
       return false;
     }
-    const stored = await this.state.storage.get<WorldState>("world");
+    const stored = await loadWorldSnapshot<WorldState>(this.state.storage);
     if ((stored && stored.world_id !== admitted) || (this.world && this.world.world_id !== admitted)) {
       return false;
     }
@@ -637,7 +638,7 @@ export class NoemaWorldDO {
       if (!admitted || admitted !== this.env.ISOLATED_WATCH_WORLD_ID) {
         return Response.json({ ok: false }, { status: 403 });
       }
-      const stored = await this.state.storage.get<WorldState>("world");
+      const stored = await loadWorldSnapshot<WorldState>(this.state.storage);
       if ((stored && stored.world_id !== admitted) || (this.world && this.world.world_id !== admitted)) {
         return Response.json({ ok: false }, { status: 403 });
       }
@@ -664,7 +665,7 @@ export class NoemaWorldDO {
           request.headers.get("x-noema-world-id") !== admitted) {
         return Response.json({ ok: false }, { status: 403 });
       }
-      const stored = await this.state.storage.get<WorldState>("world");
+      const stored = await loadWorldSnapshot<WorldState>(this.state.storage);
       if ((stored && stored.world_id !== admitted) || (this.world && this.world.world_id !== admitted)) {
         return Response.json({ ok: false }, { status: 403 });
       }
@@ -699,7 +700,7 @@ export class NoemaWorldDO {
       if (!aliases) return Response.json({ error: { code: "INVALID_REQUEST", message: "invalid aliases" } }, { status: 400 });
       this.requestedWorldId = admitted;
       await this.load();
-      const stored = await this.state.storage.get<WorldState>("world");
+      const stored = await loadWorldSnapshot<WorldState>(this.state.storage);
       if ((stored && stored.world_id !== admitted) || this.world!.world_id !== admitted) {
         return Response.json({ ok: false }, { status: 403 });
       }
@@ -877,7 +878,7 @@ export class NoemaWorldDO {
     }
 
     if (request.method === "GET" && path.endsWith("/admin-status")) {
-      const rawStoredWorld = await this.state.storage.get<WorldState>("world");
+      const rawStoredWorld = await loadWorldSnapshot<WorldState>(this.state.storage);
       const compatibilityEvidence = buildCompatibilityEvidence(rawStoredWorld);
       await this.load();
       const roomList = Object.values(this.world!.rooms);
@@ -976,7 +977,7 @@ export class NoemaWorldDO {
       await this.load();
       const action = String(body.action || "").toLowerCase();
       if (action === "recover") {
-        const stored = await this.state.storage.get<WorldState>("world");
+        const stored = await loadWorldSnapshot<WorldState>(this.state.storage);
         const boundWorld = recoverBoundWorldId(bound, stored?.world_id, this.world?.world_id);
         if (!boundWorld.ok) {
           return Response.json(
@@ -1334,7 +1335,21 @@ export class NoemaWorldDO {
       const world_id = this.env.DEFAULT_WORLD_ID || "world-01";
       this.world = demoState(world_id);
       this.meta = { status: "DEMO_SEED", config_frozen: false };
-      await this.state.storage.put({ world: this.world, world_meta: this.meta });
+      if (this.state.storage.transaction) {
+        await this.state.storage.transaction(async tx => {
+          // Keep the reset metadata and snapshot publication atomic, including
+          // cleanup of any previously chunked generation.
+          await saveWorldSnapshot({
+            get: tx.get.bind(tx),
+            put: tx.put.bind(tx),
+            delete: tx.delete.bind(tx),
+            transaction: callback => callback(tx),
+          }, this.world);
+          await tx.put("world_meta", this.meta);
+        });
+      } else {
+        await this.state.storage.put({ world: this.world, world_meta: this.meta });
+      }
       return Response.json({
         ok: true,
         world_id: this.world.world_id,
@@ -1400,7 +1415,7 @@ export class NoemaWorldDO {
     // Check retained identity before load(): that path may normalize and save
     // stored state, so a forbidden cross-world command must not cause writes.
     if (admitted.ok) {
-      const stored = await this.state.storage.get<WorldState>("world");
+      const stored = await loadWorldSnapshot<WorldState>(this.state.storage);
       if (stored && stored.world_id !== admitted.world_id) {
         return Response.json({
           ok: false,
@@ -1487,7 +1502,7 @@ export class NoemaWorldDO {
   private async load(): Promise<void> {
     await this.loadMeta();
     if (!this.world) {
-      const stored = await this.state.storage.get<WorldState>("world");
+      const stored = await loadWorldSnapshot<WorldState>(this.state.storage);
       const worldId = resolveLoadWorldId(this.requestedWorldId, this.env.DEFAULT_WORLD_ID);
       if (shouldRestoreFromHead(stored)) {
         const supabaseConfigured = Boolean(this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY);
@@ -1523,10 +1538,23 @@ export class NoemaWorldDO {
     }
   }
 
+
+  /** Persist current memory, or restore `prior` so a failed write cannot remain live. */
+  private async persistOrRestore(prior: WorldState): Promise<boolean> {
+    try {
+      const persisted = await this.save();
+      if (!persisted) this.world = prior;
+      return persisted;
+    } catch (error) {
+      this.world = prior;
+      throw error;
+    }
+  }
+
   private async save(): Promise<boolean> {
     if (!this.world) return true;
     try {
-      await this.state.storage.put("world", this.world);
+      await saveWorldSnapshot(this.state.storage, this.world);
       return true;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -1541,7 +1569,7 @@ export class NoemaWorldDO {
       }
       const compacted = { ...this.world, messages: this.world.messages.slice(-20) };
       try {
-        await this.state.storage.put("world", compacted);
+        await saveWorldSnapshot(this.state.storage, compacted);
         // Publish the shortened tail only after persistence succeeds. Failed
         // retries (including non-TOOBIG errors) must not mutate the live world.
         this.world.messages = compacted.messages;
@@ -1714,7 +1742,7 @@ export class NoemaWorldDO {
           const headRead = await readWorldHead(this.env, w.world_id, { mode: "state" });
           if (!headRead.ok) {
             this.world = before;
-            await this.save();
+            try { await this.persistOrRestore(before); } catch { /* already restored */ }
             return settlementResyncResult(envl.request_id);
           }
           const head = headRead.head;
@@ -1742,7 +1770,7 @@ export class NoemaWorldDO {
               this.meta!.revision = soft.metaPatch.revision;
             }
             await this.state.storage.put("world_meta", this.meta);
-            await this.save();
+            try { await this.persistOrRestore(before); } catch { /* already restored */ }
             return soft.result;
           }
           // Contention without soft code: no INCIDENT, ask retry
@@ -1750,7 +1778,7 @@ export class NoemaWorldDO {
           this.meta!.settlement_health = "HEALTHY";
           this.meta!.status = "ACTIVE";
           await this.state.storage.put("world_meta", this.meta);
-          await this.save();
+          try { await this.persistOrRestore(before); } catch { /* already restored */ }
           return {
             ok: false,
             request_id: envl.request_id || "unknown",
@@ -1776,7 +1804,7 @@ export class NoemaWorldDO {
           this.meta!.settlement_health = nextSettlementHealth(health, false);
         }
         await this.state.storage.put("world_meta", this.meta);
-        await this.save();
+        try { await this.persistOrRestore(before); } catch { /* already restored */ }
         return soft.result;
       }
       this.meta!.revision = committed.revision;
@@ -1811,7 +1839,12 @@ export class NoemaWorldDO {
     if (keys.length > 200) {
       for (const k of keys.slice(0, keys.length - 200)) delete w.seen_idempotency[k];
     }
-    const persisted = await this.save();
+    let persisted = false;
+    try {
+      persisted = await this.persistOrRestore(before);
+    } catch {
+      persisted = false;
+    }
     if (!persisted) {
       return {
         ok: false,
