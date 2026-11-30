@@ -163,6 +163,39 @@ This supersedes the earlier unconditional-publication qualification. Both legacy
 
 The runner reports requested schema `noema.hosted-observation/1` and identity schema `noema.observation-identity/1`. Both hosted and identity schema IDs are labeled proposed candidates. The legacy observation schema is labeled existing with acceptance not inferred.
 
+## Actual runtime full-schema acceptance
+
+The optional `--specs-path` now requires validation of the actual successful, explicitly negotiated OBSERVE response captured directly from the existing HTTP bridge before SDK conversion. It does not substitute a Specs fixture, rebuild the observation from SDK fields, add another transport, or issue another world command. The original exact command/schema sequence and all mechanics assertions remain in force.
+
+Validation uses the explicitly selected checkout's complete `specs/hosted-observation.v1.schema.json`, `jsonschema.Draft202012Validator`, and a `referencing.Registry` populated only from local schema resources. Schema meta-validation runs first. Unknown reference retrieval and all validator socket connections are refused. One copy of the actual response must pass. Two cloned mutation controls must fail: removing `identity_schema`, and replacing gameplay `available_actions` with a scalar. Thus checking only the identity envelope cannot satisfy this campaign.
+
+No package is installed or added as a product dependency. The runner defaults to its current Python interpreter and requires existing `jsonschema` and `referencing` when Specs is explicitly supplied. `--validation-python /path/to/existing/python` selects another installed interpreter without resolving away virtualenv identity. The explicit interpreter flag requires `--specs-path`. Missing capability fails with exit 2 before running tests. The runner clears ambient Specs/validator selectors, so omitted `--specs-path` reports `schema_validation: NOT_RUN`, never PASS, while preserving the normal SDK-only campaign.
+
+Test-first receipt at 16:03Z on 2026-11-30:
+
+```text
+cd workers/noema && CIVILIZATION_CLIENT_PATH=../../../noema-civilization-client CIVILIZATION_SPECS_PATH=../../../noema-civilization-specs node node_modules/vitest/vitest.mjs run test/civilization-integration-sdk.test.ts
+1 failed, missing report.schema_validation at :172, expected PASS and both rejection controls
+```
+
+This RED records missing campaign validation, not a schema/runtime defect. After wiring validation, the actual raw runtime observation passed the frozen complete candidate schema without changing the builder or widening the schema:
+
+```text
+python3 scripts/qualify-civilization.py --client-path ../noema-civilization-client --orin-path ../noema-civilization-orin --specs-path ../noema-civilization-specs
+7 files passed, 29 tests passed, no skips, exit 0 at 16:04Z
+final runner receipt: {"schema_validation": "PASS", "candidate_only": true}
+CIVILIZATION_SPECS_PATH=/nonexistent CIVILIZATION_VALIDATION_PYTHON=/nonexistent python3 scripts/qualify-civilization.py --client-path ../noema-civilization-client
+7 files passed, 29 tests passed, exit 0, schema_validation NOT_RUN
+python3 scripts/qualify-civilization.py --client-path ../noema-civilization-client --specs-path ../noema-civilization-specs --validation-python /usr/bin/false
+exit 2, expected unavailable-validator refusal
+python3 scripts/qualify-civilization.py --validation-python /usr/bin/python3
+exit 2, expected explicit Specs selection required
+```
+
+The full vertical also passed with an explicitly supplied existing virtualenv interpreter via `--validation-python` at 16:05Z: 7 files, 29 tests, schema validation PASS. No machine-specific interpreter path is embedded in runner or test code. Python compilation and `git diff --check` passed. The concurrent native TypeScript check found only a separately root-owned issue in `watch-projection-singleflight.test.ts:147` (`movedResponse` unknown), reported to the coordinator without editing that test.
+
+Source compatibility evidence: runtime base `732d3b089fe164393bb59a9bb9cbe5c469f93b79`, SDK base `dcefad847c9c87eef763b2df94cfe100ed226e7b`, Orin base `0a10186e4fabb1d474ed0bcb724bb0c0aa04295e`. Their source digests and the full Specs digest remain exactly those in the negotiated receipt above. The candidate is Draft, not Accepted. Passing complete shape validation does not establish authenticity on its own, release/deployment provenance, SQL durability, or hosted acceptance.
+
 ## Scope limitations and unqualified cases
 
 - This is real application routing, authentication, DO handlers and reducers over the existing in-memory Cloudflare platform fixture. It is not hosted workerd scheduling or Cloudflare storage durability evidence.

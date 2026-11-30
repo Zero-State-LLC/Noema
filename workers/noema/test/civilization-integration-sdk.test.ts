@@ -20,6 +20,7 @@ it.runIf(Boolean(process.env.CIVILIZATION_CLIENT_PATH))("official candidate SDK 
   const legacyIdentityLeaks: string[] = [];
   let missingGenesisFixture = false;
   let missingIdentityObserved = false;
+  let rawObservation: Record<string, unknown> | undefined;
   const server = createServer(async (request, response) => {
     try {
       // Test-only metadata fault setup, never a world verb or a successful response mock.
@@ -60,6 +61,10 @@ it.runIf(Boolean(process.env.CIVILIZATION_CLIENT_PATH))("official candidate SDK 
       }
       const headers = Object.fromEntries(Object.entries(request.headers).filter(([, v]) => typeof v === "string")) as Record<string, string>;
       const result = await h.hit(request.url!, body, undefined, "", headers);
+      if (!rawObservation && body?.command === "OBSERVE" && body.arguments?.observation_schema === "noema.hosted-observation/1") {
+        const wire = await result.clone().json() as { ok?: boolean; observation?: Record<string, unknown> };
+        if (wire.ok && wire.observation?.identity_schema === "noema.observation-identity/1") rawObservation = wire.observation;
+      }
       if (body?.command && body.arguments?.observation_schema === undefined) {
         const wire = await result.clone().json() as { observation?: Record<string, unknown> };
         if (wire.observation && Object.hasOwn(wire.observation, "identity_schema")) legacyIdentityLeaks.push(body.command);
@@ -167,7 +172,63 @@ with tempfile.TemporaryDirectory(prefix="civilization-sdk-") as tmp:
     // Redact even these disposable locally minted credentials from assertion output.
     expect(exit, errors.replaceAll(agent.access_token, "[local token redacted]")).toBe(0);
     const report = JSON.parse(output);
+    report.schema_validation = { status: "NOT_RUN" };
+    if (process.env.CIVILIZATION_SPECS_PATH) {
+      expect(rawObservation, "actual successful negotiated raw HTTP observation required").toBeDefined();
+      const validatorCode = `
+import copy, json, socket, sys
+from pathlib import Path
+from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
+from referencing.exceptions import NoSuchResource
+def no_network(*args, **kwargs):
+    raise AssertionError("schema validation forbids network")
+socket.socket.connect = no_network
+socket.create_connection = no_network
+p = json.load(sys.stdin)
+root = Path(p["specs"]) / "specs"
+schema = json.loads((root / "hosted-observation.v1.schema.json").read_text())
+assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
+Draft202012Validator.check_schema(schema)
+def deny_retrieve(uri):
+    raise NoSuchResource(ref=uri)
+registry = Registry(retrieve=deny_retrieve)
+for path in root.rglob("*.json"):
+    document = json.loads(path.read_text())
+    if isinstance(document, dict) and "$id" in document and "$schema" in document:
+        registry = registry.with_resource(document["$id"], Resource.from_contents(document))
+validator = Draft202012Validator(schema, registry=registry, format_checker=Draft202012Validator.FORMAT_CHECKER)
+observation = p["observation"]
+errors = list(validator.iter_errors(observation))
+assert not errors, "actual raw observation schema failure: " + "; ".join(str(e.json_path) + ": " + e.message for e in errors)
+missing_identity = copy.deepcopy(observation)
+del missing_identity["identity_schema"]
+assert list(validator.iter_errors(missing_identity)), "missing identity negative control accepted"
+malformed_gameplay = copy.deepcopy(observation)
+malformed_gameplay["available_actions"] = 42
+assert list(validator.iter_errors(malformed_gameplay)), "malformed gameplay negative control accepted"
+print(json.dumps({"status":"PASS", "actual_raw_observation":True, "missing_identity_rejected":True, "malformed_gameplay_rejected":True}))
+`;
+      const validator = spawn(process.env.CIVILIZATION_VALIDATION_PYTHON || "python3", ["-c", validatorCode], {
+        env: { ...env, PYTHONDONTWRITEBYTECODE: "1" } as unknown as NodeJS.ProcessEnv, stdio: ["pipe", "pipe", "pipe"],
+      });
+      validator.stdin.end(JSON.stringify({ specs: resolve(process.env.CIVILIZATION_SPECS_PATH), observation: rawObservation }));
+      let validated = "";
+      let validationErrors = "";
+      validator.stdout.on("data", chunk => { validated += chunk.toString(); });
+      validator.stderr.on("data", chunk => { validationErrors += chunk.toString(); });
+      const validationTimer = setTimeout(() => validator.kill("SIGKILL"), 10000);
+      const validatedExit = await new Promise<number | null>((resolve, reject) => { validator.on("error", reject); validator.on("exit", resolve); });
+      clearTimeout(validationTimer);
+      expect(validatedExit, validationErrors.replaceAll(agent.access_token, "[local token redacted]")).toBe(0);
+      report.schema_validation = JSON.parse(validated);
+    }
     expect(report).toMatchObject({ ok: true });
+    if (process.env.CIVILIZATION_SPECS_PATH) {
+      expect(report.schema_validation).toMatchObject({ status: "PASS", actual_raw_observation: true, missing_identity_rejected: true, malformed_gameplay_rejected: true });
+    } else {
+      expect(report.schema_validation).toEqual({ status: "NOT_RUN" });
+    }
     if (process.env.CIVILIZATION_ORIN_PATH) {
       expect(report.orin).toMatchObject({ scope_validated: true, wrong_genesis_rejected: true, missing_evidence_rejected: true });
       expect(missingIdentityObserved).toBe(true);

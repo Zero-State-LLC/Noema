@@ -15,7 +15,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client-path", type=Path, help="official candidate SDK checkout, default sibling noema-civilization-client")
     parser.add_argument("--orin-path", type=Path, help="optional explicit Orin candidate checkout, enables mandatory actual-helper integration")
-    parser.add_argument("--specs-path", type=Path, help="optional explicit Specs checkout, records source and schema compatibility evidence")
+    parser.add_argument("--specs-path", type=Path, help="optional explicit Specs checkout, requires actual full-schema validation")
+    parser.add_argument("--validation-python", type=Path, help="existing Python interpreter with jsonschema and referencing, default current interpreter")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     worker = root / "workers/noema"
@@ -26,14 +27,29 @@ def main() -> int:
     specs = args.specs_path.resolve() if args.specs_path else None
     if orin and not (orin / "src/noema_orin/official_client.py").is_file():
         parser.error("orin path must contain the actual official-client helper source")
-    if specs and not (specs / "specs/observation-identity.v1.schema.json").is_file():
-        parser.error("specs path must contain the candidate observation identity schema")
+    if specs and not (specs / "specs/hosted-observation.v1.schema.json").is_file():
+        parser.error("specs path must contain the complete candidate hosted observation schema")
+    if args.validation_python and not specs:
+        parser.error("validation-python requires explicit specs-path")
+    validation_python = (args.validation_python.absolute() if args.validation_python else Path(sys.executable))
+    if specs:
+        try:
+            capability = subprocess.run([str(validation_python), "-c", "from jsonschema import Draft202012Validator; from referencing import Registry, Resource"],
+                                        capture_output=True, text=True, check=False, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            parser.error("validation-python must be an existing interpreter with jsonschema and referencing")
+        if capability.returncode:
+            parser.error("schema validation requires existing jsonschema and referencing, use --validation-python, no packages are installed")
     vitest = worker / "node_modules/vitest/vitest.mjs"
     if not vitest.is_file():
         parser.error("existing Worker dependencies required, this runner never installs packages")
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("NOEMA_", "SUPABASE_", "CF_", "CLOUDFLARE_"))}
-    env.pop("CIVILIZATION_ORIN_PATH", None)
+    for key in ("CIVILIZATION_ORIN_PATH", "CIVILIZATION_SPECS_PATH", "CIVILIZATION_VALIDATION_PYTHON"):
+        env.pop(key, None)
+    if specs:
+        env["CIVILIZATION_SPECS_PATH"] = str(specs)
+        env["CIVILIZATION_VALIDATION_PYTHON"] = str(validation_python)
     if orin:
         env["CIVILIZATION_ORIN_PATH"] = str(orin)
     env["CIVILIZATION_CLIENT_PATH"] = str(sdk)
@@ -56,6 +72,7 @@ def main() -> int:
             for path in sorted((specs / "specs").glob("*observation*.schema.json"))
         ]
     print(json.dumps({"local_only": True, "compatibility_evidence_only": True,
+                      "schema_validation": "REQUIRED" if specs else "NOT_RUN",
                       "requested_observation_schema": "noema.hosted-observation/1",
                       "identity_schema": "noema.observation-identity/1", **optional_evidence, "runtime_revision": revision(root),
                       "client_revision": revision(sdk), "runtime_source_sha256": source_digest(worker / "src", "*.ts"),
@@ -63,7 +80,10 @@ def main() -> int:
                       "limits": ["in-memory Cloudflare platform storage, not hosted acceptance",
                                  "no SQL canonical settlement durability or production recovery proof",
                                  "candidate SDK source, not a released distribution"]}), flush=True)
-    return subprocess.run(command, cwd=worker, env=env, check=False).returncode
+    result = subprocess.run(command, cwd=worker, env=env, check=False).returncode
+    print(json.dumps({"schema_validation": ("PASS" if result == 0 else "FAILED") if specs else "NOT_RUN",
+                      "candidate_only": True}), flush=True)
+    return result
 
 
 def source_digest(path: Path, pattern: str) -> str:

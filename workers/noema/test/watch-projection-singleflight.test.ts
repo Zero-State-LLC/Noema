@@ -142,7 +142,9 @@ test("an authoritative command can finish during a pending WATCH read and a subs
   f.allowNewReads();
   const command = await f.command(token, "MOVE", { direction: "east" });
   expect(command.status).toBe(200);
-  expect(await command.json()).toMatchObject({ ok: true, observation: { identity_schema: "noema.observation-identity/1" } });
+  const movedResponse = await command.json();
+  expect(movedResponse).toMatchObject({ ok: true, observation: { location: { room_id: "room.b" } } });
+  expect(movedResponse).not.toHaveProperty("observation.identity_schema");
   const retained = structuredClone(f.bag.get("world")) as WorldRuntime;
   f.release();
   expect((await watching).status).toBe(200);
