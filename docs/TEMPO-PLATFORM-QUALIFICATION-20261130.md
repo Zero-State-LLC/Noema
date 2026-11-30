@@ -1,8 +1,10 @@
 # Tempo platform qualification, slices 21-25
 
 Date: 2026-11-30 UTC. Local branch `test/tempo-platform-20261130`, parent `c37943e`.
-Implementation: `28f6319`. No push, PR, provider call, deployment, production route,
-product behavior change, database container, or external request was performed.
+Initial implementation: `28f6319`. The followthrough below merges root recovery
+`a576a1c` and repairs default-target candidate preservation under explicit coordinator
+authorization. No push, PR, provider call, deployment, production route, database
+container, or external request was performed.
 
 ## Evidence levels
 
@@ -11,7 +13,7 @@ product behavior change, database container, or external request was performed.
 | 21 | Repository evidence reconciled | Read AGENTS, trail, `docs/G5-PROBE-REVIEW-FIX.md`, `docs/777-hosted-g5-evidence-template.md`, actual alarm and protocol implementations. The old two tests check catalog behavior and JSON only. Their assertions are unchanged, their misleading proof labels are corrected. Live issue #777 was not refreshed because this lane forbids external network. Coordinator owns that readback. |
 | 22 | **PASS, local real workerd delivery** | Public HTTP authenticates Agents, private bundle seeds/pins OBSERVED_LIVE, public `/v1/command` accepts one MOVE with another participant idle. No request/poll/direct alarm call occurs during 20,835 ms idle. Actual workerd storage-alarm dispatch invokes fixture wrapper `alarm()`, which awaits `NoemaWorldDO.alarm()` and writes a bounded receipt. Snapshot and receipt show cycle 0 to 1, sequence 2 to 3, exactly one MOVE, unchanged idle actor location, no WAIT, contiguous events, HEALTHY metadata, empty unsettled list and preserved accepted actor identity. Synthetic REST acknowledges the settlement. |
 | 23 | **PASS, local real WebSocket handlers** | Actual upgrade, unauthenticated ACT/forged AUTH refusal, default-world seal-negative, successful Agent AUTH and new-socket HELLO resume. On isolated target, resumed Agent reaches the existing signed-admin gate, proving identity restoration without incorrectly restoring admin authority. Explicit AUTH restores dual authorization. Later AUTH selects the other actual principal. Public Controller rotation retires old HTTP credentials, retained resumed socket ACT and new-socket stale resume; fresh rotated AUTH succeeds. Human inhabit credential issuance is refused. This is not a hibernation test. |
-| 24 | **PASS for admitted isolated target; default target has retained RED** | Both HTTP-first/WS-duplicate and WS-first/HTTP-duplicate delivery traverse real application handlers. Neither receipt escapes while the single synthetic REST acknowledgement is held. Both return identical acknowledged bodies, one cycle commits with exactly two distinct-actor MOVE events, retry does not recommit, another principal cannot borrow the receipt, accepted identity set is unchanged, snapshot and acknowledged head converge. The separately exercised default-target path fails the convergence assertion, described below. No default-target qualification is claimed. |
+| 24 | **PASS, local default and admitted isolated targets** | Both HTTP-first/WS-duplicate and WS-first/HTTP-duplicate delivery traverse real application handlers. Neither receipt escapes while the single synthetic REST acknowledgement is held. Both return identical acknowledged bodies, one cycle commits with exactly two distinct-actor MOVE events, retry does not recommit, another principal cannot borrow the receipt, accepted identity set is unchanged. Strict entire canonical semantic snapshot and revision equality against the acknowledged head pass in both orders for both targets after the TDD repair below. |
 | 25 | **BLOCKED, separate hosted-target authorization required** | No hosted G5 proof attempted. No hosted target or credentials authorized. Alarm after eviction and hibernation remain not_run/not_observed. Concrete bounded handoff below. |
 
 The receipt in `docs/evidence/tempo-platform-local-20261130.json` records the final
@@ -53,7 +55,7 @@ not invent a seal requirement. The seal-negative explicitly selects the local
 default-world auth context. Resume tokens carry Agent identity and seal, not
 isolated admin authority. AUTH after resume is explicit where dual auth is needed.
 
-## Retained default-target red and ownership
+## Retained default-target RED and authorized TDD repair
 
 ```sh
 node workers/noema/scripts/tempo-platform-local.mjs --run-local --overlap-only --default-target
@@ -75,17 +77,40 @@ during the held settlement reloads the pre-commit snapshot before joining the
 pending keyed outcome in `applyCommand`. The original operation retains its
 candidate reference, but later `save()` writes the replaced `this.world`.
 
-This lane did not edit `world-do.ts`, weaken the assertion, conceal the red behind
-a legacy success flag, or claim isolated success fixes the default target.
-Coordinator was notified with the executable reproduction and owns the product
-TDD/fix/bug issue in the recovery worktree. A labeled remote defect was not opened
-from this no-network lane. Until coordinator resolution, default-target overlap
-remains unqualified. The red is an additional limitation, not authorization to
-publish or deploy.
+After coordinator authorization, this lane merged root recovery commit `a576a1c`
+and reproduced that same strict actual default-target RED. Two new maintained
+public authenticated HTTP regressions reproduced local cycle 0 versus acknowledged
+head cycle 1 for both ordinary default identity and a stored legacy successor.
+Neither original nor duplicate response may complete before the held commit.
+
+The minimal repair (`3d5b67b`) retains the default binding's live candidate for repeated
+commands. It records the previous explicit requested binding so an actual
+successor-health-bind to default transition still reloads, as required by the
+unchanged `enter-command-do.test.ts` regression. Explicit isolated targets retain
+their pre-load stored-identity and post-load identity checks. No identity or tempo
+policy changes were introduced. The new tests assert persistent cycle, sequence,
+actor locations, one commit, identical retry and correct read after restart.
+
+The actual local runner now compares the entire canonical semantic snapshot and
+revision, not only cycle or matching transport responses. Both HTTP/WS orders pass
+for default and admitted isolated targets. Final default receipts are retained in
+`docs/evidence/tempo-default-binding-local-20261130.json`. Synthetic REST remains
+explicitly labeled. This fixes the retained local defect, not SQL arbitration,
+hosted G5, eviction or hibernation, and grants no publication/deployment permission.
 
 ## Checks and limitations
 
-- Final local real acceptance: 3 scenarios pass, 22,617 ms.
+- Followthrough actual local acceptance: default-target HTTP/WS both orders pass
+  in **1,360 ms** with exact retained receipt, isolated-target both orders pass,
+  and the full alarm plus two overlap scenarios pass in **22,431 ms**. Each run
+  reports owned runtime disposal. Hibernation remains not_observed.
+- Followthrough full Worker `npm test`: **344 files passed, 2 skipped; 3,089 tests
+  passed, 23 skipped** after merging root recovery and adding the two persistent
+  HTTP regressions. Project committed/generated declaration checks and the private
+  fixture compiler check passed. Existing runner admission negatives are unchanged.
+  Followthrough Python: **612 passed, 46 skipped, 2 warnings** with the same explicit
+  unavailable-Specs/optional-PostgreSQL limits below.
+- Initial local real acceptance: 3 scenarios pass, 22,617 ms.
 - Full Worker `npm test`: **338 files passed, 2 skipped; 3,066 tests passed, 23 skipped**.
   This includes unchanged hosted-G5 admission/negative controls plus two new
   opt-in/production-bundle isolation controls. The opt-in acceptance is separate

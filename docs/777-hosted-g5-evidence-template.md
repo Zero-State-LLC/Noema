@@ -29,6 +29,8 @@ an opt-in private Miniflare/workerd bundle with actual storage-alarm delivery an
 actual HTTP/WebSocket application handlers. Those local results use synthetic
 REST settlement acknowledgements, do not change this runner's admission rules,
 and are not hosted G5, SQL arbitration, eviction, or hibernation proof. The
-separate default-target overlap reproduction remains red pending coordinator-owned
-product work. Hosted slice 25 remains BLOCKED on explicit isolated-target and
+separate default-target overlap reproduction was retained RED, then repaired by
+coordinator-authorized TDD with persistent authenticated HTTP duplicate regressions
+and strict entire-canonical-snapshot convergence for both actual HTTP/WS orders.
+That local repair does not upgrade any hosted evidence. Hosted slice 25 remains BLOCKED on explicit isolated-target and
 campaign authorization, with a concrete bounded handoff in that document.
