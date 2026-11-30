@@ -1,0 +1,554 @@
+{
+  "schema": "noema-local-trace-qualification/1",
+  "source_base": "b0b879ee83867be9001e1facfc488bd9da66c0fa",
+  "generated_at": "2026-11-30T00:24:14.772Z",
+  "source_hashes": {
+    "src/play-traces.ts": "80c4aa25044de8988f1155f731fa4a337b7b666c1e36b6d2327c860a1f821426",
+    "src/watch-live.ts": "99e9a9d384f17aeacd922924b5180fdc019cebc1865fddcefee5612ab84763c2",
+    "src/watch.ts": "959f50dea69b6126a25f43e398304b35d130db9e4af96184a046d64bf068f350",
+    "src/play-ui.ts": "3801debeb1af97a16e282f06bd9983d66d2034e7e1248d6b1d76cccbf39a5bc0",
+    "test/trace-browser-qualification-fixture.ts": "daa0d65de78ed05d2ee5572ee6bc1123e4b2f092aeefe9c3f787659d957cb11a",
+    "scripts/trace-browser-qualification.mjs": "b0b72398b6aca0a09033c7d3f6857acd9ec4260a412e6d3496c4d352395f0895"
+  },
+  "watch": [
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "family": "scar",
+      "traceCount": 1,
+      "startupLiteralTextNodes": true,
+      "refreshLiteralTextNodes": true,
+      "nativeDetailsOpened": true,
+      "hiddenAndForbiddenAbsent": true,
+      "freshNode": true,
+      "localReads": 2
+    },
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "family": "repair",
+      "traceCount": 1,
+      "startupLiteralTextNodes": true,
+      "refreshLiteralTextNodes": true,
+      "nativeDetailsOpened": true,
+      "hiddenAndForbiddenAbsent": true,
+      "freshNode": true,
+      "localReads": 2
+    },
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "family": "insignia",
+      "traceCount": 1,
+      "startupLiteralTextNodes": true,
+      "refreshLiteralTextNodes": true,
+      "nativeDetailsOpened": true,
+      "hiddenAndForbiddenAbsent": true,
+      "freshNode": true,
+      "localReads": 2
+    },
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "family": "memorial",
+      "traceCount": 2,
+      "startupLiteralTextNodes": true,
+      "refreshLiteralTextNodes": true,
+      "nativeDetailsOpened": true,
+      "hiddenAndForbiddenAbsent": true,
+      "freshNode": true,
+      "localReads": 2
+    },
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "family": "board",
+      "traceCount": 1,
+      "startupLiteralTextNodes": true,
+      "refreshLiteralTextNodes": true,
+      "nativeDetailsOpened": true,
+      "hiddenAndForbiddenAbsent": true,
+      "freshNode": true,
+      "localReads": 2
+    },
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "family": "shout",
+      "traceCount": 1,
+      "startupLiteralTextNodes": true,
+      "refreshLiteralTextNodes": true,
+      "nativeDetailsOpened": true,
+      "hiddenAndForbiddenAbsent": true,
+      "freshNode": true,
+      "localReads": 2
+    },
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "family": "institution_notice",
+      "traceCount": 1,
+      "startupLiteralTextNodes": true,
+      "refreshLiteralTextNodes": true,
+      "nativeDetailsOpened": true,
+      "hiddenAndForbiddenAbsent": true,
+      "freshNode": true,
+      "localReads": 2
+    },
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "family": "trade_notice",
+      "traceCount": 1,
+      "startupLiteralTextNodes": true,
+      "refreshLiteralTextNodes": true,
+      "nativeDetailsOpened": true,
+      "hiddenAndForbiddenAbsent": true,
+      "freshNode": true,
+      "localReads": 2
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "family": "scar",
+      "traceCount": 1,
+      "startupLiteralTextNodes": true,
+      "refreshLiteralTextNodes": true,
+      "nativeDetailsOpened": true,
+      "hiddenAndForbiddenAbsent": true,
+      "freshNode": true,
+      "localReads": 2
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "family": "repair",
+      "traceCount": 1,
+      "startupLiteralTextNodes": true,
+      "refreshLiteralTextNodes": true,
+      "nativeDetailsOpened": true,
+      "hiddenAndForbiddenAbsent": true,
+      "freshNode": true,
+      "localReads": 2
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "family": "insignia",
+      "traceCount": 1,
+      "startupLiteralTextNodes": true,
+      "refreshLiteralTextNodes": true,
+      "nativeDetailsOpened": true,
+      "hiddenAndForbiddenAbsent": true,
+      "freshNode": true,
+      "localReads": 2
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "family": "memorial",
+      "traceCount": 2,
+      "startupLiteralTextNodes": true,
+      "refreshLiteralTextNodes": true,
+      "nativeDetailsOpened": true,
+      "hiddenAndForbiddenAbsent": true,
+      "freshNode": true,
+      "localReads": 2
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "family": "board",
+      "traceCount": 1,
+      "startupLiteralTextNodes": true,
+      "refreshLiteralTextNodes": true,
+      "nativeDetailsOpened": true,
+      "hiddenAndForbiddenAbsent": true,
+      "freshNode": true,
+      "localReads": 2
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "family": "shout",
+      "traceCount": 1,
+      "startupLiteralTextNodes": true,
+      "refreshLiteralTextNodes": true,
+      "nativeDetailsOpened": true,
+      "hiddenAndForbiddenAbsent": true,
+      "freshNode": true,
+      "localReads": 2
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "family": "institution_notice",
+      "traceCount": 1,
+      "startupLiteralTextNodes": true,
+      "refreshLiteralTextNodes": true,
+      "nativeDetailsOpened": true,
+      "hiddenAndForbiddenAbsent": true,
+      "freshNode": true,
+      "localReads": 2
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "family": "trade_notice",
+      "traceCount": 1,
+      "startupLiteralTextNodes": true,
+      "refreshLiteralTextNodes": true,
+      "nativeDetailsOpened": true,
+      "hiddenAndForbiddenAbsent": true,
+      "freshNode": true,
+      "localReads": 2
+    }
+  ],
+  "ordering": [
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "equivalentPermutations": 2,
+      "identicalRenderedText": true,
+      "surface": "synthetic-markup"
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "equivalentPermutations": 2,
+      "identicalRenderedText": true,
+      "surface": "synthetic-markup"
+    }
+  ],
+  "consequences": [
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "case": "success",
+      "internalOutcome": "ok",
+      "publicOutcome": "ok",
+      "sameText": true,
+      "legalActionVisibleInText": true,
+      "metrics": {
+        "horizontalOverflow": false,
+        "clipped": false,
+        "contentHeight": 456,
+        "viewportHeight": 812,
+        "fontSize": "16px",
+        "lineHeight": "24px"
+      },
+      "surface": "synthetic-markup"
+    },
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "case": "failure",
+      "internalOutcome": "fail",
+      "publicOutcome": "fail",
+      "sameText": true,
+      "legalActionVisibleInText": true,
+      "metrics": {
+        "horizontalOverflow": false,
+        "clipped": false,
+        "contentHeight": 480,
+        "viewportHeight": 812,
+        "fontSize": "16px",
+        "lineHeight": "24px"
+      },
+      "surface": "synthetic-markup"
+    },
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "case": "partial",
+      "internalOutcome": "partial",
+      "publicOutcome": "partial",
+      "sameText": true,
+      "legalActionVisibleInText": true,
+      "metrics": {
+        "horizontalOverflow": false,
+        "clipped": false,
+        "contentHeight": 456,
+        "viewportHeight": 812,
+        "fontSize": "16px",
+        "lineHeight": "24px"
+      },
+      "surface": "synthetic-markup"
+    },
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "case": "wait",
+      "internalOutcome": "wait",
+      "publicOutcome": "ok",
+      "sameText": true,
+      "legalActionVisibleInText": true,
+      "metrics": {
+        "horizontalOverflow": false,
+        "clipped": false,
+        "contentHeight": 456,
+        "viewportHeight": 812,
+        "fontSize": "16px",
+        "lineHeight": "24px"
+      },
+      "surface": "synthetic-markup"
+    },
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "case": "wait-at-cap",
+      "internalOutcome": "wait",
+      "publicOutcome": "ok",
+      "sameText": true,
+      "legalActionVisibleInText": true,
+      "metrics": {
+        "horizontalOverflow": false,
+        "clipped": false,
+        "contentHeight": 456,
+        "viewportHeight": 812,
+        "fontSize": "16px",
+        "lineHeight": "24px"
+      },
+      "surface": "synthetic-markup"
+    },
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "case": "rejected-wait",
+      "internalOutcome": "fail",
+      "publicOutcome": "fail",
+      "sameText": true,
+      "legalActionVisibleInText": true,
+      "metrics": {
+        "horizontalOverflow": false,
+        "clipped": false,
+        "contentHeight": 504,
+        "viewportHeight": 812,
+        "fontSize": "16px",
+        "lineHeight": "24px"
+      },
+      "surface": "synthetic-markup"
+    },
+    {
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "case": "partial-wait",
+      "internalOutcome": "partial",
+      "publicOutcome": "partial",
+      "sameText": true,
+      "legalActionVisibleInText": true,
+      "metrics": {
+        "horizontalOverflow": false,
+        "clipped": false,
+        "contentHeight": 456,
+        "viewportHeight": 812,
+        "fontSize": "16px",
+        "lineHeight": "24px"
+      },
+      "surface": "synthetic-markup"
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "case": "success",
+      "internalOutcome": "ok",
+      "publicOutcome": "ok",
+      "sameText": true,
+      "legalActionVisibleInText": true,
+      "metrics": {
+        "horizontalOverflow": false,
+        "clipped": false,
+        "contentHeight": 456,
+        "viewportHeight": 900,
+        "fontSize": "16px",
+        "lineHeight": "24px"
+      },
+      "surface": "synthetic-markup"
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "case": "failure",
+      "internalOutcome": "fail",
+      "publicOutcome": "fail",
+      "sameText": true,
+      "legalActionVisibleInText": true,
+      "metrics": {
+        "horizontalOverflow": false,
+        "clipped": false,
+        "contentHeight": 456,
+        "viewportHeight": 900,
+        "fontSize": "16px",
+        "lineHeight": "24px"
+      },
+      "surface": "synthetic-markup"
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "case": "partial",
+      "internalOutcome": "partial",
+      "publicOutcome": "partial",
+      "sameText": true,
+      "legalActionVisibleInText": true,
+      "metrics": {
+        "horizontalOverflow": false,
+        "clipped": false,
+        "contentHeight": 456,
+        "viewportHeight": 900,
+        "fontSize": "16px",
+        "lineHeight": "24px"
+      },
+      "surface": "synthetic-markup"
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "case": "wait",
+      "internalOutcome": "wait",
+      "publicOutcome": "ok",
+      "sameText": true,
+      "legalActionVisibleInText": true,
+      "metrics": {
+        "horizontalOverflow": false,
+        "clipped": false,
+        "contentHeight": 456,
+        "viewportHeight": 900,
+        "fontSize": "16px",
+        "lineHeight": "24px"
+      },
+      "surface": "synthetic-markup"
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "case": "wait-at-cap",
+      "internalOutcome": "wait",
+      "publicOutcome": "ok",
+      "sameText": true,
+      "legalActionVisibleInText": true,
+      "metrics": {
+        "horizontalOverflow": false,
+        "clipped": false,
+        "contentHeight": 456,
+        "viewportHeight": 900,
+        "fontSize": "16px",
+        "lineHeight": "24px"
+      },
+      "surface": "synthetic-markup"
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "case": "rejected-wait",
+      "internalOutcome": "fail",
+      "publicOutcome": "fail",
+      "sameText": true,
+      "legalActionVisibleInText": true,
+      "metrics": {
+        "horizontalOverflow": false,
+        "clipped": false,
+        "contentHeight": 480,
+        "viewportHeight": 900,
+        "fontSize": "16px",
+        "lineHeight": "24px"
+      },
+      "surface": "synthetic-markup"
+    },
+    {
+      "viewport": {
+        "width": 1365,
+        "height": 900
+      },
+      "case": "partial-wait",
+      "internalOutcome": "partial",
+      "publicOutcome": "partial",
+      "sameText": true,
+      "legalActionVisibleInText": true,
+      "metrics": {
+        "horizontalOverflow": false,
+        "clipped": false,
+        "contentHeight": 456,
+        "viewportHeight": 900,
+        "fontSize": "16px",
+        "lineHeight": "24px"
+      },
+      "surface": "synthetic-markup"
+    }
+  ],
+  "controls": {
+    "generatedHtmlSinkDetected": true,
+    "cleanOutputRestored": true,
+    "localListenerClosed": true,
+    "productionSourceHashesUnchanged": true
+  },
+  "limits": [
+    "Local HTTP server, synthetic state and shipped WATCH renderer, not Worker/SQL/hosted readback.",
+    "Consequence HTML is synthetic markup around shipped plain-text helpers, not an official client or restored human PLAY.",
+    "CSS viewports are not physical devices, assistive technology or comprehension testing.",
+    "Local containment CSP and blocked external requests are not production header verification."
+  ],
+  "browser": "159.0.8154.6"
+}
