@@ -37,6 +37,27 @@ async function materialHarness(lots: MaterialLot[] | undefined, cargo: number, g
 
 const lot = (grade: LotGrade, amount: number): MaterialLot => ({ material: "SALVAGE_COMPOSITE", grade, amount });
 const silica = (grade: LotGrade, amount: number): MaterialLot => ({ material: "SILICA_CELL", grade, amount });
+describe("#987 rejected-action holdings projection", () => {
+  it("retains the same self holdings as LOOK without spending, reconciling, or widening room visibility", async () => {
+    const { h, send, id } = await materialHarness([lot("SOUND", 2), lot("REFINED", 2)], 2, undefined, true);
+    const look = await send("LOOK");
+    const before = (await h.persistedWorld())!;
+    const result = await send("INSPECT", { entity_id: "entity.absent" }, { request_id: "reject.holdings" });
+    expect(result.ok).toBe(false);
+    expect(result.observation?.material_lots).toEqual(look.observation?.material_lots);
+    expect(result.observation?.inventory).toEqual(look.observation?.inventory);
+    expect(result.observation?.equipment).toEqual(look.observation?.equipment);
+    expect(result.observation?.lot_lines).toEqual(look.observation?.lot_lines);
+    const after = (await h.persistedWorld())!;
+    expect(after.players[id].material_lots).toEqual(before.players[id].material_lots);
+    expect(after.players[id].budgets).toEqual(before.players[id].budgets);
+    expect(after.items).toEqual(before.items);
+    expect(after.sequence).toBe(before.sequence);
+    expect(JSON.stringify(result)).not.toContain("PRIVATE_ROOM_SENTINEL");
+    h.restart();
+    expect(await send("INSPECT", { entity_id: "entity.absent" }, { request_id: "reject.holdings" })).toEqual(result);
+  });
+});
 describe("#987 authenticated compute CONVERT Worker HTTP to DO", () => {
   it.each([
     { name: "exact silica pair", lots: [silica("SOUND", 2)], cargo: 2, ok: true },

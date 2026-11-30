@@ -906,6 +906,11 @@ function failedAction(
       in_world: current.in_world,
       location: current.location,
       budgets: current.budgets,
+      // A refusal changes no holdings. Reuse the existing self-only projection.
+      inventory: current.inventory,
+      equipment: current.equipment,
+      material_lots: current.material_lots,
+      lot_lines: current.lot_lines,
       available_actions: current.available_actions,
       affordances: current.affordances,
     };
