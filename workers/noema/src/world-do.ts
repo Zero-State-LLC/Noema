@@ -1608,7 +1608,7 @@ export class NoemaWorldDO {
     const hasResolvedTempoBatch = resolvedTempoOutcomes.length > 0;
     // A failed triggering slot can still resolve other players' successful slots.
     // Settle that entire batch before retaining or publishing any slot outcome.
-    if (mutating && !idempotentReplay && (result.ok || hasResolvedTempoBatch) && ledgerEvents.length && this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY) {
+    if ((mutating || hasResolvedTempoBatch) && !idempotentReplay && (result.ok || hasResolvedTempoBatch) && ledgerEvents.length && this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY) {
       const durable = await getWorldHead(this.env, w.world_id);
       // Fail closed: a missing durable head must never auto-bootstrap the
       // production world (a Postgres outage/restore window would otherwise

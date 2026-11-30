@@ -7,16 +7,17 @@ import { fixtureWorld, harness } from "./agent-http-do-fixture";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
-for (const trigger of ["alarm", "command"] as const) {
+for (const trigger of ["alarm", "command", "overdue", "overdue-look"] as const) {
   for (const { acknowledge, failedSlot } of [
     { acknowledge: true, failedSlot: false }, { acknowledge: false, failedSlot: false },
     { acknowledge: true, failedSlot: true }, { acknowledge: false, failedSlot: true },
   ]) {
+    if (trigger.startsWith("overdue") && failedSlot) continue;
     it(`retains every ${trigger}-resolved slot only after SQL ${acknowledge ? "acceptance" : "rejection"}${failedSlot ? " including failed actions" : ""}`, async () => {
       const clock = 1_800_000_000_000;
       vi.spyOn(Date, "now").mockReturnValue(clock);
       const seed = fixtureWorld();
-      const actors: PlayerPrincipal[] = ["a", "b", ...(trigger === "alarm" ? ["idle"] : [])].map((id) => ({
+      const actors: PlayerPrincipal[] = ["a", "b", ...(trigger !== "command" ? ["idle"] : [])].map((id) => ({
         player_id: `player.${id}`, agent_id: `agent.${id}`, session_id: `sess.${id}`,
         controller_id: `ctrl.${id}`, controller_type: "agent", protocol_version: "1",
         scopes: ["noema.player.read", "noema.world.observe", "noema.action.submit"], authentication_context: "test",
@@ -55,8 +56,9 @@ for (const trigger of ["alarm", "command"] as const) {
         handle: actor.player_id, controllerType: "agent", playerId: actor.player_id,
       })).access_token));
       const envelopes = tokens.map((_, i) => ({ request_id: `move.${i}`, idempotency_key: `move.${i}`,
-        command: "MOVE", arguments: { target_id: failedSlot && i === 1 ? "nowhere" : "east" }, world_id: seed.world_id }));
+        command: trigger === "overdue-look" && i === 1 ? "LOOK" : "MOVE", arguments: { target_id: failedSlot && i === 1 ? "nowhere" : "east" }, world_id: seed.world_id }));
       await (await h.hit("/v1/command", envelopes[0], tokens[0])).json();
+      if (trigger.startsWith("overdue")) vi.mocked(Date.now).mockReturnValue(clock + 20_001);
       const second = h.hit("/v1/command", envelopes[1], tokens[1]);
       let resolution: Promise<unknown> = second;
       if (trigger === "alarm") {
@@ -78,7 +80,13 @@ for (const trigger of ["alarm", "command"] as const) {
         const expected = [];
         for (let i = 0; i < 2; i++) {
           const outcome = await (await h.hit("/v1/command", envelopes[i], tokens[i])).json();
-          if (failedSlot && i === 1) expect(outcome).toMatchObject({ ok: false, error: expect.objectContaining({ code: expect.any(String) }) });
+          if (trigger.startsWith("overdue") && i === 1) {
+            // The new slot may be pace-limited while the overdue batch resolves.
+            expect((outcome as { events?: unknown[] }).events || []).not.toEqual(expect.arrayContaining([
+              expect.objectContaining({ event_type: "MOVE", payload: expect.objectContaining({ player_id: actors[i].player_id }) }),
+            ]));
+          }
+          else if (failedSlot && i === 1) expect(outcome).toMatchObject({ ok: false, error: expect.objectContaining({ code: expect.any(String) }) });
           else expect(outcome).toMatchObject({ ok: true, events: expect.arrayContaining([
             expect.objectContaining({ event_type: "MOVE", payload: expect.objectContaining({ player_id: actors[i].player_id, from: "room.a", to: "room.b" }) }),
           ]) });

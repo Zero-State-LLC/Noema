@@ -60,6 +60,14 @@ The idempotency namespace is shared across commands. Therefore every keyed canon
 
 Tempo resolution produces outcomes for every resolved slot, not just the command that triggers a batch. Candidate slot outcomes are captured explicitly during resolution and enter the bounded acknowledged cache only after the batch's canonical SQL acknowledgement. Alarm/operator resolution passes outcomes through its commit callback, and command-triggered resolution collects them for the enclosing canonical commit. No pending admission or rejected batch is promoted into an acknowledged outcome. Failed slot results in an accepted batch are retained too, preserving their original outcome after head resync.
 
+## Third review follow-up: failed triggers and overdue resolution
+
+Local regression qualification on November 30, 2026 UTC reproduced two missing-commit paths. A failed final command slot skipped the enclosing batch commit even when another slot moved successfully. An overdue cycle resolved before a new command was admitted, but its events disappeared from the returned candidate. Both acceptance and rejection tests observed zero settlement RPCs before repair. A read-only LOOK triggering overdue resolution reproduced the same gate failure.
+
+Resolved events now survive every continuation of the triggering command, with event-ID deduplication when normal immediate resolution already returns the batch. The DO treats a resolved tempo batch as a canonical candidate independently of whether the triggering command mutates or succeeds. Slot outcomes remain unacknowledged until SQL accepts the candidate. Rejected batches restore/resync without promoting optimistic success. Exact slot retries after simulated canonical-head resync are covered.
+
+Validation: 20 focused authenticated Worker/DO tests passed, the complete Worker suite passed 339 files and 3,086 tests with one pre-existing skip, and TypeScript passed. These tests use actual application handlers with synthetic platform/storage and REST responses. They do not independently establish actual PostgreSQL behavior, workerd alarm delivery, hosted acceptance, or post-process-loss receipt recovery.
+
 ## Deployment boundary
 
 The new migration is forward-only. Historical migration files remain unchanged. Preparing and testing it locally does not authorize applying it to any hosted database. Production migration and Worker deployment each require a separate owner approval under `AGENTS.md`. Related #984/#985 recovery work remains separate.

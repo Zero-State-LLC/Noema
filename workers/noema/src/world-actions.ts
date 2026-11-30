@@ -1980,7 +1980,7 @@ export type ResolvedTempoOutcome = {
 
 export type ApplyWorldCommandOptions = {
   /** Candidate outcomes only, not proof of durable acknowledgement. */
-  onTempoResolved?: (outcomes: ResolvedTempoOutcome[]) => void;
+  onTempoResolved?: (outcomes: ResolvedTempoOutcome[], events: NonNullable<CommandResult["events"]>) => void;
   /** Replay an admitted envelope during RESOLVE. Skip admission and apply verb effects. */
   tempoResolve?: boolean;
   /** Admission clock only. Never a reducer input. */
@@ -2258,7 +2258,7 @@ export async function runPinnedTempoResolve(
       }
       if (!committed) return failClosed("Cycle settlement failed; the cycle is uncommitted.");
     }
-    opts.onTempoResolved?.(outcomes);
+    opts.onTempoResolved?.(outcomes, allEvents);
     return { ok: true, events: allEvents };
   } catch (e) {
     const code = e instanceof Error ? (e as Error & { code?: string }).code : "";
@@ -2324,6 +2324,33 @@ async function admitPinnedTempoIfNeeded(
 }
 
 export async function applyWorldCommand(
+  w: WorldRuntime,
+  principal: PlayerPrincipal,
+  envl: CommandEnvelope,
+  settle: SettleFn,
+  opts?: ApplyWorldCommandOptions,
+): Promise<CommandResult> {
+  const resolvedEvents: NonNullable<CommandResult["events"]> = [];
+  const result = await applyWorldCommandOnce(w, principal, envl, settle, {
+    ...opts,
+    onTempoResolved: (outcomes, events) => {
+      resolvedEvents.push(...events);
+      opts?.onTempoResolved?.(outcomes, events);
+    },
+  });
+  // Overdue resolution precedes admission of the triggering command. Its events
+  // belong to this candidate even if the new command waits, reads, or fails.
+  if (!resolvedEvents.length) return result;
+  const seen = new Set<string>();
+  const events = [...resolvedEvents, ...(result.events || [])].filter((event) => {
+    if (seen.has(event.event_id)) return false;
+    seen.add(event.event_id);
+    return true;
+  });
+  return { ...result, events };
+}
+
+async function applyWorldCommandOnce(
   w: WorldRuntime,
   principal: PlayerPrincipal,
   envl: CommandEnvelope,
