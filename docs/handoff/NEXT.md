@@ -2,6 +2,12 @@
 
 The current hand-off: latest review verdict and the next work order. Whoever finishes a slice or a review overwrites this file. Read it at the start of a session.
 
+## Settlement recovery integration (2026-11-30)
+
+- Operator explicitly authorized bypassing outstanding reviews on #984 and #985 at 08:15Z on 2026-11-30. This is a review bypass only, not permission to skip failing required checks or deploy production.
+- #984 is being reconciled with main `1d8b3f6`. Its command-side tempo failure path preserves #1001's `SETTLEMENT_RESYNC` HTTP 200 response and head-read retry alarm, alongside the contention batch rearm. Exact-head CI must pass before merge.
+- #985 follows after #984. Production remains the separately gated 11-27 build until an explicit deploy instruction.
+
 ## Current state (2026-11-27)
 
 - **Live production (`world.perihelion-reach-3`):** Worker `0d3f69a5-fb18-4062-93ed-5661e9f50427` (`deployed_at: 2026-11-27T14:25:29.225Z`, source `c13d58064a1ff0c1204984a094b6b9107369aab1`), verified live on `/version`, `/watch` (`watch-stage.js?v=3e1f1981119f`, `watch-room-stage.js?v=4163a1542398`, `three-vendor.js?v=73691b7e9de9`, 0 console/WebGL errors).
