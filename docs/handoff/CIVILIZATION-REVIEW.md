@@ -1,5 +1,9 @@
 # Living civilization source verdict and next work order
 
+## Source landed, 2026-11-30 19:20Z
+
+After explicit user merge authorization at19:19:15.083Z, Noema PR1008 merged normally at19:20:10Z as `3d3fba25c13796523880b4627753662ed28f12da`, exact qualified head `d4f791dd547d44c64b395f8f895ea1cb00685868`. Fetched main ancestry and identical merge/head trees verify the source landing. Required build and Worker regression succeeded in run46491754916. No admin bypass, repository-settings change or deployment was performed. All earlier failure receipts and their source scope remain intact. Remaining rollout, recovery1004, Draft0146 and client/Orin gates are unchanged.
+
 ## Current HTTP source verdict, 2026-11-30 19:05Z
 
 After user `continue` at18:49:43Z, an independent actual late-upload regression reproduced the missing body-delivery race before root repair. The new staged teardown sends413 first, then flushes/SHUT_WR and discards at most1MiB under an absolute250ms deadline. It leaves existing response writes, request cap, legacy assertions and deadlines unchanged. Full owning Python **660 passed/46 existing conditional skips**,65.46s, and Linux final transport/helper/full legacy identity-auth subset **33 passed**,10.09s. Scoped lint, whitespace, AGENTS and machine checks pass. Exact hashes and bounded nonclaims are in `../qualification/http-staged-rejection.md`.
