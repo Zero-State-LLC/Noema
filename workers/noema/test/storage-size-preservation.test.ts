@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { CommandResult } from "../src/types";
 import { jsonBytes, storageFleet } from "./storage-qualification-fixture";
@@ -35,6 +36,37 @@ describe("slice06 size-driven public HTTP/DO preservation", () => {
     expect((await h.persistedWorld())!.sequence).toBe(after.sequence);
     h.setWorldByteCap(Infinity);
     for (const token of h.tokens) expect((await h.send("LOOK", {}, {}, token)).result.ok).toBe(true);
+  });
+
+  it("fails closed on replay-dominated byte pressure even with an already bounded message tail", async () => {
+    const h = await storageFleet();
+    const fixture = JSON.parse(readFileSync("test/fixtures/storage-replay-cache.json", "utf8")) as {
+      samples: Array<{ result: CommandResult }>;
+    };
+    const before = (await h.persistedWorld())!;
+    before.messages = before.messages.slice(-20);
+    before.seen_idempotency = Object.fromEntries(Array.from({ length: 56 }, (_, i) => [
+      `player.fixture::pressure.${i}`, fixture.samples[i % 3].result,
+    ]));
+    await h.seedWorld(before);
+    const cap = 128 * 1024;
+    expect(jsonBytes(before)).toBeGreaterThan(cap * 4);
+    h.setWorldByteCap(cap);
+    expect((await h.send("LOOK")).result).toMatchObject({ ok: false, error: { code: "COMMAND_FAILED" } });
+    expect(h.worldWriteBytes).toHaveLength(1);
+    expect(h.worldWriteBytes[0]).toBeGreaterThan(cap);
+    expect(await h.persistedWorld()).toEqual(before);
+    h.restart();
+    h.setWorldByteCap(Infinity);
+    expect((await h.send("LOOK")).result.ok).toBe(true);
+    const after = (await h.persistedWorld())!;
+    expect(after.trades).toEqual(before.trades);
+    for (const [key, result] of Object.entries(before.seen_idempotency)) expect(after.seen_idempotency[key]).toEqual(result);
+    for (const id of Object.keys(before.players)) {
+      expect(after.players[id].material_lots).toEqual(before.players[id].material_lots);
+      expect(after.players[id].trade_memory).toEqual(before.players[id].trade_memory);
+      expect(after.players[id].budgets.energy).toBe(before.players[id].budgets.energy);
+    }
   });
 
   it.each([0, 20, 25])("preserves durable state when even the safe candidate exceeds the byte cap (%i messages)", async (count) => {
