@@ -18,5 +18,5 @@ touches:
 ## Tried and ruled out
 - Adding process signal listeners without disabling Playwright signal handling: actual Chromium SIGTERM cleanup passed but both SIGINT probes still left temporary bundles behind.
 ## Watch out
-- Real CLI probes in workers/noema/scripts/browser-harness-isolation.test.mjs cover post-launch assertion, SIGINT and SIGTERM. They do not establish SIGKILL or power-loss cleanup, provider controls, or hosted acceptance.
+- Real CLI probes in workers/noema/scripts/browser-harness-isolation.acceptance.mjs cover post-launch assertion, SIGINT and SIGTERM. They do not establish SIGKILL or power-loss cleanup, provider controls, or hosted acceptance.
 In the code: workers/noema/scripts/local-browser-run.mjs, workers/noema/scripts/trace-browser-qualification.mjs, workers/noema/scripts/public-handler-browser-qualification.mjs.

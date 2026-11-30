@@ -69,9 +69,9 @@ weakened to conceal it.
 export PLAYWRIGHT_MODULE=/absolute/path/to/playwright/index.mjs
 export CHROME_EXECUTABLE=/absolute/path/to/chrome
 REQUIRE_CLEAN_HARNESS=1 node --test \
-  workers/noema/scripts/browser-harness-isolation.test.mjs \
-  workers/noema/scripts/local-browser-run.test.mjs \
-  workers/noema/scripts/browser-harness-normal.test.mjs
+  workers/noema/scripts/browser-harness-isolation.acceptance.mjs \
+  workers/noema/scripts/local-browser-run.acceptance.mjs \
+  workers/noema/scripts/browser-harness-normal.acceptance.mjs
 ```
 
 The subprocess tests create and remove their own scratch directories. For
