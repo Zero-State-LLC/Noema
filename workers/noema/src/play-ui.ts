@@ -8,6 +8,7 @@ import { LOW_NOISE_KEY, parseLowNoiseFlag } from "./low-noise";
 import { glyphEl, glyphForEntity, glyphForLine, glyphMeta } from "./presentation/glyphs";
 import { toPlayerView } from "./presentation/player-view";
 import { label } from "./presentation/terms";
+import type { ObservationAffordance } from "./types";
 
 export { LOW_NOISE_KEY, parseLowNoiseFlag };
 
@@ -146,13 +147,27 @@ export function fourBeatFromResult(opts: {
   partial?: boolean;
   errorCode?: string;
   errorMessage?: string;
-  affordances?: Array<{ cmd?: string; available?: boolean }>;
+  affordances?: Array<{ cmd?: string; available?: boolean } & Partial<Pick<ObservationAffordance,
+    "action" | "verb" | "kind" | "requires" | "target_id" | "target_label">>>;
 }): HappenedBeat {
   const verb = String(opts.command || "").trim().toLowerCase() || "act";
   const tried = opts.ok ? `You ${verb}.` : `You try to ${verb}.`;
-  const next =
-    (opts.affordances || []).find((a) => a.available !== false && String(a.cmd || "").trim())?.cmd?.trim() ||
-    undefined;
+  const legal = (opts.affordances || []).filter((a) => a.available !== false && String(a.cmd || "").trim());
+  let chosen = legal[0];
+  // Feature B AC10 requires equivalent observations to render stably. Preserve
+  // the producer's first action family and cost/priority class. Only structured
+  // INSPECT peers have an entity-insertion tie here, not a semantic priority.
+  // Legacy cmd-only hints (including WAIT recovery first) retain their order.
+  if (chosen?.action === "INSPECT" && chosen.verb === "INSPECT") {
+    const costKey = (a: typeof chosen) => JSON.stringify(Object.entries(a.requires || {}).sort(([a], [b]) => a.localeCompare(b)));
+    const firstCost = costKey(chosen);
+    chosen = legal.filter(a => a.action === "INSPECT" && a.verb === "INSPECT" &&
+      a.kind === chosen.kind && costKey(a) === firstCost).sort((a, b) =>
+      String(a.target_label || a.cmd).localeCompare(String(b.target_label || b.cmd)) ||
+      String(a.target_id || "").localeCompare(String(b.target_id || "")) ||
+      String(a.cmd).localeCompare(String(b.cmd)))[0];
+  }
+  const next = chosen?.cmd?.trim() || undefined;
   if (opts.ok) {
     return {
       tried,

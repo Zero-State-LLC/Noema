@@ -5,6 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { playTextFromObservation, roomPresentationModel } from "../src/play-ui";
 import type { CommandResult, Observation } from "../src/types";
 import { fixtureWorld, harness } from "./agent-http-do-fixture";
+import { cloneBudgets, DEFAULT_BUDGETS, enrichEntity } from "../src/actions";
+import { mintControllerToken } from "../src/auth";
+import { previewGenesis } from "../src/genesis";
+import { cycle0ToWorld } from "../src/world-do";
 
 beforeEach(() => vi.stubGlobal("fetch", vi.fn(() => { throw new Error("External network forbidden"); })));
 afterEach(() => {
@@ -57,6 +61,76 @@ function assertBudgetParity(obs: Observation) {
 }
 
 describe("authorized room contract", () => {
+  it("authenticates the S-MARK repair and independent post-LEAVE observer across a DO restart", async () => {
+    const world = fixtureWorld();
+    world.rooms["room.a"].entities = [enrichEntity({ entity_id: "entity.relay-mark", label: "relay",
+      entity_type: "INFRASTRUCTURE", infra_type: "relay", condition: 70 })];
+    const h = harness(world);
+    const repairer = await h.agent();
+    const observer = await mintControllerToken(h.env, { handle: "Observer", controllerType: "agent", playerId: "player.observer" });
+    const act = async (token: string, command: string, args = {}) => {
+      const response = await h.command(token, command, args);
+      expect(response.status).toBe(200);
+      const result = await response.json() as CommandResult;
+      expect(result.ok).toBe(true);
+      return result;
+    };
+    await act(repairer.access_token, "ENTER_WORLD");
+    // Local setup only, not an earned cargo claim. Retain replay identities while reseeding.
+    const entered = (await h.persistedWorld())!;
+    entered.players["player.boundary"].budgets = cloneBudgets({ ...DEFAULT_BUDGETS, storage: 15 });
+    await h.seedWorld(entered);
+    await act(repairer.access_token, "LOOK");
+    await act(repairer.access_token, "INSPECT", { entity_id: "entity.relay-mark" });
+    const repair = await act(repairer.access_token, "COMMIT", { operation: "REPAIR", entity_id: "entity.relay-mark" });
+    expect(repair.observation!.play_text).toMatch(/Condition 70% → 8\d%/);
+    const marked = (await h.persistedWorld())!.rooms["room.a"].entities[0];
+    expect(marked.condition).toBeGreaterThan(70);
+    expect(marked.last_repair_handle).toBe("Boundary");
+    await act(repairer.access_token, "LEAVE_WORLD");
+    h.restart();
+    await act(observer.access_token, "ENTER_WORLD");
+    const observed = await act(observer.access_token, "LOOK");
+    expect(observed.observation!.location!.entities[0].condition).toBe(marked.condition);
+    expect(observed.observation!.location!.traces).toEqual(expect.arrayContaining([
+      expect.objectContaining({ text: "A maintenance plate names Boundary as the last repairer." }),
+    ]));
+    expect(observed.observation!.play_text).toContain("A maintenance plate names Boundary as the last repairer.");
+    expect((await h.persistedWorld())!.rooms["room.a"].entities[0]).toEqual(marked);
+    assertBudgetParity(observed.observation!);
+  });
+
+  for (const roomId of ["room.civic-exchange", "room.relay-quarter", "room.archive"]) {
+    it(`compares ${roomId} authorized room prose with the generated representative seed`, async () => {
+      const generated = await previewGenesis({ world_name: "Room contract qualification", world_seed: "room-contract-20261130",
+        world_id: "test.hosted-canonical.ewm-cutover", profile_id: "EWM_ENHANCED",
+        story_seed_ids: ["OLD_TRADE_NETWORK", "RESOURCE_CRISIS"] });
+      expect(generated.validation.ok).toBe(true);
+      const world = cycle0ToWorld(generated.cycle0);
+      // Bind generated content to the existing local HTTP fixture namespace only.
+      world.world_id = fixtureWorld().world_id;
+      world.entry_room_id = roomId;
+      const source = structuredClone(world.rooms[roomId]);
+      expect(source).toBeDefined();
+      const h = harness(world);
+      const token = (await h.agent()).access_token;
+      expect((await (await h.command(token, "ENTER_WORLD")).json() as CommandResult).ok).toBe(true);
+      const response = await h.command(token, "LOOK");
+      expect(response.status).toBe(200);
+      const result = await response.json() as CommandResult;
+      expect(result.ok).toBe(true);
+      const obs = result.observation!;
+      expect(obs.location).toMatchObject({ name: source.name, description: source.description });
+      expect(obs.location!.entities.map(e => e.label).sort()).toEqual(source.entities.filter(e => !e.hidden).map(e => e.label).sort());
+      expect(obs.location!.exits.map(e => e.direction).sort()).toEqual(source.exits.filter(e => !e.hidden).map(e => e.direction).sort());
+      expect(obs.play_text).toContain(source.name);
+      expect(obs.play_text).toContain(source.description);
+      expect(playTextFromObservation(obs)).toBe(obs.play_text);
+      expect((await h.persistedWorld())!.rooms[roomId]).toEqual(source);
+      assertBudgetParity(obs);
+    });
+  }
+
   it("LOOK produces equivalent room layers for permuted entity, exit and room insertion order", async () => {
     const observations: Observation[] = [];
     for (const reverse of [false, true]) {

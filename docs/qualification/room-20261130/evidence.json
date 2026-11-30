@@ -1,0 +1,55 @@
+{
+  "schema": "noema-room-slices16-25-evidence/1",
+  "source_base": "49a580b0fbc6254a1b6302abd2b46a88d2e15f26",
+  "specs_pin": "5ac5a5c431c889b2dd9785e37fa877e3b4992ed7",
+  "browser": "159.0.8154.6",
+  "source_hashes": {
+    "src/play-ui.ts": "8936b1c3098ab43197d5b84805a7e404293df93bf837500ee20dff70e6680089",
+    "test/room-browser-frames.ts": "ce5330e23c4842d0c78251c355a65e6922d259b023acf6881c0398b4c5e865f5",
+    "test/room-browser-qualification.mjs": "12f1ecc0704522cdc434dc67915ce0d58a10411b55572cda20a6c0e2e1612c28",
+    "test/agent-http-do-fixture.ts": "14426a710dfd6d739e44949b5175c23f673c2b528de8a665ebe7813085294f92"
+  },
+  "case_matrix": {
+    "viewports": [{"width":375,"height":812},{"width":1365,"height":900}],
+    "frames": ["look-0","wait-0","move-0","look-1","wait-1","move-1"],
+    "executed_cases": 12,
+    "literal_text_parity": 12,
+    "identical_rendered_permutation": 12,
+    "no_horizontal_overflow": 12,
+    "no_dashboard_rail": 12,
+    "legal_route_present": 12,
+    "full_legal_hint_present": 8,
+    "full_legal_hint_absent": ["look-0 at both viewports", "look-1 at both viewports"]
+  },
+  "text_sha256": {
+    "look-0 and look-1": "f32597344879bdd8982377a77990656b9574fabed56ac18b73203cd0cdcb231a",
+    "wait-0 and wait-1": "6669d55a0b484b7357f72cd70706fb35c6cfdab07edf4f93e7888da78964a850",
+    "move-0 and move-1": "47231f6d6dc1cee4d19fdf07ca4580ebae5aea45db12cac25f2caa141280ffed"
+  },
+  "screenshot_sha256": {
+    "room-375-look-0.png and room-375-look-1.png": "fef8e8c9dd40e414ac286c391cea8e2ed7d2101cf26698a0a0f6c996267f3ded",
+    "room-375-wait-0.png and room-375-wait-1.png": "e330c436b0cfa76be6ae958aad3f9990d49d7cadf1df2ff09c4180ffe0a59e27",
+    "room-375-move-0.png and room-375-move-1.png": "d56b1ecd6a6dadeaba3046917956e31d65ffcc4756940b90ff5df2a9ab173041",
+    "room-1365-look-0.png and room-1365-look-1.png": "f8c0cd0317af4a45c261da5b9b3b489bea8995351fec5fbfb673e20862b1acb9",
+    "room-1365-wait-0.png and room-1365-wait-1.png": "8a482e78dda88f03285374cfed3ca166459c874ff44fd682b21383e0c36a6e9a",
+    "room-1365-move-0.png and room-1365-move-1.png": "04bd1e1fbdd2656986179873f6566c883deb01dfaf01d8a8cd1347c1241c614d"
+  },
+  "tdd_controls": {
+    "initial_browser_exit": 1,
+    "unit_red": "expected inspect Amber, received inspect Box",
+    "unit_red_log_sha256": "6c2a36c2d2331b46e56c4235ee47e5c0d008e0a12a54a6493d406c0e319849b3",
+    "initial_browser_receipt_sha256": "77268f753fdcab435fa958434760e3fa64627ac292e0e34a05391e3857f19578",
+    "fixed_browser_exit": 0,
+    "product_reversal_browser_exit": 1,
+    "product_reversal_log_sha256": "33911803fcfdc8cd939c5c7c0bb14b063938192957ae46df2634cbee728fd7b4",
+    "restored_browser_exit": 0,
+    "oracle_unchanged": true
+  },
+  "artifact_location": "$JCODE_SCRATCH_DIR/room-authenticated-browser-final.json and room-{width}-{frame}.png; raw logs and images are local, not committed",
+  "limits": [
+    "Real Worker gateway and DO handlers with local in-memory platform storage, not workerd or hosted SQL.",
+    "Read-only local HTML wrapper around unchanged authenticated play_text, not an official client or human PLAY.",
+    "CSS viewports and automated geometry/text checks, not physical devices or human comprehension/assistive technology.",
+    "TRACES normative placement remains unresolved. Shipped STATUS -> TRACES -> HAPPENED order preserved without spec or policy changes."
+  ]
+}

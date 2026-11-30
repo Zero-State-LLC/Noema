@@ -48,6 +48,22 @@ test("failure and partial take precedence over the wait verb", () => {
   expect(fourBeatFromResult({ command: "await", ok: true }).outcome).toBe("ok");
 });
 
+test("equal-cost structured INSPECT hints break entity insertion ties without changing family priority or inputs", () => {
+  const inspect = (name: string, available = true) => ({ action: "INSPECT", verb: "INSPECT", kind: "primary",
+    cmd: `inspect ${name}`, target_id: `entity.${name}`, target_label: name, requires: { attention: 2 }, available });
+  const hints = [inspect("Box"), inspect("Amber"), inspect("Absent", false),
+    { action: "MOVE", verb: "MOVE", kind: "primary", cmd: "move east", available: true }];
+  const before = structuredClone(hints);
+  const next = (affordances: typeof hints) => fourBeatFromResult({ command: "WAIT", ok: true, affordances }).next;
+  expect(next(hints)).toBe("inspect Amber");
+  expect(next([hints[1], hints[0], ...hints.slice(2)])).toBe("inspect Amber");
+  expect(next([hints[3], ...hints.slice(0, 3)])).toBe("move east");
+  expect(next([inspect("Box"), { ...inspect("Amber"), requires: { attention: 1 } }])).toBe("inspect Box");
+  expect(hints).toEqual(before);
+  expect(fourBeatFromResult({ command: "WAIT", ok: true,
+    affordances: [{ cmd: "wait" }, { cmd: "look" }] }).next).toBe("wait");
+});
+
 test("authenticated Worker and DO emit actual ok, fail and delayed MESSAGE partial HAPPENED outcomes", async () => {
   const world = fixtureWorld();
   world.rooms["room.a"].entities.push(enrichEntity({ entity_id: "entity.delayed-relay",
