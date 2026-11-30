@@ -1,0 +1,117 @@
+{
+  "schema": "offline-replay-cache-bytes/v1",
+  "metric": "JSON UTF-8 bytes, not Cloudflare serialized value size or a production capacity claim",
+  "sample_commands": [
+    "LOOK",
+    "INSPECT",
+    "MOVE"
+  ],
+  "expansion": "Round-robin copies of real LOOK, INSPECT and MOVE results with fixed-width synthetic keys. No policy applied.",
+  "rows": [
+    {
+      "entries": 0,
+      "world_bytes": 12363,
+      "base_world_bytes": 12363,
+      "cache_object_bytes": 2,
+      "cache_incremental_bytes": 0,
+      "cache_fraction": 0,
+      "result_bytes": {
+        "min": 0,
+        "max": 0,
+        "sum": 0
+      },
+      "hypothetical_without_observation_world_bytes": 12363,
+      "exact_split": {
+        "world_value_bytes": 12363,
+        "cache_value_bytes": 2,
+        "largest_result_bytes": 0
+      },
+      "illustrative_budget_bytes": 131072,
+      "over_budget_bytes": 0
+    },
+    {
+      "entries": 1,
+      "world_bytes": 35004,
+      "base_world_bytes": 12363,
+      "cache_object_bytes": 22643,
+      "cache_incremental_bytes": 22641,
+      "cache_fraction": 0.646812,
+      "result_bytes": {
+        "min": 22612,
+        "max": 22612,
+        "sum": 22612
+      },
+      "hypothetical_without_observation_world_bytes": 13057,
+      "exact_split": {
+        "world_value_bytes": 12363,
+        "cache_value_bytes": 22643,
+        "largest_result_bytes": 22612
+      },
+      "illustrative_budget_bytes": 131072,
+      "over_budget_bytes": 0
+    },
+    {
+      "entries": 28,
+      "world_bytes": 521184,
+      "base_world_bytes": 12363,
+      "cache_object_bytes": 508823,
+      "cache_incremental_bytes": 508821,
+      "cache_fraction": 0.976279,
+      "result_bytes": {
+        "min": 7865,
+        "max": 23453,
+        "sum": 507982
+      },
+      "hypothetical_without_observation_world_bytes": 30454,
+      "exact_split": {
+        "world_value_bytes": 12363,
+        "cache_value_bytes": 508823,
+        "largest_result_bytes": 23453
+      },
+      "illustrative_budget_bytes": 131072,
+      "over_budget_bytes": 390112
+    },
+    {
+      "entries": 56,
+      "world_bytes": 1030847,
+      "base_world_bytes": 12363,
+      "cache_object_bytes": 1018486,
+      "cache_incremental_bytes": 1018484,
+      "cache_fraction": 0.988007,
+      "result_bytes": {
+        "min": 7865,
+        "max": 23453,
+        "sum": 1016805
+      },
+      "hypothetical_without_observation_world_bytes": 48655,
+      "exact_split": {
+        "world_value_bytes": 12363,
+        "cache_value_bytes": 1018486,
+        "largest_result_bytes": 23453
+      },
+      "illustrative_budget_bytes": 131072,
+      "over_budget_bytes": 899775
+    },
+    {
+      "entries": 200,
+      "world_bytes": 3623807,
+      "base_world_bytes": 12363,
+      "cache_object_bytes": 3611446,
+      "cache_incremental_bytes": 3611444,
+      "cache_fraction": 0.996588,
+      "result_bytes": {
+        "min": 7865,
+        "max": 23453,
+        "sum": 3605445
+      },
+      "hypothetical_without_observation_world_bytes": 141439,
+      "exact_split": {
+        "world_value_bytes": 12363,
+        "cache_value_bytes": 3611446,
+        "largest_result_bytes": 23453
+      },
+      "illustrative_budget_bytes": 131072,
+      "over_budget_bytes": 3492735
+    }
+  ]
+}

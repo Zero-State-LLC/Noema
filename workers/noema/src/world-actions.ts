@@ -99,6 +99,7 @@ import {
   sortAcceptedActions,
   type TempoErrorDetail,
 } from "./player-tempo";
+import { HEAD_READ_RESYNC_MESSAGE } from "./settle";
 import {
   ACCESS_CLASS,
   ACCESS_DURATION_CYCLES,
@@ -2185,7 +2186,7 @@ export async function runPinnedTempoResolve(
   w: WorldRuntime,
   settle: SettleFn,
   now: number,
-  commit?: (events: NonNullable<CommandResult["events"]>) => Promise<boolean>,
+  commit?: (events: NonNullable<CommandResult["events"]>) => Promise<boolean | "SETTLEMENT_RESYNC">,
   /** Admission mode forwarded to every replayed command. Absent means "hosted". */
   opts: Pick<ApplyWorldCommandOptions, "admission"> = {},
 ): Promise<{ ok: true; events: NonNullable<CommandResult["events"]> } | { ok: false; result: CommandResult }> {
@@ -2246,11 +2247,22 @@ export async function runPinnedTempoResolve(
     );
     markTempoPresent(w, now);
     if (commit) {
-      let committed = false;
+      let committed: boolean | "SETTLEMENT_RESYNC" = false;
       try {
         committed = await commit(allEvents);
       } catch {
         committed = false;
+      }
+      if (committed === "SETTLEMENT_RESYNC") {
+        restoreWorldRuntime(w, snapshot);
+        return {
+          ok: false,
+          result: {
+            ok: false,
+            request_id: "tempo.resolve",
+            error: { code: "SETTLEMENT_RESYNC", message: HEAD_READ_RESYNC_MESSAGE },
+          },
+        };
       }
       if (!committed) return failClosed("Cycle settlement failed; the cycle is uncommitted.");
     }
