@@ -54,6 +54,7 @@ async function scenario(pg, script, mode, repair) {
   const rpc = [];
   const timeline = [];
   const runtime = { disposed: false };
+  const lostAcknowledgment = mode.startsWith('ack-loss-');
   const pendingReplay = mode.startsWith('pending-');
   const overlapping = mode.startsWith('overlap') || pendingReplay;
   let headUnavailable = false;
@@ -103,6 +104,12 @@ async function scenario(pg, script, mode, repair) {
       return Response.json(entry.response, { status: 409 });
     }
     timeline.push(`sql-complete-${ordinal}`);
+    if (lostAcknowledgment && ordinal === 1) {
+      assert.equal(entry.response.ok, true, 'ACK loss is injected only after actual SQL success');
+      headUnavailable = mode.endsWith('unavailable');
+      timeline.push('sql-ack-discarded');
+      return new Response('canonical SQL committed, acknowledgment lost', { status: 520 });
+    }
     return Response.json(entry.response);
   };
 
@@ -180,6 +187,36 @@ async function scenario(pg, script, mode, repair) {
     };
     const order = mode === 'overlap-ba' ? [b, a] : [a, b];
     const first = run(order[0]);
+    if (lostAcknowledgment) {
+      const original = await first;
+      assert.equal(original.ok, false, 'lost SQL acknowledgment cannot fabricate public success');
+      assert.equal(original.error?.code, headUnavailable ? 'HTTP_520' : 'SETTLEMENT_RETRY');
+      const canonical = head();
+      assert.equal(canonical.revision, 1);
+      assert.equal(canonical.state_json.contracts[args.contract_id].fulfilled_by, a.player_id);
+      assert.equal(canonical.state_json.organizations['org.http-outcome'].treasury.energy, 14);
+      assert.equal(canonical.state_json.organizations['org.http-outcome'].treasury.storage, 62);
+      assert.equal(canonical.state_json.players[a.player_id].budgets.energy, 16);
+      const ledger = JSON.parse(pg.sql("SELECT coalesce(json_agg(t ORDER BY sequence),'[]'::json) FROM noema_settled_events t;"));
+      assert.equal(ledger.length, 2, 'SQL commit happened before acknowledgment loss');
+      assert.ok(ledger.every(event => event.player_id === a.player_id));
+      assert.deepEqual(ledger.map(event => Number(event.sequence)), [seed.sequence + 1, seed.sequence + 2]);
+      assert.equal(Number(canonical.sequence), Number(ledger.at(-1).sequence));
+      const local = await (await bounded(mf.dispatchFetch('http://localhost/__settlement_snapshot'))).json();
+      const meta = await (await bounded(mf.dispatchFetch('http://localhost/__settlement_meta'))).json();
+      assert.equal(meta.status, headUnavailable ? 'INCIDENT' : 'ACTIVE');
+      assert.equal(meta.settlement_health, headUnavailable ? 'BLOCKING' : 'HEALTHY');
+      assert.deepEqual(economic(local), economic(headUnavailable ? seed : canonical.state_json));
+      const retry = await run(a);
+      assert.equal(retry.ok, false, 'unknown receipt must not become acknowledged success on retry');
+      assert.equal(retry.error?.code, headUnavailable ? 'WORLD_INCIDENT' : 'NOT_FOUND');
+      if (headUnavailable) assert.ok(unavailableHeadReads > 0, 'actual recovery encountered the head outage');
+      assert.equal(rpc.length, 1, 'same-key retry must not repeat committed economics');
+      assert.deepEqual(head(), canonical);
+      assert.equal(JSON.parse(pg.sql("SELECT count(*) FROM noema_settled_events;")), 2);
+      return { runtime, mode, repair, original, retry, revision: canonical.revision,
+        sql_committed_before_ack_loss: true, unavailable_head_reads: unavailableHeadReads, rpc, timeline };
+    }
     if (pendingReplay) {
       await bounded(held.promise);
       const reject = mode.includes('reject');
@@ -327,7 +364,8 @@ if (!process.argv.includes('--run-local')) {
     try {
       for (const mode of ['sequential-ab', 'overlap-ab', 'overlap-ba',
         ...(repair ? ['pending-accept-head-unavailable', 'pending-reject-head-unavailable',
-          'pending-look-accept-head-unavailable', 'pending-look-reject-head-unavailable'] : [])]) {
+          'pending-look-accept-head-unavailable', 'pending-look-reject-head-unavailable',
+          'ack-loss-readable', 'ack-loss-unavailable'] : [])]) {
         evidence.scenarios.push(await scenario(pg, bundle.outputFiles[0].text, mode, repair));
       }
     } finally {
