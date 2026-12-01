@@ -204,6 +204,11 @@ def test_full_core_loop_e2e(tmp_path: Path):
     assert lab_out["production_isolated"] is True
     assert rt.store.get_state().sequence == l_seq
     assert lab_out["result"]["world_truth"] is False
+    # ADR-014 honesty guard: Python offline Lab proxy never self-certifies empirical READY
+    assert all(r.get("evidence_status") == "SYNTHETIC_PROXY_NOT_EMPIRICAL" for r in lab_out["runs"])
+    assert lab_out["result"]["evidence_status"] == "SYNTHETIC_PROXY_NOT_EMPIRICAL"
+    assert lab_out["result"]["compiler_readiness"] != "READY"
+    assert lab_out["result"]["replication_outcomes"].get("EXACT_REPLAY") != "REPRODUCED"
     trail.append("LAB")
 
     # --- CAPTURE: requires READY Lab result (fixture admission path) ---

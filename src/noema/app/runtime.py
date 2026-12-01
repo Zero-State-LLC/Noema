@@ -1027,6 +1027,8 @@ class NoemaRuntime:
                     "run_id": r.get("run_id"),
                     "run_role": r.get("run_role"),
                     "measures": r.get("measures"),
+                    "measure_method": r.get("measure_method"),
+                    "evidence_status": r.get("evidence_status"),
                     "production_mutated": r.get("production_mutated"),
                     "status": r.get("status"),
                 }

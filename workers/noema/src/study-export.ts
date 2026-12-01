@@ -1,0 +1,522 @@
+/**
+ * Canonical redacted STUDY export assembly & privacy verification (ADR-014 / #362).
+ *
+ * Reads canonical settled world state + events from Supabase (`readWorldHead` +
+ * `noema_settled_events`) or `WORLD_DO`, strips all forbidden private/secret
+ * fields, computes deterministic SHA-256 digests, and fails closed if canonical
+ * evidence is absent or any privacy redaction invariant is violated.
+ */
+
+import { canonicalWorldState } from "./canonical-state";
+import { sha256Hex, stableStringify } from "./genesis";
+import { readWorldHead } from "./settle";
+import type { Env } from "./types";
+import type { WorldRuntime } from "./world-actions";
+
+export const STUDY_EXPORT_SCHEMA_VERSION = "noema.study_export.v1" as const;
+
+export const FORBIDDEN_STUDY_KEYS = new Set<string>([
+  "access_token",
+  "device_code",
+  "email",
+  "owner_email",
+  "prompt_text",
+  "private_cognition",
+  "cognition",
+  "secret",
+  "api_key",
+  "ip",
+  "admin_token",
+  "resume_token",
+  // Additional private inbox, session, credential, and genesis secret fields
+  "private_inbox",
+  "inbox_messages",
+  "pending_messages",
+  "messages",
+  "seen_idempotency",
+  "unsettled",
+  "token_hash",
+  "connect_code",
+  "review_token_hash",
+  "controlling_session_id",
+  "session_id",
+  "authorization",
+  "refresh_token",
+  "password",
+  "client_secret",
+  "service_role_key",
+  "supabase_service_role_key",
+  "world_seed",
+  "story_seed_ids",
+]);
+
+const ALLOWED_EMAIL_DOMAINS = new Set<string>([
+  "example.com",
+  "users.noreply.github.com",
+]);
+
+const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/g;
+const TOKEN_RE =
+  /(?:token_hash=|connect_code=|Authorization:\s*Bearer\s+\S+|noema\.play\.token|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b)/i;
+const PRIVATE_INBOX_RE =
+  /"(?:private_inbox|inbox_messages)"\s*:\s*(?!null\b|"\[REDACTED\]"|\[\])/;
+
+export type StudyExportBlocker =
+  | "NO_CANONICAL_EVIDENCE"
+  | "WORLD_UNAVAILABLE"
+  | "REDACTION_VIOLATION";
+
+export interface StudySettledEvent {
+  event_id: string;
+  event_type: string;
+  sequence: number;
+  cycle: number;
+  world_id?: string;
+  player_id?: string;
+  controller_id?: string;
+  payload?: Record<string, unknown>;
+  settled_at?: string;
+  at?: number;
+  [key: string]: unknown;
+}
+
+export interface StudyWorldSource {
+  world_id: string;
+  sequence: number;
+  cycle: number;
+  meta?: Record<string, unknown> | null;
+  world_state: WorldRuntime | Record<string, unknown>;
+  events: StudySettledEvent[];
+}
+
+export type StudyWorldEvidenceResult =
+  | { ok: true; source: StudyWorldSource }
+  | {
+      ok: false;
+      blockers: StudyExportBlocker[];
+      message: string;
+      world_id?: string | null;
+      sequence?: number | null;
+      event_count?: number;
+    };
+
+export interface RedactionSummary {
+  stripped_key_count: number;
+  stripped_keys: string[];
+}
+
+export interface RedactedStudyBundle {
+  schema_version: typeof STUDY_EXPORT_SCHEMA_VERSION;
+  study_id: string;
+  world_id: string;
+  cycle: number;
+  sequence: number;
+  event_count: number;
+  state_digest: string;
+  bundle_digest: string;
+  redaction_verified: boolean;
+  redaction_summary: RedactionSummary;
+  meta?: Record<string, unknown>;
+  world_state: Record<string, unknown>;
+  events: Record<string, unknown>[];
+}
+
+export interface StudyRedactionViolation {
+  rule: "forbidden_key" | "raw_email" | "session_or_callback_token" | "private_inbox_content" | "missing_evidence";
+  path: string;
+  key?: string;
+}
+
+export interface StudyRedactionValidation {
+  ok: boolean;
+  violations: StudyRedactionViolation[];
+}
+
+export type StudyWorldEvidenceProvider = (
+  studyId: string,
+  worldId?: string,
+) => Promise<StudyWorldEvidenceResult>;
+
+export type StudyExportEnv = Partial<
+  Pick<Env, "WORLD_DO" | "DEFAULT_WORLD_ID" | "SUPABASE_URL" | "SUPABASE_SERVICE_ROLE_KEY">
+>;
+
+interface ScrubState {
+  strippedCount: number;
+  strippedKeys: Set<string>;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function scrubPrivateValue(value: unknown, stats: ScrubState): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => scrubPrivateValue(item, stats));
+  }
+  if (!isPlainObject(value)) {
+    return value;
+  }
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) {
+    const normalized = key.trim().toLowerCase();
+    if (FORBIDDEN_STUDY_KEYS.has(normalized) || normalized === "last_seen_ms") {
+      stats.strippedCount += 1;
+      stats.strippedKeys.add(normalized);
+      continue;
+    }
+    const rawVal = value[key];
+    if (rawVal === undefined) continue;
+    out[key] = scrubPrivateValue(rawVal, stats);
+  }
+  return out;
+}
+
+function isPrivateMessageEvent(ev: Record<string, unknown>): boolean {
+  const et = String(ev.event_type || "").toUpperCase();
+  if (et !== "MESSAGE" && et !== "MESSAGE_DELIVERED") return false;
+  const payload = isPlainObject(ev.payload) ? ev.payload : undefined;
+  if (!payload) return false;
+  const surface = String(payload.surface || "").toUpperCase();
+  if (surface === "CHANNEL") return true;
+  if (typeof payload.recipient_id === "string" && payload.recipient_id.length > 0) return true;
+  if (typeof payload.to_player_id === "string" && payload.to_player_id.length > 0) return true;
+  return !surface || (surface !== "BOARD" && surface !== "SHOUT" && surface !== "NOTICE" && surface !== "TRADE_NOTICE");
+}
+
+function scrubEvent(ev: StudySettledEvent, stats: ScrubState): Record<string, unknown> {
+  const scrubbed = scrubPrivateValue(ev, stats) as Record<string, unknown>;
+  if (isPrivateMessageEvent(scrubbed) && isPlainObject(scrubbed.payload) && "text" in scrubbed.payload) {
+    const nextPayload = { ...scrubbed.payload };
+    delete nextPayload.text;
+    nextPayload.text_redacted = true;
+    scrubbed.payload = nextPayload;
+    stats.strippedCount += 1;
+    stats.strippedKeys.add("private_message_text");
+  }
+  return scrubbed;
+}
+
+function scrubSafeMeta(meta: Record<string, unknown> | null | undefined, stats: ScrubState): Record<string, unknown> | undefined {
+  if (!meta) return undefined;
+  return scrubPrivateValue(meta, stats) as Record<string, unknown>;
+}
+
+/**
+ * Assemble a canonical, deterministically hashed, privacy-scrubbed STUDY export bundle.
+ * Always run `validateStudyRedaction` before certifying `redaction_verified = true`.
+ */
+export async function buildRedactedStudyBundle(
+  studyId: string,
+  source: StudyWorldSource,
+): Promise<RedactedStudyBundle> {
+  const stats: ScrubState = { strippedCount: 0, strippedKeys: new Set<string>() };
+
+  const baseWorld =
+    isPlainObject(source.world_state) && "rooms" in source.world_state
+      ? canonicalWorldState(source.world_state as WorldRuntime)
+      : source.world_state;
+
+  const redactedWorldState = scrubPrivateValue(baseWorld, stats) as Record<string, unknown>;
+  const sortedEvents = [...(source.events || [])].sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0));
+  const redactedEvents = sortedEvents.map((ev) => scrubEvent(ev, stats));
+  const safeMeta = scrubSafeMeta(source.meta, stats);
+
+  const worldId = String(source.world_id || (redactedWorldState.world_id as string) || "");
+  const sequence = Number.isFinite(source.sequence)
+    ? Number(source.sequence)
+    : Number(redactedWorldState.sequence ?? 0);
+  const cycle = Number.isFinite(source.cycle)
+    ? Number(source.cycle)
+    : Number(redactedWorldState.cycle ?? 0);
+
+  const state_digest = `sha256:${await sha256Hex(stableStringify(redactedWorldState))}`;
+  const core = {
+    schema_version: STUDY_EXPORT_SCHEMA_VERSION,
+    study_id: studyId,
+    world_id: worldId,
+    cycle,
+    sequence,
+    event_count: redactedEvents.length,
+    state_digest,
+    ...(safeMeta ? { meta: safeMeta } : {}),
+    world_state: redactedWorldState,
+    events: redactedEvents,
+  };
+  const bundle_digest = `sha256:${await sha256Hex(stableStringify(core))}`;
+
+  return {
+    ...core,
+    bundle_digest,
+    redaction_verified: false,
+    redaction_summary: {
+      stripped_key_count: stats.strippedCount,
+      stripped_keys: Array.from(stats.strippedKeys).sort(),
+    },
+  };
+}
+
+function scanValueForPrivacyViolations(
+  value: unknown,
+  path: string,
+  violations: StudyRedactionViolation[],
+): void {
+  if (typeof value === "string") {
+    EMAIL_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = EMAIL_RE.exec(value)) !== null) {
+      const domain = match[1].toLowerCase();
+      if (!ALLOWED_EMAIL_DOMAINS.has(domain)) {
+        violations.push({ rule: "raw_email", path });
+        break;
+      }
+    }
+    if (TOKEN_RE.test(value)) {
+      violations.push({ rule: "session_or_callback_token", path });
+    }
+    return;
+  }
+
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      scanValueForPrivacyViolations(value[i], `${path}[${i}]`, violations);
+    }
+    return;
+  }
+
+  if (!isPlainObject(value)) return;
+
+  for (const key of Object.keys(value)) {
+    const normalized = key.trim().toLowerCase();
+    const childPath = `${path}.${key}`;
+    if (FORBIDDEN_STUDY_KEYS.has(normalized)) {
+      violations.push({ rule: "forbidden_key", path: childPath, key });
+      continue;
+    }
+    scanValueForPrivacyViolations(value[key], childPath, violations);
+  }
+}
+
+/**
+ * Independent fail-closed redaction verifier for assembled STUDY bundles.
+ * Rejects any forbidden private key, raw email, bearer/session token, JWT,
+ * private inbox content, or empty non-canonical bundle.
+ */
+export function validateStudyRedaction(bundle: unknown): StudyRedactionValidation {
+  const violations: StudyRedactionViolation[] = [];
+  if (!isPlainObject(bundle)) {
+    return {
+      ok: false,
+      violations: [{ rule: "missing_evidence", path: "$" }],
+    };
+  }
+
+  const worldId = typeof bundle.world_id === "string" ? bundle.world_id.trim() : "";
+  const seq = typeof bundle.sequence === "number" ? bundle.sequence : -1;
+  const events = Array.isArray(bundle.events) ? bundle.events : null;
+  const worldState = isPlainObject(bundle.world_state) ? bundle.world_state : null;
+  const bundleDigest = typeof bundle.bundle_digest === "string" ? bundle.bundle_digest : "";
+  if (
+    !worldId ||
+    !worldState ||
+    !events ||
+    (events.length === 0 && seq <= 0) ||
+    !/^sha256:[0-9a-f]{64}$/i.test(bundleDigest)
+  ) {
+    violations.push({ rule: "missing_evidence", path: "$" });
+  }
+
+  // Inspect world_state, events, and meta while ignoring summary metadata key names in redaction_summary.stripped_keys
+  const inspectTarget: Record<string, unknown> = {
+    study_id: bundle.study_id,
+    world_id: bundle.world_id,
+    cycle: bundle.cycle,
+    sequence: bundle.sequence,
+    meta: bundle.meta,
+    world_state: bundle.world_state,
+    events: bundle.events,
+  };
+  scanValueForPrivacyViolations(inspectTarget, "$", violations);
+
+  try {
+    const serialized = JSON.stringify(inspectTarget);
+    if (PRIVATE_INBOX_RE.test(serialized)) {
+      violations.push({ rule: "private_inbox_content", path: "$" });
+    }
+  } catch {
+    violations.push({ rule: "missing_evidence", path: "$" });
+  }
+
+  return {
+    ok: violations.length === 0,
+    violations,
+  };
+}
+
+function hasCanonicalEvidence(source: StudyWorldSource | null | undefined): boolean {
+  if (!source || !source.world_id || !isPlainObject(source.world_state)) return false;
+  const seq = typeof source.sequence === "number" ? source.sequence : -1;
+  const evLen = Array.isArray(source.events) ? source.events.length : 0;
+  return evLen > 0 || seq > 0;
+}
+
+/**
+ * Load canonical world state and settled events from Supabase (`readWorldHead` +
+ * `noema_settled_events`) or `WORLD_DO` (`GET /study-export-source`).
+ */
+export async function loadStudyWorldEvidence(
+  env: StudyExportEnv,
+  requestedWorldId?: string,
+): Promise<StudyWorldEvidenceResult> {
+  const worldId = (requestedWorldId || env.DEFAULT_WORLD_ID || "world-01").trim();
+  if (!worldId) {
+    return {
+      ok: false,
+      blockers: ["NO_CANONICAL_EVIDENCE"],
+      message: "No world_id configured for study export.",
+      world_id: null,
+      sequence: null,
+      event_count: 0,
+    };
+  }
+
+  const supabaseUrl = env.SUPABASE_URL?.replace(/\/$/, "");
+  const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY;
+
+  if (supabaseUrl && supabaseKey) {
+    const headRead = await readWorldHead(env as Env, worldId, { mode: "state", strict: true });
+    if (!headRead.ok) {
+      return {
+        ok: false,
+        blockers: ["WORLD_UNAVAILABLE"],
+        message: `Canonical world head unavailable (${headRead.code}).`,
+        world_id: worldId,
+        sequence: null,
+        event_count: 0,
+      };
+    }
+
+    if (headRead.head) {
+      let events: StudySettledEvent[] = [];
+      try {
+        const res = await fetch(
+          `${supabaseUrl}/rest/v1/noema_settled_events?world_id=eq.${encodeURIComponent(worldId)}&order=sequence.asc&limit=5000`,
+          {
+            headers: {
+              apikey: supabaseKey,
+              Authorization: `Bearer ${supabaseKey}`,
+              Accept: "application/json",
+            },
+          },
+        );
+        if (res.ok) {
+          const rows = (await res.json()) as unknown;
+          if (Array.isArray(rows)) {
+            events = rows as StudySettledEvent[];
+          }
+        } else if (res.status >= 500) {
+          return {
+            ok: false,
+            blockers: ["WORLD_UNAVAILABLE"],
+            message: `Canonical settled events store returned HTTP ${res.status}.`,
+            world_id: worldId,
+            sequence: headRead.head.sequence,
+            event_count: 0,
+          };
+        }
+      } catch {
+        return {
+          ok: false,
+          blockers: ["WORLD_UNAVAILABLE"],
+          message: "Failed to query canonical settled events.",
+          world_id: worldId,
+          sequence: headRead.head.sequence,
+          event_count: 0,
+        };
+      }
+
+      const source: StudyWorldSource = {
+        world_id: headRead.head.world_id,
+        sequence: headRead.head.sequence,
+        cycle: headRead.head.cycle,
+        meta: {
+          status: headRead.head.status,
+          genesis_id: headRead.head.genesis_id ?? null,
+          settlement_health: headRead.head.settlement_health,
+          revision: headRead.head.revision ?? null,
+        },
+        world_state: headRead.head.state_json,
+        events,
+      };
+      if (!hasCanonicalEvidence(source)) {
+        return {
+          ok: false,
+          blockers: ["NO_CANONICAL_EVIDENCE"],
+          message: "Canonical world head has no settled events or progression yet.",
+          world_id: source.world_id,
+          sequence: source.sequence,
+          event_count: source.events.length,
+        };
+      }
+      return { ok: true, source };
+    }
+  }
+
+  if (env.WORLD_DO) {
+    try {
+      const id = env.WORLD_DO.idFromName(worldId);
+      const stub = env.WORLD_DO.get(id);
+      const res = await stub.fetch("https://do/study-export-source", {
+        headers: { "x-noema-world-id": worldId },
+      });
+      if (!res.ok) {
+        return {
+          ok: false,
+          blockers: ["WORLD_UNAVAILABLE"],
+          message: `WORLD_DO returned HTTP ${res.status}.`,
+          world_id: worldId,
+          sequence: null,
+          event_count: 0,
+        };
+      }
+      const data = (await res.json()) as Partial<StudyWorldSource> & { ok?: boolean };
+      const source: StudyWorldSource = {
+        world_id: String(data.world_id || worldId),
+        sequence: typeof data.sequence === "number" ? data.sequence : -1,
+        cycle: typeof data.cycle === "number" ? data.cycle : 0,
+        meta: data.meta ?? null,
+        world_state: (data.world_state || {}) as Record<string, unknown>,
+        events: Array.isArray(data.events) ? data.events : [],
+      };
+      if (!hasCanonicalEvidence(source)) {
+        return {
+          ok: false,
+          blockers: ["NO_CANONICAL_EVIDENCE"],
+          message: "World Durable Object has no settled events or progression yet.",
+          world_id: source.world_id,
+          sequence: source.sequence,
+          event_count: source.events.length,
+        };
+      }
+      return { ok: true, source };
+    } catch {
+      return {
+        ok: false,
+        blockers: ["WORLD_UNAVAILABLE"],
+        message: "Failed to read canonical evidence from WORLD_DO.",
+        world_id: worldId,
+        sequence: null,
+        event_count: 0,
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    blockers: ["NO_CANONICAL_EVIDENCE"],
+    message: "No canonical world evidence source is bound.",
+    world_id: null,
+    sequence: null,
+    event_count: 0,
+  };
+}

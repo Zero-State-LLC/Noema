@@ -2,24 +2,46 @@
  * Feature-flagged HTTP router for RFC-0131 Study Admin UI (ADR-0004).
  *
  * All routes return 404 FEATURE_DISABLED unless `envFlag === "true"`.
- * Enforces same-origin CSRF checks and fresh Admin-auth event derivatives.
+ * Enforces same-origin CSRF checks, fresh Admin-auth event derivatives,
+ * and fail-closed redacted STUDY bundle verification (`ADR-014` / `#362`).
  */
 
 import { isStudyAdminEnabled, StudyAdminStore } from "./study-admin";
+import {
+  buildRedactedStudyBundle,
+  loadStudyWorldEvidence,
+  validateStudyRedaction,
+  type RedactedStudyBundle,
+  type StudyExportBlocker,
+  type StudyExportEnv,
+  type StudyRedactionViolation,
+  type StudyWorldEvidenceProvider,
+} from "./study-export";
 
 export interface StudyAdminHttpContext {
   store: StudyAdminStore;
   envFlag: string | undefined;
   nowMs?: () => number;
   acceptAttempts?: Map<string, number>;
+  /** Optional Worker env bindings (WORLD_DO / SUPABASE_*) for canonical STUDY export. */
+  env?: StudyExportEnv;
+  /** Optional injectable canonical world evidence loader for deterministic tests. */
+  worldEvidenceProvider?: StudyWorldEvidenceProvider;
 }
 
 const MAX_ACCEPT_ATTEMPTS_PER_INVITE = 10;
 
-function jsonResponse(status: number, body: unknown): Response {
+function jsonResponse(
+  status: number,
+  body: unknown,
+  extraHeaders?: Record<string, string>,
+): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json; charset=utf-8" },
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      ...(extraHeaders || {}),
+    },
   });
 }
 
@@ -27,6 +49,121 @@ function checkSameOriginCsrf(req: Request, url: URL): Response | null {
   const origin = req.headers.get("Origin");
   if (origin && origin !== url.origin) {
     return jsonResponse(403, { ok: false, code: "CSRF_ORIGIN_MISMATCH", message: "Cross-origin request rejected." });
+  }
+  return null;
+}
+
+async function parseRequestBody(
+  req: Request,
+): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false }> {
+  const ct = (req.headers.get("Content-Type") || "").toLowerCase();
+  if (ct.includes("application/x-www-form-urlencoded")) {
+    try {
+      const text = await req.text();
+      const params = new URLSearchParams(text);
+      const data: Record<string, unknown> = {};
+      for (const [k, v] of params.entries()) {
+        data[k] = v;
+      }
+      return { ok: true, data };
+    } catch {
+      return { ok: false };
+    }
+  }
+  try {
+    const parsed = (await req.json()) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { ok: false };
+    }
+    return { ok: true, data: parsed as Record<string, unknown> };
+  } catch {
+    return { ok: false };
+  }
+}
+
+interface StudyExportEvaluation {
+  export_ready: boolean;
+  redaction_verified: boolean;
+  blockers: StudyExportBlocker[];
+  world_id: string | null;
+  sequence: number | null;
+  event_count: number;
+  bundle_digest: string | null;
+  violations?: StudyRedactionViolation[];
+  bundle?: RedactedStudyBundle;
+}
+
+async function evaluateStudyExport(
+  studyId: string,
+  worldId: string | undefined,
+  ctx: StudyAdminHttpContext,
+): Promise<StudyExportEvaluation> {
+  const evidence = ctx.worldEvidenceProvider
+    ? await ctx.worldEvidenceProvider(studyId, worldId)
+    : ctx.env
+      ? await loadStudyWorldEvidence(ctx.env, worldId)
+      : {
+          ok: false as const,
+          blockers: ["NO_CANONICAL_EVIDENCE" as const],
+          message: "No canonical world evidence source configured.",
+          world_id: null,
+          sequence: null,
+          event_count: 0,
+        };
+
+  if (!evidence.ok) {
+    return {
+      export_ready: false,
+      redaction_verified: false,
+      blockers: evidence.blockers.length ? evidence.blockers : ["NO_CANONICAL_EVIDENCE"],
+      world_id: evidence.world_id ?? null,
+      sequence: evidence.sequence ?? null,
+      event_count: evidence.event_count ?? 0,
+      bundle_digest: null,
+    };
+  }
+
+  const bundle = await buildRedactedStudyBundle(studyId, evidence.source);
+  const redaction = validateStudyRedaction(bundle);
+  const exportReady = redaction.ok;
+  if (!exportReady) {
+    return {
+      export_ready: false,
+      redaction_verified: false,
+      blockers: ["REDACTION_VIOLATION"],
+      world_id: bundle.world_id || null,
+      sequence: Number.isFinite(bundle.sequence) ? bundle.sequence : null,
+      event_count: bundle.event_count,
+      bundle_digest: null,
+      violations: redaction.violations,
+    };
+  }
+
+  bundle.redaction_verified = exportReady;
+  return {
+    export_ready: exportReady,
+    redaction_verified: exportReady,
+    blockers: [],
+    world_id: bundle.world_id,
+    sequence: bundle.sequence,
+    event_count: bundle.event_count,
+    bundle_digest: bundle.bundle_digest,
+    bundle,
+  };
+}
+
+function requireActiveStudyAdminGrant(
+  req: Request,
+  studyId: string,
+  ctx: StudyAdminHttpContext,
+): Response | null {
+  const principalId = req.headers.get("X-Noema-Human-Principal") || "";
+  if (!principalId || !ctx.store.hasActiveGrant(studyId, principalId)) {
+    return jsonResponse(403, {
+      ok: false,
+      code: "FORBIDDEN",
+      message: "Active study-scoped StudyAdmin grant required.",
+    });
   }
   return null;
 }
@@ -48,24 +185,66 @@ export async function handleStudyAdminRequest(req: Request, ctx: StudyAdminHttpC
   const nowMs = ctx.nowMs ? ctx.nowMs() : Date.now();
   ctx.store.sweepExpiredInvites(nowMs);
 
-  // Study-scoped read-only export readiness check (requires active StudyAdmin grant)
-  const exportMatch = path.match(/^\/api\/study-admin\/studies\/([^/]+)\/export-ready$/);
-  if (exportMatch && req.method === "GET") {
-    const principalId = req.headers.get("X-Noema-Human-Principal") || "";
-    const studyId = decodeURIComponent(exportMatch[1]);
-    if (!principalId || !ctx.store.hasActiveGrant(studyId, principalId)) {
-      return jsonResponse(403, {
-        ok: false,
-        code: "FORBIDDEN",
-        message: "Active study-scoped StudyAdmin grant required.",
-      });
+  // Study-scoped export readiness check (requires active StudyAdmin grant + verified canonical redacted evidence)
+  const exportReadyMatch = path.match(/^\/api\/study-admin\/studies\/([^/]+)\/export-ready$/);
+  if (exportReadyMatch && req.method === "GET") {
+    const studyId = decodeURIComponent(exportReadyMatch[1]);
+    const forbidden = requireActiveStudyAdminGrant(req, studyId, ctx);
+    if (forbidden) return forbidden;
+    const worldId = url.searchParams.get("world_id")?.trim() || undefined;
+    const evaluation = await evaluateStudyExport(studyId, worldId, ctx);
+    return jsonResponse(
+      200,
+      {
+        ok: true,
+        study_id: studyId,
+        role: "study-admin",
+        export_ready: evaluation.export_ready,
+        redaction_verified: evaluation.redaction_verified,
+        blockers: evaluation.blockers,
+        world_id: evaluation.world_id,
+        sequence: evaluation.sequence,
+        event_count: evaluation.event_count,
+        bundle_digest: evaluation.bundle_digest,
+        ...(evaluation.violations ? { violations: evaluation.violations } : {}),
+      },
+      { "Cache-Control": "no-store" },
+    );
+  }
+
+  // Authenticated redacted STUDY export bundle download (fail-closed 409 when !export_ready)
+  const exportBundleMatch = path.match(/^\/api\/study-admin\/studies\/([^/]+)\/export$/);
+  if (exportBundleMatch && req.method === "GET") {
+    const studyId = decodeURIComponent(exportBundleMatch[1]);
+    const forbidden = requireActiveStudyAdminGrant(req, studyId, ctx);
+    if (forbidden) return forbidden;
+    const worldId = url.searchParams.get("world_id")?.trim() || undefined;
+    const evaluation = await evaluateStudyExport(studyId, worldId, ctx);
+    if (!evaluation.export_ready || !evaluation.bundle) {
+      return jsonResponse(
+        409,
+        {
+          ok: false,
+          code: "EXPORT_NOT_READY",
+          study_id: studyId,
+          role: "study-admin",
+          export_ready: false,
+          redaction_verified: false,
+          blockers: evaluation.blockers,
+          ...(evaluation.violations ? { violations: evaluation.violations } : {}),
+          message: "Study export is blocked until canonical evidence passes privacy redaction.",
+        },
+        { "Cache-Control": "no-store" },
+      );
     }
-    return jsonResponse(200, {
-      ok: true,
-      study_id: studyId,
-      role: "study-admin",
-      export_ready: true,
-    });
+    return jsonResponse(
+      200,
+      {
+        ok: true,
+        ...evaluation.bundle,
+      },
+      { "Cache-Control": "no-store" },
+    );
   }
 
   // Read-only audit log inspection (supports pagination & CSV/JSON export)
@@ -119,34 +298,6 @@ export async function handleStudyAdminRequest(req: Request, ctx: StudyAdminHttpC
 
   const csrfErr = checkSameOriginCsrf(req, url);
   if (csrfErr) return csrfErr;
-
-async function parseRequestBody(
-  req: Request,
-): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false }> {
-  const ct = (req.headers.get("Content-Type") || "").toLowerCase();
-  if (ct.includes("application/x-www-form-urlencoded")) {
-    try {
-      const text = await req.text();
-      const params = new URLSearchParams(text);
-      const data: Record<string, unknown> = {};
-      for (const [k, v] of params.entries()) {
-        data[k] = v;
-      }
-      return { ok: true, data };
-    } catch {
-      return { ok: false };
-    }
-  }
-  try {
-    const parsed = (await req.json()) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return { ok: false };
-    }
-    return { ok: true, data: parsed as Record<string, unknown> };
-  } catch {
-    return { ok: false };
-  }
-}
 
   // POST /api/admin/studies/:studyId/invites
   const issueMatch = path.match(/^\/api\/admin\/studies\/([^/]+)\/invites$/);

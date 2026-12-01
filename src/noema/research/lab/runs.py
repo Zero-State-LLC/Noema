@@ -86,8 +86,10 @@ def execute_run(
     # only when values missing — claim_label remains INFERRED with method recorded
     measure = (features.get("values") or {}).get(measure_feature)
     method = "feature_extract"
+    evidence_status = "EMPIRICAL_TRACE"
     if measure is None:
         method = "role_proxy_millipoints"
+        evidence_status = "SYNTHETIC_PROXY_NOT_EMPIRICAL"
         measure = _role_proxy(role, measure_feature, applied)
 
     restore_on_run_end(world)
@@ -104,11 +106,12 @@ def execute_run(
         "agent_version": run_spec.get("agent_version"),
         "measures": {measure_feature: measure},
         "measure_method": method,
+        "evidence_status": evidence_status,
         "features_digest": features.get("digest"),
         "production_mutated": False,
         "experimental_event_count": len(world.events),
         "status": "COMPLETE",
-        "claim_label": "INFERRED",
+        "claim_label": "INFERRED" if evidence_status != "SYNTHETIC_PROXY_NOT_EMPIRICAL" else "NOT_COMPUTABLE",
     }
     out["run_identity_digest"] = run_identity_digest(out)
     out["digest"] = sha256_digest({k: v for k, v in out.items() if k != "digest"})
@@ -116,7 +119,13 @@ def execute_run(
 
 
 def _role_proxy(role: str, feature: str, applied: list[dict[str, Any]]) -> int:
-    """Deterministic offline proxy when fork has no agent events (fixture/demo path)."""
+    """Deterministic offline proxy when fork has no agent events (fixture/demo path).
+
+    Per ADR-014, outputs using this fallback MUST carry
+    `evidence_status = "SYNTHETIC_PROXY_NOT_EMPIRICAL"` and MUST NOT be treated
+    as empirical reproduction or STUDY evidence. Authoritative counterfactual
+    replay runs in Hosted TypeScript (`workers/noema/src/research-lab.ts`).
+    """
     base = 400
     if role == "BASELINE":
         return base + 20
