@@ -22,7 +22,14 @@ from pathlib import Path
 MIGRATIONS = Path(__file__).resolve().parents[1] / "supabase" / "migrations"
 WRAPPER = "20261130030000_noema_command_settlement.sql"
 # Definitions that existed before the wrapper and that the wrapper migration renames.
-PRE_RECEIPT_DEFINITIONS = frozenset({"20260813233000_noema_atomic_canonical_settlement.sql"})
+PRE_RECEIPT_DEFINITIONS = frozenset({
+    "20260813233000_noema_atomic_canonical_settlement.sql",
+    # #989 (main d73d82a, 2026-12-01) landed before the wrapper existed on main, and the
+    # wrapper is unreleased, so no database can hold the wrapper without this body first.
+    # The wrapper migration renames this definition to *_internal. Hosted apply order must
+    # stay 20261129010000 then 20261130030000 (see docs/COMMAND-RECEIPT-ROLLOUT.md).
+    "20261129010000_noema_settlement_replay_binding.sql",
+})
 
 _DEFINES = re.compile(
     r"CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:public\.)?noema_commit_canonical_settlement\s*\(",

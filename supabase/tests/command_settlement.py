@@ -144,7 +144,9 @@ class CommandSettlement(unittest.TestCase):
                     if mode == COMMAND_COMMIT:
                         self.assertEqual(pending.result(timeout=4), {**original, "idempotent": True, "outcome": first[-2].obj})
                     else:
-                        with self.assertRaisesRegex(psycopg.Error, "SETTLEMENT_CONFLICT"):
+                        # A lost race on the same world keeps #989's contention code
+                        # (Worker resyncs and stays ACTIVE), not SETTLEMENT_CONFLICT.
+                        with self.assertRaisesRegex(psycopg.Error, "DUPLICATE_EVENT_CONFLICT"):
                             pending.result(timeout=4)
                         self.assertEqual(rpc(rival, mode, first), {**original, "idempotent": True})
                 self.assertEqual(monitor.execute("SELECT state_json->>'candidate' FROM noema_world_heads WHERE world_id=%s", (world,)).fetchone(), ("move",))
@@ -185,9 +187,31 @@ class CommandSettlement(unittest.TestCase):
                 self.assertEqual(ack["revision"], revision)
 
     def test_historical_receipt_fails_closed(self):
+        # A different request for a pre-migration settlement is refused by #989's body.
         with self.connect(service=True) as conn:
+            with self.assertRaisesRegex(psycopg.Error, "DUPLICATE_EVENT_CONFLICT"):
+                rpc(conn, LEGACY_COMMIT, commit_args("historical", 0, 0, "other"))
             with self.assertRaisesRegex(psycopg.Error, "SETTLEMENT_CONFLICT"):
-                rpc(conn, LEGACY_COMMIT, commit_args("historical", 0, 0))
+                rpc(conn, COMMAND_COMMIT, command_args(commit_args("historical", 0, 0), "historical-key"))
+
+    def test_historical_exact_replay_is_idempotent(self):
+        # Pre-migration rows have no fingerprint; #989 verifies them against the ledger.
+        with self.connect(service=True) as conn:
+            self.assertEqual(rpc(conn, LEGACY_COMMIT, commit_args("historical", 0, 0)),
+                             {"ok": True, "idempotent": True, "revision": 1, "sequence": 0})
+        with self.connect() as conn:
+            self.assertIsNone(conn.execute(
+                "SELECT request_fingerprint FROM noema_canonical_settlements WHERE world_id='historical'").fetchone()[0])
+
+    def test_settlement_id_of_another_world_is_a_conflict(self):
+        owned = commit_args("owner-world", 0, 0)
+        foreign = list(commit_args("foreign-world", 0, 0))
+        foreign[0] = owned[0]
+        with self.connect(service=True) as conn:
+            self.assertFalse(rpc(conn, LEGACY_COMMIT, owned)["idempotent"])
+            with self.assertRaisesRegex(psycopg.Error, "SETTLEMENT_CONFLICT"):
+                rpc(conn, LEGACY_COMMIT, tuple(foreign))
+            self.assertTrue(rpc(conn, LEGACY_COMMIT, owned)["idempotent"])
 
     def test_role_permissions(self):
         with self.connect(service=True) as service:

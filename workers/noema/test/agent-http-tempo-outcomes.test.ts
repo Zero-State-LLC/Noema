@@ -14,7 +14,11 @@ for (const trigger of ["alarm", "command", "overdue", "overdue-look"] as const) 
     { acknowledge: true, failedSlot: true }, { acknowledge: false, failedSlot: true },
   ]) {
     if (trigger.startsWith("overdue") && failedSlot) continue;
-    it(`retains every ${trigger}-resolved slot only after SQL ${acknowledge ? "acceptance" : "rejection"}${failedSlot ? " including failed actions" : ""}`, async () => {
+    // Rejection codes the real SQL raises after 20261201010000: DUPLICATE_EVENT_CONFLICT for a
+    // same-world lost race (contention), SETTLEMENT_CONFLICT only for another world's settlement id.
+    // Real-PG coverage of the first: scripts/settlement-lost-race-verification.mjs.
+    for (const rejection of acknowledge ? [""] : ["DUPLICATE_EVENT_CONFLICT", "SETTLEMENT_CONFLICT"]) {
+    it(`retains every ${trigger}-resolved slot only after SQL ${acknowledge ? "acceptance" : `rejection (${rejection})`}${failedSlot ? " including failed actions" : ""}`, async () => {
       const clock = 1_800_000_000_000;
       vi.spyOn(Date, "now").mockReturnValue(clock);
       const seed = fixtureWorld();
@@ -49,7 +53,7 @@ for (const trigger of ["alarm", "command", "overdue", "overdue-look"] as const) 
         commits++;
         entered();
         if (acknowledge) { held = true; await pending; held = false; }
-        if (!acknowledge) return Response.json({ code: "P0001", message: "DUPLICATE_EVENT_CONFLICT" }, { status: 409 });
+        if (!acknowledge) return Response.json({ code: "P0001", message: rejection }, { status: 409 });
         const body = JSON.parse(String(init?.body));
         const last = body.p_events.at(-1);
         head = { ...head, sequence: last.sequence, cycle: body.p_state_json.cycle,
@@ -113,10 +117,18 @@ for (const trigger of ["alarm", "command", "overdue", "overdue-look"] as const) 
       } else {
         // A rejected batch cannot turn any slot's optimistic reducer success into a receipt.
         for (let i = 0; i < 2; i++) {
-          const retry = await (await h.hit("/v1/command", envelopes[i], tokens[i])).json() as { ok: boolean; events?: unknown[] };
-          expect(Boolean(retry.ok && retry.events?.length)).toBe(false);
+          const retry = await (await h.hit("/v1/command", envelopes[i], tokens[i])).json() as { ok: boolean; events?: Array<{ event_type: string }>; error?: { code: string } };
+          if (rejection === "SETTLEMENT_CONFLICT") {
+            // Another world's settlement id is an incident: mutations are blocked, a read-only LOOK
+            // still observes, and no slot's MOVE is ever replayed as a receipt.
+            if (envelopes[i].command === "MOVE") expect(retry).toMatchObject({ ok: false, error: { code: "WORLD_INCIDENT" } });
+            expect((retry.events || []).some((event) => event.event_type === "MOVE")).toBe(false);
+          } else {
+            expect(Boolean(retry.ok && retry.events?.length)).toBe(false);
+          }
         }
       }
     });
+    }
   }
 }
