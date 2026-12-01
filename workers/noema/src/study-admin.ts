@@ -17,7 +17,8 @@ export type AuditEventType =
   | "invite_superseded"
   | "invite_accepted"
   | "invite_revoked"
-  | "grant_revoked";
+  | "grant_revoked"
+  | "study_world_bound";
 
 export interface StudyAdminInvite {
   invite_id: string;
@@ -48,18 +49,23 @@ export interface StudyAdminAuditEvent {
   target_human_principal_id: string;
   auth_event_id: string;
   occurred_at_ms: number;
+  /** Set on `study_world_bound` events: the world the study was bound to. */
+  world_id?: string;
 }
 
 export interface StudyAdminError {
   ok: false;
   status: number;
-  code: "FEATURE_DISABLED" | "INVALID_REQUEST" | "FORBIDDEN" | "NOT_FOUND" | "INVITE_EXPIRED" | "INVITE_REVOKED";
+  code: "FEATURE_DISABLED" | "INVALID_REQUEST" | "FORBIDDEN" | "NOT_FOUND" | "CONFLICT" | "INVITE_EXPIRED" | "INVITE_REVOKED";
   message: string;
 }
 
 export type StudyAdminResult<T> = ({ ok: true; status: number } & T) | StudyAdminError;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** World ids are short identifiers; reject anything else before it can scope an export. */
+export const STUDY_WORLD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 export function isStudyAdminEnabled(envFlag: string | undefined): boolean {
   return envFlag === "true";
@@ -71,12 +77,15 @@ export interface StudyAdminSnapshot {
   audit: StudyAdminAuditEvent[];
   seq: number;
   accept_attempts?: [string, number][];
+  /** study_id -> bound world_id (STUDY export scope). */
+  study_worlds?: [string, string][];
 }
 
 export class StudyAdminStore {
   private invites = new Map<string, StudyAdminInvite>();
   private grants = new Map<string, StudyAdminGrant>();
   private audit: StudyAdminAuditEvent[] = [];
+  private studyWorlds = new Map<string, string>();
   private seq = 0;
   readonly acceptAttempts = new Map<string, number>();
 
@@ -87,6 +96,7 @@ export class StudyAdminStore {
       audit: [...this.audit],
       seq: this.seq,
       accept_attempts: Array.from(this.acceptAttempts.entries()),
+      study_worlds: Array.from(this.studyWorlds.entries()),
     };
   }
 
@@ -96,6 +106,11 @@ export class StudyAdminStore {
     this.grants = new Map(snapshot.grants ?? []);
     this.audit = [...(snapshot.audit ?? [])];
     this.seq = typeof snapshot.seq === "number" ? snapshot.seq : 0;
+    this.studyWorlds = new Map(
+      (snapshot.study_worlds ?? []).filter(
+        (entry): entry is [string, string] => typeof entry[0] === "string" && typeof entry[1] === "string",
+      ),
+    );
     this.acceptAttempts.clear();
     for (const [k, v] of snapshot.accept_attempts ?? []) {
       if (typeof k === "string" && typeof v === "number") {
@@ -120,6 +135,7 @@ export class StudyAdminStore {
     targetPrincipalId: string,
     authEventId: string,
     nowMs: number,
+    worldId?: string,
   ): void {
     this.audit.push({
       event_id: this.nextId("evt"),
@@ -129,6 +145,7 @@ export class StudyAdminStore {
       target_human_principal_id: targetPrincipalId,
       auth_event_id: authEventId,
       occurred_at_ms: nowMs,
+      ...(worldId ? { world_id: worldId } : {}),
     });
   }
 
@@ -309,6 +326,42 @@ export class StudyAdminStore {
       params.nowMs,
     );
     return { ok: true, status: 200, grant };
+  }
+
+  /** The world a study's STUDY export is bound to, if an operator has bound one. */
+  getStudyWorld(studyId: string): string | undefined {
+    return this.studyWorlds.get(studyId);
+  }
+
+  /**
+   * Bind a study to exactly one world for STUDY export. Idempotent for the same world;
+   * a different world for an already-bound study is rejected (no silent rebind).
+   */
+  bindStudyWorld(params: {
+    enabled: boolean;
+    actorId: string;
+    authEventId: string;
+    studyId: string;
+    worldId: string;
+    nowMs: number;
+  }): StudyAdminResult<{ code: "BOUND" | "ALREADY_BOUND"; study_id: string; world_id: string }> {
+    if (!params.enabled) {
+      return { ok: false, status: 404, code: "FEATURE_DISABLED", message: "Study admin UI is disabled." };
+    }
+    const worldId = params.worldId.trim();
+    if (!params.authEventId || !params.studyId || !STUDY_WORLD_ID_RE.test(worldId)) {
+      return { ok: false, status: 400, code: "INVALID_REQUEST", message: "Valid study_id and world_id required." };
+    }
+    const existing = this.studyWorlds.get(params.studyId);
+    if (existing !== undefined) {
+      if (existing === worldId) {
+        return { ok: true, status: 200, code: "ALREADY_BOUND", study_id: params.studyId, world_id: existing };
+      }
+      return { ok: false, status: 409, code: "CONFLICT", message: "Study is already bound to a different world." };
+    }
+    this.studyWorlds.set(params.studyId, worldId);
+    this.recordAudit("study_world_bound", params.actorId, params.studyId, "", params.authEventId, params.nowMs, worldId);
+    return { ok: true, status: 201, code: "BOUND", study_id: params.studyId, world_id: worldId };
   }
 
   /** Sweep pending invites whose TTL has elapsed, marking them expired cleanly. */

@@ -12,43 +12,17 @@ import { sha256Hex, stableStringify } from "./genesis";
 import { readWorldHead } from "./settle";
 import type { Env } from "./types";
 import type { WorldRuntime } from "./world-actions";
+import {
+  FORBIDDEN_STUDY_KEYS,
+  PROCESS_LOCAL_STUDY_KEYS,
+  STUDY_EXPORT_ID_KEYED_FIELDS,
+  classifyStudyFieldKey,
+  isForbiddenStudyKey,
+} from "./study-export-policy";
+
+export { FORBIDDEN_STUDY_KEYS, isForbiddenStudyKey };
 
 export const STUDY_EXPORT_SCHEMA_VERSION = "noema.study_export.v1" as const;
-
-export const FORBIDDEN_STUDY_KEYS = new Set<string>([
-  "access_token",
-  "device_code",
-  "email",
-  "owner_email",
-  "prompt_text",
-  "private_cognition",
-  "cognition",
-  "secret",
-  "api_key",
-  "ip",
-  "admin_token",
-  "resume_token",
-  // Additional private inbox, session, credential, and genesis secret fields
-  "private_inbox",
-  "inbox_messages",
-  "pending_messages",
-  "messages",
-  "seen_idempotency",
-  "unsettled",
-  "token_hash",
-  "connect_code",
-  "review_token_hash",
-  "controlling_session_id",
-  "session_id",
-  "authorization",
-  "refresh_token",
-  "password",
-  "client_secret",
-  "service_role_key",
-  "supabase_service_role_key",
-  "world_seed",
-  "story_seed_ids",
-]);
 
 const ALLOWED_EMAIL_DOMAINS = new Set<string>([
   "example.com",
@@ -63,6 +37,8 @@ const PRIVATE_INBOX_RE =
 
 export type StudyExportBlocker =
   | "NO_CANONICAL_EVIDENCE"
+  | "WORLD_NOT_BOUND"
+  | "WORLD_MISMATCH"
   | "WORLD_UNAVAILABLE"
   | "REDACTION_VIOLATION";
 
@@ -103,6 +79,8 @@ export type StudyWorldEvidenceResult =
 export interface RedactionSummary {
   stripped_key_count: number;
   stripped_keys: string[];
+  /** Keys dropped because they are not on the export allowlist (names are not reported). */
+  dropped_unknown_key_count: number;
 }
 
 export interface RedactedStudyBundle {
@@ -122,7 +100,7 @@ export interface RedactedStudyBundle {
 }
 
 export interface StudyRedactionViolation {
-  rule: "forbidden_key" | "raw_email" | "session_or_callback_token" | "private_inbox_content" | "missing_evidence";
+  rule: "forbidden_key" | "unknown_key" | "raw_email" | "session_or_callback_token" | "private_inbox_content" | "missing_evidence";
   path: string;
   key?: string;
 }
@@ -134,23 +112,39 @@ export interface StudyRedactionValidation {
 
 export type StudyWorldEvidenceProvider = (
   studyId: string,
-  worldId?: string,
+  worldId: string,
 ) => Promise<StudyWorldEvidenceResult>;
 
 export type StudyExportEnv = Partial<
-  Pick<Env, "WORLD_DO" | "DEFAULT_WORLD_ID" | "SUPABASE_URL" | "SUPABASE_SERVICE_ROLE_KEY">
+  Pick<Env, "WORLD_DO" | "SUPABASE_URL" | "SUPABASE_SERVICE_ROLE_KEY">
 >;
 
 interface ScrubState {
   strippedCount: number;
   strippedKeys: Set<string>;
+  unknownCount: number;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
 
-function scrubPrivateValue(value: unknown, stats: ScrubState): unknown {
+/** True when an entity-id key (inside an id-keyed container) is itself safe to export. */
+function isSafeIdKey(key: string): boolean {
+  if (!key || isForbiddenStudyKey(key) || TOKEN_RE.test(key)) return false;
+  EMAIL_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = EMAIL_RE.exec(key)) !== null) {
+    if (!ALLOWED_EMAIL_DOMAINS.has(match[1].toLowerCase())) return false;
+  }
+  return true;
+}
+
+/**
+ * Allowlist scrubber: a key survives only when it is an allowlisted field name (or an
+ * entity id inside an id-keyed container) and is not forbidden. Everything else is dropped.
+ */
+function scrubPrivateValue(value: unknown, stats: ScrubState, idKeyed = false): unknown {
   if (Array.isArray(value)) {
     return value.map((item) => scrubPrivateValue(item, stats));
   }
@@ -159,15 +153,38 @@ function scrubPrivateValue(value: unknown, stats: ScrubState): unknown {
   }
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(value)) {
+    const rawVal = value[key];
+    if (idKeyed) {
+      if (!isSafeIdKey(key)) {
+        stats.strippedCount += 1;
+        stats.unknownCount += 1;
+        continue;
+      }
+      if (rawVal === undefined) continue;
+      out[key] = scrubPrivateValue(rawVal, stats);
+      continue;
+    }
     const normalized = key.trim().toLowerCase();
-    if (FORBIDDEN_STUDY_KEYS.has(normalized) || normalized === "last_seen_ms") {
+    if (PROCESS_LOCAL_STUDY_KEYS.has(normalized)) {
       stats.strippedCount += 1;
       stats.strippedKeys.add(normalized);
       continue;
     }
-    const rawVal = value[key];
+    const decision = classifyStudyFieldKey(key);
+    if (decision === "forbidden") {
+      stats.strippedCount += 1;
+      // Only reviewed names are reported; alias/fragment matches are counted without echoing the key.
+      if (FORBIDDEN_STUDY_KEYS.has(normalized)) stats.strippedKeys.add(normalized);
+      else stats.unknownCount += 1;
+      continue;
+    }
+    if (decision === "unknown") {
+      stats.strippedCount += 1;
+      stats.unknownCount += 1;
+      continue;
+    }
     if (rawVal === undefined) continue;
-    out[key] = scrubPrivateValue(rawVal, stats);
+    out[key] = scrubPrivateValue(rawVal, stats, STUDY_EXPORT_ID_KEYED_FIELDS.has(key) && isPlainObject(rawVal));
   }
   return out;
 }
@@ -210,7 +227,7 @@ export async function buildRedactedStudyBundle(
   studyId: string,
   source: StudyWorldSource,
 ): Promise<RedactedStudyBundle> {
-  const stats: ScrubState = { strippedCount: 0, strippedKeys: new Set<string>() };
+  const stats: ScrubState = { strippedCount: 0, strippedKeys: new Set<string>(), unknownCount: 0 };
 
   const baseWorld =
     isPlainObject(source.world_state) && "rooms" in source.world_state
@@ -252,6 +269,7 @@ export async function buildRedactedStudyBundle(
     redaction_summary: {
       stripped_key_count: stats.strippedCount,
       stripped_keys: Array.from(stats.strippedKeys).sort(),
+      dropped_unknown_key_count: stats.unknownCount,
     },
   };
 }
@@ -260,6 +278,7 @@ function scanValueForPrivacyViolations(
   value: unknown,
   path: string,
   violations: StudyRedactionViolation[],
+  idKeyed = false,
 ): void {
   if (typeof value === "string") {
     EMAIL_RE.lastIndex = 0;
@@ -287,13 +306,33 @@ function scanValueForPrivacyViolations(
   if (!isPlainObject(value)) return;
 
   for (const key of Object.keys(value)) {
-    const normalized = key.trim().toLowerCase();
     const childPath = `${path}.${key}`;
-    if (FORBIDDEN_STUDY_KEYS.has(normalized)) {
+    if (idKeyed) {
+      // Entity ids are data, but an id may not carry a credential, forbidden name, or raw email.
+      if (!isSafeIdKey(key)) {
+        // Never echo an unsafe id (it may itself be a credential or address) in the path.
+        violations.push({ rule: "forbidden_key", path: `${path}.[unsafe_id]` });
+        continue;
+      }
+      scanValueForPrivacyViolations(value[key], childPath, violations);
+      continue;
+    }
+    const decision = classifyStudyFieldKey(key);
+    if (decision === "forbidden") {
       violations.push({ rule: "forbidden_key", path: childPath, key });
       continue;
     }
-    scanValueForPrivacyViolations(value[key], childPath, violations);
+    if (decision === "unknown") {
+      // Allowlist verifier: unknown keys are never certified.
+      violations.push({ rule: "unknown_key", path: childPath, key });
+      continue;
+    }
+    scanValueForPrivacyViolations(
+      value[key],
+      childPath,
+      violations,
+      STUDY_EXPORT_ID_KEYED_FIELDS.has(key) && isPlainObject(value[key]),
+    );
   }
 }
 
@@ -336,7 +375,11 @@ export function validateStudyRedaction(bundle: unknown): StudyRedactionValidatio
     world_state: bundle.world_state,
     events: bundle.events,
   };
-  scanValueForPrivacyViolations(inspectTarget, "$", violations);
+  // Envelope scalars are scanned for emails/tokens; the allowlist applies to the
+  // free-form meta, world_state and events sub-trees (the root keys are fixed above).
+  for (const [rootKey, rootValue] of Object.entries(inspectTarget)) {
+    scanValueForPrivacyViolations(rootValue, `$.${rootKey}`, violations);
+  }
 
   try {
     const serialized = JSON.stringify(inspectTarget);
@@ -361,19 +404,20 @@ function hasCanonicalEvidence(source: StudyWorldSource | null | undefined): bool
 }
 
 /**
- * Load canonical world state and settled events from Supabase (`readWorldHead` +
+ * Load canonical world state and settled events for the study's bound world from Supabase (`readWorldHead` +
  * `noema_settled_events`) or `WORLD_DO` (`GET /study-export-source`).
  */
 export async function loadStudyWorldEvidence(
   env: StudyExportEnv,
-  requestedWorldId?: string,
+  boundWorldId: string | undefined,
 ): Promise<StudyWorldEvidenceResult> {
-  const worldId = (requestedWorldId || env.DEFAULT_WORLD_ID || "world-01").trim();
+  // The world must be the study's bound world. There is no default world fallback.
+  const worldId = (boundWorldId || "").trim();
   if (!worldId) {
     return {
       ok: false,
-      blockers: ["NO_CANONICAL_EVIDENCE"],
-      message: "No world_id configured for study export.",
+      blockers: ["WORLD_NOT_BOUND"],
+      message: "No world is bound to this study.",
       world_id: null,
       sequence: null,
       event_count: 0,

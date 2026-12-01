@@ -73,6 +73,15 @@ describe("Study Admin hardening (Wave 3: expiry sweep, rate limit, study-scoped 
       });
     }
 
+    store.bindStudyWorld({
+      enabled: true,
+      actorId: "admin-root",
+      authEventId: "evt-bind",
+      studyId: "study-1",
+      worldId: "world.study-1",
+      nowMs: t0 + 500,
+    });
+
     // Allowed for study-1, still denied for study-2; fails closed without canonical world evidence
     const noEvidenceReady = await handleStudyAdminRequest(
       new Request("https://noema.guru/api/study-admin/studies/study-1/export-ready", {
