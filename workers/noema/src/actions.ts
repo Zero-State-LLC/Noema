@@ -81,6 +81,7 @@ import {
 import type { DiscoveryState } from "./discovery";
 import { moveEnergyCost } from "./transport";
 import { canConsumeCargo, reservedCargoFromTrades } from "./cargo";
+import { roomHasSupersedingStall, WS02_EMERGENCY_SWAPS, type BarterStallState } from "./shops";
 import {
   ITEM_CATALOG,
   ITEM_REPAIR_WORKSHOP,
@@ -178,6 +179,7 @@ export type EntityRuntime = {
   stock_amount?: number;
   max_stock?: number;
   regen_rate?: number;
+  last_evo_cycle?: number;
   /** RFC-0015 explicit archive claim. Never inferred. */
   archive_subject_entity_id?: string;
   archive_claim?: "DESTROYED" | "OPERATING";
@@ -742,10 +744,18 @@ export type Affordance = {
   listing_id?: string;
   listing_kind?: string;
   swap_id?: string;
-  /** RFC-0142/0143: integer conversion and forensic crime enforcement fields. */
+  /** RFC-0142/0143/0144: integer conversion, crime enforcement, org, and stewardship structured fields. */
   convert_mode?: "power" | "compute";
   detection_id?: string;
   residue_id?: string;
+  agent_id?: string;
+  display_name?: string;
+  profile?: string;
+  role?: string;
+  steward_id?: string;
+  steward_office_id?: string;
+  target_material?: string;
+  target_item_archetype?: string;
   requires?: Partial<Budgets>;
   available: boolean;
   reason?: string;
@@ -881,6 +891,7 @@ export function enrichEntity(e: {
   commemorated_ref?: string;
   regen_rate?: number;
   max_stock?: number;
+  last_evo_cycle?: number;
 }): EntityRuntime {
   const node = classifyResourceNode(e);
   return {
@@ -917,6 +928,7 @@ export function enrichEntity(e: {
     ...(e.ready_cycle != null ? { ready_cycle: e.ready_cycle } : {}),
     ...(Array.isArray(e.contributors) && e.contributors.length ? { contributors: [...e.contributors] } : {}),
     ...(e.commemorated_ref ? { commemorated_ref: e.commemorated_ref } : {}),
+    ...(typeof e.last_evo_cycle === "number" ? { last_evo_cycle: e.last_evo_cycle } : {}),
   };
 }
 
@@ -3899,7 +3911,7 @@ export function deriveAffordances(input: {
   /** Grade used to reconcile legacy untyped occupied cargo, as in command execution. */
   legacyMaterialGrade?: LotGrade;
   /** RFC-0140: room barter stalls for contextual TRADE fulfill affordances. */
-  stalls?: Record<string, import("./shops").BarterStallState>;
+  stalls?: Record<string, BarterStallState>;
   /** RFC-0143: active forensic crime residues & recent detections for INVESTIGATE / SANCTION. */
   crimeResidues?: CrimeResidue[];
   crimeDetections?: CrimeDetectionRecord[];
@@ -4188,6 +4200,9 @@ export function deriveAffordances(input: {
           operation: "ORG_MEMBER_ADD",
           label: `Invite ${handle} to ${org.name}`,
           cmd: `invite ${handle} to ${org.org_id} role=member`,
+          org_id: org.org_id,
+          agent_id: p.player_id,
+          role: "member",
           target_id: org.org_id,
           target_label: handle,
           requires: COSTS.ORG_MEMBER_ADD,
@@ -4203,6 +4218,9 @@ export function deriveAffordances(input: {
         operation: "ORG_OFFICE_CREATE",
         label: `Create notice office in ${org.name}`,
         cmd: `office create ${org.org_id} name="Notice" profile=PUBLISH_NOTICE`,
+        org_id: org.org_id,
+        display_name: "Notice",
+        profile: "PUBLISH_NOTICE",
         target_id: org.org_id,
         requires: COSTS.ORG_OFFICE_CREATE,
         available: createOk,
@@ -4221,6 +4239,8 @@ export function deriveAffordances(input: {
             operation: "ORG_OFFICE_ASSIGN",
             label: `Assign ${office.display_name} to ${handle}`,
             cmd: `office assign ${office.office_id} ${handle}`,
+            office_id: office.office_id,
+            agent_id: p.player_id,
             target_id: office.office_id,
             target_label: handle,
             requires: COSTS.ORG_OFFICE_ASSIGN,
@@ -4368,6 +4388,7 @@ export function deriveAffordances(input: {
             cmd: `succession ${office.office_id} ${handle}`,
             target_id: office.office_id,
             office_id: office.office_id,
+            agent_id: heir.player_id,
             player_id: heir.player_id,
             successors: [heir.player_id],
             requires: COSTS.ORG_OFFICE_ACT,
@@ -4400,6 +4421,7 @@ export function deriveAffordances(input: {
             cmd: `consent ${office.office_id} ${handle}`,
             target_id: office.office_id,
             office_id: office.office_id,
+            agent_id: candidate.player_id,
             player_id: candidate.player_id,
             requires: COSTS.ORG_OFFICE_ACT,
             available: ok,
@@ -5371,7 +5393,8 @@ export function deriveAffordances(input: {
         kind: "utility",
       });
     }
-    // RFC-0140: contextual TRADE fulfill affordances for open room barter_stall listings.
+    // RFC-0140: contextual TRADE fulfill affordances for open room barter_stall listings
+    // and WS02 cold-start emergency swaps when no stocked barter_stall serves this room.
     if (input.stalls) {
       for (const ent of entities) {
         if (infraClassOf(ent) !== "barter_stall" || ent.in_progress || ent.scar || (ent.condition ?? 0) < 25) continue;
@@ -5398,13 +5421,50 @@ export function deriveAffordances(input: {
           });
         }
       }
+      if (!roomHasSupersedingStall(input.stalls, entities)) {
+        const swapCargo =
+          occupiedCargoExcludingItems(budgets.storage ?? 0, input.items, selfId) -
+          reservedCargoFromTrades(openTrades, selfId);
+        for (const swap of WS02_EMERGENCY_SWAPS) {
+          const hasNodeStock = entities.some(
+            (e) => e.stock_resource && (e.stock_amount ?? 0) >= swap.requires_room_node_stock_min,
+          );
+          if (!hasNodeStock) continue;
+          const energyOk = !("give_energy" in swap) || (budgets.energy ?? 0) < (swap.energy_clamp ?? 80);
+          const ok = swapCargo >= swap.want_cargo && energyOk;
+          out.push({
+            action: "TRADE",
+            verb: "TRADE",
+            phase: "fulfill",
+            swap_id: swap.swap_id,
+            target_id: swap.swap_id,
+            label:
+              "give_item" in swap && swap.give_item
+                ? `Swap ${swap.want_cargo} cargo for ${swap.give_item.archetype}`
+                : `Swap ${swap.want_cargo} cargo for energy`,
+            cmd: `fulfill ${swap.swap_id}`,
+            available: ok,
+            reason: ok
+              ? undefined
+              : energyOk
+                ? `Requires ${swap.want_cargo} unreserved cargo in hold.`
+                : "Energy is already at cap.",
+            kind: "social",
+          });
+        }
+      }
     }
+    const unreservedCargoForConvert =
+      occupiedCargoExcludingItems(budgets.storage ?? 0, input.items, selfId) -
+      reservedCargoFromTrades(openTrades, selfId);
     // RFC-0142: contextual integer CONVERT (power at generator >= 50, compute at archive_annex >= 50).
     const hasConvertGen = entities.some(
       (e) => infraClassOf(e) === "generator" && !e.in_progress && !e.scar && (e.condition ?? 0) >= 50,
     );
     if (hasConvertGen) {
-      const ok = canPay(budgets, COSTS.CONVERT_POWER) && (budgets.energy ?? 0) < 80;
+      const hasPowerMaterials =
+        consumeMaterialLots(reconciledMaterialLots, { SILICA_CELL: 2 }).ok || unreservedCargoForConvert >= 3;
+      const ok = canPay(budgets, COSTS.CONVERT_POWER) && (budgets.energy ?? 0) < 80 && hasPowerMaterials;
       out.push({
         action: "CONVERT",
         verb: "COMMIT",
@@ -5414,7 +5474,7 @@ export function deriveAffordances(input: {
         cmd: "convert power",
         requires: COSTS.CONVERT_POWER,
         available: ok,
-        reason: ok ? undefined : "Requires compute 1, cargo/silica cells, and energy < 80.",
+        reason: ok ? undefined : "Requires compute 1, 2 SILICA_CELL or 3 cargo, and energy < 80.",
         kind: "resource",
       });
     }

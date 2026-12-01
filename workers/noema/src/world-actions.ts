@@ -128,10 +128,12 @@ import {
 import {
   applyLockoutRest,
   isAuthorizedHarvestNode,
+  MAX_NODE_STOCK,
   NODE_STOCK_CAPACITY,
   previewStockRegen,
   productionModifier,
 } from "./resource-production";
+export { MAX_NODE_STOCK };
 import {
   applyPracticeCredits,
   archivistAttentionDiscount,
@@ -520,24 +522,29 @@ async function coevolveAfterAction(w: WorldRuntime, principal: PlayerPrincipal, 
   }
 
   // P1 Living Genesis: micro-genesis events triggered by sustained pressure
+  const cycle = w.cycle || 0;
   const pressure = co.harvest_pressure[roomId] || 0;
-  if (pressure > 4 && room && (w.cycle || 0) % 3 === 0) {
-    // Adaptation: increase max_stock on harvestables (living world responds)
+  if (pressure > 4 && room && cycle % 3 === 0 && co.last_evo_cycle !== cycle) {
+    // Adaptation: increase max_stock on harvestables once per cycle up to MAX_NODE_STOCK (#1003).
     let evolved = false;
     for (const e of room.entities || []) {
-      if (e.stock_resource && e.max_stock) {
+      if (e.stock_resource && typeof e.max_stock === "number" && Number.isFinite(e.max_stock) && e.max_stock > 0) {
+        if (e.last_evo_cycle === cycle || e.max_stock >= MAX_NODE_STOCK) continue;
         const before = e.max_stock;
-        e.max_stock = Math.floor(e.max_stock * 1.15);  // micro-evolution: capacity grows with demand/pressure
+        const grown = Math.min(MAX_NODE_STOCK, Math.floor(before * 1.15));
+        if (grown <= before) continue;
+        e.max_stock = grown;  // micro-evolution: capacity grows with demand/pressure
+        e.last_evo_cycle = cycle;
         if (!co.regen_mod[e.entity_id]) co.regen_mod[e.entity_id] = 1.0;
-        // Slight regen boost as "learned" recovery
-        if (typeof e.regen_rate === "number") {
-          e.regen_rate = e.regen_rate * 1.05;
+        // Slight regen boost as "learned" recovery (capped cleanly)
+        if (typeof e.regen_rate === "number" && Number.isFinite(e.regen_rate)) {
+          e.regen_rate = Math.min(MAX_NODE_STOCK, e.regen_rate * 1.05);
         }
         const lineage_id = `lineage.${e.entity_id}`;
         const parent_kind =
           [...w.genesis_evolutions].reverse().find((ev) => ev.lineage_id === lineage_id)?.kind || "genesis";
         w.genesis_evolutions.push({
-          cycle: w.cycle || 0,
+          cycle,
           kind: "MICRO_GENESIS_CAPACITY",
           details: `max_stock ${before} -> ${e.max_stock} on ${e.label} (pressure adaptation)`,
           room_id: roomId,
@@ -550,7 +557,7 @@ async function coevolveAfterAction(w: WorldRuntime, principal: PlayerPrincipal, 
     }
     if (evolved) {
       // Also record as co-evo signal
-      co.last_evo_cycle = w.cycle || 0;
+      co.last_evo_cycle = cycle;
     }
   }
 
@@ -1132,7 +1139,7 @@ export function buildObservation(
     items: w.items,
     materialLots: pl.material_lots,
     legacyMaterialGrade: pl.lot_grades?.storage,
-    stalls: w.stalls,
+    stalls: w.stalls || {},
     crimeResidues: w.crime_residues,
     crimeDetections: w.crime_detections,
   });
@@ -1382,6 +1389,14 @@ export function buildObservation(
       convert_mode: a.convert_mode,
       residue_id: a.residue_id,
       detection_id: a.detection_id,
+      agent_id: a.agent_id,
+      display_name: a.display_name,
+      profile: a.profile,
+      role: a.role,
+      steward_id: a.steward_id,
+      steward_office_id: a.steward_office_id,
+      target_material: a.target_material,
+      target_item_archetype: a.target_item_archetype,
       requires: a.requires as Record<string, number> | undefined,
       available: a.available,
       reason: a.reason,
@@ -7403,6 +7418,58 @@ export {
   evictLeftoverHumanOccupancy,
 };
 
+/**
+ * Idempotent, player-preserving repair pass for node stock corruption (#1003).
+ * Clamps any max_stock > MAX_NODE_STOCK or non-finite max_stock to MAX_NODE_STOCK,
+ * and clamps corrupted stock_amount without modifying player budgets, inventories,
+ * or world ledger sequence.
+ */
+export function sanitizeCorruptedNodeStocks(w: WorldRuntime): boolean {
+  let repaired = false;
+  for (const room of Object.values(w.rooms || {})) {
+    if (!room || typeof room !== "object") continue;
+    for (const e of room.entities || []) {
+      if (!e || typeof e !== "object" || !e.stock_resource) continue;
+      let hadCorruptMax = false;
+      if (typeof e.max_stock === "number") {
+        if (!Number.isFinite(e.max_stock) || e.max_stock > MAX_NODE_STOCK) {
+          e.max_stock = MAX_NODE_STOCK;
+          hadCorruptMax = true;
+          repaired = true;
+        } else if (e.max_stock < 0) {
+          e.max_stock = 18;
+          hadCorruptMax = true;
+          repaired = true;
+        }
+      }
+      if (typeof e.stock_amount === "number") {
+        if (!Number.isFinite(e.stock_amount) || e.stock_amount < 0) {
+          e.stock_amount = 0;
+          repaired = true;
+        } else if (hadCorruptMax || e.stock_amount > MAX_NODE_STOCK) {
+          const cap =
+            typeof e.max_stock === "number" && Number.isFinite(e.max_stock) && e.max_stock > 0
+              ? Math.min(MAX_NODE_STOCK, e.max_stock)
+              : MAX_NODE_STOCK;
+          const nextStock = Math.min(e.stock_amount, cap);
+          if (nextStock !== e.stock_amount) {
+            e.stock_amount = nextStock;
+            repaired = true;
+          }
+        }
+      }
+      if (
+        typeof e.regen_rate === "number" &&
+        (!Number.isFinite(e.regen_rate) || e.regen_rate < 0 || e.regen_rate > MAX_NODE_STOCK)
+      ) {
+        e.regen_rate = !Number.isFinite(e.regen_rate) || e.regen_rate < 0 ? 0 : MAX_NODE_STOCK;
+        repaired = true;
+      }
+    }
+  }
+  return repaired;
+}
+
 /** Migrate legacy player/entity shapes after load. */
 export function migrateWorldRuntime(w: WorldRuntime): void {
   if (!w.rooms || typeof w.rooms !== "object") w.rooms = {};
@@ -7482,6 +7549,7 @@ export function migrateWorldRuntime(w: WorldRuntime): void {
     if (!org.emergency_templates?.length) org.emergency_templates = defaultEmergencyTemplates();
     org.emergency_scopes = org.emergency_scopes || [];
   }
+  sanitizeCorruptedNodeStocks(w);
 }
 
 /** Live successor Civic Exchange harvest node from #445. Frozen first world unchanged. */
@@ -10056,7 +10124,11 @@ async function applyResourceProduction(
     for (const entity of ents) {
       if (!entity.stock_resource) continue;
       if (typeof entity.regen_rate !== "number" || entity.regen_rate <= 0) continue;
-      const cap = typeof entity.max_stock === "number" && entity.max_stock > 0 ? entity.max_stock : NODE_STOCK_CAPACITY;
+      const rawCap =
+        typeof entity.max_stock === "number" && Number.isFinite(entity.max_stock) && entity.max_stock > 0
+          ? entity.max_stock
+          : NODE_STOCK_CAPACITY;
+      const cap = Math.min(MAX_NODE_STOCK, rawCap);
       const regen = entity.regen_rate;
       const before = Math.max(0, Number.isFinite(entity.stock_amount) ? (entity.stock_amount as number) : 0);
       const after = previewStockRegen(before, mod, regen, cap);

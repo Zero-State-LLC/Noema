@@ -13,6 +13,7 @@ const cleanEnv: NodeJS.ProcessEnv = {
   PATH: process.env.PATH || "",
   NOEMA_ENV: "production",
   NOEMA_PROTOCOL_VERSION: "1",
+  NOEMA_COMMAND_RECEIPTS: "1",
   DEFAULT_WORLD_ID: "world.perihelion-reach-3",
   BASE: "http://127.0.0.1:1",
   WORLD_ID: world_id,
@@ -56,7 +57,7 @@ describe("#777 G5 admission and raw observations, not hosted proof", () => {
   it("real CLI refuses absent configuration without terminating test worker", () => {
     const result = spawnSync(process.execPath, ["scripts/hosted-g5-probe.mjs"], {
       cwd: root,
-      env: { PATH: cleanEnv.PATH, NOEMA_ENV: cleanEnv.NOEMA_ENV, NOEMA_PROTOCOL_VERSION: cleanEnv.NOEMA_PROTOCOL_VERSION, DEFAULT_WORLD_ID: cleanEnv.DEFAULT_WORLD_ID },
+      env: { PATH: cleanEnv.PATH, NOEMA_ENV: cleanEnv.NOEMA_ENV, NOEMA_PROTOCOL_VERSION: cleanEnv.NOEMA_PROTOCOL_VERSION, NOEMA_COMMAND_RECEIPTS: cleanEnv.NOEMA_COMMAND_RECEIPTS, DEFAULT_WORLD_ID: cleanEnv.DEFAULT_WORLD_ID },
       encoding: "utf8", timeout: 8000,
     });
     expect(result.status).toBe(2);

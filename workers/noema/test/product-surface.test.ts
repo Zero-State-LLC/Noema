@@ -246,7 +246,8 @@ describe("planes", () => {
     expect(html).not.toMatch(/one-click/i);
     expect(html).toContain("Sign up");
     expect(html).toContain("Use a token");
-    expect(html).toContain("scrimshawlife-ctrl/noema-client");
+    // Updated per Slice 0 ownership hygiene (moved canonical client source to Zero-State-LLC/noema-client).
+    expect(html).toContain("Zero-State-LLC/noema-client");
     expect(html).toContain("pipx install noema-client");
     expect(html).toContain("pipx upgrade noema-client");
     expect(html.indexOf("pipx install noema-client")).toBeLessThan(html.indexOf("pipx upgrade noema-client"));

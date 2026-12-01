@@ -8,6 +8,8 @@ import { PREFERRED_NODE_ID } from "./pressure";
 
 export const NODE_STOCK_CAPACITY = 24;
 export const NODE_REGEN_PER_CYCLE = 1;
+/** Hard ceiling preventing unbounded harvest-node co-evolution runaway (#1003). */
+export const MAX_NODE_STOCK = 200;
 
 export function isAuthorizedHarvestNode(entityId: string | undefined): boolean {
   return (

@@ -50,7 +50,8 @@ function fixture() {
       : namespace.get(id),
   } as unknown as DurableObjectNamespace;
   const watch = () => instance.fetch(new Request("https://do/watch"));
-  return { ...h, bag, instance, watch, counts: () => ({ reads, writes }),
+  const warm = () => instance.fetch(new Request("https://do/health"));
+  return { ...h, bag, instance, watch, warm, counts: () => ({ reads, writes }),
     pause: () => { hold = deferred(); releaseHeld = hold.resolve; started = deferred(); },
     waitForRead: () => started.promise,
     allowNewReads: () => { hold = null; },
@@ -65,27 +66,37 @@ afterEach(() => {
   finally { vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
-test("completed snapshots are not cached: eventless public changes rebuild at the same sequence", async () => {
+test("OD-01 completed snapshots are cached per (sequence, freshness) and invalidate on sequence or freshness change", async () => {
   const f = fixture();
-  const first = await (await f.watch()).json() as Record<string, unknown>;
-  const before = f.counts();
   const build = vi.spyOn(watchLive, "buildWatchLive");
-  // Controlled eventless public-state change, not a new product writer or runtime path.
-  const loaded = f.instance as unknown as { world: WorldRuntime };
-  loaded.world.rooms["room.a"].name = "Changed public arrival";
-  const second = await (await f.watch()).json() as Record<string, unknown>;
-  expect(second.sequence).toBe(first.sequence);
-  expect(JSON.stringify(second)).toContain("Changed public arrival");
-  expect(f.counts().reads - before.reads).toBe(1);
+  const first = await (await f.watch()).json() as Record<string, unknown>;
+  expect(f.counts().reads).toBe(1);
   expect(build).toHaveBeenCalledTimes(1);
-  await f.watch();
-  expect(f.counts().reads - before.reads).toBe(2);
+
+  // Sequential poll at identical (sequence, freshness) reuses completed snapshot without rebuilding.
+  const second = await (await f.watch()).json() as Record<string, unknown>;
+  expect(second).toEqual(first);
+  expect(f.counts().reads).toBe(1);
+  expect(build).toHaveBeenCalledTimes(1);
+
+  // Freshness transition (ACTIVE -> PAUSED / maintenance) invalidates cache and rebuilds once.
+  const meta = (f.instance as unknown as { meta: { status: string } }).meta;
+  meta.status = "PAUSED";
+  const paused = await (await f.watch()).json() as Record<string, unknown>;
+  expect(paused.freshness).toBe("maintenance");
+  expect(f.counts().reads).toBe(2);
+  expect(build).toHaveBeenCalledTimes(2);
+
+  // Sequential poll at the new (sequence, freshness="maintenance") hits cache again.
+  const pausedRepeat = await (await f.watch()).json() as Record<string, unknown>;
+  expect(pausedRepeat).toEqual(paused);
+  expect(f.counts().reads).toBe(2);
   expect(build).toHaveBeenCalledTimes(2);
 });
 
 test("a shared failed digest read is cleared and the next anonymous request retries and rebuilds", async () => {
   const f = fixture();
-  await f.watch();
+  await f.warm();
   const before = f.counts();
   const build = vi.spyOn(watchLive, "buildWatchLive");
   f.pause();
@@ -113,7 +124,7 @@ test("concurrent projections share only public output and exclude private messag
     text: "PRIVATE_MESSAGE_SINGLEFLIGHT", created_cycle: 0 }], private_cognition: "PRIVATE_COGNITION_SINGLEFLIGHT" });
   f.bag.set("digest_events", [{ event_type: "MESSAGE", sequence: 1, cycle: 0, player_id: "player.sender",
     payload: { message_id: "msg.private", recipient_id: "player.recipient", text: "PRIVATE_MESSAGE_SINGLEFLIGHT" } }]);
-  await f.watch();
+  await f.warm();
   const before = f.counts();
   f.pause();
   const pending = Array.from({ length: 6 }, () => f.watch());
@@ -133,7 +144,7 @@ test("an authoritative command can finish during a pending WATCH read and a subs
   const f = fixture();
   const token = (await f.agent()).access_token;
   expect((await f.command(token, "ENTER_WORLD")).status).toBe(200);
-  await f.watch();
+  await f.warm();
   f.pause();
   const watching = f.watch();
   await f.waitForRead();
@@ -165,7 +176,7 @@ test("an authoritative command can finish during a pending WATCH read and a subs
 
 test("eight anonymous real-DO WATCH requests share one pending digest read and one public projection build", async () => {
   const f = fixture();
-  await f.watch(); // Warm load only. No assumption that initial runtime hydration is write-free.
+  await f.warm(); // Warm load DO state without pre-populating completed /watch cache.
   const build = vi.spyOn(watchLive, "buildWatchLive");
   const before = f.counts();
   f.pause();
