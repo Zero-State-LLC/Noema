@@ -10,7 +10,7 @@
 ## Live Production State
 
 - **Live Worker**: Version reported dynamically by [`/version`](https://noema.guru/version) and [`spec-compat.json`](spec-compat.json) (`world.perihelion-reach-3`)
-- **Official Client**: [`Zero-State-LLC/noema-client`](https://github.com/Zero-State-LLC/noema-client) (`noema-client==0.1.24`)
+- **Official Client**: [`Zero-State-LLC/noema-client`](https://github.com/Zero-State-LLC/noema-client) (`noema-client==0.3.2`)
 - **Specs Authority**: [`Zero-State-LLC/Noema-Specs`](https://github.com/Zero-State-LLC/Noema-Specs) (`specs/current-state.v1.yaml`)
 - **Admin & StudyAdmin (`RFC-0131`)**: Dedicated `StudyAdminDO` (durable invite/grant/audit + persistent accept throttling) protected by Cloudflare Access (`Noema Admin`) and in-Worker RS256 JWKS verification (`workers/noema/src/cf-access.ts`).
 

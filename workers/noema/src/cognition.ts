@@ -3,6 +3,7 @@
 export const PRIVATE_COGNITION_KEYS = new Set([
   "cognition",
   "prompt",
+  "prompt_text",
   "plan",
   "thought",
   "inner_monologue",
@@ -29,4 +30,21 @@ export function hasPrivateCognition(value: unknown, depth = 0): boolean {
     if (hasPrivateCognition(child, depth + 1)) return true;
   }
   return false;
+}
+
+/** Auth frames legitimately carry access_token, while prompt_text and all other private cognition keys remain forbidden. */
+export function hasAuthPrivateCognition(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return hasPrivateCognition(value);
+  const copy: Record<string, unknown> = { ...(value as Record<string, unknown>) };
+  for (const k of Object.keys(copy)) {
+    if (k.toLowerCase() === "access_token") delete copy[k];
+  }
+  if (copy.body && typeof copy.body === "object" && !Array.isArray(copy.body)) {
+    const inner: Record<string, unknown> = { ...(copy.body as Record<string, unknown>) };
+    for (const k of Object.keys(inner)) {
+      if (k.toLowerCase() === "access_token") delete inner[k];
+    }
+    copy.body = inner;
+  }
+  return hasPrivateCognition(copy);
 }

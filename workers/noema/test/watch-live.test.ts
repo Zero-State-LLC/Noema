@@ -130,17 +130,13 @@ describe("watch-live/1.0 projection contract", () => {
       rooms: rooms(),
       players: [
         livePlayer("player.aaaaaaaaaaaa", "Vesper-7", "room.market"),
+        // ADR-0012 (2026-12-01 amendment): actor_kind: "system" actors are excluded from
+        // inhabitant census; live agents named smoke-* stay counted without leaking smoke handles.
+        livePlayer("player.hermes", "hermes", "room.market"),
+        livePlayer("player.smoke-agent", "smoke-agent", "room.market"),
         {
-          player_id: "player.hermes",
-          handle: "hermes",
-          room_id: "room.market",
-          entered: true,
-          last_seen_ms: NOW,
-          actor_kind: "system",
-        },
-        {
-          player_id: "player.smoke-agent",
-          handle: "smoke-agent",
+          player_id: "player.reach-maint3",
+          handle: "reach-maint3",
           room_id: "room.market",
           entered: true,
           last_seen_ms: NOW,
@@ -194,28 +190,14 @@ describe("watch-live/1.0 projection contract", () => {
       sequence: 4,
       rooms: rooms(),
       players: [
-        {
-          player_id: "player.hermes",
-          handle: "hermes",
-          room_id: "room.relay",
-          entered: true,
-          last_seen_ms: NOW,
-          actor_kind: "system",
-        },
-        {
-          player_id: "player.smoke-agent",
-          handle: "smoke-agent",
-          room_id: "room.relay",
-          entered: true,
-          last_seen_ms: NOW,
-          actor_kind: "system",
-        },
+        livePlayer("player.hermes", "hermes", "room.relay"),
+        livePlayer("player.smoke-agent", "smoke-agent", "room.relay"),
       ],
       events: [
         src({
           handle: "hermes",
           player_id: "player.hermes",
-          actor_kind: "system",
+          actor_kind: "live",
           event_type: "MOVE",
           sequence: 4,
           payload: { to: "room.relay", to_room_name: "Relay Quarter" },
@@ -223,7 +205,7 @@ describe("watch-live/1.0 projection contract", () => {
         src({
           handle: "smoke-agent",
           player_id: "player.smoke-agent",
-          actor_kind: "system",
+          actor_kind: "live",
           event_type: "MOVE",
           sequence: 3,
           payload: { to: "room.relay", to_room_name: "Relay Quarter" },
@@ -238,7 +220,7 @@ describe("watch-live/1.0 projection contract", () => {
     expect(snap.players_present).toBe(2);
   });
 
-  it("labels Civic Exchange occupants as system actor handles, never the room name", () => {
+  it("labels Civic Exchange occupants as actor handles, never the room name, and excludes actor_kind=system from census", () => {
     const civic = {
       room_id: "room.civic-exchange",
       name: "Civic Exchange",
@@ -254,12 +236,21 @@ describe("watch-live/1.0 projection contract", () => {
       rooms: roomsIn,
       players: [
         {
-          player_id: "player.tester",
-          handle: "tester",
+          player_id: "player.aphelia",
+          handle: "Aphelia-Founder",
           room_id: "room.civic-exchange",
           entered: true,
           last_seen_ms: NOW,
-          actor_kind: "system",
+          actor_kind: "live",
+          controller_type: "agent",
+        },
+        {
+          player_id: "player.rivet",
+          handle: "Rivet-Custodian",
+          room_id: "room.civic-exchange",
+          entered: true,
+          last_seen_ms: NOW,
+          actor_kind: "live",
           controller_type: "agent",
         },
         {
@@ -274,9 +265,9 @@ describe("watch-live/1.0 projection contract", () => {
       ],
       events: [
         src({
-          handle: "tester",
-          player_id: "player.tester",
-          actor_kind: "system",
+          handle: "Aphelia-Founder",
+          player_id: "player.aphelia",
+          actor_kind: "live",
           event_type: "MOVE",
           sequence: 8,
           payload: { to: "room.civic-exchange", to_room_name: "Civic Exchange" },
@@ -287,13 +278,14 @@ describe("watch-live/1.0 projection contract", () => {
     const site = (snap.rooms as Array<Record<string, unknown>>).find((r) => r.room_id === "room.civic-exchange")!;
     expect(site.name).toBe("Civic Exchange");
     expect(site.players_present).toBe(2);
-    expect(site.public_player_labels).toEqual(["tester", "reach-maint3"]);
+    expect(site.public_player_labels).toEqual(["Aphelia-Founder", "Rivet-Custodian"]);
+    expect(site.public_player_labels).not.toContain("reach-maint3");
     expect(site.public_player_labels).not.toContain("Civic Exchange");
     expect(site.public_player_labels).not.toContain("civic-exchange");
     const lines = (snap.recent_events as Array<{ line: string; actor_label?: string }>).map((e) => e.line);
-    expect(lines).toContain("tester entered Civic Exchange");
+    expect(lines).toContain("Aphelia-Founder entered Civic Exchange");
     expect(lines.join("\n")).not.toMatch(/^Civic Exchange entered/m);
-    expect((snap.recent_events as Array<{ actor_label?: string }>)[0]?.actor_label).toBe("tester");
+    expect((snap.recent_events as Array<{ actor_label?: string }>)[0]?.actor_label).toBe("Aphelia-Founder");
     expect(JSON.stringify(site.public_player_labels)).not.toMatch(/Civic Exchange/i);
   });
 
@@ -319,15 +311,15 @@ describe("watch-live/1.0 projection contract", () => {
           room_id: "room.civic-exchange",
           entered: true,
           last_seen_ms: NOW,
-          actor_kind: "system",
+          actor_kind: "live",
         },
         {
-          player_id: "player.tester",
-          handle: "tester",
+          player_id: "player.vesper",
+          handle: "Vesper-7",
           room_id: "room.civic-exchange",
           entered: true,
           last_seen_ms: NOW,
-          actor_kind: "system",
+          actor_kind: "live",
         },
       ],
       events: [],
@@ -335,7 +327,7 @@ describe("watch-live/1.0 projection contract", () => {
     });
     const site = (snap.rooms as Array<Record<string, unknown>>).find((r) => r.room_id === "room.civic-exchange")!;
     expect(site.players_present).toBe(2);
-    expect(site.public_player_labels).toEqual(["tester"]);
+    expect(site.public_player_labels).toEqual(["Vesper-7"]);
     expect(site.public_player_labels).not.toContain("Civic Exchange");
   });
 

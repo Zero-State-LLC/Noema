@@ -5,7 +5,7 @@
  */
 
 import { deterministicId } from "./ids";
-import type { Budgets, EntityRuntime, Organization, PlayerRuntime } from "./actions";
+import { creditBoundedInfluence, MAX_INFLUENCE, type Budgets, type EntityRuntime, type Organization, type PlayerRuntime } from "./actions";
 import { ensureTreasury } from "./offices";
 import type { EvidenceFragment } from "./deep-time";
 import type { MaterialArchetype } from "./lots";
@@ -125,7 +125,7 @@ export function expireDueContracts(
     } else if (c.reward_resource === "influence") {
       const poster = players?.[c.poster_id];
       if (poster) {
-        poster.budgets.influence = (poster.budgets.influence ?? 0) + c.reward_amount;
+        creditBoundedInfluence(poster.budgets, c.reward_amount, MAX_INFLUENCE);
       }
     }
     expired.push(c);
@@ -149,6 +149,6 @@ export function applyContractPayout(
     fulfillerBudgets.energy = after;
     return { granted: after - before, resource: "energy" };
   }
-  fulfillerBudgets.influence = (fulfillerBudgets.influence ?? 0) + contract.reward_amount;
-  return { granted: contract.reward_amount, resource: "influence" };
+  const granted = creditBoundedInfluence(fulfillerBudgets, contract.reward_amount, MAX_INFLUENCE);
+  return { granted, resource: "influence" };
 }

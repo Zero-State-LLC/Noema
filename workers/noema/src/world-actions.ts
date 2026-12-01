@@ -6,14 +6,18 @@
 import {
   COSTS,
   DEFAULT_BUDGETS,
+  MAX_INFLUENCE,
   allocateOrgId,
   assignedOrgRole,
   canPay,
+  clampInfluence,
   cloneBudgets,
+  creditBoundedInfluence,
   debit,
   deriveAffordances,
   enrichEntity,
   helpText,
+  isAdvisoryRuleDecisionAffordance,
   isHarvestable,
   isOrgMember,
   isOrgOfficer,
@@ -60,20 +64,29 @@ import { deterministicId } from "./ids";
 import { SUCCESSOR_WORLD_ID } from "./genesis";
 import { fourBeatFromResult, playTextFromObservation } from "./play-ui";
 import {
+  AGREEMENT_BREACH_INFLUENCE_PENALTY,
+  AGREEMENT_CONTEST_BREACH_INFLUENCE_PENALTY,
   AGREEMENT_FORM_COST,
+  AGREEMENT_TERMINATE_BREACH_INFLUENCE_PENALTY,
   AGREEMENT_TERMINATE_COST,
   accessException,
   agreementBrokenLine,
+  agreementTermsEqual,
   agreementWithdrawLine,
   allocateAgreementId,
-  allocateBreachId,
+  buildAgreementBrokenPayload,
+  creditCommitmentDelivery,
   defaultTerms,
   defenseSupportFor,
+  expiredAgreements,
+  firstMissedCommitmentClause,
   forbiddenByNonAggression,
   missedCommitments,
+  normalizeAgreementTermsAndExpiry,
   parseAgreementReason,
   parseAgreementType,
   samePair,
+  type AgreementReason,
   type FormalAgreement,
 } from "./diplomacy";
 import {
@@ -1104,7 +1117,7 @@ export function buildObservation(
   // Display fallback does not establish retained physical co-location.
   const observerRoomId = existing?.entered && existing.room_id && w.rooms[existing.room_id]?.room_id === existing.room_id
       ? existing.room_id : undefined;
-  const affordances = deriveAffordances({
+  const rawAffordances = deriveAffordances({
     entities,
     exits,
     budgets: pl.budgets,
@@ -1143,6 +1156,7 @@ export function buildObservation(
     crimeResidues: w.crime_residues,
     crimeDetections: w.crime_detections,
   });
+  const affordances = rawAffordances.filter((a) => !isAdvisoryRuleDecisionAffordance(a));
   const available_actions = [
     ...new Set(
       affordances.filter((a) => a.available).map((a) => a.operation || a.verb),
@@ -2069,6 +2083,60 @@ function appendCommittedEvent(
 }
 
 /** Cycle increment aftermath. Callers increment World.cycle before this, or via commitCycleIfReady. */
+function recordTradeCommitmentLegs(
+  w: WorldRuntime,
+  fromId: string,
+  toId: string,
+  evId: string,
+  amounts: Record<string, number>,
+): void {
+  const entries = Object.entries(amounts).filter(([, amt]) => typeof amt === "number" && amt > 0);
+  for (const [res, amt] of entries) {
+    const sourceId = entries.length > 1 ? `${evId}:${res}` : evId;
+    creditCommitmentDelivery(w.agreements, {
+      source_id: sourceId,
+      from_id: fromId,
+      to_id: toId,
+      resource: res,
+      amount: amt,
+      cycle: w.cycle,
+      kind: "TRADE",
+    });
+  }
+}
+
+async function emitAgreementBroken(
+  w: WorldRuntime,
+  agr: FormalAgreement,
+  brokenBy: string,
+  reason: AgreementReason,
+  breachType: "COMMITMENT_MISS" | "EXPLICIT_TERMINATION" | "CONTEST_VIOLATION",
+  penalty: number,
+  pushEvent: PushEv,
+  settleEv: SettleEv,
+): Promise<void> {
+  agr.status = "BROKEN";
+  agr.closed_cycle = w.cycle;
+  agr.outcome_reason = breachType === "EXPLICIT_TERMINATION" ? reason : breachType;
+  const breacher = w.players[brokenBy];
+  if (breacher) {
+    breacher.budgets.influence = Math.max(0, clampInfluence(breacher.budgets.influence, MAX_INFLUENCE) - penalty);
+  }
+  const ev = pushEvent(
+    "AGREEMENT_BROKEN",
+    buildAgreementBrokenPayload({
+      sequence: w.sequence,
+      cycle: w.cycle,
+      agreement: agr,
+      broken_by: brokenBy,
+      reason,
+      breach_type: breachType,
+      penalty,
+    }),
+  );
+  await settleEv(ev);
+}
+
 export async function runCommittedCycleWorldOps(
   w: WorldRuntime,
   pushEvent: (
@@ -2084,6 +2152,7 @@ export async function runCommittedCycleWorldOps(
   }) => Promise<void>,
 ): Promise<void> {
   for (const [pid, player] of Object.entries(w.players)) {
+    player.budgets.influence = clampInfluence(player.budgets.influence, MAX_INFLUENCE);
     const hasWornMaterialLots = (player.material_lots || []).some((l) => l.grade === "WORN" && l.amount > 0);
     const gradesForLegacy = hasWornMaterialLots
       ? { ...(player.lot_grades || {}), storage: undefined }
@@ -2177,19 +2246,23 @@ export async function runCommittedCycleWorldOps(
     }
   }
   for (const agr of missedCommitments(w.agreements, w.cycle)) {
-    agr.status = "BROKEN";
-    const fromId = agr.terms?.machine.resource_commitments?.[0]?.from_id || agr.party_ids[0];
-    const ev = pushEvent("AGREEMENT_BROKEN", {
-      breach_id: allocateBreachId(w.sequence, w.cycle, agr.agreement_id),
-      agreement_id: agr.agreement_id,
-      broken_by: fromId,
-      reason: "VIOLATION",
-      breach_type: "COMMITMENT_MISS",
-      influence_delta_by_party: { [fromId]: 0 },
-      release_commitments: true,
-      visibility: "PUBLIC",
-    });
-    await settleEv(ev);
+    const missed = firstMissedCommitmentClause(agr, w.cycle);
+    const fromId = missed?.clause.from_id || agr.party_ids[0];
+    await emitAgreementBroken(
+      w,
+      agr,
+      fromId,
+      "VIOLATION",
+      "COMMITMENT_MISS",
+      AGREEMENT_BREACH_INFLUENCE_PENALTY,
+      pushEvent,
+      settleEv,
+    );
+  }
+  for (const agr of expiredAgreements(w.agreements, w.cycle)) {
+    agr.status = "EXPIRED";
+    agr.closed_cycle = w.cycle;
+    agr.outcome_reason = "EXPIRED";
   }
   expireDueContracts(w.contracts, w.organizations, w.players, w.cycle);
   if (shouldWriteWorldReport(w.cycle)) {
@@ -2269,11 +2342,17 @@ export async function runPinnedTempoResolve(
         throw err;
       }
     };
+    const cycleOpsEvents: NonNullable<CommandResult["events"]> = [];
     await runCommittedCycleWorldOps(
       w,
-      (event_type, payload, opts) => appendCommittedEvent(w, allEvents, event_type, payload, opts),
+      (event_type, payload, opts) => {
+        const ev = appendCommittedEvent(w, allEvents, event_type, payload, opts);
+        cycleOpsEvents.push(ev);
+        return ev;
+      },
       settleEv,
     );
+    recordTradeMemory(w, cycleOpsEvents);
     markTempoPresent(w, now);
     if (commit) {
       let committed: boolean | "SETTLEMENT_RESYNC" = false;
@@ -4058,6 +4137,12 @@ async function applyWorldCommandOnce(
       }
 
       const tradeId = `fill.${listing.listing_id}.${w.sequence + 1}`;
+      let askLegEvId = "";
+      let askResource = "";
+      let askAmt = 0;
+      let offerLegEvId = "";
+      let offerResource = "";
+      let offerAmt = 0;
       // 1. Buyer -> Stall (ask_asset)
       if (listing.ask_asset.kind === "RESOURCE") {
         pl.budgets[listing.ask_asset.resource] = (pl.budgets[listing.ask_asset.resource] ?? 0) - listing.ask_asset.amount;
@@ -4071,6 +4156,9 @@ async function applyWorldCommandOnce(
           trade_id: tradeId,
         });
         await settleEv(leg);
+        askLegEvId = leg.event_id;
+        askResource = listing.ask_asset.resource;
+        askAmt = listing.ask_asset.amount;
       } else if (listing.ask_asset.kind === "LOT" && buyerConsumedLots?.ok) {
         pl.material_lots = buyerConsumedLots.lots;
         pl.budgets.storage = buyerFreeAfterAsk;
@@ -4086,6 +4174,9 @@ async function applyWorldCommandOnce(
           trade_id: tradeId,
         });
         await settleEv(leg);
+        askLegEvId = leg.event_id;
+        askResource = "storage";
+        askAmt = buyerConsumedLots.totalUnits;
       } else if (listing.ask_asset.kind === "CARGO" && buyerGenericConsumed) {
         pl.material_lots = buyerGenericConsumed.lots;
         pl.budgets.storage = buyerFreeAfterAsk;
@@ -4101,6 +4192,9 @@ async function applyWorldCommandOnce(
           trade_id: tradeId,
         });
         await settleEv(leg);
+        askLegEvId = leg.event_id;
+        askResource = "storage";
+        askAmt = listing.ask_asset.amount;
       } else if (listing.ask_asset.kind === "ITEM" && buyerAskItem) {
         if (buyerAskItem.equipped_slot) buyerAskItem.equipped_slot = undefined;
         buyerAskItem.location = { kind: "CONTAINER", container_entity_id: stall.stall_id };
@@ -4131,6 +4225,9 @@ async function applyWorldCommandOnce(
           trade_id: tradeId,
         });
         await settleEv(leg);
+        offerLegEvId = leg.event_id;
+        offerResource = listing.offer_asset.resource;
+        offerAmt = listing.offer_asset.amount;
       } else if (listing.offer_asset.kind === "LOT") {
         const wres = withdrawLotFromStall(stall, listing.offer_asset.material, listing.offer_asset.amount, listing.offer_asset.grade || "WORN");
         if (wres.ok) {
@@ -4148,6 +4245,9 @@ async function applyWorldCommandOnce(
           trade_id: tradeId,
         });
         await settleEv(leg);
+        offerLegEvId = leg.event_id;
+        offerResource = "storage";
+        offerAmt = listing.offer_asset.amount;
       } else if (listing.offer_asset.kind === "CARGO") {
         const taken = consumeGenericCargoLots(stall.material_lots, listing.offer_asset.amount);
         stall.material_lots = taken.lots;
@@ -4164,6 +4264,9 @@ async function applyWorldCommandOnce(
           trade_id: tradeId,
         });
         await settleEv(leg);
+        offerLegEvId = leg.event_id;
+        offerResource = "storage";
+        offerAmt = listing.offer_asset.amount;
       } else if (listing.offer_asset.kind === "ITEM" && stallOfferItem) {
         const storageBeforeOffer = Math.floor(pl.budgets.storage ?? 0);
         stall.item_ids = stall.item_ids.filter((id) => id !== stallOfferItem!.item_id);
@@ -4218,6 +4321,11 @@ async function applyWorldCommandOnce(
         accepted_by: principal.player_id,
       });
       await settleEv(accEv);
+
+      if (w.players[sellerId]) {
+        if (askLegEvId) recordTradeCommitmentLegs(w, principal.player_id, sellerId, askLegEvId, { [askResource]: askAmt });
+        if (offerLegEvId) recordTradeCommitmentLegs(w, sellerId, principal.player_id, offerLegEvId, { [offerResource]: offerAmt });
+      }
 
       // Credit social memory & broker mastery for buyer and personal seller.
       if (w.players[sellerId]) {
@@ -4582,6 +4690,10 @@ async function applyWorldCommandOnce(
       await settleEv(evA);
       await settleEv(evT1);
       await settleEv(evT2);
+      if (!trade.acting_for && !acceptActingFor) {
+        recordTradeCommitmentLegs(w, principal.player_id, trade.proposer_id, evT1.event_id, trade.requested);
+        recordTradeCommitmentLegs(w, trade.proposer_id, principal.player_id, evT2.event_id, trade.offered);
+      }
       const result = success(
         w,
         principal,
@@ -5018,6 +5130,16 @@ async function applyWorldCommandOnce(
         transfer_id: `supply.${request_id}`, from_id: grant.org_id, to_id: toId, resource: res, amount,
       });
       await settleEv(xfer);
+      creditCommitmentDelivery(w.agreements, {
+        source_id: xfer.event_id,
+        from_id: grant.org_id,
+        to_id: toId,
+        resource: res,
+        amount,
+        cycle: w.cycle,
+        kind: "SUPPLY",
+        acting_for_player_id: principal.player_id,
+      });
       const line = `You supply ${amount} ${res === "storage" ? "cargo" : res} to ${to.handle || toId}.`;
       const result = success(w, principal, request_id, events, line, settled, "supply", line);
       w.seen_idempotency[idem] = result;
@@ -6679,8 +6801,8 @@ async function applyWorldCommandOnce(
       });
       await settleEv(ev);
 
-      // P0: small influence from productive harvest activity
-      pl.budgets.influence = (pl.budgets.influence ?? 0) + 0.5;
+      // P0: integer influence from productive harvest activity (bounded by MAX_INFLUENCE)
+      creditBoundedInfluence(pl.budgets, 1, MAX_INFLUENCE);
       noteHarvestTrajectory(w, room.room_id, entity.entity_id, w.cycle);
       pushEvidenceFragment(w, {
         subject_ref: entity.entity_id,
@@ -8117,7 +8239,27 @@ async function applyAgreementForm(
       a.offered_by === otherId &&
       samePair(a.party_ids, principal.player_id, otherId),
   );
+  const hasCustomTerms = args.terms !== undefined || args.expires_cycle !== undefined;
   if (offered) {
+    if (hasCustomTerms) {
+      const checkTerms = normalizeAgreementTermsAndExpiry(
+        typ,
+        { offerer_id: offered.offered_by, other_id: principal.player_id, room_id: room.room_id, cycle: w.cycle },
+        args.terms,
+        args.expires_cycle,
+      );
+      if (!checkTerms.ok) return fail(request_id, checkTerms.code, checkTerms.message);
+      if (!agreementTermsEqual(offered, checkTerms.terms, checkTerms.expires_cycle)) {
+        return fail(request_id, "FORM_FORBIDDEN", "Accepted agreement terms must match the offer.");
+      }
+    }
+    const offeredExp =
+      typeof offered.expires_cycle === "number"
+        ? offered.expires_cycle
+        : offered.terms?.machine?.expires_cycle;
+    if (typeof offeredExp === "number" && w.cycle > offeredExp) {
+      return fail(request_id, "FORM_FORBIDDEN", "Offer deadline has already passed.");
+    }
     debit(pl.budgets, AGREEMENT_FORM_COST);
     offered.status = "ACTIVE";
     offered.formed_cycle = w.cycle;
@@ -8168,6 +8310,15 @@ async function applyAgreementForm(
   if (existingOffer) {
     return fail(request_id, "NOT_ADDRESSABLE", "You already offered that agreement.");
   }
+  const parsedTerms = normalizeAgreementTermsAndExpiry(
+    typ,
+    { offerer_id: principal.player_id, other_id: otherId, room_id: room.room_id, cycle: w.cycle },
+    args.terms,
+    args.expires_cycle,
+  );
+  if (!parsedTerms.ok) {
+    return fail(request_id, parsedTerms.code, parsedTerms.message);
+  }
   debit(pl.budgets, AGREEMENT_FORM_COST);
   const agreement_id = allocateAgreementId(w.sequence, w.cycle, [principal.player_id, otherId].sort().join("+"));
   const party_ids = [principal.player_id, otherId].sort();
@@ -8179,12 +8330,8 @@ async function applyAgreementForm(
     offered_by: principal.player_id,
     cost_payer_id: principal.player_id,
     visibility: "PUBLIC",
-    terms: defaultTerms(typ, {
-      offerer_id: principal.player_id,
-      other_id: otherId,
-      room_id: room.room_id,
-      cycle: w.cycle,
-    }),
+    terms: parsedTerms.terms,
+    ...(parsedTerms.expires_cycle !== undefined ? { expires_cycle: parsedTerms.expires_cycle } : {}),
   };
   const result = success(
     w,
@@ -8244,18 +8391,20 @@ async function applyAgreementTerminate(
     return fail(request_id, "FORBIDDEN", "That agreement is already ended.");
   }
   debit(pl.budgets, AGREEMENT_TERMINATE_COST);
-  agr.status = "BROKEN";
-  const ev = pushEvent("AGREEMENT_BROKEN", {
-    breach_id: allocateBreachId(w.sequence, w.cycle, agr.agreement_id),
-    agreement_id: agr.agreement_id,
-    broken_by: principal.player_id,
+  const penalty =
+    reason === "VIOLATION"
+      ? AGREEMENT_BREACH_INFLUENCE_PENALTY
+      : AGREEMENT_TERMINATE_BREACH_INFLUENCE_PENALTY;
+  await emitAgreementBroken(
+    w,
+    agr,
+    principal.player_id,
     reason,
-    breach_type: "EXPLICIT_TERMINATION",
-    influence_delta_by_party: { [principal.player_id]: 0 },
-    release_commitments: true,
-    visibility: "PUBLIC",
-  });
-  await settleEv(ev);
+    "EXPLICIT_TERMINATION",
+    penalty,
+    pushEvent,
+    settleEv,
+  );
   const result = success(
     w,
     principal,
@@ -8556,18 +8705,16 @@ async function applyContestDeclare(
   });
   await settleEv(ev);
   for (const agr of forbiddenByNonAggression(w.agreements, principal.player_id, form)) {
-    agr.status = "BROKEN";
-    const broke = pushEvent("AGREEMENT_BROKEN", {
-      breach_id: allocateBreachId(w.sequence, w.cycle, agr.agreement_id),
-      agreement_id: agr.agreement_id,
-      broken_by: principal.player_id,
-      reason: "VIOLATION",
-      breach_type: "CONTEST_VIOLATION",
-      influence_delta_by_party: { [principal.player_id]: 0 },
-      release_commitments: true,
-      visibility: "PUBLIC",
-    });
-    await settleEv(broke);
+    await emitAgreementBroken(
+      w,
+      agr,
+      principal.player_id,
+      "VIOLATION",
+      "CONTEST_VIOLATION",
+      AGREEMENT_CONTEST_BREACH_INFLUENCE_PENALTY,
+      pushEvent,
+      settleEv,
+    );
   }
   const result = success(
     w,
@@ -9674,8 +9821,8 @@ async function applyAttest(
   debit(pl.budgets, attestCost);
   entity.archive_subject_entity_id = subject;
   entity.archive_claim = claim;
-  // P0 explicit influence production on successful attest
-  pl.budgets.influence = (pl.budgets.influence ?? 0) + 1;
+  // P0 explicit influence production on successful attest (bounded by MAX_INFLUENCE)
+  creditBoundedInfluence(pl.budgets, 1, MAX_INFLUENCE);
   bumpImage(pl, 1);
   refreshSecondOrder(w.players, principal.player_id);
   noteGroundedProtocol(w, pl.room_id, args.signal);

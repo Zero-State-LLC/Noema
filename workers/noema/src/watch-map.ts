@@ -7,6 +7,34 @@
 
 export const WATCH_MAP_PIN = "watch-map/1.0";
 
+/**
+ * ADR-0012 (2026-12-01 amendment, OD-02): Unified public reconstruction fidelity aggregation
+ * shared identically by /v1/watch/live and /v1/watch/map.
+ */
+export function aggregatePublicReconstructionFidelity(
+  reconstructions?: Array<{ fidelity?: number; controllers?: number; visibility?: string }>,
+  override?: number,
+): { reconstruction_fidelity: number; controllers: number } {
+  const publicRecords = (reconstructions || []).filter(
+    (r) => String(r.visibility || "").toUpperCase() === "PUBLIC",
+  );
+  const publicControllers = publicRecords.find((r) => typeof r.controllers === "number")?.controllers ?? 1;
+  if (override !== undefined) {
+    return {
+      reconstruction_fidelity: Math.round(override * 100) / 100,
+      controllers: publicControllers,
+    };
+  }
+  if (!publicRecords.length) {
+    return { reconstruction_fidelity: 0, controllers: 1 };
+  }
+  const sum = publicRecords.reduce((acc, r) => acc + Number(r.fidelity || 0), 0);
+  return {
+    reconstruction_fidelity: Math.round((sum / publicRecords.length) * 100) / 100,
+    controllers: publicControllers,
+  };
+}
+
 export type WatchMapLayerId =
   | "base"
   | "activity"
@@ -157,12 +185,14 @@ export function buildWatchMap(opts: {
     }
   }
 
-  const publicFid = (opts.reconstructions || [])
-    .filter((r) => r.visibility === "PUBLIC" || r.visibility === "public")
-    .map((r) => Number(r.fidelity || 0));
-  const reconstruction_fidelity =
-    opts.health?.reconstruction_fidelity ??
-    (publicFid.length ? publicFid.reduce((a, b) => a + b, 0) / publicFid.length : 0);
+  const fallbackFidelity =
+    !opts.reconstructions && typeof live.reconstruction_fidelity === "number"
+      ? live.reconstruction_fidelity
+      : undefined;
+  const { reconstruction_fidelity } = aggregatePublicReconstructionFidelity(
+    opts.reconstructions,
+    opts.health?.reconstruction_fidelity ?? fallbackFidelity,
+  );
   const scar_activity = publicScars.reduce((a, s) => a + s.strength, 0);
 
   // §7 "No research metrics": path-dependence, cascading-risk, and velocity
@@ -172,7 +202,7 @@ export function buildWatchMap(opts: {
     players_present: live.players_present || 0,
     cycle: live.cycle || 0,
     scar_band: scarBand(scar_activity),
-    reconstruction_fidelity: Math.round(reconstruction_fidelity * 100) / 100,
+    reconstruction_fidelity,
   };
 
   const river = events.slice(0, 12).map((e) => ({
