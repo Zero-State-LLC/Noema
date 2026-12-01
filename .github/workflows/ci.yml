@@ -168,3 +168,9 @@ jobs:
           node scripts/command-receipt-postgres-fixture.cjs 5432
         NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
           node scripts/command-receipt-verification.mjs 5432 noema_receipt_test
+        # Production flag combination: receipts on, bounded replay storage unset.
+        NOEMA_VERIFY_STORAGE=native NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          node scripts/command-receipt-verification.mjs 5432 noema_receipt_test
+        # A lost settlement race stays out of INCIDENT on the legacy and tempo alarm paths.
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          node scripts/settlement-lost-race-verification.mjs 5432 noema_receipt_test

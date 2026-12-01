@@ -112,6 +112,12 @@ function assertSuccess(result,action) {
   return result;
 }
 
+// Storage under test: "split" (NOEMA_BOUNDED_REPLAY_STORAGE=1) or "native", the production
+// combination (receipts on, storage flag unset, main's native-tree-v1 writer).
+const storageMode = process.env.NOEMA_VERIFY_STORAGE ?? 'split';
+assert.ok(['split','native'].includes(storageMode),'NOEMA_VERIFY_STORAGE must be split or native');
+const storageFlags = storageMode === 'split' ? {NOEMA_BOUNDED_REPLAY_STORAGE:'1'} : {};
+
 async function sourceHashes() {
   const files = [
     'src/index.ts',
@@ -121,7 +127,8 @@ async function sourceHashes() {
     'src/settle.ts',
     'src/world-snapshot-storage.ts',
     'wrangler.toml',
-    '../../supabase/migrations/20261130030000_noema_command_settlement.sql'
+    '../../supabase/migrations/20261130030000_noema_command_settlement.sql',
+    '../../supabase/migrations/20261201010000_noema_settlement_found_handoff.sql'
   ];
   return Object.fromEntries(await Promise.all(files.map(async path => {
     const source = await readFile(join(root,path));
@@ -136,6 +143,10 @@ async function main() {
   await build({stdin:{sourcefile:'receipt-measure.ts',resolveDir:root,loader:'ts',contents:`
     import worker, {NoemaWorldDO as World} from ${entry};
     export default worker;
+    const storageMode = ${JSON.stringify(storageMode)};
+    const isSnapshotKey = key => storageMode === 'split'
+      ? key.startsWith('world.snapshot.')
+      : key === 'world' || key.startsWith('__noema_world_chunk:');
     export class MeasuredWorld extends World {
       constructor(state,env) {
         const faults={save:false,failedSaves:0,stagedChunks:0};
@@ -147,7 +158,8 @@ async function main() {
               const operation=Reflect.get(transaction,method);
               if(method==='put') return async (...args) => {
                 const result=await operation.apply(transaction,args);
-                const chunkKeys=Object.keys(args[0] ?? {}).filter(key=>key.startsWith('world.snapshot.'));
+                const written=typeof args[0]==='string' ? [args[0]] : Object.keys(args[0] ?? {});
+                const chunkKeys=written.filter(isSnapshotKey);
                 if(faults.save && chunkKeys.length) {
                   faults.save=false;
                   faults.failedSaves++;
@@ -179,9 +191,11 @@ async function main() {
         if(path==='/__verify/root') {
           const world=await this.probeStorage.get('world');
           const meta=await this.probeStorage.get('world_meta');
-          const chunks=await this.probeStorage.list({prefix:'world.snapshot.'});
+          const split=await this.probeStorage.list({prefix:'world.snapshot.'});
+          const native=await this.probeStorage.list({prefix:'__noema_world_chunk:'});
           return Response.json({format:world?.format,generation:world?.generation,metaRevision:meta?.revision,
-            chunkKeys:[...chunks.keys()].sort()});
+            nativeTag:world?.__noema_world_snapshot__,root:JSON.stringify(world),
+            chunkKeys:[...split.keys()].sort(),nativeKeys:[...native.keys()].sort()});
         }
         if(path==='/__verify/fail-save') {
           this.probeFaults.save=true;
@@ -196,7 +210,7 @@ async function main() {
     compatibilityDate:'2026-08-01',compatibilityFlags:['nodejs_compat'],
     durableObjects:{WORLD_DO:{className:'MeasuredWorld',useSQLite:true}},
     bindings:{DEFAULT_WORLD_ID:world,NOEMA_ENV:'local',NOEMA_PROTOCOL_VERSION:'1',
-      TOKEN_SIGNING_SECRET:randomBytes(32).toString('hex'),NOEMA_COMMAND_RECEIPTS:'1',NOEMA_BOUNDED_REPLAY_STORAGE:'1',
+      TOKEN_SIGNING_SECRET:randomBytes(32).toString('hex'),NOEMA_COMMAND_RECEIPTS:'1',...storageFlags,
       SUPABASE_URL:'https://'+adapterTarget,SUPABASE_SERVICE_ROLE_KEY:'local-adapter',
       NOEMA_ALLOW_PROD_BOOTSTRAP:'1'},
     outboundService:route
@@ -247,8 +261,13 @@ async function main() {
   for (let i=0;i<tokens.length;i++) assertSuccess(await command(i,'ENTER_WORLD','enter'),'enter');
   const before = await counts('entered');
   const chunked = await diagnostic('root');
-  assert.equal(chunked.format,'noema-world-chunks/1');
-  assert.ok(chunked.chunkKeys.length > 1,'the real DO wrote multiple chunked storage values');
+  if (storageMode === 'split') {
+    assert.equal(chunked.format,'noema-world-chunks/1');
+    assert.ok(chunked.chunkKeys.length > 1,'the real DO wrote multiple chunked storage values');
+  } else {
+    assert.equal(chunked.format,undefined,'flag unset keeps the native-tree-v1 or plain root');
+    assert.deepEqual(chunked.chunkKeys,[],'flag unset writes no split chunks');
+  }
   assert.deepEqual(await pool.query(
     'select sequence,revision::int from public.noema_world_heads where world_id=$1',
     ['test.hosted-canonical.receipt-history']
@@ -318,8 +337,14 @@ async function main() {
   if(save.ok) assert.deepEqual(saveRetry,save);
   delta(afterSave,await counts('retry after cache failure'),0);
   const repairedRoot=await diagnostic('root');
-  assert.equal(repairedRoot.format,'noema-world-chunks/1');
-  assert.notEqual(repairedRoot.generation,preSaveRoot.generation);
+  if (storageMode === 'split') {
+    assert.equal(repairedRoot.format,'noema-world-chunks/1');
+    assert.notEqual(repairedRoot.generation,preSaveRoot.generation);
+  } else {
+    assert.equal(repairedRoot.format,undefined);
+    assert.deepEqual(repairedRoot.chunkKeys,[]);
+    assert.notEqual(repairedRoot.root,preSaveRoot.root,'the retry rewrote the native root');
+  }
   assert.equal(repairedRoot.metaRevision,afterSave.revision);
   const mismatch=await command(0,'MOVE','outbound',{direction:'west'},'changed-intent');
   assert.equal(mismatch.ok,false);
@@ -345,7 +370,7 @@ async function main() {
 
   assert.deepEqual(await sourceHashes(),provenance,'tested source changed during the probe');
   console.log(JSON.stringify({postgres:serverVersion,backend:'sqlite',controllers:tokens.length,source_sha256:provenance,
-    flags:{NOEMA_COMMAND_RECEIPTS:'1',NOEMA_BOUNDED_REPLAY_STORAGE:'1'},
+    storage:storageMode,flags:{NOEMA_COMMAND_RECEIPTS:'1',...storageFlags},
     faults:{lostResponse:lost.error?.code ?? 'recovered',chunkSave:save.error?.code ?? 'recovered',
       stagedChunks:failedChunkWrite.stagedChunks,chunkRollbackVerified:true,fence:fenced.error?.code},
     phases,backendCalls},null,2));

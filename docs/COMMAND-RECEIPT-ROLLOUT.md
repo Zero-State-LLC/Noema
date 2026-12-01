@@ -12,13 +12,19 @@ The gateway must return the outcome of the authenticated actor’s logical actio
 
 ## Apply the migration
 
-`supabase/migrations/20261130030000_noema_command_settlement.sql` is a separately approved production operation. It is never applied by merging.
+Applying the receipt migrations is a separately approved production operation. They are never applied by merging. Apply them in this order, each in its own transaction:
 
-1. Fence live mutations first and confirm no settlement is in flight. The fence is still required with the timeouts below: replays of settlements created before this migration raise `SETTLEMENT_CONFLICT` once the wrapper is installed.
-2. The file sets `lock_timeout = '2s'` and `statement_timeout = '60s'` and resets both at the end. `ADD COLUMN` needs an ACCESS EXCLUSIVE lock on `noema_canonical_settlements`; without a bound it can queue behind a slow settlement and then block every later reader and writer of that table. Do not raise these values to get the migration through. A timeout means the fence is incomplete.
+1. `20261129010000_noema_settlement_replay_binding.sql` (#989, already on main).
+2. `20261130030000_noema_command_settlement.sql` (the receipt wrapper and command receipt table).
+3. `20261201010000_noema_settlement_found_handoff.sql` (hands an existing same-world settlement back to #989's body).
+
+Apply 2 and 3 together in the same fenced window. Between them, a replay of an existing settlement is refused with `SETTLEMENT_CONFLICT`, which an unmodified Worker treats as an incident. After 3, a lost race on the same slot keeps #989's `DUPLICATE_EVENT_CONFLICT` (the Worker resyncs and stays out of INCIDENT), an exact replay of a settlement created before the wrapper is idempotent, and `SETTLEMENT_CONFLICT` is reserved for a settlement id that belongs to another world.
+
+1. Fence live mutations first and confirm no settlement is in flight. The fence is still required with the timeouts below.
+2. Each receipt migration sets `lock_timeout = '2s'` and `statement_timeout = '60s'` and resets both at the end. `ADD COLUMN` needs an ACCESS EXCLUSIVE lock on `noema_canonical_settlements`; without a bound it can queue behind a slow settlement and then block every later reader and writer of that table. Do not raise these values to get the migration through. A timeout means the fence is incomplete.
 3. Apply the file in one transaction (the migration runner does this; a hand run must wrap it in `BEGIN`/`COMMIT`). On a lock or statement timeout the whole transaction rolls back and the identical file can be retried after the fence is confirmed. The file is intentionally not idempotent; never re-run parts of it by hand.
 4. Do not apply it while the database is degraded (statement timeouts or Data API 5xx on world head reads).
-5. Ordering: after this file the 12-argument `noema_commit_canonical_settlement` is the receipt wrapper and the original body is `noema_commit_canonical_settlement_internal`. Never apply an older-timestamp migration that replaces the 12-argument function after this one (for example with `supabase db push --include-all`), and never ship a later one that does not delegate to `_internal`. Either silently removes the wrapper. `tests/test_command_receipt_migration_order.py` fails CI on such a file.
+5. Ordering: after these files the 12-argument `noema_commit_canonical_settlement` is the receipt wrapper and the original body is `noema_commit_canonical_settlement_internal`. Never apply an older-timestamp migration that replaces the 12-argument function after this one (for example with `supabase db push --include-all`), and never ship a later one that does not delegate to `_internal`. Either silently removes the wrapper. `tests/test_command_receipt_migration_order.py` fails CI on such a file.
 
 ## Roll forward and recover
 
@@ -48,4 +54,6 @@ Two formats can be stored under the `world` key. `WorldSnapshotStorage` (workers
 - **Fail-closed checks.** Main's `loadWorldSnapshot` and `saveWorldSnapshot` refuse a split root rather than read or overwrite it. Identity checks read through the same detector.
 - **Forward conversion.** With the flag on, the next save converts a plain or native-tree-v1 world to the split store. The native chunks are deleted in the same transaction.
 - **Turning the flag off.** This does not convert a split world back implicitly. The world stays readable and writable in its split format.
-- **Explicit migration.** `migrate("native-tree-v1")` and `migrate("noema-world-chunks/1")` convert the stored world in one transaction and delete the other format's chunks. Each is idempotent, so a second call reports `changed: false`. Each is fenced against a concurrent writer and leaves the previous rows intact on failure. Converting to the split store keeps the newest 200 replay receipts, the same bound as the live command path. No endpoint invokes migration. Running it against hosted storage is a separately approved operation.
+- **Explicit migration.** `migrate("native-tree-v1")` and `migrate("noema-world-chunks/1")` convert the stored world in one transaction and delete the other format's chunks. Each is idempotent, so a second call reports `changed: false`. Each is fenced against a concurrent writer and leaves the previous rows intact on failure. Converting to the split store keeps the newest 200 replay receipts, the same bound as the live command path. Older receipts are dropped: `migrate()` returns `dropped_receipts` and logs a `world_snapshot_migration_dropped_replay` line with the count, and a retry of a dropped key falls back to the durable SQL receipt. No endpoint invokes migration. Running it against hosted storage is a separately approved operation.
+- **Corrupt roots.** A root that is not an object, or that carries an unknown `format` marker or native tag, is refused on read and write. It is never treated as a plain world.
+- **Rolling back below this release.** A build without `WorldSnapshotStorage` cannot read a split root. Before rolling back, run `migrate("native-tree-v1")` for every converted world (a separately approved operation), then confirm `format()` reports `native-tree-v1` or `plain`.
