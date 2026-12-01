@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -64,6 +65,7 @@ class Compiler:
         unit_manifest: dict[str, Any] | None = None,
         max_oracle_calls: int | None = None,
         title: str | None = None,
+        replay_evaluator: Callable[[set[str]], str | dict[str, Any]] | None = None,
     ) -> CompileSession:
         session = CompileSession(production_mutated=False)
         audit: list[dict[str, Any]] = []
@@ -148,7 +150,11 @@ class Compiler:
 
         protected = {u["unit_id"] for u in units if u.get("protected")}
         required = set(protected)
-        oracle = BehavioralOracle(protected_ids=protected, required_ids=required)
+        oracle = BehavioralOracle(
+            protected_ids=protected,
+            required_ids=required,
+            replay_evaluator=replay_evaluator,
+        )
         budget = int((request.get("budgets") or {}).get("max_oracle_calls") or 256)
 
         # over-min protection sample: refuse removing protected
@@ -221,6 +227,7 @@ class Compiler:
                 "protected": len(minimization.get("protected") or []),
             },
             "oracle_counts": minimization.get("oracle") or {},
+            "oracle_mode": oracle.oracle_mode,
             "minimality_status": minimization.get("minimality_status"),
             "promotion_status": promotion,
             "captured_test_id": (captured or {}).get("captured_test_id"),

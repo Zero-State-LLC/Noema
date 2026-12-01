@@ -73,14 +73,75 @@ describe("Study Admin hardening (Wave 3: expiry sweep, rate limit, study-scoped 
       });
     }
 
-    // Allowed for study-1, still denied for study-2
-    const okRes = await handleStudyAdminRequest(
+    // Allowed for study-1, still denied for study-2; fails closed without canonical world evidence
+    const noEvidenceReady = await handleStudyAdminRequest(
       new Request("https://noema.guru/api/study-admin/studies/study-1/export-ready", {
         headers: { "X-Noema-Human-Principal": "human-alice" },
       }),
       { store, envFlag: "true", nowMs: () => t0 + 2000 },
     );
+    expect(noEvidenceReady!.status).toBe(200);
+    const noEvBody = (await noEvidenceReady!.json()) as {
+      export_ready: boolean;
+      redaction_verified: boolean;
+      blockers: string[];
+    };
+    expect(noEvBody.export_ready).toBe(false);
+    expect(noEvBody.redaction_verified).toBe(false);
+    expect(noEvBody.blockers).toContain("NO_CANONICAL_EVIDENCE");
+
+    const blockedExport = await handleStudyAdminRequest(
+      new Request("https://noema.guru/api/study-admin/studies/study-1/export", {
+        headers: { "X-Noema-Human-Principal": "human-alice" },
+      }),
+      { store, envFlag: "true", nowMs: () => t0 + 2000 },
+    );
+    expect(blockedExport!.status).toBe(409);
+
+    // Succeeds when real canonical world evidence is supplied and passes redaction
+    const okRes = await handleStudyAdminRequest(
+      new Request("https://noema.guru/api/study-admin/studies/study-1/export-ready", {
+        headers: { "X-Noema-Human-Principal": "human-alice" },
+      }),
+      {
+        store,
+        envFlag: "true",
+        nowMs: () => t0 + 2000,
+        worldEvidenceProvider: async () => ({
+          ok: true,
+          source: {
+            world_id: "world.study-1",
+            sequence: 2,
+            cycle: 1,
+            world_state: {
+              world_id: "world.study-1",
+              cycle: 1,
+              sequence: 2,
+              entry_room_id: "room.hub",
+              rooms: { "room.hub": { room_id: "room.hub", name: "Hub", description: "Hub", exits: [], entities: [] } },
+              players: {},
+              trades: {},
+              messages: [],
+              organizations: {},
+              seen_idempotency: {},
+              unsettled: [],
+            },
+            events: [
+              { event_id: "evt.000001", event_type: "AGENT_ENTERED_WORLD", sequence: 1, cycle: 1, payload: { player_id: "player.a" } },
+            ],
+          },
+        }),
+      },
+    );
     expect(okRes!.status).toBe(200);
+    const okBody = (await okRes!.json()) as {
+      export_ready: boolean;
+      redaction_verified: boolean;
+      bundle_digest: string;
+    };
+    expect(okBody.export_ready).toBe(true);
+    expect(okBody.redaction_verified).toBe(true);
+    expect(okBody.bundle_digest).toMatch(/^sha256:[0-9a-f]{64}$/);
 
     const otherStudy = await handleStudyAdminRequest(
       new Request("https://noema.guru/api/study-admin/studies/study-2/export-ready", {

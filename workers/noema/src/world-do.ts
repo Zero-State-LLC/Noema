@@ -1425,6 +1425,21 @@ export class NoemaWorldDO {
       return Response.json({ ok: true, config: cfg, digests: history.slice(-24).reverse() });
     }
 
+    if (request.method === "GET" && path.endsWith("/study-export-source")) {
+      this.bindAdminGenesisWorld(request);
+      await this.load();
+      const digestEvents = (await this.state.storage.get<DigestEvent[]>("digest_events")) || [];
+      return Response.json({
+        ok: true,
+        world_id: this.world!.world_id,
+        sequence: this.world!.sequence,
+        cycle: this.world!.cycle,
+        meta: this.publicMeta(),
+        world_state: this.world!,
+        events: digestEvents,
+      });
+    }
+
     if (request.method === "POST" && path.endsWith("/digest-config")) {
       const body = (await request.json()) as Partial<DigestConfig>;
       const prev = await this.loadDigestConfig();

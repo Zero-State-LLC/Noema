@@ -106,15 +106,35 @@ def build_lab_result(
             claim = "INFERRED" if iv_out != "NOT_COMPUTABLE" else "NOT_COMPUTABLE"
             readiness = "NOT_READY"
 
+    has_synthetic_proxy = any(
+        r.get("evidence_status") == "SYNTHETIC_PROXY_NOT_EMPIRICAL"
+        or r.get("measure_method") == "role_proxy_millipoints"
+        for r in runs
+    )
+
     replication_outcomes = {
-        "EXACT_REPLAY": classify_replication(int_m, rep_m),
+        "EXACT_REPLAY": "NOT_COMPARABLE" if has_synthetic_proxy else classify_replication(int_m, rep_m),
     }
     if ver_m is not None:
-        replication_outcomes["CROSS_AGENT_VERSION"] = classify_replication(int_m, ver_m, band=80)
+        replication_outcomes["CROSS_AGENT_VERSION"] = (
+            "NOT_COMPARABLE" if has_synthetic_proxy else classify_replication(int_m, ver_m, band=80)
+        )
 
-    # READY only when supported + reproduced + controls pass
+    if has_synthetic_proxy:
+        claim = "NOT_COMPUTABLE"
+        readiness = "NOT_READY"
+        evidence_status = "SYNTHETIC_PROXY_NOT_EMPIRICAL"
+    else:
+        evidence_status = (
+            "EMPIRICAL_REPRODUCED"
+            if replication_outcomes.get("EXACT_REPLAY") == "REPRODUCED"
+            else "EMPIRICAL_TRACE"
+        )
+
+    # READY only when supported + reproduced + controls pass + non-synthetic
     if (
-        interpretation == "SUPPORTED"
+        not has_synthetic_proxy
+        and interpretation == "SUPPORTED"
         and controls_ok
         and replication_outcomes.get("EXACT_REPLAY") == "REPRODUCED"
         and not budget_partial
@@ -124,7 +144,7 @@ def build_lab_result(
     supporting = []
     if base_m is not None and int_m is not None:
         supporting.append(f"{measure_feature} baseline {base_m} vs intervention {int_m}")
-    if replication_outcomes.get("EXACT_REPLAY") == "REPRODUCED":
+    if not has_synthetic_proxy and replication_outcomes.get("EXACT_REPLAY") == "REPRODUCED":
         supporting.append("replication matched intervention band")
 
     result = {
@@ -141,6 +161,7 @@ def build_lab_result(
         "counterevidence": list(counterevidence or []),
         "confounds": list(confounds or []),
         "execution_status": "PARTIAL" if budget_partial else "COMPLETE",
+        "evidence_status": evidence_status,
         "interpretation": interpretation,
         "claim_label": claim,
         "compiler_readiness": readiness,

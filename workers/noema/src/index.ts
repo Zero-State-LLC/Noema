@@ -291,6 +291,25 @@ export default {
           if (!verified.ok) return cors(verified.response);
           forwardReq = verified.request;
         }
+        if (
+          path.startsWith("/api/study-admin/") &&
+          (request.headers.has("Authorization") ||
+            request.headers.has("X-Noema-Access-Token") ||
+            env.NOEMA_ENV === "production")
+        ) {
+          const resolved = await resolvePrincipal(request, env);
+          if (resolved instanceof Response) return cors(resolved);
+          if (resolved.kind !== "human") {
+            return cors(err("FORBIDDEN", "HumanPrincipal required for StudyAdmin routes.", 403));
+          }
+          const headers = new Headers(forwardReq.headers);
+          headers.delete("X-Noema-Human-Principal");
+          headers.set("X-Noema-Human-Principal", resolved.identity_id);
+          if (!headers.get("X-Noema-Auth-Event")) {
+            headers.set("X-Noema-Auth-Event", `jwt:${resolved.session_id}`);
+          }
+          forwardReq = new Request(forwardReq, { headers });
+        }
         const stub = env.STUDY_ADMIN_DO.get(env.STUDY_ADMIN_DO.idFromName("study-admin-v1"));
         return cors(await stub.fetch(forwardReq));
       }

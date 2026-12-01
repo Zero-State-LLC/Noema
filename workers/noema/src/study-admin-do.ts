@@ -8,6 +8,7 @@
 
 import { StudyAdminStore, type StudyAdminSnapshot } from "./study-admin";
 import { handleStudyAdminRequest } from "./study-admin-http";
+import type { StudyExportEnv } from "./study-export";
 
 const STORAGE_KEY = "study_admin_state_v1";
 
@@ -20,7 +21,7 @@ export interface StudyAdminDOState {
   storage: StudyAdminDOStorage;
 }
 
-export interface StudyAdminDOEnv {
+export interface StudyAdminDOEnv extends StudyExportEnv {
   STUDY_ADMIN_UI_ENABLED?: string;
 }
 
@@ -51,6 +52,7 @@ export class StudyAdminDO {
       store: this.store,
       envFlag: this.env.STUDY_ADMIN_UI_ENABLED,
       acceptAttempts: this.store.acceptAttempts,
+      env: this.env,
     });
     if (res) {
       if (request.method !== "GET" && request.method !== "HEAD" && (res.ok || isAcceptAttempt)) {
