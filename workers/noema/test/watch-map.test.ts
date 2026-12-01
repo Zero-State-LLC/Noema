@@ -120,12 +120,20 @@ describe("watch-map/1.0", () => {
       },
       players: [
         {
-          player_id: "player.tester",
-          handle: "tester",
+          player_id: "player.aphelia",
+          handle: "Aphelia-Founder",
           room_id: "room.civic-exchange",
           entered: true,
           last_seen_ms: Date.now(),
-          actor_kind: "system",
+          actor_kind: "live",
+        },
+        {
+          player_id: "player.rivet",
+          handle: "Rivet-Custodian",
+          room_id: "room.civic-exchange",
+          entered: true,
+          last_seen_ms: Date.now(),
+          actor_kind: "live",
         },
         {
           player_id: "player.reach-maint3",
@@ -142,10 +150,11 @@ describe("watch-map/1.0", () => {
     const nodes = (map.base as { rooms: Array<{ name?: string; public_player_labels?: string[]; players_present?: number }> }).rooms;
     const civic = nodes.find((n) => n.name === "Civic Exchange");
     expect(civic?.players_present).toBe(2);
-    expect(civic?.public_player_labels).toEqual(["tester", "reach-maint3"]);
+    expect(civic?.public_player_labels).toEqual(["Aphelia-Founder", "Rivet-Custodian"]);
+    expect(civic?.public_player_labels).not.toContain("reach-maint3");
     expect(civic?.public_player_labels).not.toContain("Civic Exchange");
-    expect(mapOccupantLabels(civic)).toEqual(["tester", "reach-maint3"]);
-    expect(mapOccupantCaption(civic)).toBe("tester, reach-maint3");
+    expect(mapOccupantLabels(civic)).toEqual(["Aphelia-Founder", "Rivet-Custodian"]);
+    expect(mapOccupantCaption(civic)).toBe("Aphelia-Founder, Rivet-Custodian");
     expect(watchHtml()).toContain("public_player_labels");
   });
 

@@ -9,7 +9,7 @@ import { isPresentNow, isPublicActivityPlayer, type PresencePlayer } from "./ops
 import { publicTitleLine, type PracticeState } from "./practice";
 import { publicFocusLine, type FocusState } from "./focus";
 import { watchPublicDescriptorLines, type SocialEvent } from "./social-memory";
-import { pressureBand, scarBand } from "./watch-map";
+import { aggregatePublicReconstructionFidelity, pressureBand, scarBand } from "./watch-map";
 import { roomMarketBand, type BarterStallState } from "./shops";
 import { roomCrimeBand, type CrimeDetectionRecord, type CrimeResidue } from "./crime";
 import { equippedCategoriesForWatch, type PortableItem } from "./items";
@@ -50,6 +50,19 @@ export type WatchEvent = {
   verb?: string;
   /** RFC-0134: public entity label resolved strictly from publicEntities (never raw entity_id). */
   target_label?: string;
+  /** ADR-0012 (2026-12-01 amendment): explicit causal edge only (never sequence-inferred). */
+  caused_by?: string;
+  /** ADR-0012 (2026-12-01 amendment): non-colliding synthetic identifier for ambient pulses. */
+  synthetic_id?: string;
+  event_source?: "ledger" | "pulse";
+};
+
+export type WatchOrganizationSummary = {
+  org_id: string;
+  name: string;
+  office_count: number;
+  active_agreement_count: number;
+  public_notice?: string;
 };
 
 export type WatchRoomActivityKind = "deed" | "speech" | "posture";
@@ -789,6 +802,9 @@ function isPublicEntity(e: { hidden?: boolean }): boolean {
 function livePublicPlayers(players: WatchPlayerIn[], now: number): WatchPlayerIn[] {
   return players.filter((p) => {
     if (!p.entered) return false;
+    if (p.actor_kind === "system") return false;
+    if (RESERVED_SYSTEM_PLAYER_RE.test(p.player_id)) return false;
+    if (p.controller_type === "human" || p.controller_type === "hybrid") return false;
     return isPresentNow(p, now);
   });
 }
@@ -1006,6 +1022,11 @@ function sourceToWatchEvent(
   const verb = verbForEvent(located, projectionId);
   // RFC-0132 pins RESTORE/VEST/PROMOTE recent_events items free of entity labels/class names.
   const targetLabel = rfc0132Act ? undefined : resolvePublicTargetLabel(located, publicRooms, publicRoomId);
+  const rawCause = explicitWatchCause(ev.payload);
+  const causedBy =
+    rawCause && !/\b(?:player|ctrl|controller|device|sess)\./i.test(rawCause)
+      ? rawCause.slice(0, 80)
+      : undefined;
   return {
     sequence: ev.sequence,
     cycle: ev.cycle ?? 0,
@@ -1019,6 +1040,7 @@ function sourceToWatchEvent(
     ...(consequence ? { consequence } : {}),
     ...(verb ? { verb } : {}),
     ...(targetLabel ? { target_label: targetLabel } : {}),
+    ...(causedBy ? { caused_by: causedBy } : {}),
   };
 }
 
@@ -1067,7 +1089,7 @@ function publicPulseWatchRoomId(
 
 function pulseToWatchEvent(
   text: string,
-  sequence: number,
+  index: number,
   cycle: number,
   publicRooms: Record<string, WatchRoomIn>,
   roomId?: string,
@@ -1077,7 +1099,9 @@ function pulseToWatchEvent(
   const consequence = projectionId === "organization" ? distinctFromHeadline(text, raw) : raw;
   const publicRoomId = publicPulseWatchRoomId(roomId, publicRooms);
   return {
-    sequence,
+    sequence: -(index + 1),
+    synthetic_id: `pulse:${cycle}:${index + 1}`,
+    event_source: "pulse",
     cycle,
     tier: projectionId === "resource_change" ? "NORMAL" : "NOTABLE",
     projection_id: projectionId,
@@ -1732,7 +1756,10 @@ export function buildWatchLive(input: {
   held?: HeldHeadline | null;
   now?: number;
   rumor?: LaterTraceRumor;
-  organizations?: LaterTraceOrg[];
+  organizations?: Array<
+    LaterTraceOrg & { status?: string; public_notice?: string; active_agreement_count?: number }
+  >;
+  agreements?: Array<{ status?: string; visibility?: string; party_ids?: string[] }>;
   // Raw records must pass the public visibility gate below.
   reconstructions?: Array<{
     fidelity?: number;
@@ -1782,7 +1809,7 @@ export function buildWatchLive(input: {
     .filter((e): e is WatchEvent => Boolean(e));
 
   const fromPulses = locatedPulses.map((p, i) =>
-    pulseToWatchEvent(p.text, input.sequence - i, input.cycle, publicRooms, p.room_id),
+    pulseToWatchEvent(p.text, i, input.cycle, publicRooms, p.room_id),
   );
   const candidates = [...fromEvents, ...fromPulses]
     .sort((a, b) => b.sequence - a.sequence)
@@ -1796,15 +1823,10 @@ export function buildWatchLive(input: {
     held: input.held,
   });
 
-  // RFC-0024 / GC6-S1: WATCH may project only public reconstructions.
-  // Retain the existing first-public selection, not a new aggregation policy.
-  // Both fields belong to that record. Missing public evidence keeps the
-  // existing 0/1 defaults, and an explicit zero must not fall back to private data.
-  const publicReconstruction = input.reconstructions?.find(
-    (r) => r.visibility?.toUpperCase() === "PUBLIC",
-  );
-  const reconstruction_fidelity = input.reconstruction_fidelity ?? publicReconstruction?.fidelity ?? 0;
-  const controllers = input.controllers ?? publicReconstruction?.controllers ?? 1;
+  // ADR-0012 (2026-12-01 amendment, OD-02): Unified public reconstruction fidelity across /v1/watch/live and /v1/watch/map.
+  const { reconstruction_fidelity, controllers: publicControllers } =
+    aggregatePublicReconstructionFidelity(input.reconstructions, input.reconstruction_fidelity);
+  const controllers = input.controllers ?? publicControllers;
 
   const roomActivityByRoom = buildRoomActivityMap(
     input.events || [],
@@ -1984,10 +2006,10 @@ export function buildWatchLive(input: {
   );
 
   const latestActionByActor = new Map<string, WatchEvent>();
-  // Roster last_action uses the pre-truncation candidate window so a deed
-  // dropped by the visible-feed cap or the movement cap is still the agent's
-  // latest public action.
-  const actionWindow = [...candidates].sort((a, b) => b.sequence - a.sequence);
+  // Scan the full event window (matching roomActivityByRoom) rather than the top-16
+  // feed slice so active inhabitants never appear with last_action: null while holding
+  // activity-derived posture verbs.
+  const actionWindow = [...fromEvents].sort((a, b) => b.sequence - a.sequence);
   for (const ev of actionWindow) {
     if (ev.actor_label && !latestActionByActor.has(ev.actor_label)) {
       latestActionByActor.set(ev.actor_label, ev);
@@ -2010,20 +2032,25 @@ export function buildWatchLive(input: {
     const rid = p.room_id;
     const isPublic = isPublicActivityPlayer(p.player_id, p);
     const lastEv = latestActionByActor.get(label);
-    const lastAct = latestActivityByActor.get(label);
-    const useAct = isPublic && lastAct && (!lastEv || lastAct.sequence >= lastEv.sequence);
-    const lastVerb = useAct ? lastAct.verb : (lastEv?.verb || lastAct?.verb);
+    const lastAct = isPublic ? latestActivityByActor.get(label) : undefined;
+    const useAct = Boolean(lastAct && (!lastEv || lastAct.sequence >= lastEv.sequence));
+    const sameSeq = Boolean(useAct && lastAct && lastEv && lastAct.sequence === lastEv.sequence);
+    const lastVerb = useAct ? lastAct!.verb : lastEv?.verb;
     const lastTargetLabel = useAct
-      ? (lastAct.target_label || lastEv?.target_label)
-      : (lastEv?.target_label || lastAct?.target_label);
+      ? (lastAct!.target_label ?? (sameSeq ? lastEv?.target_label : undefined))
+      : lastEv?.target_label;
+    const lastAction = useAct ? lastAct!.line : (lastEv?.line || null);
+    const lastActionAt = useAct
+      ? (lastAct!.occurred_at ?? (sameSeq ? lastEv?.occurred_at : null) ?? null)
+      : (lastEv?.occurred_at ?? null);
     const equippedCats = input.items ? equippedCategoriesForWatch(input.items, p.player_id) : [];
     return [
       {
         label,
         room_id: rid,
         room_name: publicRooms[rid]?.name || rid,
-        last_action: useAct ? lastAct.line : (lastEv?.line || null),
-        last_action_at: useAct ? (lastAct.occurred_at ?? lastEv?.occurred_at ?? null) : (lastEv?.occurred_at ?? null),
+        last_action: lastAction,
+        last_action_at: lastActionAt,
         active: true,
         public_activity: isPublic,
         ...(lastVerb ? { last_verb: lastVerb } : {}),
@@ -2033,7 +2060,35 @@ export function buildWatchLive(input: {
     ];
   });
 
-  return { reconstruction_fidelity, controllers, corroboration: controllers, 
+  const activePublicAgreements = (input.agreements || []).filter(
+    (a) => a.status === "ACTIVE" && String(a.visibility || "").toUpperCase() === "PUBLIC",
+  );
+  const organizationsSummary: WatchOrganizationSummary[] = (input.organizations || []).flatMap((o) => {
+    if (o.status && o.status !== "ACTIVE") return [];
+    if (!o.org_id || !String(o.org_id).startsWith("org.")) return [];
+    const name = sanitizePublicLabel(o.name);
+    if (!name) return [];
+    const office_count = Object.keys(o.offices || {}).length;
+    const active_agreement_count =
+      typeof o.active_agreement_count === "number"
+        ? Math.max(0, Math.floor(o.active_agreement_count))
+        : activePublicAgreements.filter((a) => (a.party_ids || []).includes(o.org_id)).length;
+    const public_notice = sanitizePublicSpeech(o.public_notice);
+    return [
+      {
+        org_id: o.org_id,
+        name,
+        office_count,
+        active_agreement_count,
+        ...(public_notice ? { public_notice } : {}),
+      },
+    ];
+  });
+
+  return {
+    reconstruction_fidelity,
+    controllers,
+    corroboration: controllers,
     watch_live: WATCH_LIVE_PIN,
     projection: "public",
     world_id: input.world_id,
@@ -2041,6 +2096,8 @@ export function buildWatchLive(input: {
     sequence: input.sequence,
     players_present: playersPresent,
     agents,
+    organizations: organizationsSummary,
+    active_agreement_count: activePublicAgreements.length,
     world_status: input.world_status || null,
     freshness,
     public_pulses: pulses,
@@ -2102,6 +2159,66 @@ export function buildWatchNarrative(opts: {
 
 /** Alias for buildWatchLive used by RFC-0134 Room View projection callers. */
 export const projectWatchLive = buildWatchLive;
+
+export const MAX_WATCH_HISTORY_LIMIT = 20;
+
+/**
+ * Bounded read-only history cursor projection (`?before_sequence=<N>`), applying the identical
+ * public-room, public-event, and redaction filters as `buildWatchLive`.
+ */
+export function projectPublicWatchHistory(input: {
+  world_id: string;
+  cycle: number;
+  sequence: number;
+  rooms: Record<string, WatchRoomIn>;
+  players: WatchPlayerIn[];
+  events: WatchSourceEvent[];
+  before_sequence: number;
+  limit?: number;
+  now?: number;
+}): {
+  watch_live: string;
+  projection: "public";
+  world_id: string;
+  cycle: number;
+  sequence: number;
+  before_sequence: number;
+  limit: number;
+  has_more: boolean;
+  next_before_sequence: number | null;
+  recent_events: WatchEvent[];
+  note: string;
+} {
+  const now = input.now ?? Date.now();
+  const limit = Math.min(MAX_WATCH_HISTORY_LIMIT, Math.max(1, Math.floor(input.limit ?? 8)));
+  const publicRooms: Record<string, WatchRoomIn> = {};
+  for (const r of Object.values(input.rooms || {})) {
+    if (!r || isHiddenRoom(r)) continue;
+    publicRooms[r.room_id] = r;
+  }
+  const live = livePublicPlayers(input.players || [], now);
+  const eligible = (input.events || [])
+    .filter((ev) => ev.sequence < input.before_sequence)
+    .map((ev) => sourceToWatchEvent(ev, publicRooms, live))
+    .filter((e): e is WatchEvent => Boolean(e))
+    .sort((a, b) => b.sequence - a.sequence);
+  const page = eligible.slice(0, limit);
+  const has_more = eligible.length > limit;
+  const next_before_sequence = has_more && page.length ? page[page.length - 1].sequence : null;
+  return {
+    watch_live: WATCH_LIVE_PIN,
+    projection: "public",
+    world_id: input.world_id,
+    cycle: input.cycle,
+    sequence: input.sequence,
+    before_sequence: input.before_sequence,
+    limit,
+    has_more,
+    next_before_sequence,
+    recent_events: page,
+    note: "Spectator projection is never world truth and never mutates the ledger.",
+  };
+}
 
 /** Causal edges require an explicit payload relation. Sequence adjacency is not a cause. */
 export function explicitWatchCause(payload?: Record<string, unknown> | null): string | null {

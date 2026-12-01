@@ -236,9 +236,9 @@ describe("RFC-0134: sanitized verb, public target_label, and agents[] fields", (
     expect(agent("Aphelia-Founder")?.public_activity).toBe(true);
     expect(agent("Aphelia-Founder")?.last_verb).toBe("harvest");
     expect(agent("Aphelia-Founder")?.last_target_label).toBe("salvage-cache");
-    expect(agent("reach-maint3")?.public_activity).toBe(true);
-    expect(agent("reach-maint3")?.last_verb).toBe("repair");
-    expect(agent("reach-maint3")?.last_target_label).toBe("codex-stack");
+    // ADR-0012 (2026-12-01 amendment): actor_kind: "system" actors (reach-maint3) are excluded from the live agents[] census,
+    // while their repair events remain in recent_events and room_activity.
+    expect(agent("reach-maint3")).toBeUndefined();
     expect(agent("Vesper-7")?.public_activity).toBe(false);
 
     const civicActs = room("room.civic-exchange")?.room_activity || [];
@@ -396,8 +396,8 @@ describe("RFC-0134: rooms[].room_activity[] work lifecycle & resident posture", 
       kind: "posture",
       line: "reach-maint3 inspected codex-stack",
     });
-    expect(agent("reach-maint3")?.last_verb).toBe("inspect");
-    expect(agent("reach-maint3")?.last_target_label).toBe("codex-stack");
+    // ADR-0012 (2026-12-01 amendment): reach-maint3 (actor_kind: "system") is excluded from agents[] census
+    expect(agent("reach-maint3")).toBeUndefined();
 
     const civicActs = room("room.civic-exchange")?.room_activity || [];
     expect(civicActs.map((a) => `${a.actor_label}:${a.verb}:${a.kind}`)).toEqual([

@@ -27,7 +27,21 @@ export const NA_FORBIDDEN_FORMS = [
 export const AGREEMENT_REASONS = ["VIOLATION", "MUTUAL", "EXPIRED", "SUPERSEDED", "FORCE_MAJEURE"] as const;
 export type AgreementType = (typeof AGREEMENT_TYPES)[number];
 export type AgreementReason = (typeof AGREEMENT_REASONS)[number];
-export type AgreementStatus = "OFFERED" | "ACTIVE" | "BROKEN";
+export type AgreementStatus = "OFFERED" | "ACTIVE" | "BROKEN" | "FULFILLED" | "EXPIRED";
+
+export const MAX_RESOURCE_COMMITMENTS = 16;
+export const MAX_FULFILLMENT_LEDGER_ENTRIES = 128;
+export const AGREEMENT_BREACH_INFLUENCE_PENALTY = 4;
+export const AGREEMENT_CONTEST_BREACH_INFLUENCE_PENALTY = 8;
+export const AGREEMENT_TERMINATE_BREACH_INFLUENCE_PENALTY = 2;
+
+const CANONICAL_COMMITMENT_RESOURCES = new Set([
+  "attention",
+  "compute",
+  "energy",
+  "influence",
+  "storage",
+]);
 
 /** Reader-facing noun for each catalog agreement type. */
 const AGREEMENT_NOUNS: Record<AgreementType, string> = {
@@ -56,20 +70,42 @@ export function agreementBrokenLine(
   return `${noun.charAt(0).toUpperCase()}${noun.slice(1)} agreement ${agreementId} is broken.`;
 }
 
+export type ResourceCommitmentClause = {
+  clause_id?: string;
+  from_id: string;
+  to_id: string;
+  resource: string;
+  amount: number;
+  by_cycle: number;
+};
+
+export type CommitmentFulfillmentEntry = {
+  source_id: string;
+  clause_index: number;
+  from_id: string;
+  to_id: string;
+  resource: string;
+  amount: number;
+  cycle: number;
+  kind: "TRADE" | "SUPPLY" | "DIRECT";
+};
+
+export type AgreementOutcomeReason =
+  | AgreementReason
+  | "FULFILLED"
+  | "COMMITMENT_MISS"
+  | "CONTEST_VIOLATION"
+  | "EXPLICIT_TERMINATION";
+
 export type AgreementTerms = {
   machine: {
     preferential_trade?: boolean;
     forbidden_contest_forms?: string[];
     access_exit_ids?: string[];
     access_room_ids?: string[];
-    resource_commitments?: Array<{
-      from_id: string;
-      to_id: string;
-      resource: string;
-      amount: number;
-      by_cycle: number;
-    }>;
+    resource_commitments?: ResourceCommitmentClause[];
     defense_support_millipoints?: number;
+    expires_cycle?: number;
   };
 };
 
@@ -81,6 +117,11 @@ export type FormalAgreement = {
   offered_by: string;
   cost_payer_id: string;
   formed_cycle?: number;
+  expires_cycle?: number;
+  closed_cycle?: number;
+  outcome_reason?: AgreementOutcomeReason;
+  commitment_progress?: Record<number, number>;
+  fulfillment_ledger?: CommitmentFulfillmentEntry[];
   visibility: "PUBLIC";
   terms?: AgreementTerms;
 };
@@ -199,12 +240,360 @@ export function defenseSupportFor(
   return total;
 }
 
+export function agreementExpiresCycle(agr: FormalAgreement | undefined): number | undefined {
+  if (!agr) return undefined;
+  if (typeof agr.expires_cycle === "number" && Number.isInteger(agr.expires_cycle)) {
+    return agr.expires_cycle;
+  }
+  const machineExp = agr.terms?.machine?.expires_cycle;
+  return typeof machineExp === "number" && Number.isInteger(machineExp) ? machineExp : undefined;
+}
+
+export function normalizeAgreementTermsAndExpiry(
+  type: AgreementType,
+  ctx: { offerer_id: string; other_id: string; room_id: string; cycle: number },
+  rawTerms?: unknown,
+  rawExpiresCycle?: unknown,
+):
+  | { ok: true; terms: AgreementTerms; expires_cycle?: number }
+  | { ok: false; code: "INVALID_REQUEST" | "FORM_FORBIDDEN" | "BUDGET_EXCEEDED"; message: string } {
+  const termObj =
+    rawTerms && typeof rawTerms === "object" && !Array.isArray(rawTerms)
+      ? (rawTerms as { machine?: Record<string, unknown> })
+      : null;
+  if (rawTerms !== undefined && (!termObj || !termObj.machine || typeof termObj.machine !== "object" || Array.isArray(termObj.machine))) {
+    return { ok: false, code: "INVALID_REQUEST", message: "terms.machine object required" };
+  }
+  const machineRaw = termObj?.machine;
+  const expCandidate = rawExpiresCycle !== undefined ? rawExpiresCycle : machineRaw?.expires_cycle;
+  let expires_cycle: number | undefined;
+  if (expCandidate !== undefined) {
+    if (
+      typeof expCandidate !== "number" ||
+      !Number.isInteger(expCandidate) ||
+      expCandidate < ctx.cycle
+    ) {
+      return {
+        ok: false,
+        code: "INVALID_REQUEST",
+        message: "expires_cycle must be an integer >= current cycle.",
+      };
+    }
+    if (
+      rawExpiresCycle !== undefined &&
+      machineRaw?.expires_cycle !== undefined &&
+      rawExpiresCycle !== machineRaw.expires_cycle
+    ) {
+      return { ok: false, code: "INVALID_REQUEST", message: "conflicting expires_cycle values." };
+    }
+    expires_cycle = expCandidate;
+  }
+
+  if (type !== "RESOURCE_COMMITMENT") {
+    const terms = defaultTerms(type, ctx);
+    if (expires_cycle !== undefined) terms.machine.expires_cycle = expires_cycle;
+    return { ok: true, terms, expires_cycle };
+  }
+
+  if (!machineRaw || machineRaw.resource_commitments === undefined) {
+    const terms = defaultTerms("RESOURCE_COMMITMENT", ctx);
+    if (expires_cycle !== undefined && terms.machine.resource_commitments?.[0]) {
+      terms.machine.resource_commitments[0].by_cycle = Math.min(
+        terms.machine.resource_commitments[0].by_cycle,
+        expires_cycle,
+      );
+      terms.machine.expires_cycle = expires_cycle;
+    }
+    return { ok: true, terms, expires_cycle };
+  }
+
+  const rawClauses = machineRaw.resource_commitments;
+  if (!Array.isArray(rawClauses) || rawClauses.length === 0) {
+    return { ok: false, code: "INVALID_REQUEST", message: "resource_commitments must be a non-empty array." };
+  }
+  if (rawClauses.length > MAX_RESOURCE_COMMITMENTS) {
+    return {
+      ok: false,
+      code: "BUDGET_EXCEEDED",
+      message: `A resource commitment accepts at most ${MAX_RESOURCE_COMMITMENTS} clauses.`,
+    };
+  }
+  const parties = new Set([ctx.offerer_id, ctx.other_id]);
+  const seenClauseIds = new Set<string>();
+  const normalized: ResourceCommitmentClause[] = [];
+  for (const raw of rawClauses) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return { ok: false, code: "INVALID_REQUEST", message: "invalid commitment clause." };
+    }
+    const c = raw as Record<string, unknown>;
+    const from_id = String(c.from_id || "").trim();
+    const to_id = String(c.to_id || "").trim();
+    const resource = String(c.resource || "").trim().toLowerCase();
+    const amount = c.amount;
+    const by_cycle = c.by_cycle;
+    if (!parties.has(from_id) || !parties.has(to_id) || from_id === to_id) {
+      return {
+        ok: false,
+        code: "FORM_FORBIDDEN",
+        message: "Commitment obligor and beneficiary must be distinct parties to the agreement.",
+      };
+    }
+    if (!CANONICAL_COMMITMENT_RESOURCES.has(resource)) {
+      return { ok: false, code: "INVALID_REQUEST", message: `Unsupported commitment resource "${resource}".` };
+    }
+    if (typeof amount !== "number" || !Number.isInteger(amount) || amount <= 0) {
+      return { ok: false, code: "INVALID_REQUEST", message: "Commitment amount must be a positive integer." };
+    }
+    if (typeof by_cycle !== "number" || !Number.isInteger(by_cycle) || by_cycle < ctx.cycle) {
+      return { ok: false, code: "INVALID_REQUEST", message: "Commitment by_cycle must be an integer >= current cycle." };
+    }
+    if (expires_cycle !== undefined && by_cycle > expires_cycle) {
+      return { ok: false, code: "INVALID_REQUEST", message: "Commitment by_cycle cannot exceed expires_cycle." };
+    }
+    let clause_id: string | undefined;
+    if (c.clause_id !== undefined) {
+      clause_id = String(c.clause_id || "").trim();
+      if (!clause_id) {
+        return { ok: false, code: "INVALID_REQUEST", message: "clause_id must be a non-empty string." };
+      }
+      if (seenClauseIds.has(clause_id)) {
+        return { ok: false, code: "INVALID_REQUEST", message: `Duplicate clause_id "${clause_id}".` };
+      }
+      seenClauseIds.add(clause_id);
+    }
+    normalized.push({
+      ...(clause_id ? { clause_id } : {}),
+      from_id,
+      to_id,
+      resource,
+      amount,
+      by_cycle,
+    });
+  }
+  const terms: AgreementTerms = {
+    machine: {
+      resource_commitments: normalized,
+      ...(expires_cycle !== undefined ? { expires_cycle } : {}),
+    },
+  };
+  return { ok: true, terms, expires_cycle };
+}
+
+export function agreementTermsEqual(
+  offered: FormalAgreement,
+  proposedTerms: AgreementTerms | undefined,
+  proposedExpires: number | undefined,
+): boolean {
+  const offeredExp = agreementExpiresCycle(offered);
+  if (offeredExp !== proposedExpires) return false;
+  if (offered.agreement_type !== "RESOURCE_COMMITMENT") return true;
+  const a = offered.terms?.machine?.resource_commitments || [];
+  const b = proposedTerms?.machine?.resource_commitments || [];
+  if (a.length !== b.length) return false;
+  return a.every((c, i) => {
+    const o = b[i];
+    return (
+      c.from_id === o.from_id &&
+      c.to_id === o.to_id &&
+      c.resource.toLowerCase() === o.resource.toLowerCase() &&
+      c.amount === o.amount &&
+      c.by_cycle === o.by_cycle &&
+      (c.clause_id || "") === (o.clause_id || "")
+    );
+  });
+}
+
+export function isAgreementFullyPerformed(agr: FormalAgreement): boolean {
+  if (agr.agreement_type !== "RESOURCE_COMMITMENT") return false;
+  const clauses = agr.terms?.machine?.resource_commitments || [];
+  if (!clauses.length) return false;
+  return clauses.every(
+    (c, idx) => Math.max(0, Math.floor(agr.commitment_progress?.[idx] ?? 0)) >= c.amount,
+  );
+}
+
+export function isSourceConsumedInAgreements(
+  agreements: Record<string, FormalAgreement> | undefined,
+  sourceId: string,
+): boolean {
+  if (!sourceId) return false;
+  for (const agr of Object.values(agreements || {})) {
+    if ((agr.fulfillment_ledger || []).some((e) => e.source_id === sourceId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function creditCommitmentDelivery(
+  agreements: Record<string, FormalAgreement> | undefined,
+  input: {
+    source_id: string;
+    from_id: string;
+    to_id: string;
+    resource: string;
+    amount: number;
+    cycle: number;
+    kind: "TRADE" | "SUPPLY" | "DIRECT";
+    acting_for_player_id?: string;
+  },
+): { agreement_id: string; clause_index: number; credited: number; fulfilled_now: boolean } | null {
+  const sourceId = String(input.source_id || "").trim();
+  const resource = String(input.resource || "").trim().toLowerCase();
+  const rawAmt = Math.floor(input.amount);
+  if (!agreements || !sourceId || !resource || !Number.isFinite(rawAmt) || rawAmt <= 0) return null;
+  if (isSourceConsumedInAgreements(agreements, sourceId)) return null;
+
+  const matchesFrom = (agr: FormalAgreement, clause: ResourceCommitmentClause): boolean => {
+    if (clause.from_id === input.from_id) return true;
+    if (
+      input.kind === "SUPPLY" &&
+      input.acting_for_player_id &&
+      clause.from_id === input.acting_for_player_id &&
+      agr.party_ids.includes(input.acting_for_player_id) &&
+      agr.party_ids.includes(input.to_id)
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  const candidates: Array<{ agr: FormalAgreement; clause_index: number; by_cycle: number }> = [];
+  for (const agr of Object.values(agreements)) {
+    if (agr.status !== "ACTIVE" || agr.agreement_type !== "RESOURCE_COMMITMENT") continue;
+    if ((agr.formed_cycle ?? 0) > input.cycle) continue;
+    if ((agr.fulfillment_ledger?.length ?? 0) >= MAX_FULFILLMENT_LEDGER_ENTRIES) continue;
+    const clauses = agr.terms?.machine?.resource_commitments || [];
+    for (let idx = 0; idx < clauses.length; idx += 1) {
+      const c = clauses[idx];
+      const already = Math.max(0, Math.floor(agr.commitment_progress?.[idx] ?? 0));
+      if (already >= c.amount) continue;
+      if (input.cycle > c.by_cycle) continue;
+      if (c.resource.toLowerCase() !== resource) continue;
+      if (c.to_id !== input.to_id) continue;
+      if (!matchesFrom(agr, c)) continue;
+      candidates.push({ agr, clause_index: idx, by_cycle: c.by_cycle });
+      break;
+    }
+  }
+  if (!candidates.length) return null;
+
+  candidates.sort((a, b) => {
+    if (a.by_cycle !== b.by_cycle) return a.by_cycle - b.by_cycle;
+    const fc = (a.agr.formed_cycle ?? 0) - (b.agr.formed_cycle ?? 0);
+    if (fc !== 0) return fc;
+    return a.agr.agreement_id.localeCompare(b.agr.agreement_id);
+  });
+
+  const chosen = candidates[0];
+  const agr = chosen.agr;
+  const idx = chosen.clause_index;
+  const clause = agr.terms!.machine!.resource_commitments![idx];
+  const already = Math.max(0, Math.floor(agr.commitment_progress?.[idx] ?? 0));
+  const remaining = Math.max(0, clause.amount - already);
+  const credited = Math.min(remaining, rawAmt);
+  if (credited <= 0) return null;
+
+  agr.commitment_progress = agr.commitment_progress || {};
+  agr.commitment_progress[idx] = already + credited;
+  agr.fulfillment_ledger = agr.fulfillment_ledger || [];
+  agr.fulfillment_ledger.push({
+    source_id: sourceId,
+    clause_index: idx,
+    from_id: input.from_id,
+    to_id: input.to_id,
+    resource,
+    amount: credited,
+    cycle: input.cycle,
+    kind: input.kind,
+  });
+
+  let fulfilled_now = false;
+  if (isAgreementFullyPerformed(agr) && agreementExpiresCycle(agr) === undefined) {
+    agr.status = "FULFILLED";
+    agr.closed_cycle = input.cycle;
+    agr.outcome_reason = "FULFILLED";
+    fulfilled_now = true;
+  }
+  return { agreement_id: agr.agreement_id, clause_index: idx, credited, fulfilled_now };
+}
+
+export function firstMissedCommitmentClause(
+  agr: FormalAgreement,
+  cycle: number,
+): { index: number; clause: ResourceCommitmentClause } | undefined {
+  if (agr.status !== "ACTIVE" || agr.agreement_type !== "RESOURCE_COMMITMENT") return undefined;
+  const clauses = agr.terms?.machine?.resource_commitments || [];
+  const missed: Array<{ index: number; clause: ResourceCommitmentClause }> = [];
+  for (let idx = 0; idx < clauses.length; idx += 1) {
+    const clause = clauses[idx];
+    const done = Math.max(0, Math.floor(agr.commitment_progress?.[idx] ?? 0));
+    if (done < clause.amount && cycle > clause.by_cycle) {
+      missed.push({ index: idx, clause });
+    }
+  }
+  if (!missed.length) return undefined;
+  missed.sort((a, b) => a.clause.by_cycle - b.clause.by_cycle || a.index - b.index);
+  return missed[0];
+}
+
 export function missedCommitments(
   agreements: Record<string, FormalAgreement> | undefined,
   cycle: number,
 ): FormalAgreement[] {
+  return Object.values(agreements || {}).filter(
+    (a) => firstMissedCommitmentClause(a, cycle) !== undefined,
+  );
+}
+
+export function expiredAgreements(
+  agreements: Record<string, FormalAgreement> | undefined,
+  cycle: number,
+): FormalAgreement[] {
   return Object.values(agreements || {}).filter((a) => {
-    if (a.status !== "ACTIVE" || a.agreement_type !== "RESOURCE_COMMITMENT") return false;
-    return (a.terms?.machine.resource_commitments || []).some((c) => cycle > c.by_cycle);
+    if (a.status !== "ACTIVE") return false;
+    const exp = agreementExpiresCycle(a);
+    return exp !== undefined && cycle > exp;
   });
+}
+
+export function buildAgreementBrokenPayload(input: {
+  sequence: number;
+  cycle: number;
+  agreement: FormalAgreement;
+  broken_by: string;
+  reason: AgreementReason;
+  breach_type: "COMMITMENT_MISS" | "EXPLICIT_TERMINATION" | "CONTEST_VIOLATION";
+  penalty: number;
+}): {
+  breach_id: string;
+  agreement_id: string;
+  broken_by: string;
+  party_ids: string[];
+  reason: AgreementReason;
+  breach_type: "COMMITMENT_MISS" | "EXPLICIT_TERMINATION" | "CONTEST_VIOLATION";
+  influence_delta_by_party: Record<string, number>;
+  release_commitments: true;
+  visibility: "PUBLIC";
+} {
+  const penalty = Math.max(1, Math.floor(input.penalty));
+  const party_ids = [...input.agreement.party_ids];
+  const influence_delta_by_party: Record<string, number> = {};
+  for (const pid of party_ids) {
+    influence_delta_by_party[pid] = pid === input.broken_by ? -penalty : 0;
+  }
+  if (!(input.broken_by in influence_delta_by_party)) {
+    influence_delta_by_party[input.broken_by] = -penalty;
+  }
+  return {
+    breach_id: allocateBreachId(input.sequence, input.cycle, input.agreement.agreement_id),
+    agreement_id: input.agreement.agreement_id,
+    broken_by: input.broken_by,
+    party_ids,
+    reason: input.reason,
+    breach_type: input.breach_type,
+    influence_delta_by_party,
+    release_commitments: true,
+    visibility: "PUBLIC",
+  };
 }

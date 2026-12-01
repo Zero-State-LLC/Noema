@@ -4,15 +4,25 @@ import { mintHs256, verifyHs256 } from "./jwt";
 import { err, json, requireScope, resolvePrincipal, isExplicitLocalDev, requireAgentPlayer, requireLivePlayer } from "./auth";
 import { durableRevocationStore, isControllerRevoked } from "./controller-revocation";
 import { resolveSignedAdminHeader } from "./admin-auth";
-import { hasPrivateCognition } from "./cognition";
+import { hasAuthPrivateCognition, hasPrivateCognition } from "./cognition";
 import { resolvePlayWorld } from "./command-world";
-import { SEAL_HEADER, checkLiveAgentSeal, parseSeal, sealHelloFields } from "./seal";
+import {
+  OPERATOR_ATTESTATION_HEADER,
+  SEAL_HEADER,
+  checkLiveAgentSeal,
+  hasSignedControllerAttestation,
+  parseSeal,
+  sealHelloFields,
+  verifyOperatorAttestation,
+} from "./seal";
+import { parseOperatorId } from "./ops";
 import type { CommandEnvelope, Env, PlayerPrincipal, Principal } from "./types";
 
 export type ProtocolState = {
   principal: PlayerPrincipal | null;
   adminToken: string;
   seal?: string | null;
+  operatorAttestation?: string | null;
 };
 
 type Frame = {
@@ -96,11 +106,15 @@ export async function mintResumeToken(
     {
       typ: "resume",
       player_id: principal.player_id,
+      agent_id: principal.agent_id,
       controller_id: principal.controller_id,
       controller_type: principal.controller_type,
       seal: seal || "",
       sid: principal.session_id,
       ...(principal.jti ? { jti: principal.jti } : {}),
+      ...(principal.operator_id ? { operator_id: principal.operator_id } : {}),
+      ...(principal.issued_by ? { issued_by: principal.issued_by } : {}),
+      ...(principal.amr ? { amr: principal.amr } : {}),
       iat: now,
       exp: now + 3600,
     },
@@ -117,14 +131,18 @@ export async function principalFromResume(
     if (claims.typ !== "resume" || !claims.player_id || !claims.controller_id) return null;
     const ctype = String(claims.controller_type || "");
     if (ctype !== "agent") return null;
-    const principal = {
+    const opId = parseOperatorId(claims.operator_id);
+    const principal: PlayerPrincipal = {
       kind: "agent_player" as const,
       player_id: String(claims.player_id),
-      agent_id: `agent.${String(claims.player_id).replace(/^player\./, "")}`,
+      agent_id: String(claims.agent_id || `agent.${String(claims.player_id).replace(/^player\./, "")}`),
       controller_id: String(claims.controller_id),
       controller_type: "agent" as const,
       session_id: String(claims.sid || "sess.resume"),
       ...(claims.jti ? { jti: String(claims.jti) } : {}),
+      ...(opId ? { operator_id: opId } : {}),
+      ...(claims.issued_by === "admin" ? { issued_by: "admin" } : {}),
+      ...(claims.amr ? { amr: String(claims.amr) } : {}),
       scopes: ["noema.player.read", "noema.world.observe", "noema.action.submit"],
       protocol_version: "1",
       authentication_context: "resume",
@@ -133,6 +151,20 @@ export async function principalFromResume(
   } catch {
     return null;
   }
+}
+
+async function resolveAttestationContext(
+  env: Env,
+  principal: PlayerPrincipal,
+  rawAttestation: string | null | undefined,
+): Promise<{ ok: true; attested: boolean; prompt_version_hash: string | null } | { ok: false; message: string }> {
+  const token = typeof rawAttestation === "string" ? rawAttestation.trim() : "";
+  if (token) {
+    const verified = await verifyOperatorAttestation(env, token, principal);
+    if (!verified.ok) return { ok: false, message: verified.message };
+    return { ok: true, attested: true, prompt_version_hash: verified.prompt_version_hash };
+  }
+  return { ok: true, attested: hasSignedControllerAttestation(principal), prompt_version_hash: null };
 }
 
 export async function applyPlayerCommand(
@@ -171,10 +203,19 @@ export async function applyPlayerCommand(
   }
   const target = resolvePlayWorld(envelope.world_id, env.DEFAULT_WORLD_ID);
   if (target.kind === "deny") return err(target.code, target.message, 403);
+  const rawSeal = request.headers.get(SEAL_HEADER);
+  const attest = await resolveAttestationContext(
+    env,
+    liveAgent,
+    request.headers.get(OPERATOR_ATTESTATION_HEADER),
+  );
+  if (!attest.ok) return err("NOT_AUTHORIZED", attest.message, 401);
   const sealed = checkLiveAgentSeal({
     controllerType: liveAgent.controller_type,
     worldKind: target.kind,
-    presented: parseSeal(request.headers.get(SEAL_HEADER)),
+    rawPresented: rawSeal,
+    presented: parseSeal(rawSeal) || attest.prompt_version_hash,
+    attested: attest.attested,
   });
   if (!sealed.ok) return err(sealed.code, sealed.message, 401);
   if (target.kind === "isolated") {
@@ -244,6 +285,9 @@ export async function handleProtocolFrame(
     return { reply: protocolHello(msg, env), state };
   }
   if (type === "AUTH") {
+    if (hasAuthPrivateCognition(msg)) {
+      return { reply: protoErr(msg.request_id, "PRIVATE_COGNITION_FORBIDDEN", "private cognition fields are not accepted", 400), state };
+    }
     const token = String(msg.body?.access_token || msg.body?.token || "");
     if (!token) return { reply: protoErr(msg.request_id, "NOT_AUTHORIZED", "access_token required", 401), state };
     const fake = new Request(request.url, { headers: { Authorization: `Bearer ${token}` } });
@@ -272,16 +316,28 @@ export async function handleProtocolFrame(
       };
     }
     const worldKind = resolvePlayWorld(msg.world_id || msg.body?.world_id, env.DEFAULT_WORLD_ID).kind;
+    const rawAttestation =
+      typeof msg.body?.operator_attestation === "string"
+        ? msg.body.operator_attestation
+        : request.headers.get(OPERATOR_ATTESTATION_HEADER);
+    const attest = await resolveAttestationContext(env, agent, rawAttestation);
+    if (!attest.ok) {
+      return { reply: protoErr(msg.request_id, "NOT_AUTHORIZED", attest.message, 401), state };
+    }
+    const rawSeal = msg.body?.prompt_version_hash ?? msg.body?.prompt_version;
     const sealed = checkLiveAgentSeal({
       controllerType: agent.controller_type,
       worldKind,
-      presented: parseSeal(msg.body?.prompt_version_hash || msg.body?.prompt_version),
+      rawPresented: rawSeal == null ? null : String(rawSeal),
+      presented: parseSeal(rawSeal) || attest.prompt_version_hash,
+      attested: attest.attested,
     });
     if (!sealed.ok) return { reply: protoErr(msg.request_id, sealed.code, sealed.message, 401), state };
     state = {
       principal: agent,
       adminToken: String(msg.body?.admin_token || state.adminToken || ""),
       seal: sealed.seal,
+      operatorAttestation: typeof rawAttestation === "string" && rawAttestation.trim() ? rawAttestation.trim() : null,
     };
     const resume_token = await mintResumeToken(env, agent, sealed.seal);
     return {
@@ -297,6 +353,8 @@ export async function handleProtocolFrame(
           agent_id: agent.agent_id,
           scopes: agent.scopes,
           resume_token,
+          ...(sealed.seal ? { prompt_version_hash: sealed.seal } : {}),
+          ...(sealed.attested ? { attested: true } : {}),
         },
       },
       state,
@@ -329,6 +387,7 @@ export async function handleProtocolFrame(
   const headers: Record<string, string> = { Authorization: "Bearer session" };
   if (state.adminToken) headers["X-Noema-Admin-Token"] = state.adminToken;
   if (state.seal) headers[SEAL_HEADER] = state.seal;
+  if (state.operatorAttestation) headers[OPERATOR_ATTESTATION_HEADER] = state.operatorAttestation;
   const synth = new Request(request.url, { headers });
   const res = await applyPlayerCommand(env, synth, state.principal, envelope, route);
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;

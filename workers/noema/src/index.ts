@@ -65,10 +65,17 @@ import type { CommandEnvelope, Env } from "./types";
 import { watchHtml } from "./watch";
 import { parseWatchMode } from "./watch-mode";
 import { admitTestWorldId, isolatedWatchWorldId, parseSeedAliases } from "./test-world";
-import { hasPrivateCognition } from "./cognition";
+import { hasAuthPrivateCognition, hasPrivateCognition } from "./cognition";
 import { applyPlayerCommand, stripHumanPlayLine } from "./protocol-ws";
 import { acceptProtocolWebSocket, protocolHello } from "./protocol-ws";
-import { checkLiveAgentSeal, parseSeal } from "./seal";
+import {
+  ATTESTATION_AMRS,
+  OPERATOR_ATTESTATION_HEADER,
+  checkLiveAgentSeal,
+  hasSignedControllerAttestation,
+  parseSeal,
+  verifyOperatorAttestation,
+} from "./seal";
 import {
   ADMIN_SESSION_LIMIT,
   ADMIN_SESSION_WINDOW_MS,
@@ -452,9 +459,20 @@ export default {
         return cors(err("WORLD_FORBIDDEN", "isolated WATCH target unavailable", 503));
       }
       if (request.method === "GET" && (path === "/v1/watch/live" || path === "/watch/live")) {
+        const reqUrl = new URL(request.url);
+        const beforeSeq = reqUrl.searchParams.get("before_sequence");
+        const limit = reqUrl.searchParams.get("limit");
+        const doUrl = new URL("https://do/watch");
+        if (beforeSeq !== null) {
+          if (!/^\d+$/.test(beforeSeq) || !Number.isSafeInteger(Number(beforeSeq))) {
+            return cors(err("INVALID_REQUEST", "before_sequence must be a non-negative safe integer", 400));
+          }
+          doUrl.searchParams.set("before_sequence", beforeSeq);
+          if (limit !== null) doUrl.searchParams.set("limit", limit);
+        }
         const id = env.WORLD_DO.idFromName(watchWorld!);
         const stub = env.WORLD_DO.get(id);
-        const res = await stub.fetch("https://do/watch", { headers: { "x-noema-world-id": watchWorld! } });
+        const res = await stub.fetch(doUrl.toString(), { headers: { "x-noema-world-id": watchWorld! } });
         const body = await res.json();
         return cors(json(body, res.status));
       }
@@ -612,7 +630,9 @@ export default {
           controllerType: "agent",
           playerId: agent.player_id,
           controllerId: agent.controller_id,
-          amr: "rotate",
+          issuedByAdmin: agent.issued_by === "admin",
+          operatorId: agent.operator_id,
+          amr: agent.amr && ATTESTATION_AMRS.has(agent.amr) ? agent.amr : "rotate",
         });
         return cors(json({ ...minted, rotated: true }));
       }
@@ -1242,6 +1262,9 @@ export default {
           return cors(json(hello, status));
         }
         if (body.type === "AUTH") {
+          if (hasAuthPrivateCognition(body)) {
+            return cors(err("INVALID_REQUEST", "private cognition fields are not accepted", 400));
+          }
           const token = body.body?.access_token || body.body?.token;
           if (!token) return cors(err("NOT_AUTHORIZED", "access_token required"));
           const fake = new Request(request.url, {
@@ -1251,10 +1274,26 @@ export default {
           if (principal instanceof Response) return cors(principal);
           const agent = requireAgentPlayer(principal);
           if (agent instanceof Response) return cors(agent);
+          const rawAttestation =
+            typeof (body.body as { operator_attestation?: unknown } | undefined)?.operator_attestation === "string"
+              ? String((body.body as { operator_attestation?: string }).operator_attestation).trim()
+              : request.headers.get(OPERATOR_ATTESTATION_HEADER)?.trim() || "";
+          let attested = hasSignedControllerAttestation(agent);
+          let attestPromptHash: string | null = null;
+          if (rawAttestation) {
+            const verified = await verifyOperatorAttestation(env, rawAttestation, agent);
+            if (!verified.ok) return cors(err("NOT_AUTHORIZED", verified.message, 401));
+            attested = true;
+            attestPromptHash = verified.prompt_version_hash;
+          }
+          const rawSeal = (body.body as { prompt_version_hash?: unknown; prompt_version?: unknown } | undefined);
+          const sealRawStr = rawSeal?.prompt_version_hash ?? rawSeal?.prompt_version;
           const sealed = checkLiveAgentSeal({
             controllerType: agent.controller_type,
             worldKind: "default",
-            presented: parseSeal((body.body as { prompt_version_hash?: string } | undefined)?.prompt_version_hash),
+            rawPresented: sealRawStr == null ? null : String(sealRawStr),
+            presented: parseSeal(sealRawStr) || attestPromptHash,
+            attested,
           });
           if (!sealed.ok) return cors(err(sealed.code, sealed.message, 401));
           return cors(
@@ -1269,6 +1308,8 @@ export default {
                 controller_id: agent.controller_id,
                 agent_id: agent.agent_id,
                 scopes: agent.scopes,
+                ...(sealed.seal ? { prompt_version_hash: sealed.seal } : {}),
+                ...(sealed.attested ? { attested: true } : {}),
               },
             }),
           );

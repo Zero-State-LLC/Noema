@@ -4,8 +4,10 @@ import { isHiddenRoom } from "./construction";
 import { persistDeepTime } from "./deep-time";
 import type { Cycle0World, GenesisResult } from "./genesis";
 import {
+  MAX_WATCH_HISTORY_LIMIT,
   buildWatchLive,
   heldFromSnapshot,
+  projectPublicWatchHistory,
   type HeldHeadline,
   type WatchPlayerIn,
   type WatchRoomIn,
@@ -443,13 +445,8 @@ export class NoemaWorldDO {
     return pending;
   }
 
-  private async buildWatchSnapshot() {
-    await this.load();
-    if (!(await this.verifyCommandProjection())) throw new CommandProjectionUnavailable();
-    const startEpoch = this.watchCacheEpoch;
-    const marker = this.watchFreshnessMarker(this.meta!);
-    const digestEvents = (await this.state.storage.get<DigestEvent[]>("digest_events")) || [];
-    const players: WatchPlayerIn[] = Object.entries(this.world!.players || {}).map(([player_id, p]) => ({
+  private toWatchPlayers(): WatchPlayerIn[] {
+    return Object.entries(this.world!.players || {}).map(([player_id, p]) => ({
       player_id,
       handle: p.handle,
       room_id: p.room_id,
@@ -461,6 +458,9 @@ export class NoemaWorldDO {
       practice: p.practice,
       focus: p.focus,
     }));
+  }
+
+  private toWatchSourceEvents(windowEvents: DigestEvent[]): WatchSourceEvent[] {
     const msgById = new Map<string, { sender_id?: string; recipient_id?: string; text?: string }>();
     for (const m of this.world!.messages || []) {
       if (m && typeof m.message_id === "string" && m.message_id) {
@@ -471,7 +471,6 @@ export class NoemaWorldDO {
         });
       }
     }
-    const windowEvents = digestEvents.slice(-80);
     for (const ev of windowEvents) {
       if (String(ev.event_type || "").toUpperCase() === "MESSAGE" && typeof ev.payload?.message_id === "string") {
         const mid = ev.payload.message_id;
@@ -488,7 +487,7 @@ export class NoemaWorldDO {
         }
       }
     }
-    const events: WatchSourceEvent[] = windowEvents.map((ev) => {
+    return windowEvents.map((ev) => {
       const playerRec = ev.player_id ? this.world!.players[ev.player_id] : undefined;
       const evType = String(ev.event_type || "").toUpperCase();
       let payload = ev.payload;
@@ -527,6 +526,38 @@ export class NoemaWorldDO {
         payload,
       };
     });
+  }
+
+  private async watchHistorySnapshot(beforeSequence: number, limit?: number) {
+    await this.load();
+    if (!(await this.verifyCommandProjection())) throw new CommandProjectionUnavailable();
+    const digestEvents = (await this.state.storage.get<DigestEvent[]>("digest_events")) || [];
+    const players = this.toWatchPlayers();
+    const candidateWindow = digestEvents.filter((ev) => ev.sequence < beforeSequence).slice(-80);
+    const events = this.toWatchSourceEvents(candidateWindow);
+    return projectPublicWatchHistory({
+      world_id: this.world!.world_id,
+      cycle: this.world!.cycle,
+      sequence: this.world!.sequence,
+      rooms: this.world!.rooms as Record<string, WatchRoomIn>,
+      players,
+      events,
+      before_sequence: beforeSequence,
+      limit,
+    });
+  }
+
+  private async buildWatchSnapshot() {
+    await this.load();
+    if (!(await this.verifyCommandProjection())) throw new CommandProjectionUnavailable();
+    const startEpoch = this.watchCacheEpoch;
+    const marker = this.watchFreshnessMarker(this.meta!);
+    const digestEvents = (await this.state.storage.get<DigestEvent[]>("digest_events")) || [];
+    const players = this.toWatchPlayers();
+    const events = this.toWatchSourceEvents(digestEvents.slice(-80));
+    const publicAgreements = Object.values(this.world!.agreements || {}).filter(
+      (a) => a.status === "ACTIVE" && a.visibility === "PUBLIC",
+    );
     const reconstructions = Object.values(this.world!.reconstructions || {}).map((r) => ({
       fidelity: r.fidelity,
       // Preserve optional stored adapter data without inventing a Controller
@@ -571,10 +602,24 @@ export class NoemaWorldDO {
         ),
       ],
       rumor: this.world!.rumor,
-      organizations: Object.values(this.world!.organizations || {}).map((o) => ({
-        org_id: o.org_id,
-        name: o.name,
-        offices: o.offices,
+      organizations: Object.values(this.world!.organizations || {}).map((o) => {
+        const memberSet = new Set((o.members || []).map((m) => m.agent_id));
+        const orgAgreementCount = publicAgreements.filter(
+          (a) => (a.party_ids || []).some((pid) => pid === o.org_id || memberSet.has(pid)),
+        ).length;
+        return {
+          org_id: o.org_id,
+          name: o.name,
+          status: o.status,
+          offices: o.offices,
+          public_notice: o.public_notice,
+          active_agreement_count: orgAgreementCount,
+        };
+      }),
+      agreements: publicAgreements.map((a) => ({
+        status: a.status,
+        visibility: a.visibility,
+        party_ids: a.party_ids,
       })),
       // Let the public builder select both fields after checking visibility.
       reconstructions,
@@ -1062,6 +1107,29 @@ export class NoemaWorldDO {
     if (request.method === "GET" && path.endsWith("/watch")) {
       const forbidden = await this.bindIsolatedWatch(request);
       if (forbidden) return forbidden;
+      const beforeParam = url.searchParams.get("before_sequence");
+      if (beforeParam !== null) {
+        const beforeSeq = Number(beforeParam);
+        if (!/^\d+$/.test(beforeParam) || !Number.isSafeInteger(beforeSeq)) {
+          return Response.json(
+            { error: { code: "INVALID_REQUEST", message: "before_sequence must be a non-negative safe integer" } },
+            { status: 400 },
+          );
+        }
+        const limitParam = url.searchParams.get("limit");
+        let limit = 8;
+        if (limitParam !== null) {
+          const parsedLimit = Number(limitParam);
+          if (!/^\d+$/.test(limitParam) || parsedLimit < 1 || parsedLimit > MAX_WATCH_HISTORY_LIMIT) {
+            return Response.json(
+              { error: { code: "INVALID_REQUEST", message: `limit must be an integer between 1 and ${MAX_WATCH_HISTORY_LIMIT}` } },
+              { status: 400 },
+            );
+          }
+          limit = parsedLimit;
+        }
+        return Response.json(await this.watchHistorySnapshot(beforeSeq, limit));
+      }
       return Response.json(await this.watchSnapshot());
     }
     if (request.method === "GET" && path.endsWith("/watch-map")) {
@@ -2725,16 +2793,63 @@ export class NoemaWorldDO {
     return (await this.state.storage.get<DigestConfig>("digest_config")) || { ...DEFAULT_DIGEST_CONFIG };
   }
 
+  private resolveDigestEventPlayerId(
+    ev: { event_type: string; payload?: Record<string, unknown> },
+    fallbackPlayerId: string,
+  ): string | undefined {
+    const p = ev.payload || {};
+    const strPlayer = (v: unknown): string | undefined =>
+      typeof v === "string" && v.startsWith("player.") ? v : undefined;
+    for (const key of [
+      "player_id",
+      "actor_id",
+      "accepted_by",
+      "proposer_id",
+      "rejected_by",
+      "cancelled_by",
+      "declarer_id",
+      "sender_id",
+      "attester_id",
+      "broken_by",
+      "founder_id",
+      "creator_id",
+      "agent_id",
+    ]) {
+      const hit = strPlayer(p[key]);
+      if (hit) return hit;
+    }
+    if (String(ev.event_type || "").toUpperCase() === "RESOURCE_TRANSFER") {
+      if (p.kind === "harvest") {
+        const harvester = strPlayer(p.to_id);
+        if (harvester) return harvester;
+      }
+      const fromPlayer = strPlayer(p.from_id);
+      if (fromPlayer) return fromPlayer;
+      const toPlayer = strPlayer(p.to_id);
+      if (toPlayer) return toPlayer;
+    }
+    if (typeof p.last_repair_handle === "string" && p.last_repair_handle.trim()) {
+      const targetHandle = p.last_repair_handle.trim();
+      for (const [id, rec] of Object.entries(this.world?.players || {})) {
+        if (rec.handle === targetHandle) return id;
+      }
+    }
+    if (fallbackPlayerId === "player.system-tempo") return undefined;
+    return fallbackPlayerId || undefined;
+  }
+
   private async recordDigestEvents(
     principal: PlayerPrincipal,
     events: NonNullable<CommandResult["events"]>,
     cycle: number,
     deduplicate = false,
   ): Promise<void> {
-    const handle = this.world?.players[principal.player_id]?.handle;
     const now = Date.now();
-    const fallbackRoom = this.world?.rooms[this.world.players[principal.player_id]?.room_id || ""]?.name;
     const rows: DigestEvent[] = events.map((ev) => {
+      const effectivePlayerId = this.resolveDigestEventPlayerId(ev, principal.player_id);
+      const actorRec = effectivePlayerId ? this.world?.players[effectivePlayerId] : undefined;
+      const actorHandle = actorRec?.handle;
+      const actorFallbackRoom = actorRec?.room_id ? this.world?.rooms[actorRec.room_id]?.name : undefined;
       const payloadRoom =
         typeof ev.payload?.room_id === "string" ? this.world?.rooms[ev.payload.room_id]?.name : undefined;
       return {
@@ -2742,10 +2857,13 @@ export class NoemaWorldDO {
         event_type: ev.event_type,
         sequence: ev.sequence,
         cycle,
-        player_id: principal.player_id,
-        handle,
+        ...(effectivePlayerId ? { player_id: effectivePlayerId } : {}),
+        ...(actorHandle ? { handle: actorHandle } : {}),
         at: now,
-        payload: { ...(ev.payload || {}), room_name: payloadRoom || fallbackRoom },
+        payload: {
+          ...(ev.payload || {}),
+          ...((payloadRoom || actorFallbackRoom) ? { room_name: payloadRoom || actorFallbackRoom } : {}),
+        },
       };
     });
     const prev = (await this.state.storage.get<DigestEvent[]>("digest_events")) || [];

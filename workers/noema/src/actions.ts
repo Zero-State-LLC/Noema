@@ -57,6 +57,7 @@ import {
   parseAgreementReason,
   parseAgreementType,
   samePair,
+  type AgreementTerms,
   type FormalAgreement,
 } from "./diplomacy";
 import {
@@ -629,6 +630,7 @@ export type CanonicalAction =
         agreement_type?: string;
         party_ids?: string[];
         agreement_id?: string;
+        terms?: AgreementTerms;
         subject_entity_id?: string;
         subject_id?: string;
         archive_claim?: "DESTROYED" | "OPERATING";
@@ -785,12 +787,43 @@ export function isOrgMember(org: Organization, playerId: string): boolean {
   return (org.members || []).some((x) => x.agent_id === playerId);
 }
 
+/** Finite upper bound on agent influence (RFC-0146 / Noema#1003). */
+export const MAX_INFLUENCE = 100;
+
+/** Clamp budgets.influence to a finite integer in [0, MAX_INFLUENCE]. */
+export function clampInfluence(raw: number | undefined, cap = MAX_INFLUENCE): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return 0;
+  return Math.min(cap, Math.max(0, Math.floor(raw)));
+}
+
+/** Credit finite integer influence capped at MAX_INFLUENCE. Returns actual integer delta applied. */
+export function creditBoundedInfluence(
+  budgets: Budgets,
+  delta: number,
+  cap = MAX_INFLUENCE,
+): number {
+  const before = clampInfluence(budgets.influence, cap);
+  const add = Number.isFinite(delta) ? Math.max(0, Math.floor(delta)) : 0;
+  const after = Math.min(cap, before + add);
+  budgets.influence = after;
+  return after - before;
+}
+
+/** Filter predicate removing advisory-only ORG_OFFICE_ACT.rule_decision entries from live affordances. */
+export function isAdvisoryRuleDecisionAffordance(a: Pick<Affordance, "action" | "operation" | "cmd"> & Record<string, unknown>): boolean {
+  const act = String(a.action || "").toUpperCase();
+  const op = String(a.operation || "").toUpperCase();
+  if (act !== "ORG_OFFICE_ACT" && op !== "ORG_OFFICE_ACT") return false;
+  if ("rule_decision" in a && a.rule_decision !== undefined) return true;
+  return /\brule_decision\b/i.test(String(a.cmd || ""));
+}
+
 export function cloneBudgets(b?: Partial<Budgets> | null): Budgets {
   return {
     attention: Math.max(0, Math.floor(b?.attention ?? DEFAULT_BUDGETS.attention)),
     compute: Math.max(0, Math.floor(b?.compute ?? DEFAULT_BUDGETS.compute)),
     energy: Math.max(0, Math.floor(b?.energy ?? DEFAULT_BUDGETS.energy)),
-    influence: Math.max(0, Math.floor(b?.influence ?? DEFAULT_BUDGETS.influence)),
+    influence: clampInfluence(b?.influence ?? DEFAULT_BUDGETS.influence),
     storage: Math.max(0, Math.floor(b?.storage ?? DEFAULT_BUDGETS.storage)),
   };
 }
@@ -3254,11 +3287,18 @@ export function normalizeStructuredCommand(
       if (!party_ids.length) {
         return { ok: false, error: "party_ids required", code: "INVALID_REQUEST" };
       }
+      const rawExpires = args.expires_cycle !== undefined ? Number(args.expires_cycle) : undefined;
       return {
         ok: true,
         action: {
           verb: "COMMIT",
-          arguments: { operation: "AGREEMENT_FORM", agreement_type: typ, party_ids },
+          arguments: {
+            operation: "AGREEMENT_FORM",
+            agreement_type: typ,
+            party_ids,
+            ...(args.terms !== undefined ? { terms: args.terms as AgreementTerms } : {}),
+            ...(rawExpires !== undefined ? { expires_cycle: rawExpires } : {}),
+          },
         },
         display: `COMMIT.AGREEMENT_FORM ${typ}`,
       };
@@ -4558,7 +4598,7 @@ export function deriveAffordances(input: {
   const agrTermOk = canPay(budgets, AGREEMENT_TERMINATE_COST);
   for (const agr of agreements) {
     if (!agr.party_ids.includes(selfId)) continue;
-    if (agr.status === "BROKEN") continue;
+    if (agr.status !== "OFFERED" && agr.status !== "ACTIVE") continue;
     if (agr.status === "OFFERED" && agr.offered_by !== selfId) continue;
     const otherId = agr.party_ids.find((id) => id !== selfId) || agr.party_ids[0];
     const other = otherPlayers.find((p) => p.player_id === otherId);
@@ -5574,14 +5614,15 @@ export function deriveAffordances(input: {
     }
   }
 
+  const pruned = out.filter((a) => !isAdvisoryRuleDecisionAffordance(a));
   const emptyStock = (entities || []).some((e) => e.stock_resource && (e.stock_amount ?? 0) <= 0);
   if (emptyStock) {
-    const wait = out.filter((a) => a.action === "WAIT");
-    const rest = out.filter((a) => a.action !== "WAIT");
+    const wait = pruned.filter((a) => a.action === "WAIT");
+    const rest = pruned.filter((a) => a.action !== "WAIT");
     return [...wait, ...rest];
   }
 
-  return out;
+  return pruned;
 }
 
 function contestStakeLine(stake: Record<string, number>): string {

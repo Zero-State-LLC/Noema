@@ -7,9 +7,9 @@ import { enrichEntity } from "../src/actions";
 import { canonicalStateMaterial } from "../src/canonical-state";
 import { applyWorldCommand, type WorldRuntime } from "../src/world-actions";
 
-// RFC-0024 / GC6-S1: PRIVATE and INSTITUTIONAL records are not WATCH evidence.
-// Preserve the existing first-public selection and 0/1 defaults, not an average
-// or a census of independent Controllers. Counts here are stored adapter input.
+// RFC-0024 / GC6-S1 & ADR-0012 (2026-12-01 amendment, OD-02): PRIVATE and INSTITUTIONAL records
+// are not WATCH evidence. Compute the mean fidelity across all PUBLIC reconstructions
+// (0 when absent, rounding to 2 decimals) identically with /v1/watch/map.
 type ReconstructionInput = NonNullable<Parameters<typeof buildWatchLive>[0]["reconstructions"]>[number];
 const privateRecord = { visibility: "PRIVATE", fidelity: 0.91, controllers: 9 };
 const publicZero = { visibility: "PUBLIC", fidelity: 0, controllers: 2 };
@@ -20,8 +20,8 @@ const cases: Array<{ name: string; records: ReconstructionInput[]; fidelity: num
   { name: "public zero before private nonzero", records: [publicZero, privateRecord], fidelity: 0, controllers: 2 },
   { name: "public after private", records: [privateRecord, publicRecord], fidelity: 0.42, controllers: 3 },
   { name: "public before private", records: [publicRecord, privateRecord], fidelity: 0.42, controllers: 3 },
-  { name: "first public zero wins over later public nonzero", records: [publicZero, publicRecord], fidelity: 0, controllers: 2 },
-  { name: "first public nonzero wins over later public zero", records: [publicRecord, publicZero], fidelity: 0.42, controllers: 3 },
+  { name: "mean across public zero and public nonzero", records: [publicZero, publicRecord], fidelity: 0.21, controllers: 2 },
+  { name: "mean across public nonzero and public zero", records: [publicRecord, publicZero], fidelity: 0.21, controllers: 3 },
   { name: "absent public evidence", records: [], fidelity: 0, controllers: 1 },
   { name: "institutional-only", records: [{ ...privateRecord, visibility: "INSTITUTIONAL" }], fidelity: 0, controllers: 1 },
   { name: "unspecified visibility", records: [{ fidelity: 0.88, controllers: 8 }], fidelity: 0, controllers: 1 },
