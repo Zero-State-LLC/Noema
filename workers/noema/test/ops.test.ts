@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import worker from "../src/index";
 import type { Env } from "../src/types";
@@ -495,6 +497,12 @@ describe("OPERATIONS.md health surfaces: /health, /ready, /version", () => {
       ...extra,
     }) as unknown as Parameters<typeof worker.fetch>[1];
 
+  const HOSTED_LIVE = (
+    JSON.parse(readFileSync(join(new URL(".", import.meta.url).pathname, "../../../spec-compat.json"), "utf8")) as {
+      hosted_live: { official_client: string; specs_git: string };
+    }
+  ).hosted_live;
+
   it("/version carries the product, protocol, world and build pins", async () => {
     const env = envWith({ CF_VERSION: { id: "abc123", tag: "v9", timestamp: "2026-08-23T01:00:00Z" } });
     const res = await worker.fetch(new Request("https://noema.guru/version"), env);
@@ -504,14 +512,44 @@ describe("OPERATIONS.md health surfaces: /health, /ready, /version", () => {
     expect(body.world_id).toBe("world.perihelion-reach-3");
     expect(body.worker_version_id).toBe("abc123");
     expect(body.deployed_at).toBe("2026-08-23T01:00:00Z");
+    expect(body.official_client).toBe(HOSTED_LIVE.official_client);
+    expect(body.specs_git).toBe(HOSTED_LIVE.specs_git);
   });
 
-  it("/version omits the build pins rather than guessing when the binding is absent", async () => {
+  it("/version omits the Cloudflare build pins rather than guessing when the binding is absent", async () => {
     const res = await worker.fetch(new Request("https://noema.guru/version"), envWith());
     const body = (await res.json()) as Record<string, unknown>;
     expect(body.worker_version_id).toBeUndefined();
     expect(body.deployed_at).toBeUndefined();
     expect(body.product).toBe("noema");
+    // official_client and specs_git are baked from the deployed source, so
+    // they stay present when CF_VERSION is missing.
+    expect(body.official_client).toBe(HOSTED_LIVE.official_client);
+    expect(body.specs_git).toBe(HOSTED_LIVE.specs_git);
+  });
+
+  it("/version official_client and specs_git match hosted_live and keep existing keys", async () => {
+    const env = envWith({ CF_VERSION: { id: "abc123", tag: "v9", timestamp: "2026-08-23T01:00:00Z" } });
+    const res = await worker.fetch(new Request("https://noema.guru/version"), env);
+    const body = (await res.json()) as Record<string, unknown>;
+    const expected = [
+      "product",
+      "stage",
+      "env",
+      "protocol_version",
+      "world_id",
+      "worker_version_id",
+      "deployed_at",
+      "official_client",
+      "specs_git",
+    ];
+    for (const key of expected) {
+      expect(body, `missing ${key}`).toHaveProperty(key);
+    }
+    expect(body.official_client).toMatch(/^noema-client==\d+\.\d+\.\d+$/);
+    expect(body.specs_git).toMatch(/^[0-9a-f]{40}$/);
+    expect(body.official_client).toBe(HOSTED_LIVE.official_client);
+    expect(body.specs_git).toBe(HOSTED_LIVE.specs_git);
   });
 
   it("/health stays a liveness check and carries no build pin", async () => {
@@ -523,5 +561,7 @@ describe("OPERATIONS.md health surfaces: /health, /ready, /version", () => {
     expect(body.status).toBe("ok");
     expect(body.worker_version_id).toBeUndefined();
     expect(body.deployed_at).toBeUndefined();
+    expect(body.official_client).toBeUndefined();
+    expect(body.specs_git).toBeUndefined();
   });
 });
