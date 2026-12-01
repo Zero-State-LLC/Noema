@@ -382,7 +382,7 @@ export async function runLocalAcceptance(options) {
     check("native bootstrap harvest uses real source", harvest.events?.some(e => e.event_type === "RESOURCE_TRANSFER"
       && e.payload?.kind === "harvest" && e.payload?.from_id === "entity.acceptance-source"
       && e.payload?.resource === "materials" && e.payload?.amount === 1));
-    assertBudgetDelta(builderReady.observation.budgets, harvest.observation.budgets, { energy: -2, compute: -1, storage: -1, influence: 0.5 });
+    assertBudgetDelta(builderReady.observation.budgets, harvest.observation.budgets, { energy: -2, compute: -1, storage: -1, influence: 1 });
     assert.deepEqual(harvest.events.find(e => e.event_type === "BUDGET_CONSUMED").payload.cost_paid, { energy: 2, compute: 1 });
     check("builder harvest exact all-five budget deltas and committed costs", harvest.events.some(e => e.event_type === "RESOURCE_TRANSFER"
       && e.payload?.to_id === builder.player_id) && harvest.observation.location.entities
@@ -390,8 +390,8 @@ export async function runLocalAcceptance(options) {
     const repairId = `mud-${runId}-repair-builder`;
     const repairArgs = { entity_id: "entity.acceptance-relay" };
     const repair = await command(builder, "REPAIR", repairArgs, { id: repairId, phase: "builder repair original" });
-    // Existing command-entry cloneBudgets floors HARVEST's fractional influence.
-    assertBudgetDelta(harvest.observation.budgets, repair.observation.budgets, { energy: -3, compute: -2, storage: 1, influence: -0.5 });
+    // RFC-0146: HARVEST credits bounded integer +1 influence, so REPAIR incurs no fractional normalization delta.
+    assertBudgetDelta(harvest.observation.budgets, repair.observation.budgets, { energy: -3, compute: -2, storage: 1 });
     assert.deepEqual(repair.events.find(e => e.event_type === "BUDGET_CONSUMED").payload.cost_paid, { energy: 3, compute: 2, storage: 1 });
     check("builder REPAIR exact all-five budget deltas and canonical provenance", repair.events.some(e => e.event_type === "ENTITY_UPDATE"
       && e.payload?.entity_id === repairArgs.entity_id && e.payload?.operation === "REPAIR"
@@ -483,7 +483,7 @@ export async function runLocalAcceptance(options) {
       && secondHarvest.events?.some(e => e.event_type === "ENTITY_UPDATE" && e.payload?.entity_id === "entity.acceptance-source"
         && e.payload?.operation === "HARVEST" && e.payload?.field === "stock_amount" && e.payload?.to === 0)
       && source(secondHarvest.observation)?.stock_amount === 0);
-    assertBudgetDelta(ready.observation.budgets, secondHarvest.observation.budgets, { energy: -2, compute: -1, storage: -1, influence: 0.5 });
+    assertBudgetDelta(ready.observation.budgets, secondHarvest.observation.budgets, { energy: -2, compute: -1, storage: -1, influence: 1 });
     assert.deepEqual(secondHarvest.events.find(e => e.event_type === "BUDGET_CONSUMED").payload.cost_paid, { energy: 2, compute: 1 });
     check("witness harvest exact all-five budget deltas and committed costs", true);
     const secondRepair = await command(witness, "REPAIR", repairArgs, { phase: "replacement repair" });
@@ -491,9 +491,8 @@ export async function runLocalAcceptance(options) {
       && e.payload?.entity_id === repairArgs.entity_id && e.payload?.operation === "REPAIR"
       && e.payload?.actor_id === witness.player_id && e.payload?.last_repair_handle === witness.handle
       && e.payload?.last_repair_cycle === secondRepair.observation.cycle));
-    // HARVEST credits 0.5 influence. The next command's cloneBudgets floors it
-    // (actions.ts), so REPAIR has a -0.5 normalization delta, not an influence cost.
-    assertBudgetDelta(secondHarvest.observation.budgets, secondRepair.observation.budgets, { energy: -3, compute: -2, storage: 1, influence: -0.5 });
+    // RFC-0146: HARVEST credits bounded integer +1 influence, so REPAIR incurs no fractional normalization delta.
+    assertBudgetDelta(secondHarvest.observation.budgets, secondRepair.observation.budgets, { energy: -3, compute: -2, storage: 1 });
     assert.deepEqual(secondRepair.events.find(e => e.event_type === "BUDGET_CONSUMED").payload.cost_paid, { energy: 3, compute: 2, storage: 1 });
     check("witness REPAIR exact all-five budget deltas and committed costs", true);
     const latestPlate = `A maintenance plate names ${witness.handle} as the last repairer.`;
