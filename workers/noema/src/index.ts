@@ -8,6 +8,7 @@
  */
 
 import { adminHtml, adminLoginHtml, adminCallbackHtml } from "./admin";
+import { OFFICIAL_CLIENT, SPECS_GIT } from "./hosted-live-pins";
 import { playReady } from "./ops";
 import {
   adminTokenConfigured,
@@ -407,8 +408,9 @@ export default {
       }
 
       // OPERATIONS.md "Health surfaces": /health is process up, /ready is
-      // world loadable, /version is product/spec/protocol/world pins. The
-      // running build id belongs here, not on /health.
+      // world loadable, /version is product/spec/protocol/world pins plus
+      // the running build id, official_client, and specs_git. The running
+      // build id belongs here, not on /health.
       if (request.method === "GET" && path === "/version") {
         return cors(
           json({
@@ -421,6 +423,11 @@ export default {
             // than guessed so a missing binding never reads as a real pin.
             worker_version_id: env.CF_VERSION?.id,
             deployed_at: env.CF_VERSION?.timestamp,
+            // Baked from spec-compat.json hosted_live at build time so the
+            // live Worker reports the client and Specs pins it was built
+            // with. Omitted when missing, never guessed.
+            official_client: OFFICIAL_CLIENT,
+            specs_git: SPECS_GIT,
           }),
         );
       }
