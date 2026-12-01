@@ -23,3 +23,19 @@ For a converted local replay store, use code that understands its persisted form
 The local format keeps up to the latest 200 JSON replay results in actor/key insertion order. A versioned World pointer, local replay chunks, world state and any supplied metadata update in one Durable Object storage transaction. The combined payload cap is 16 MiB and 512 chunks, with at most 96 KiB per chunk. A rejected write leaves the previous pointer, bytes and replay window in place. A normal OBSERVE can refresh `last_seen_ms` and add a replay entry. Session binding `controlling_session_id` shares the separate presence component. The semantic world component is reused when its bytes match, including during replay-only and presence-only changes.
 
 Use a format-aware build for World export and recovery. The `world` key keeps the world identity for direct binding checks. After conversion it is a manifest, so restoring that key alone is incomplete. Restore its referenced chunks and `world_meta` from the same storage checkpoint, or restore the semantic world from the canonical SQL head with the SQL receipts. Recovery from SQL alone cannot reconstruct the previous local-only replay and presence window. Setting `NOEMA_BOUNDED_REPLAY_STORAGE` off stops new conversions. Already-converted worlds retain the versioned format.
+
+## World snapshot formats
+
+Two formats can be stored under the `world` key. `WorldSnapshotStorage` (workers/noema/src/world-snapshot-storage.ts) detects which one is present on every read, and an ambiguous or malformed root fails closed.
+
+| Root | Written when | Reader |
+| --- | --- | --- |
+| absent or a whole world value (plain) | the world fits in one value | both |
+| `native-tree-v1` manifest (#1004) | default, flag off, world too large for one value | main's `loadWorldSnapshot` |
+| `noema-world-chunks/1` pointer | only with `NOEMA_BOUNDED_REPLAY_STORAGE=1` | the split store |
+
+- **Default.** native-tree-v1 is the default and the production format. When the flag is off and the root is not split, saves go through main's `saveWorldSnapshot` unchanged. `deploy-stage0.sh` enables command receipts only and does not set the storage flag.
+- **Fail-closed checks.** Main's `loadWorldSnapshot` and `saveWorldSnapshot` refuse a split root rather than read or overwrite it. Identity checks read through the same detector.
+- **Forward conversion.** With the flag on, the next save converts a plain or native-tree-v1 world to the split store. The native chunks are deleted in the same transaction.
+- **Turning the flag off.** This does not convert a split world back implicitly. The world stays readable and writable in its split format.
+- **Explicit migration.** `migrate("native-tree-v1")` and `migrate("noema-world-chunks/1")` convert the stored world in one transaction and delete the other format's chunks. Each is idempotent, so a second call reports `changed: false`. Each is fenced against a concurrent writer and leaves the previous rows intact on failure. Converting to the split store keeps the newest 200 replay receipts, the same bound as the live command path. No endpoint invokes migration. Running it against hosted storage is a separately approved operation.
