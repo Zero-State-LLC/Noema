@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { loadPlayerTempoCatalog, nextTempoAlarmAt } from "./player-tempo";
 
-describe("Isolated workerd tempo alarm & WebSocket hibernation proof (#777)", () => {
+describe("Pure tempo catalog and JSON attachment checks (#777, not platform proof)", () => {
   it("loads player tempo catalog and returns null alarm when tempo state is absent", () => {
     const catalog = loadPlayerTempoCatalog();
     expect(catalog.ok).toBe(true);
     expect(nextTempoAlarmAt(undefined, 1_700_000_000_000)).toBeNull();
   });
 
-  it("preserves WebSocket hibernation attachment metadata across serialize/deserialize", () => {
+  it("round-trips attachment-shaped JSON without exercising a WebSocket", () => {
     const attachment = {
       role: "watch",
       world_id: "test.hosted-canonical.hibernation",

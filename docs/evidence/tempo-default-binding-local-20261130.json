@@ -1,0 +1,41 @@
+{
+  "schema": "tempo-platform-local/v1",
+  "target_kind": "default",
+  "scenarios": [
+    {
+      "mode": "overlap-http-first",
+      "evidence": "local-real-workerd-HTTP-WebSocket",
+      "synthetic_rest": true,
+      "auth_resume": "observed",
+      "keyed_overlap": "one-settlement-identical-receipts",
+      "canonical_snapshot_convergence": true,
+      "principal_separation": "observed",
+      "invalid_resume": "refused",
+      "human_inhabit_issuance": "refused",
+      "stale_access_retained_and_resume": "refused-after-rotation",
+      "later_AUTH_principal": "observed",
+      "move_events": 2,
+      "hibernation": "not_observed",
+      "hosted_G5": "not_run"
+    },
+    {
+      "mode": "overlap-ws-first",
+      "evidence": "local-real-workerd-HTTP-WebSocket",
+      "synthetic_rest": true,
+      "auth_resume": "observed",
+      "keyed_overlap": "one-settlement-identical-receipts",
+      "canonical_snapshot_convergence": true,
+      "principal_separation": "observed",
+      "invalid_resume": "refused",
+      "human_inhabit_issuance": "refused",
+      "stale_access_retained_and_resume": "refused-after-rotation",
+      "later_AUTH_principal": "observed",
+      "move_events": 2,
+      "hibernation": "not_observed",
+      "hosted_G5": "not_run"
+    }
+  ],
+  "duration_ms": 1360,
+  "runtime_disposed": true,
+  "hosted_G5": "not_run"
+}

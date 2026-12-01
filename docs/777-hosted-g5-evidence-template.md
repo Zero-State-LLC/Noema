@@ -21,3 +21,16 @@ A completed read/pin/wait/read returns `RAW_OBSERVATIONS_ONLY` (exit 0), **not o
 | WebSocket hibernation | not_run | Required socket/instance/post-idle protocol is not implemented. |
 
 Maintained tests in `workers/noema/test/hosted-g5-probe.test.ts` cover CLI admission and loopback HTTP transport controls plus injected synthetic evidence checks. These are **not hosted proof**, and loopback HTTP sentinels are not the real Worker runtime. Existing local fixture tests that call `alarm()` or hibernation handlers directly likewise do not prove hosted behavior. The coordinator owns real local Worker acceptance, full-suite and generated-declaration checks, graph refresh and publication. A real #777 campaign still requires a separately scoped isolated target and authorization. Production behavior remains unchanged.
+
+## Subsequent local-only platform qualification
+
+`docs/TEMPO-PLATFORM-QUALIFICATION-20261130.md` and its retained JSON receipt document
+an opt-in private Miniflare/workerd bundle with actual storage-alarm delivery and
+actual HTTP/WebSocket application handlers. Those local results use synthetic
+REST settlement acknowledgements, do not change this runner's admission rules,
+and are not hosted G5, SQL arbitration, eviction, or hibernation proof. The
+separate default-target overlap reproduction was retained RED, then repaired by
+coordinator-authorized TDD with persistent authenticated HTTP duplicate regressions
+and strict entire-canonical-snapshot convergence for both actual HTTP/WS orders.
+That local repair does not upgrade any hosted evidence. Hosted slice 25 remains BLOCKED on explicit isolated-target and
+campaign authorization, with a concrete bounded handoff in that document.

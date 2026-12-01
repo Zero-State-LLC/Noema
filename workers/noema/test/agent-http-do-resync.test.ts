@@ -44,9 +44,7 @@ describe("mounted command settlement resynchronization", () => {
           return Response.json({ ok: false, code }, { status: 409 });
         }
         if (commits.length > 2) {
-          expect(body.p_settlement_id).toBe(commits[1].p_settlement_id);
-          expect(body.p_events).toEqual(commits[1].p_events);
-          return Response.json({ ok: true, revision: head.revision, sequence: head.sequence, idempotent: true });
+          throw new Error("Cached HTTP replay must not rebuild a settlement at the new head");
         }
         acceptedEvents = body.p_events;
         head = { ...head, revision: 8, sequence: body.p_state_json.sequence, state_json: structuredClone(body.p_state_json) };
@@ -78,7 +76,7 @@ describe("mounted command settlement resynchronization", () => {
     expect(accepted.players["player.boundary"].budgets.energy).toBe(energy - 1);
     const replay = await h.hit("/v1/command", body, token);
     expect(await replay.json()).toEqual(result);
-    expect(commits).toHaveLength(3); // RPC replays the same settlement, fake RPC deduplicates like SQL.
+    expect(commits).toHaveLength(2); // Cached outcome is reused, not recommitted with changed revision/lineage.
     expect(acceptedEvents.filter(event => event.event_type === "MOVE")).toHaveLength(1);
     expect((await h.persistedWorld())!.players["player.boundary"].budgets.energy).toBe(energy - 1);
     expect(unexpected).toEqual([]);

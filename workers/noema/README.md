@@ -80,13 +80,19 @@ cd workers/noema
 npm install
 npm run dev          # wrangler dev → http://127.0.0.1:8787
 NOEMA_ENV=production npm run deploy   # production must set env explicitly
-npm test             # unit (JWT)
+npm test             # Worker regression suite, no Docker requirement
+npm run acceptance:settlement:sql
+                     # opt-in isolated PostgreSQL replay/concurrency checks
+npm run acceptance:settlement:http
+                     # opt-in authenticated local workerd + PostgreSQL checks
 npm run smoke        # loopback wrangler dev only; uses local dev-token
 npm run acceptance:mud:local -- --artifacts "$HOME/.cache/noema-mud-acceptance"
                      # fresh local workerd, supported writers, real restart and expiry
 BASE=https://<preview>.workers.dev PLAYER_TOKEN=… ADMIN_TOKEN=… npm run smoke:hosted
                      # isolated preview verification; refuses noema.guru
 ```
+
+See [Settlement outcome binding](../../docs/SETTLEMENT-OUTCOME-BINDING-988.md) for the local SQL/HTTP replay checks and their evidence limits. These commands require Docker and an already-installed `postgres:17` image. They never pull images or target a hosted database.
 
 See [Local MUD acceptance](../../docs/MUD-LOCAL-ACCEPTANCE.md) for the isolated server-conformance workflow and its limits. It does not deploy or qualify a product client or hosted settlement.
 

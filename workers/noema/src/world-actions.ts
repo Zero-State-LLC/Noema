@@ -1979,7 +1979,15 @@ const PROTOCOL_VERBS = new Set([
 /** Admission mode (see GLOSSARY.md). "hosted" is the default; only "developer" enables developer text tooling. */
 export type AdmissionMode = "hosted" | "developer";
 
+export type ResolvedTempoOutcome = {
+  player_id: string;
+  idempotency_key: string;
+  result: CommandResult;
+};
+
 export type ApplyWorldCommandOptions = {
+  /** Candidate outcomes only, not proof of durable acknowledgement. */
+  onTempoResolved?: (outcomes: ResolvedTempoOutcome[], events: NonNullable<CommandResult["events"]>) => void;
   /** Replay an admitted envelope during RESOLVE. Skip admission and apply verb effects. */
   tempoResolve?: boolean;
   /** Internal lifecycle hold for external reads. Preserve normal idempotent replay. */
@@ -2188,10 +2196,11 @@ export async function runPinnedTempoResolve(
   w: WorldRuntime,
   settle: SettleFn,
   now: number,
-  commit?: (events: NonNullable<CommandResult["events"]>) => Promise<boolean | "SETTLEMENT_RESYNC">,
+  commit?: (events: NonNullable<CommandResult["events"]>, outcomes: ResolvedTempoOutcome[]) => Promise<boolean | "SETTLEMENT_RESYNC">,
   /** Admission mode forwarded to every replayed command. Absent means "hosted". */
-  opts: Pick<ApplyWorldCommandOptions, "admission"> = {},
+  opts: Pick<ApplyWorldCommandOptions, "admission" | "onTempoResolved"> = {},
 ): Promise<{ ok: true; events: NonNullable<CommandResult["events"]> } | { ok: false; result: CommandResult }> {
+  const outcomes: ResolvedTempoOutcome[] = [];
   const snapshot = structuredClone(w);
   markTempoResolveOpen(w, now, "freeze");
   const allEvents: NonNullable<CommandResult["events"]> = [];
@@ -2227,6 +2236,7 @@ export async function runPinnedTempoResolve(
       allEvents.push(...(result.events || []));
       const idem = `${slot.principal.player_id}::${slot.idempotency_key}`;
       w.seen_idempotency[idem] = result;
+      outcomes.push({ player_id: slot.principal.player_id, idempotency_key: slot.idempotency_key, result: structuredClone(result) });
     }
     w.cycle += 1;
     const settleEv = async (ev: {
@@ -2251,7 +2261,7 @@ export async function runPinnedTempoResolve(
     if (commit) {
       let committed: boolean | "SETTLEMENT_RESYNC" = false;
       try {
-        committed = await commit(allEvents);
+        committed = await commit(allEvents, outcomes);
       } catch {
         committed = false;
       }
@@ -2268,6 +2278,7 @@ export async function runPinnedTempoResolve(
       }
       if (!committed) return failClosed("Cycle settlement failed; the cycle is uncommitted.");
     }
+    opts.onTempoResolved?.(outcomes, allEvents);
     return { ok: true, events: allEvents };
   } catch (e) {
     const code = e instanceof Error ? (e as Error & { code?: string }).code : "";
@@ -2306,7 +2317,7 @@ async function admitPinnedTempoIfNeeded(
   const now = opts.now ?? Date.now();
   let adv = advanceTempoAdmissionClock(w, now);
   if (adv.should_resolve) {
-    const resolved = await runPinnedTempoResolve(w, settle, now, undefined, { admission: opts.admission });
+    const resolved = await runPinnedTempoResolve(w, settle, now, undefined, { admission: opts.admission, onTempoResolved: opts.onTempoResolved });
     if (!resolved.ok) return resolved.result;
     adv = advanceTempoAdmissionClock(w, now);
   }
@@ -2326,13 +2337,40 @@ async function admitPinnedTempoIfNeeded(
   const pending = success(w, principal, request_id, [], "Action accepted for this cycle.", false);
   w.seen_idempotency[idem] = pending;
   if (!shouldFreezeTempo(w, now)) return pending;
-  const resolved = await runPinnedTempoResolve(w, settle, now, undefined, { admission: opts.admission });
+  const resolved = await runPinnedTempoResolve(w, settle, now, undefined, { admission: opts.admission, onTempoResolved: opts.onTempoResolved });
   if (!resolved.ok) return resolved.result;
   const applied = w.seen_idempotency[idem] || pending;
   return { ...applied, events: resolved.events };
 }
 
 export async function applyWorldCommand(
+  w: WorldRuntime,
+  principal: PlayerPrincipal,
+  envl: CommandEnvelope,
+  settle: SettleFn,
+  opts?: ApplyWorldCommandOptions,
+): Promise<CommandResult> {
+  const resolvedEvents: NonNullable<CommandResult["events"]> = [];
+  const result = await applyWorldCommandOnce(w, principal, envl, settle, {
+    ...opts,
+    onTempoResolved: (outcomes, events) => {
+      resolvedEvents.push(...events);
+      opts?.onTempoResolved?.(outcomes, events);
+    },
+  });
+  // Overdue resolution precedes admission of the triggering command. Its events
+  // belong to this candidate even if the new command waits, reads, or fails.
+  if (!resolvedEvents.length) return result;
+  const seen = new Set<string>();
+  const events = [...resolvedEvents, ...(result.events || [])].filter((event) => {
+    if (seen.has(event.event_id)) return false;
+    seen.add(event.event_id);
+    return true;
+  });
+  return { ...result, events };
+}
+
+async function applyWorldCommandOnce(
   w: WorldRuntime,
   principal: PlayerPrincipal,
   envl: CommandEnvelope,
