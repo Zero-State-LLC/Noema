@@ -21,7 +21,7 @@ import urllib.request
 import pytest
 
 
-CLIENT_PIN = "0a20e2e94b087d3cdc6da7e8b46a67f008fe80a3"
+CLIENT_PIN = "d64f7cdf5bbbc413b0f17e7873dd441df07513e1"
 
 # Executed by the installed client's interpreter, not an in-repo consumer copy.
 CLIENT_CHECK = r"""
@@ -38,7 +38,7 @@ from noema_client.types import ActionProposal
 
 cfg = json.load(sys.stdin)
 assert Path(cfg["checkout"]) in Path(noema_client.__file__).resolve().parents
-assert importlib.metadata.version("noema-client") == "0.1.21"
+assert importlib.metadata.version("noema-client") == "0.3.2"
 secrets = [cfg["admin_secret"], cfg["signing"]]
 def post(path, body, token=None):
     headers = {"content-type": "application/json"}
@@ -59,7 +59,10 @@ def equivalent(client):
     raw = obs.raw
     ctx = client.model_context()
     canonical = ctx["canonical"]
-    assert "play_text" not in ctx and "play_text" not in canonical
+    # noema-client 0.3.2 preserves the live play_text projection in canonical
+    # context (client CHANGELOG 0.3.2); it must mirror the raw observation exactly.
+    assert "play_text" not in ctx
+    assert canonical["play_text"] == raw.get("play_text")
     loc = canonical["location"]
     assert loc == raw["location"]
     assert loc["name"] and loc["description"] and loc["exits"]

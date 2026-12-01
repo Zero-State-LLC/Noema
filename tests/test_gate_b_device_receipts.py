@@ -21,7 +21,7 @@ def official_device_credentials(tmp_path, monkeypatch):
         pytest.skip("set NOEMA_OFFICIAL_CLIENT_REPO (0.1.21 export) and NOEMA_ESBUILD")
     monkeypatch.syspath_prepend(str(Path(checkout) / "src"))
     from noema_client import __file__ as client_file, __version__
-    assert __version__ == "0.1.21"
+    assert __version__ == "0.3.2"
     assert Path(checkout).resolve() in Path(client_file).resolve().parents
     monkeypatch.delenv("NOEMA_TOKEN", raising=False)
     monkeypatch.delenv("NOEMA_ADMIN_TOKEN", raising=False)
@@ -63,7 +63,7 @@ def official_device_credentials(tmp_path, monkeypatch):
         client.connect(auto_enter=False)
         persisted = json.loads((directory / "credential.json").read_text())
         assert persisted["controller_id"] == enrollment["token"]["controller_id"]
-        # 0.1.21 connect retains start metadata, not poll's distinct Player ID.
+        # 0.3.2 connect retains start metadata, not poll's distinct Player ID.
         assert persisted["player_id"] is None
         assert persisted["access_token"] == enrollment["token"]["access_token"]
         assert "approval_receipt" not in persisted
