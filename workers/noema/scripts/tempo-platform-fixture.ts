@@ -5,7 +5,7 @@ import { applyWorldCommand } from '../src/world-actions';
 import { canonicalWorldState } from '../src/canonical-state';
 import type { WorldRuntime } from '../src/world-actions';
 import { pinPlayerTempo } from '../src/player-tempo';
-import { fixtureWorld, WORLD } from '../test/agent-http-do-fixture';
+import { fixtureWorld, WORLD } from '../test/agent-http-world-fixture';
 
 export class TempoPlatformFixtureDO {
   private actual: NoemaWorldDO;

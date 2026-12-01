@@ -152,7 +152,16 @@ describe("civilization quiet and operator incident actual-interface campaigns", 
       expect((await s.lifecycle(exit)).status).toBe(200);
     }
     vi.spyOn(Date, "now").mockReturnValue(held.player_tempo!.collect_deadline_ms! + 1);
-    await s.observe();
+    // Past the deadline this read is the triggering command for overdue resolution (#988):
+    // it carries exactly the held batch's events so they settle canonically. Paused and
+    // incident reads above still carry none.
+    const trigger = await s.h.command(s.agent.access_token, "OBSERVE", { observation_schema: "noema.hosted-observation/1" });
+    expect(trigger.status).toBe(200);
+    const triggered = await trigger.json() as CommandResult;
+    expect(triggered).toMatchObject({ ok: true, observation: { world_id: WORLD, player_id: s.agent.player_id } });
+    expect(triggered.events).toHaveLength(1);
+    expect(triggered.events![0]).toMatchObject({ event_type: "MOVE",
+      payload: { player_id: s.agent.player_id, from: "room.a", to: "room.b", direction: "east" } });
     await s.h.runAlarm();
     const settled = (await s.h.persistedWorld())!;
     expect(settled.players[s.agent.player_id].room_id).toBe("room.b");

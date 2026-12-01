@@ -7,27 +7,12 @@ import { ACCEPTED_SEALS } from "../src/seal";
 import type { Env } from "../src/types";
 import { NoemaWorldDO } from "../src/world-do";
 import type { WorldRuntime } from "../src/world-actions";
+import { fixtureWorld, WORLD } from "./agent-http-world-fixture";
 
-export const WORLD = "test.hosted-canonical.transport-boundary";
+export { fixtureWorld, WORLD };
+
 export const ORIGIN = "https://noema.invalid";
 export const SIGNING = "local-fixture-only-transport-signing";
-
-export function fixtureWorld(): WorldRuntime {
-  return {
-    world_id: WORLD, world_name: "Transport fixture", cycle: 0, sequence: 0,
-    entry_room_id: "room.a",
-    rooms: {
-      "room.a": { room_id: "room.a", name: "Arrival", description: "A public arrival room.",
-        exits: [{ direction: "east", to_room_id: "room.b" }],
-        entities: [{ entity_id: "entity.box", label: "Box", entity_type: "SITE", condition: 40 }] },
-      "room.b": { room_id: "room.b", name: "East", description: "A public eastern room.",
-        exits: [{ direction: "west", to_room_id: "room.a" }], entities: [] },
-      "room.hidden": { room_id: "room.hidden", name: "PRIVATE_ROOM_SENTINEL", description: "Hidden.",
-        exits: [], entities: [], hidden: true, tags: ["hidden"] },
-    },
-    players: {}, trades: {}, messages: [], organizations: {}, seen_idempotency: {}, unsettled: [],
-  };
-}
 
 export function harness(initialWorld: WorldRuntime = fixtureWorld(), emptyActiveWorldId?: string, storedAtIsolate?: WorldRuntime, publicTarget?: string) {
   const calls: Array<{ name: string; path: string }> = [];
