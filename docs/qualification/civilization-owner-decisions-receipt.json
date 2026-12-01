@@ -1,0 +1,76 @@
+{
+  "format": "noema.civilization-owner-decisions/1",
+  "recorded_utc": "2026-11-30T18:11:00Z",
+  "claim_label": "OBSERVED",
+  "evidence_scope": "LOCAL_SYNTHETIC_ACTUAL_INTERFACES",
+  "qualification": "BLOCKED",
+  "blocker": "Noema#1013: second local campaign deadline failure after sequential retry, no third blind retry",
+  "owner_accepted_utc": "2026-11-30T17:27:18.861Z",
+  "source": {
+    "runtime": "ea7db6dc7853ba180066a0f2df30eda4173af3b4",
+    "specs": "41f73d986f259af8184a134db10b9434572b89cb",
+    "client": "d172ded94e3fd67229ccb97b8a386a8a15b878be",
+    "orin": "75a3645ebfbd9329f4e173732893554f5e372d42"
+  },
+  "source_landings": {
+    "specs_pr483": {"state": "MERGED", "merged_utc": "2026-11-30T17:55:00Z", "merge_commit": "abb7d18795299a4e22595678a4a88bce2007f198"},
+    "watch_pr1009": {"state": "MERGED_EXTERNALLY", "merged_utc": "2026-11-30T17:41:25Z", "merge_commit": "56b7d874dda23eeb4b61dd7de3b1f949e0c15037", "reconciled_in": "d408f75bdb30c9495b1f4630d8344e0917dd8ccb", "five_executable_test_preview_files_identical": true},
+    "runtime_pr1008": "OPEN; no release or deployment"
+  },
+  "authority": {
+    "RFC0145": "Accepted explicit opt-in identity contract, not deployed capability",
+    "RFC0147": "Accepted admitted-action lifecycle clarification",
+    "RFC0146": "Draft only, not an accepted or implemented mechanic"
+  },
+  "current_tests": {
+    "root_recovery_regressions": {"passed": 46, "files": 6, "skipped": 0},
+    "native_typecheck_exit": 0,
+    "owning_python_review": {"passed": 629, "skipped": 46, "elapsed_s": 69.42},
+    "implementer_focused_overlapping": {"passed": 86, "files": 7, "skipped": 0, "not_additive": true},
+    "actual_sdk_orin_specs_gateway_do": {"status": "FAILED", "passed": 66, "failed": 1, "files_passed": 15, "files_failed": 1, "skipped": 0, "elapsed_s": 17.15, "failure": "civilization-frontier-utility.test.ts constructed-route case exceeded unchanged 5000ms deadline (5287ms)", "sdk_http_schema_case": "PASSED_WITHIN_FAILED_CAMPAIGN"},
+    "aggregate_schema_validation": "FAILED",
+    "source_stability": "PASS",
+    "changed_sources": [],
+    "unreadable_sources": [],
+    "local_full_native": "NOT_COMPLETED_ON_CURRENT_SOURCE; do not transfer earlier source totals",
+    "remote_full_native": {"status": "PASS", "passed": 3333, "skipped": 2, "files_passed": 367, "files_skipped": 1, "elapsed_s": 92.24, "typecheck": "PASS", "runtime": "ea7db6dc7853ba180066a0f2df30eda4173af3b4", "ci_specs_pin": "5ac5a5c431c889b2dd9785e37fa877e3b4992ed7", "candidate_sdk_http_case": "SKIPPED", "substitutes_for_failed_paired_local_campaign": false}
+  },
+  "historical_attempts": [
+    {"runtime": "b76f37f44dd120368598f8586c6c1b715eb5bcb7", "native_passed": 3300, "native_skipped": 23, "vertical_passed": 55, "vertical_files": 14, "independent_review": "ACTIONABLE_FINDINGS4743127946_AND4743127956; not clearance"},
+    {"runtime": "d408f75bdb30c9495b1f4630d8344e0917dd8ccb", "local_parallel_native": {"passed": 3303, "timed_out": 3, "skipped": 23}, "local_parallel_vertical": {"passed": 54, "failed": 7}, "source_stability": "PASS", "single_worker_native_retry": "CANCELLED_BEFORE_NEW_SOURCE_MUTATION; partial log retained, not PASS", "independent_review": "ACTIONABLE_FINDING4743313102; not clearance"}
+  ],
+  "assertion_red": {
+    "read_replay_and_alarm_preservation": {"runtime": "b76f37f44dd120368598f8586c6c1b715eb5bcb7", "failed": 4, "passed": 2},
+    "canonical_recovery_rearm": {"runtime": "d408f75bdb30c9495b1f4630d8344e0917dd8ccb", "failed": 3, "passed": 3, "log_sha256": "a83a5f39927871f05ac11da1cae25f4851f237249e25c452cb7741a6796e1f65"}
+  },
+  "source_sha256_before_and_after": {
+    "runtime_source_sha256": "e55505a2f0afa3ecf87de2a040c0d7ecc6d57a3c2ae24bc586d4e9c86295d04f",
+    "runtime_test_sha256": "873991e8b4498aca406fd88bc15c053218bb62c7f800963f15fb1feeb6bf5468",
+    "client_source_sha256": "862056f0e6e234c80dd4463f198e5db4a6c12d73ca2ff9853e4d04d070959c22",
+    "runner_source_sha256": "04ecef4ad1abf03bc2f50081da76112f1dc971c2306b0a8c68469907ab970e45",
+    "orin_source_sha256": "ade92f4d5505e88dd1c687fd23904548a3a9b61d8c76c68d3dd48cd56a85b5e3",
+    "specs_source_sha256": "687f4fab783d0b35ed6e57a9b94c32c36ec4281937afc6b6bc178ac29b771cdd"
+  },
+  "preserved_proposal_sha256": "39890aa0355c2b90c1955c75195c1679a4ea49653dc2597f3191cc37b137035c",
+  "local_log_sha256": {
+    "civilization-owner-replay-native-full.log": "aac8d65bbb064d69ee91aa386b91523b38b6c7ddb3419010511711b17c99e4ca",
+    "civilization-owner-replay-vertical.log": "235e452d800918f4c5e90afc2d65e9c7a082fc3227b558069a3a7411cbb6c86d",
+    "civilization-owner-replay-native-sequential.log": "d75984012db0b9813dc7112b4a35b0a10f39e09e9cb75c6b396f3bd93284af3e",
+    "civilization-recovery-rearm-owning-review.log": "234178dacdf2f47de1705310b896a9f21359839bf8fbf6e152d60b8f677ca78c",
+    "civilization-recovery-rearm-root.log": "35df8a8259f57bb598fb03de28df7692acbaa98be0f79203f88874ad7d1f5ff0",
+    "civilization-recovery-rearm-vertical.log": "5bd8905df03acbad9f18cdc803e47f088edb70e6f5f6658b681ccbbca41f74ef",
+    "civilization-recovery-rearm-ci-worker.log": "9253473ee0ea100a7111dce327522c909346898076a0a19cecd32f0b105c5a7a"
+  },
+  "remote_at_recording": {"runtime_head": "ea7db6dc7853ba180066a0f2df30eda4173af3b4", "run": 46480910472, "build": "SUCCESS", "worker_regression": "SUCCESS", "optional_supabase_preview": "SKIPPED", "fresh_independent_review": "NO_MAJOR_ISSUES", "review_receipt": 7287445463, "reviewed_utc": "2026-11-30T18:10:00Z", "formal_approval_inferred": false},
+  "production": "NOT_COMPUTABLE",
+  "limits": [
+    "Local platform and canonical recovery dependency substitutions are not production SQL/CAS, real alarm delivery or cold canonical receipt qualification",
+    "Before/after source digests do not prove hermetic execution or detect transient restored edits",
+    "SDK and Orin source checkouts are not released or installed fleet artifacts",
+    "Conditional full-suite skips are disclosed, not claimed exercised",
+    "Earlier source test totals and reviews do not clear changed application bytes",
+    "Independent recovery PR1004 has CHANGES_REQUESTED and remains a separately owned rollout blocker",
+    "Normal runtime auto-merge is disabled, no direct or admin merge substituted",
+    "Deployment, migration, client release, fleet activation, accessibility and research promotion remain separately gated"
+  ]
+}

@@ -110,6 +110,11 @@ jobs:
       # Fresh loopback-only workerd, generated local bindings, no hosted credentials.
       timeout-minutes: 3
       run: npm run acceptance:mud:local -- --artifacts "$RUNNER_TEMP/noema-mud-local"
+    - name: Exercise lossless oversized world storage and cold restart
+      # Native local value-limit errors, transactional chunks and disk-backed reload.
+      # No hosted credentials, world writes or production migration.
+      timeout-minutes: 3
+      run: node scripts/world-storage-acceptance.mjs
     - name: Exercise real local MUD interruption cleanup
       # Expected failed inner receipt, successful independently verified SIGTERM smoke.
       timeout-minutes: 3

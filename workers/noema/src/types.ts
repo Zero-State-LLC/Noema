@@ -248,6 +248,15 @@ export interface ObservationAffordance {
 }
 
 export interface Observation {
+  /** Candidate RFC-0145 authenticated hosted publication extension. All-or-none at runtime. */
+  identity_schema?: "noema.observation-identity/1";
+  world_id?: string;
+  genesis_id?: string;
+  controller_id?: string;
+  profile?: "hosted";
+  protocol?: "agent-protocol/v1";
+  /** Only publish when attributable to this exact observation snapshot. */
+  revision?: number;
   cycle: number;
   sequence: number;
   /** World display name when known (never seed / profile / story seeds). */

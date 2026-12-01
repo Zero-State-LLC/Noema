@@ -45,8 +45,10 @@ fi
 echo "==> deploy (NOEMA_ENV=$ENV_NAME)"
 # Local DO-only worlds share wrangler.toml. Enable the migrated hosted contract
 # only at this production entry point, after the release workflow's RPC preflight.
+# World snapshots stay in main's native-tree-v1 format. NOEMA_BOUNDED_REPLAY_STORAGE
+# (noema-world-chunks/1) is a separate opt-in, see docs/COMMAND-RECEIPT-ROLLOUT.md.
 npx wrangler deploy --var "NOEMA_ENV:${ENV_NAME}" \
-  --var "NOEMA_COMMAND_RECEIPTS:1" --var "NOEMA_BOUNDED_REPLAY_STORAGE:1"
+  --var "NOEMA_COMMAND_RECEIPTS:1"
 
 echo "==> done. Set secrets if not already:"
 echo "  npx wrangler secret put TOKEN_SIGNING_SECRET"
