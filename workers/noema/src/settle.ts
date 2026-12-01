@@ -735,6 +735,9 @@ type CanonicalCommitInput = {
   events: NonNullable<CommandResult["events"]>;
   previous_digest: string | null;
   allow_bootstrap?: boolean;
+  force_checkpoint?: boolean;
+  /** Optional in-memory hook reporting the committed ledger_head_digest without changing wire return fields. */
+  on_committed_head?: (info: { ledger_head_digest: string | null }) => void;
 };
 
 export function commitCanonicalSettlement(env: Env, input: CanonicalCommitInput): Promise<CanonicalCommit>;
@@ -779,6 +782,16 @@ export async function commitCanonicalSettlement(
       });
       previous = digest;
     }
+    const parsedInterval = env.NOEMA_CHECKPOINT_INTERVAL
+      ? Number.parseInt(env.NOEMA_CHECKPOINT_INTERVAL, 10)
+      : 1;
+    const checkpointInterval = Number.isFinite(parsedInterval) && parsedInterval > 1 ? parsedInterval : 1;
+    const persistStateCheckpoint =
+      checkpointInterval <= 1 ||
+      input.force_checkpoint === true ||
+      input.expected_revision === 0 ||
+      input.allow_bootstrap === true ||
+      (input.expected_revision + 1) % checkpointInterval === 0;
     const rpc = command ? "noema_commit_command_settlement" : "noema_commit_canonical_settlement";
     const res = await fetch(`${rest.url}/rest/v1/rpc/${rpc}`, {
       method: "POST",
@@ -795,12 +808,18 @@ export async function commitCanonicalSettlement(
         p_genesis_id: input.genesis_id ?? null,
         p_status: input.status,
         p_settlement_health: input.settlement_health,
-        p_state_json: material.state_json,
-        p_canonical_state_json: material.canonical_json,
+        p_state_json: persistStateCheckpoint ? material.state_json : null,
+        p_canonical_state_json: null,
         p_state_digest: material.state_digest,
         p_events: events,
         p_allow_bootstrap: input.allow_bootstrap === true,
-        ...(command && { ...receiptArgs(command.binding), p_outcome: command.outcome }),
+        ...(command && {
+          ...receiptArgs(command.binding),
+          p_outcome: command.outcome,
+          ...(checkpointInterval > 1 || input.force_checkpoint === true
+            ? { p_force_checkpoint: persistStateCheckpoint }
+            : {}),
+        }),
       }),
     });
     const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
@@ -811,10 +830,14 @@ export async function commitCanonicalSettlement(
         body.revision !== input.expected_revision + 1 ||
         body.sequence !== events.at(-1)?.sequence
       ) return { ok: false, code: "SETTLEMENT_UNCERTAIN" };
+      input.on_committed_head?.({ ledger_head_digest: events.at(-1)?.digest ?? null });
       // JSONB stores the supplied outcome. Normalize the original to its wire
       // representation, the same form returned by a later receipt lookup.
       const outcome = JSON.parse(JSON.stringify(command.outcome)) as CommandResult;
       return parseReceipt({ ...body, outcome }, false);
+    }
+    if (body.idempotent !== true) {
+      input.on_committed_head?.({ ledger_head_digest: events.at(-1)?.digest ?? null });
     }
     return { ok: true, revision: Number(body.revision), sequence: Number(body.sequence), idempotent: body.idempotent === true };
   } catch {

@@ -27,7 +27,7 @@ Do not send Supabase service-role keys. Do not trust client-supplied `player_id`
 
 ## Canonical onboard
 
-Official Controller: [`scrimshawlife-ctrl/noema-client`](https://github.com/scrimshawlife-ctrl/noema-client).
+Official Controller: [`Zero-State-LLC/noema-client`](https://github.com/Zero-State-LLC/noema-client).
 
 ```bash
 pipx install noema-client

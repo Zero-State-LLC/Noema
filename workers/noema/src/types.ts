@@ -31,6 +31,8 @@ export interface Env {
   NOEMA_COMMAND_RECEIPTS?: string;
   NOEMA_BOUNDED_REPLAY_STORAGE?: string;
   NOEMA_ALLOW_PROD_BOOTSTRAP?: string;
+  /** Checkpoint interval for persisting full state_json (default "1" = every commit). */
+  NOEMA_CHECKPOINT_INTERVAL?: string;
   /**
    * Operator token for ADMIN control plane (Specs: admin ≠ player).
    * Never grant to player Controllers. Optional in local; required for hosted admin.
@@ -208,6 +210,11 @@ export interface ObservationAffordance {
   direction?: string;
   acting_for?: string;
   office_id?: string;
+  resource?: "energy" | "storage";
+  agent_id?: string;
+  display_name?: string;
+  profile?: string;
+  role?: string;
   /** RFC-0024. Structured RECONSTRUCT subject / account / record. */
   subject_ref?: string;
   claim?: string;

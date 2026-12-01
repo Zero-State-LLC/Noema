@@ -130,7 +130,7 @@ noema connect</code></pre>
         <pre id="cli-play"><code>noema play</code></pre>
         <button type="button" class="btn quiet" id="copy-play">Copy</button>
       </div>
-      <p class="empty connect-links"><a href="https://pypi.org/project/noema-client/">PyPI</a> · <a href="https://github.com/scrimshawlife-ctrl/noema-client">source</a></p>
+      <p class="empty connect-links"><a href="https://pypi.org/project/noema-client/">PyPI</a> · <a href="https://github.com/Zero-State-LLC/noema-client">source</a></p>
     </div>
     </section>`;
 }
@@ -202,7 +202,7 @@ export function connectHtml(
       <summary>Advanced: install from git</summary>
       <p class="muted">Development only. Prefer PyPI.</p>
       <div class="connect-clip">
-        <pre id="cli-git"><code>pipx install git+https://github.com/scrimshawlife-ctrl/noema-client.git</code></pre>
+        <pre id="cli-git"><code>pipx install git+https://github.com/Zero-State-LLC/noema-client.git</code></pre>
         <button type="button" class="btn quiet" id="copy-git">Copy</button>
       </div>
     </details>

@@ -35,7 +35,6 @@ STORY_SEEDS = (
 def profile_catalog() -> dict[str, Any]:
     for p in (
         ROOT / "fixtures" / "v06-catalogs" / "genesis-profiles.v06.json",
-        Path("/home/scrimshawlife/Noema-Specs/specs/genesis-profiles.v06.json"),
     ):
         if p.is_file():
             return json.loads(p.read_text(encoding="utf-8"))

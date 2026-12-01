@@ -56,7 +56,14 @@ function campaign() {
   } as unknown as DurableObjectNamespace;
   return { ...h, bag, gets, puts,
     watch: () => h.hit("/v1/watch/live"),
-    pause() { gate = deferred(); began = deferred(); return gate; },
+    // Under OD-01, sequential polls at identical (sequence, freshness) reuse the completed snapshot cache.
+    // Clear only the completed projection cache here so the paused burst exercises singleflight rebuild under contention.
+    pause() {
+      (instance as unknown as { watchSnapshotCache: unknown }).watchSnapshotCache = null;
+      gate = deferred();
+      began = deferred();
+      return gate;
+    },
     wait: () => began.promise,
     unholdNewReads() { gate = undefined; },
   };

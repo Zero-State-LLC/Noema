@@ -109,6 +109,7 @@ import {
   evictLeftoverHumanOccupancy,
   migrateWorldRuntime,
   runPinnedTempoResolve,
+  sanitizeCorruptedNodeStocks,
   type ResolvedTempoOutcome,
   type RoomState,
   type WorldRuntime,
@@ -145,6 +146,7 @@ interface WorldMeta {
   writer_generation?: string;
   settlement_health?: SettlementHealth;
   do_digest?: string;
+  ledger_head_digest?: string | null;
 }
 
 const DEMO_ROOMS: Record<string, Room> = {
@@ -319,6 +321,8 @@ export class NoemaWorldDO {
   private commandQueue: Promise<void> = Promise.resolve();
   private commandCacheNeedsRepair = false;
   private commandCacheVerified = false;
+  private localLedgerHeadDigest: string | null | undefined = undefined;
+  private readObserveCache = new Map<string, { intent_digest: string | null; result: CommandResult }>();
 
   private serializesWorldWrites(): boolean {
     return this.env.NOEMA_COMMAND_RECEIPTS === "1" || this.env.NOEMA_BOUNDED_REPLAY_STORAGE === "1";
@@ -348,8 +352,31 @@ export class NoemaWorldDO {
   }
   /** §4A hold: last served headline, presentation-only. WATCH stays non-mutating (no storage write). */
   private watchHeld: HeldHeadline | null = null;
-  /** Share only an unfinished public build. No completed snapshot or TTL cache. */
+  /** Share unfinished builds AND reuse completed snapshots for identical (sequence, freshness, epoch). */
   private watchSnapshotInFlight: Promise<ReturnType<typeof buildWatchLive>> | null = null;
+  private watchSnapshotCache: {
+    sequence: number;
+    freshness: string | undefined;
+    status: string;
+    epoch: number;
+    snapshot: ReturnType<typeof buildWatchLive>;
+  } | null = null;
+  private watchCacheEpoch = 0;
+
+  private invalidateWatchCache(): void {
+    this.watchCacheEpoch += 1;
+    this.watchSnapshotCache = null;
+  }
+
+  private watchFreshnessMarker(meta: WorldMeta): "maintenance" | "incident" | "stale" | undefined {
+    return meta.status === "PAUSED"
+      ? "maintenance"
+      : meta.status === "INCIDENT"
+        ? "incident"
+        : meta.settlement_health === "DEGRADED" || meta.settlement_health === "BLOCKING"
+          ? "stale"
+          : undefined;
+  }
   /** Limiter instance only: a sweep alarm is known to be pending, so hits skip the alarm read. */
   private rateLimitSweepArmed = false;
   /** D6 push pacing: last pushed snapshot, its public sequence, and a pending paced push. */
@@ -385,6 +412,22 @@ export class NoemaWorldDO {
   }
 
   private watchSnapshot(): Promise<ReturnType<typeof buildWatchLive>> {
+    const canServeCompleted =
+      this.world !== null &&
+      this.meta !== null &&
+      (this.env.NOEMA_COMMAND_RECEIPTS !== "1" ||
+        (this.commandCacheVerified && !this.commandCacheNeedsRepair));
+    if (canServeCompleted && this.watchSnapshotCache) {
+      const marker = this.watchFreshnessMarker(this.meta!);
+      if (
+        this.watchSnapshotCache.sequence === this.world!.sequence &&
+        this.watchSnapshotCache.freshness === marker &&
+        this.watchSnapshotCache.status === this.meta!.status &&
+        this.watchSnapshotCache.epoch === this.watchCacheEpoch
+      ) {
+        return Promise.resolve(this.watchSnapshotCache.snapshot);
+      }
+    }
     if (this.watchSnapshotInFlight) return this.watchSnapshotInFlight;
     const pending = this.buildWatchSnapshot().finally(() => {
       if (this.watchSnapshotInFlight === pending) this.watchSnapshotInFlight = null;
@@ -396,14 +439,8 @@ export class NoemaWorldDO {
   private async buildWatchSnapshot() {
     await this.load();
     if (!(await this.verifyCommandProjection())) throw new CommandProjectionUnavailable();
-    const marker =
-      this.meta!.status === "PAUSED"
-        ? "maintenance"
-        : this.meta!.status === "INCIDENT"
-          ? "incident"
-          : this.meta!.settlement_health === "DEGRADED" || this.meta!.settlement_health === "BLOCKING"
-            ? "stale"
-            : undefined;
+    const startEpoch = this.watchCacheEpoch;
+    const marker = this.watchFreshnessMarker(this.meta!);
     const digestEvents = (await this.state.storage.get<DigestEvent[]>("digest_events")) || [];
     const players: WatchPlayerIn[] = Object.entries(this.world!.players || {}).map(([player_id, p]) => ({
       player_id,
@@ -544,6 +581,19 @@ export class NoemaWorldDO {
       items: this.world!.items,
     });
     this.watchHeld = heldFromSnapshot(snap);
+    if (
+      this.watchCacheEpoch === startEpoch &&
+      (this.env.NOEMA_COMMAND_RECEIPTS !== "1" ||
+        (this.commandCacheVerified && !this.commandCacheNeedsRepair))
+    ) {
+      this.watchSnapshotCache = {
+        sequence: this.world!.sequence,
+        freshness: marker,
+        status: this.meta!.status,
+        epoch: startEpoch,
+        snapshot: snap,
+      };
+    }
     return snap;
   }
 
@@ -645,9 +695,145 @@ export class NoemaWorldDO {
     }
   }
 
+  private async tryReadOnlyObserveRequest(request: Request, url: URL): Promise<Response | null> {
+    if (!this.world || !this.meta) return null;
+    if (this.env.NOEMA_COMMAND_RECEIPTS === "1" && (!this.commandCacheVerified || this.commandCacheNeedsRepair)) {
+      return null;
+    }
+    if (isPlayerTempoPinned(this.world) || (this.world.unsettled && this.world.unsettled.length > 0)) {
+      return null;
+    }
+    const raw = (await request.clone().json().catch(() => null)) as {
+      principal?: PlayerPrincipal;
+      envelope?: CommandEnvelope;
+      world_id?: string;
+      allow_bootstrap?: boolean;
+    } | null;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const { principal, envelope: command, world_id, allow_bootstrap } = raw;
+    if (!principal?.player_id || !command || command.command !== "OBSERVE" || allow_bootstrap === true) {
+      return null;
+    }
+    const headerWorld = url.searchParams.get("world_id") || request.headers.get("x-noema-world-id");
+    const requested = String(world_id || headerWorld || "").trim();
+    const admitted = admitTestWorldId(requested, this.env.DEFAULT_WORLD_ID);
+    if ((!admitted.ok && this.requestedWorldId !== null) || (admitted.ok && this.world.world_id !== admitted.world_id)) {
+      return null;
+    }
+    const selectedObservation = Object.prototype.hasOwnProperty.call(
+      command.arguments || {}, "observation_schema",
+    );
+    if (selectedObservation && command.arguments?.observation_schema !== "noema.hosted-observation/1") {
+      return null;
+    }
+    if (typeof command.arguments?.line === "string" || command.arguments?._macro_step !== undefined) {
+      return null;
+    }
+    const parsed = normalizeStructuredCommand(command.command, command.arguments || {});
+    if (!parsed.ok || parsed.action.verb !== "OBSERVE") return null;
+
+    const agent = requireAgentPlayer(principal);
+    if (agent instanceof Response) return agent;
+    const playerRec = this.world.players?.[agent.player_id];
+    if (!playerRec?.entered) return null;
+    if ((playerRec.lifecycle_status || "ACTIVE") !== "ACTIVE") {
+      return Response.json({
+        ok: false,
+        request_id: command.request_id || "unknown",
+        error: { code: "PLAYER_UNAVAILABLE", message: "This Player is no longer active." },
+      }, { status: 403 });
+    }
+    if (command.player_id && command.player_id !== agent.player_id) {
+      return Response.json(this.receiptError(command, "FORBIDDEN"), { status: 200 });
+    }
+
+    const replayKey = command.idempotency_key || command.request_id;
+    const actionReplayId = replayKey
+      ? JSON.stringify([this.world.world_id, this.meta.genesis_id ?? null, agent.player_id, replayKey])
+      : null;
+    if (actionReplayId && this.pendingActionOutcomes.has(actionReplayId)) return null;
+
+    const cached = replayKey ? this.world.seen_idempotency?.[`${agent.player_id}::${replayKey}`] : undefined;
+    if (this.env.NOEMA_COMMAND_RECEIPTS === "1" && canonicalEventsForCommit(cached?.events).length) {
+      return Response.json(this.receiptError(command, "IDEMPOTENCY_CONFLICT"), { status: 200 });
+    }
+    const committedOutcome = actionReplayId ? this.committedActionOutcomes.get(actionReplayId) : undefined;
+    if (committedOutcome) {
+      const out = withoutReceiptBinding(structuredClone(committedOutcome));
+      return Response.json(
+        selectedObservation ? publishObservationIdentity(out, agent, this.world, this.meta) : out,
+        { status: commandResultHttpStatus(out) },
+      );
+    }
+    if (
+      this.env.SUPABASE_URL &&
+      this.env.SUPABASE_SERVICE_ROLE_KEY &&
+      cached?.ok &&
+      canonicalEventsForCommit(cached.events).length &&
+      !committedOutcome
+    ) {
+      return Response.json({
+        ok: false,
+        request_id: command.request_id || "unknown",
+        error: { code: "COMMAND_FAILED", message: "The prior action is not acknowledged locally. Retry after canonical resync." },
+      });
+    }
+    if (cached) {
+      const out = withoutReceiptBinding(structuredClone(cached));
+      return Response.json(
+        selectedObservation ? publishObservationIdentity(out, agent, this.world, this.meta) : out,
+        { status: commandResultHttpStatus(out) },
+      );
+    }
+    if (command.idempotency_key && actionReplayId) {
+      const obsCached = this.readObserveCache.get(actionReplayId);
+      if (obsCached) {
+        if (this.env.NOEMA_COMMAND_RECEIPTS === "1") {
+          const binding = await commandReceiptBinding(this.world.world_id, agent.player_id, command);
+          if (obsCached.intent_digest && obsCached.intent_digest !== binding.intent_digest) {
+            return Response.json(this.receiptError(command, "IDEMPOTENCY_CONFLICT"), { status: 200 });
+          }
+        }
+        const out = withoutReceiptBinding(structuredClone(obsCached.result));
+        return Response.json(
+          selectedObservation ? publishObservationIdentity(out, agent, this.world, this.meta) : out,
+          { status: commandResultHttpStatus(out) },
+        );
+      }
+    }
+
+    const viewWorld = structuredClone(this.world);
+    evictLeftoverHumanOccupancy(viewWorld, agent.player_id);
+    const applied = await applyWorldCommand(viewWorld, agent, command, async () => true, {
+      now: Date.now(),
+      worldPaused: this.meta.status === "PAUSED",
+      holdTempoAdmission: true,
+      admission: "hosted",
+    });
+    if (command.idempotency_key && actionReplayId && applied.ok) {
+      const intent_digest = this.env.NOEMA_COMMAND_RECEIPTS === "1"
+        ? (await commandReceiptBinding(this.world.world_id, agent.player_id, command)).intent_digest
+        : null;
+      this.readObserveCache.set(actionReplayId, { intent_digest, result: structuredClone(applied) });
+      if (this.readObserveCache.size > 200) {
+        const oldest = this.readObserveCache.keys().next().value;
+        if (oldest !== undefined) this.readObserveCache.delete(oldest);
+      }
+    }
+    const result = selectedObservation
+      ? publishObservationIdentity(applied, agent, viewWorld, this.meta)
+      : applied;
+    return Response.json(result, { status: commandResultHttpStatus(result) });
+  }
+
   async fetch(request: Request): Promise<Response> {
     try {
       if (request.method === "POST" && this.serializesWorldWrites()) {
+        const url = new URL(request.url);
+        if (url.pathname === "/do/command") {
+          const fastObserve = await this.tryReadOnlyObserveRequest(request, url);
+          if (fastObserve) return fastObserve;
+        }
         return await this.serializeCommand(() => this.handleRequest(request));
       }
       return await this.handleRequest(request);
@@ -1049,6 +1235,8 @@ export class NoemaWorldDO {
         this.meta!.status = recovered.status;
         this.meta!.settlement_health = recovered.settlement;
         this.meta!.settlement_ok = true;
+        this.commandCacheVerified = false;
+        this.localLedgerHeadDigest = undefined;
         await this.state.storage.put("world_meta", this.meta);
         await this.save();
         // Canonical recovery is also a successful exit from the incident hold.
@@ -1072,6 +1260,7 @@ export class NoemaWorldDO {
         return Response.json({ error: { code: decided.code, message: decided.message } }, { status: decided.http });
       }
       this.meta!.status = decided.status;
+      this.invalidateWatchCache();
       await this.state.storage.put("world_meta", this.meta);
       // Rearm held work only after a successful authenticated lifecycle exit.
       await this.scheduleTempoAlarm(Date.now(), { rearmHeld: action === "close" || action === "resume" });
@@ -1456,6 +1645,9 @@ export class NoemaWorldDO {
         (admitted.ok && this.world && this.world.world_id !== admitted.world_id)) {
       this.world = null;
       this.meta = null;
+      this.commandCacheVerified = false;
+      this.localLedgerHeadDigest = undefined;
+      this.invalidateWatchCache();
     }
     // Bind before loading the ledger: a fresh isolated DO must not initialize
     // from DEFAULT_WORLD_ID and commit events under the wrong world.
@@ -1559,12 +1751,11 @@ export class NoemaWorldDO {
           ? MINI_ENTRY_ROOM_ID
           : "room.relay-quarter";
       }
-      migrateWorldRuntime(this.world);
-    } else {
-      migrateWorldRuntime(this.world);
     }
+    const sanitizedStocks = sanitizeCorruptedNodeStocks(this.world);
+    migrateWorldRuntime(this.world);
     const filledHarvest = ensureSuccessorMaterialsCache(this.world);
-    if (expireStalePresence(this.world.players) || filledHarvest) {
+    if (expireStalePresence(this.world.players) || filledHarvest || sanitizedStocks) {
       await this.save();
     }
   }
@@ -1584,6 +1775,7 @@ export class NoemaWorldDO {
 
   private async save(meta?: WorldMeta): Promise<boolean> {
     if (!this.world) return true;
+    this.invalidateWatchCache();
     try {
       await this.snapshotStorage.save(this.world, meta);
       return true;
@@ -1631,6 +1823,7 @@ export class NoemaWorldDO {
   }
 
   private installCommandHead(head: WorldHead): void {
+    this.invalidateWatchCache();
     const current = this.meta!.revision ?? 0;
     if (head.revision! < current) return;
     if (
@@ -1641,7 +1834,10 @@ export class NoemaWorldDO {
       migrateWorldRuntime(this.world);
     }
     this.meta!.revision = head.revision;
-
+    if (head.ledger_head_digest !== undefined) {
+      this.localLedgerHeadDigest = head.ledger_head_digest ?? null;
+      this.meta!.ledger_head_digest = this.localLedgerHeadDigest;
+    }
   }
 
   private async repairCommandCache(worldId: string, minimumRevision: number): Promise<boolean> {
@@ -1678,10 +1874,14 @@ export class NoemaWorldDO {
     if (!read.ok) return false;
     const revision = this.meta!.revision ?? 0;
     if (read.head?.revision === revision && read.head.sequence === this.world!.sequence && !this.commandCacheNeedsRepair) {
+      this.localLedgerHeadDigest = read.head.ledger_head_digest ?? null;
+      this.meta!.ledger_head_digest = this.localLedgerHeadDigest;
       this.commandCacheVerified = true;
       return true;
     }
     if (!read.head && revision === 0 && !this.commandCacheNeedsRepair && this.allowCanonicalBootstrap) {
+      this.localLedgerHeadDigest = null;
+      this.meta!.ledger_head_digest = null;
       this.commandCacheVerified = true;
       return true;
     }
@@ -1728,13 +1928,19 @@ export class NoemaWorldDO {
     result: CommandResult, receipt: CommandReceiptBinding, firstHead: WorldHead | null,
     ledgerEvents: NonNullable<CommandResult["events"]>,
     resolvedTempoOutcomes: ResolvedTempoOutcome[] = [],
+    skipHeadRecheck = false,
   ): Promise<CommandResult> {
     const meta = this.meta!;
-    const read = await getCommandHead(this.env, world.world_id);
-    if (!read.ok) {
-      return this.receiptError(envelope, read.code);
+    let head: Pick<WorldHead, "revision" | "writer_generation" | "sequence" | "ledger_head_digest"> | null;
+    if (skipHeadRecheck) {
+      head = firstHead;
+    } else {
+      const read = await getCommandHead(this.env, world.world_id);
+      if (!read.ok) {
+        return this.receiptError(envelope, read.code);
+      }
+      head = read.head;
     }
-    const head = read.head;
     if (
       (head?.revision ?? null) !== (firstHead?.revision ?? null) ||
       (head?.writer_generation ?? null) !== (firstHead?.writer_generation ?? null) ||
@@ -1755,6 +1961,8 @@ export class NoemaWorldDO {
     if (!head && !bootstrap) {
       return this.receiptError(envelope, "MISSING_HEAD");
     }
+    let nextLedgerDigest: string | null = this.localLedgerHeadDigest ?? null;
+    const beforeCycle = this.world?.cycle ?? world.cycle;
     const committed = await commitCanonicalSettlement(this.env, {
       settlement_id: receipt.settlement_id,
       expected_revision: head?.revision ?? 0,
@@ -1767,6 +1975,8 @@ export class NoemaWorldDO {
       events: bootstrap ? withIsolatedBootstrapEvent(ledgerEvents, world.world_id, meta.genesis_id) : ledgerEvents,
       previous_digest: head?.ledger_head_digest ?? null,
       allow_bootstrap: bootstrap,
+      force_checkpoint: bootstrap || world.cycle > beforeCycle,
+      on_committed_head: ({ ledger_head_digest }) => { nextLedgerDigest = ledger_head_digest; },
     }, { binding: receipt, outcome: result });
 
     if (!committed.ok) {
@@ -1786,9 +1996,12 @@ export class NoemaWorldDO {
     }
 
     this.world = world;
+    this.invalidateWatchCache();
     meta.revision = committed.revision;
     meta.settlement_ok = true;
     meta.settlement_health = "HEALTHY";
+    this.localLedgerHeadDigest = nextLedgerDigest;
+    meta.ledger_head_digest = nextLedgerDigest;
     // Co-resolved tempo players have no SQL command receipt of their own. As on the
     // legacy path (#989), bind their outcomes only after a fresh acceptance, so a
     // same-key retry after a head resync replays instead of re-executing.
@@ -1844,6 +2057,7 @@ export class NoemaWorldDO {
     const mutating = isMutatingCommand(commandForOps(envl.command, envl.arguments));
     let receipt: CommandReceiptBinding | undefined;
     let firstHead: WorldHead | null = null;
+    let usedWarmHead = false;
     if (mutating && this.env.NOEMA_COMMAND_RECEIPTS === "1") {
       if (typeof envl.request_id !== "string" || !envl.request_id ||
         (envl.idempotency_key !== undefined && typeof envl.idempotency_key !== "string")) {
@@ -1857,20 +2071,66 @@ export class NoemaWorldDO {
       const existing = await getCommandReceipt(this.env, worldId, receipt);
       if (!existing.ok) return this.receiptError(envl, existing.code);
       if ("outcome" in existing) return this.replayCommandReceipt(principal, envl, receipt, existing);
-      const read = await readWorldHead(this.env, worldId, { mode: "state", strict: true });
-      if (!read.ok) return this.receiptError(envl, read.code);
-      firstHead = read.head;
-      if (!firstHead && (!this.allowCanonicalBootstrap && this.env.NOEMA_ALLOW_PROD_BOOTSTRAP !== "1")) {
-        return this.receiptError(envl, "MISSING_HEAD");
+      const warmVerified =
+        this.commandCacheVerified &&
+        !this.commandCacheNeedsRepair &&
+        this.localLedgerHeadDigest !== undefined;
+      if (warmVerified) {
+        const headRead = await getCommandHead(this.env, worldId);
+        if (!headRead.ok) return this.receiptError(envl, headRead.code);
+        const h = headRead.head;
+        if (!h && (!this.allowCanonicalBootstrap && this.env.NOEMA_ALLOW_PROD_BOOTSTRAP !== "1")) {
+          return this.receiptError(envl, "MISSING_HEAD");
+        }
+        if (h?.writer_generation && h.writer_generation !== (this.meta!.writer_generation || "do.1")) {
+          return this.receiptError(envl, "STALE_FENCE");
+        }
+        if ((h?.revision ?? 0) < (this.meta!.revision ?? 0)) {
+          return this.receiptError(envl, "SETTLEMENT_RESYNC");
+        }
+        const localDigest = this.localLedgerHeadDigest ?? null;
+        const headMatchesLocal = h
+          ? h.revision === (this.meta!.revision ?? 0) &&
+            h.sequence === this.world!.sequence &&
+            (h.ledger_head_digest ?? null) === localDigest
+          : (this.meta!.revision ?? 0) === 0 && localDigest === null;
+        if (headMatchesLocal) {
+          usedWarmHead = true;
+          firstHead = h
+            ? {
+                world_id: worldId,
+                sequence: h.sequence,
+                cycle: this.world!.cycle,
+                status: this.meta!.status,
+                settlement_health: this.meta!.settlement_health || "HEALTHY",
+                state_json: this.world!,
+                revision: h.revision,
+                writer_generation: h.writer_generation,
+                ledger_head_digest: h.ledger_head_digest,
+              }
+            : null;
+        }
       }
-      if (firstHead?.writer_generation && firstHead.writer_generation !== (this.meta!.writer_generation || "do.1")) {
-        return this.receiptError(envl, "STALE_FENCE");
+      if (!usedWarmHead) {
+        const read = await readWorldHead(this.env, worldId, { mode: "state", strict: true });
+        if (!read.ok) return this.receiptError(envl, read.code);
+        firstHead = read.head;
+        if (!firstHead && (!this.allowCanonicalBootstrap && this.env.NOEMA_ALLOW_PROD_BOOTSTRAP !== "1")) {
+          return this.receiptError(envl, "MISSING_HEAD");
+        }
+        if (firstHead?.writer_generation && firstHead.writer_generation !== (this.meta!.writer_generation || "do.1")) {
+          return this.receiptError(envl, "STALE_FENCE");
+        }
+        if ((firstHead?.revision ?? 0) < (this.meta!.revision ?? 0)) {
+          return this.receiptError(envl, "SETTLEMENT_RESYNC");
+        }
+        if (firstHead) this.installCommandHead(firstHead);
+        else {
+          this.localLedgerHeadDigest = null;
+          this.meta!.ledger_head_digest = null;
+        }
+        this.commandCacheVerified = true;
       }
-      if ((firstHead?.revision ?? 0) < (this.meta!.revision ?? 0)) {
-        return this.receiptError(envl, "SETTLEMENT_RESYNC");
-      }
-      if (firstHead) this.installCommandHead(firstHead);
-      this.commandCacheVerified = true;
       if ((this.world!.players[principal.player_id]?.lifecycle_status || "ACTIVE") !== "ACTIVE") {
         return {
           ok: false, request_id: envl.request_id,
@@ -1962,6 +2222,14 @@ export class NoemaWorldDO {
     if (committedOutcome && replayKey) {
       w.seen_idempotency ??= {};
       w.seen_idempotency[`${principal.player_id}::${replayKey}`] = structuredClone(committedOutcome);
+    }
+    if (receipt && actionReplayId && envl.idempotency_key) {
+      const obsCached = this.readObserveCache.get(actionReplayId);
+      if (obsCached) {
+        return obsCached.intent_digest === receipt.intent_digest
+          ? withoutReceiptBinding(structuredClone(obsCached.result))
+          : this.receiptError(envl, "IDEMPOTENCY_CONFLICT");
+      }
     }
     const idempotentReplay = Boolean(
       replayKey && w.seen_idempotency?.[`${principal.player_id}::${replayKey}`],
@@ -2057,7 +2325,9 @@ export class NoemaWorldDO {
     const ledgerEvents = canonicalEventsForCommit(result.events);
     if (receipt && result.ok && ledgerEvents.length) {
       this.finalizeCommandState(w, principal, result);
-      return this.commitCommandReceipt(principal, envl, w, result, receipt, firstHead, ledgerEvents, resolvedTempoOutcomes);
+      return this.commitCommandReceipt(
+        principal, envl, w, result, receipt, firstHead, ledgerEvents, resolvedTempoOutcomes, usedWarmHead,
+      );
     }
     if (receipt) {
       this.world = w;
@@ -2086,6 +2356,8 @@ export class NoemaWorldDO {
       const toCommit = bootstrapEmpty
         ? withIsolatedBootstrapEvent(ledgerEvents, w.world_id, this.meta!.genesis_id)
         : ledgerEvents;
+      let nextLegacyDigest: string | null = this.localLedgerHeadDigest ?? null;
+      const beforeCycle = this.world?.cycle ?? w.cycle;
       const committed = await commitCanonicalSettlement(this.env, {
         settlement_id: `settlement.${toCommit.map((event) => event.event_id).join(".")}`,
         expected_revision: this.meta!.revision ?? 0,
@@ -2098,6 +2370,8 @@ export class NoemaWorldDO {
         events: toCommit,
         previous_digest: durable?.ledger_head_digest ?? null,
         allow_bootstrap: bootstrapEmpty,
+        force_checkpoint: bootstrapEmpty || w.cycle > beforeCycle,
+        on_committed_head: ({ ledger_head_digest }) => { nextLegacyDigest = ledger_head_digest; },
       });
       if (!committed.ok) {
         // Soft-restore sequence drift (PR #363). Contention races stay ACTIVE with resync.
@@ -2195,6 +2469,9 @@ export class NoemaWorldDO {
       this.meta!.revision = committed.revision;
       this.meta!.settlement_ok = true;
       this.meta!.settlement_health = "HEALTHY";
+      this.localLedgerHeadDigest = nextLegacyDigest;
+      this.meta!.ledger_head_digest = nextLegacyDigest;
+      this.invalidateWatchCache();
       await this.state.storage.put("world_meta", this.meta);
     }
     if ((result.ok || hasResolvedTempoBatch) && result.events?.length && !idempotentReplay) {
@@ -2325,6 +2602,7 @@ export class NoemaWorldDO {
       protocol_version: "1",
       authentication_context: "tempo-alarm",
     };
+    let nextTempoDigest: string | null = this.localLedgerHeadDigest ?? null;
     const committed = await commitCanonicalSettlement(this.env, {
       settlement_id: `settlement.${toCommit.map((event) => event.event_id).join(".")}`,
       expected_revision: this.meta!.revision ?? 0,
@@ -2337,6 +2615,8 @@ export class NoemaWorldDO {
       events: toCommit,
       previous_digest: durable?.ledger_head_digest ?? null,
       allow_bootstrap: bootstrapEmpty,
+      force_checkpoint: true,
+      on_committed_head: ({ ledger_head_digest }) => { nextTempoDigest = ledger_head_digest; },
     });
     if (!committed.ok) {
       const head = isContentionSettlementFail(committed.code)
@@ -2348,12 +2628,14 @@ export class NoemaWorldDO {
         // the head and reopens COLLECT so the next alarm retries the same batch.
         this.meta!.revision = plan.revision;
         this.tempoContentionHead = head;
+        this.invalidateWatchCache();
         await this.state.storage.put("world_meta", this.meta);
         return false;
       }
       this.meta!.settlement_ok = false;
       this.meta!.settlement_health = "BLOCKING";
       this.meta!.status = "INCIDENT";
+      this.invalidateWatchCache();
       await this.state.storage.put("world_meta", this.meta);
       return false;
     }
@@ -2361,6 +2643,9 @@ export class NoemaWorldDO {
     this.meta!.revision = committed.revision;
     this.meta!.settlement_ok = true;
     this.meta!.settlement_health = "HEALTHY";
+    this.localLedgerHeadDigest = nextTempoDigest;
+    this.meta!.ledger_head_digest = nextTempoDigest;
+    this.invalidateWatchCache();
     await this.state.storage.put("world_meta", this.meta);
     return true;
   }
@@ -2462,6 +2747,7 @@ export class NoemaWorldDO {
     const next = [...prev, ...added];
     if (deduplicate) next.sort((a, b) => a.sequence - b.sequence);
     await this.state.storage.put("digest_events", next.slice(-2000));
+    this.invalidateWatchCache();
   }
 
   private async recordOperatorWatch(
