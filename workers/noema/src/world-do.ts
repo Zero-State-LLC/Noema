@@ -1,3 +1,5 @@
+import { publishObservationIdentity } from "./observation-identity";
+import { loadWorldSnapshot, saveWorldSnapshot } from "./world-storage";
 import { enrichEntity, normalizeStructuredCommand } from "./actions";
 import { isHiddenRoom } from "./construction";
 import { persistDeepTime } from "./deep-time";
@@ -323,6 +325,8 @@ export class NoemaWorldDO {
   }
   /** §4A hold: last served headline, presentation-only. WATCH stays non-mutating (no storage write). */
   private watchHeld: HeldHeadline | null = null;
+  /** Share only an unfinished public build. No completed snapshot or TTL cache. */
+  private watchSnapshotInFlight: Promise<ReturnType<typeof buildWatchLive>> | null = null;
   /** Limiter instance only: a sweep alarm is known to be pending, so hits skip the alarm read. */
   private rateLimitSweepArmed = false;
   /** D6 push pacing: last pushed snapshot, its public sequence, and a pending paced push. */
@@ -348,7 +352,7 @@ export class NoemaWorldDO {
       return Response.json({ error: { code: "WORLD_FORBIDDEN" } }, { status: 403 });
     }
     // A named DO is not a bound ledger: check retained and loaded identity before load() can save.
-    const stored = await this.state.storage.get<WorldState>("world");
+    const stored = await loadWorldSnapshot<WorldState>(this.state.storage);
     if ((stored && stored.world_id !== admitted) || (this.world && this.world.world_id !== admitted)) {
       return Response.json({ error: { code: "WORLD_FORBIDDEN" } }, { status: 403 });
     }
@@ -356,7 +360,16 @@ export class NoemaWorldDO {
     return null;
   }
 
-  private async watchSnapshot() {
+  private watchSnapshot(): Promise<ReturnType<typeof buildWatchLive>> {
+    if (this.watchSnapshotInFlight) return this.watchSnapshotInFlight;
+    const pending = this.buildWatchSnapshot().finally(() => {
+      if (this.watchSnapshotInFlight === pending) this.watchSnapshotInFlight = null;
+    });
+    this.watchSnapshotInFlight = pending;
+    return pending;
+  }
+
+  private async buildWatchSnapshot() {
     await this.load();
     const marker =
       this.meta!.status === "PAUSED"
@@ -538,7 +551,7 @@ export class NoemaWorldDO {
         (attachment as { world_id?: unknown }).world_id !== admitted) {
       return false;
     }
-    const stored = await this.state.storage.get<WorldState>("world");
+    const stored = await loadWorldSnapshot<WorldState>(this.state.storage);
     if ((stored && stored.world_id !== admitted) || (this.world && this.world.world_id !== admitted)) {
       return false;
     }
@@ -630,7 +643,7 @@ export class NoemaWorldDO {
       if (!admitted || admitted !== this.env.ISOLATED_WATCH_WORLD_ID) {
         return Response.json({ ok: false }, { status: 403 });
       }
-      const stored = await this.state.storage.get<WorldState>("world");
+      const stored = await loadWorldSnapshot<WorldState>(this.state.storage);
       if ((stored && stored.world_id !== admitted) || (this.world && this.world.world_id !== admitted)) {
         return Response.json({ ok: false }, { status: 403 });
       }
@@ -657,7 +670,7 @@ export class NoemaWorldDO {
           request.headers.get("x-noema-world-id") !== admitted) {
         return Response.json({ ok: false }, { status: 403 });
       }
-      const stored = await this.state.storage.get<WorldState>("world");
+      const stored = await loadWorldSnapshot<WorldState>(this.state.storage);
       if ((stored && stored.world_id !== admitted) || (this.world && this.world.world_id !== admitted)) {
         return Response.json({ ok: false }, { status: 403 });
       }
@@ -692,7 +705,7 @@ export class NoemaWorldDO {
       if (!aliases) return Response.json({ error: { code: "INVALID_REQUEST", message: "invalid aliases" } }, { status: 400 });
       this.requestedWorldId = admitted;
       await this.load();
-      const stored = await this.state.storage.get<WorldState>("world");
+      const stored = await loadWorldSnapshot<WorldState>(this.state.storage);
       if ((stored && stored.world_id !== admitted) || this.world!.world_id !== admitted) {
         return Response.json({ ok: false }, { status: 403 });
       }
@@ -870,7 +883,7 @@ export class NoemaWorldDO {
     }
 
     if (request.method === "GET" && path.endsWith("/admin-status")) {
-      const rawStoredWorld = await this.state.storage.get<WorldState>("world");
+      const rawStoredWorld = await loadWorldSnapshot<WorldState>(this.state.storage);
       const compatibilityEvidence = buildCompatibilityEvidence(rawStoredWorld);
       await this.load();
       const roomList = Object.values(this.world!.rooms);
@@ -969,7 +982,7 @@ export class NoemaWorldDO {
       await this.load();
       const action = String(body.action || "").toLowerCase();
       if (action === "recover") {
-        const stored = await this.state.storage.get<WorldState>("world");
+        const stored = await loadWorldSnapshot<WorldState>(this.state.storage);
         const boundWorld = recoverBoundWorldId(bound, stored?.world_id, this.world?.world_id);
         if (!boundWorld.ok) {
           return Response.json(
@@ -1008,7 +1021,8 @@ export class NoemaWorldDO {
         this.meta!.settlement_ok = true;
         await this.state.storage.put("world_meta", this.meta);
         await this.save();
-        await this.scheduleTempoAlarm(Date.now());
+        // Canonical recovery is also a successful exit from the incident hold.
+        await this.scheduleTempoAlarm(Date.now(), { rearmHeld: true });
         return Response.json({
           ok: true,
           status: this.meta!.status,
@@ -1029,6 +1043,8 @@ export class NoemaWorldDO {
       }
       this.meta!.status = decided.status;
       await this.state.storage.put("world_meta", this.meta);
+      // Rearm held work only after a successful authenticated lifecycle exit.
+      await this.scheduleTempoAlarm(Date.now(), { rearmHeld: action === "close" || action === "resume" });
       return Response.json({
         ok: true,
         status: this.meta!.status,
@@ -1324,7 +1340,21 @@ export class NoemaWorldDO {
       const world_id = this.env.DEFAULT_WORLD_ID || "world-01";
       this.world = demoState(world_id);
       this.meta = { status: "DEMO_SEED", config_frozen: false };
-      await this.state.storage.put({ world: this.world, world_meta: this.meta });
+      if (this.state.storage.transaction) {
+        await this.state.storage.transaction(async tx => {
+          // Keep the reset metadata and snapshot publication atomic, including
+          // cleanup of any previously chunked generation.
+          await saveWorldSnapshot({
+            get: tx.get.bind(tx),
+            put: tx.put.bind(tx),
+            delete: tx.delete.bind(tx),
+            transaction: callback => callback(tx),
+          }, this.world);
+          await tx.put("world_meta", this.meta);
+        });
+      } else {
+        await this.state.storage.put({ world: this.world, world_meta: this.meta });
+      }
       return Response.json({
         ok: true,
         world_id: this.world.world_id,
@@ -1355,6 +1385,22 @@ export class NoemaWorldDO {
     const agent = requireAgentPlayer(body.principal);
     if (agent instanceof Response) return agent;
     const command = body.envelope;
+    const selectedObservation = Object.prototype.hasOwnProperty.call(
+      command.arguments || {}, "observation_schema",
+    );
+    if (selectedObservation && (
+      command.command !== "OBSERVE" ||
+      command.arguments?.observation_schema !== "noema.hosted-observation/1"
+    )) {
+      return Response.json({
+        ok: false,
+        request_id: command.request_id || "unknown",
+        error: {
+          code: "INVALID_REQUEST",
+          message: "observation_schema requires OBSERVE and noema.hosted-observation/1.",
+        },
+      }, { status: 400 });
+    }
     const parsed = normalizeStructuredCommand(command.command, command.arguments || {});
     if (
       typeof command.arguments?.line === "string" ||
@@ -1375,7 +1421,7 @@ export class NoemaWorldDO {
     // Check retained identity before load(): that path may normalize and save
     // stored state, so a forbidden cross-world command must not cause writes.
     if (admitted.ok) {
-      const stored = await this.state.storage.get<WorldState>("world");
+      const stored = await loadWorldSnapshot<WorldState>(this.state.storage);
       if (stored && stored.world_id !== admitted.world_id) {
         return Response.json({
           ok: false,
@@ -1417,7 +1463,12 @@ export class NoemaWorldDO {
         }, { status: 403 });
       }
 
-      const result = await this.applyCommand(agent, body.envelope);
+      const applied = await this.applyCommand(agent, body.envelope);
+      // The closed legacy wire contract is unchanged unless the caller explicitly
+      // selects the proposed hosted schema for this read-only OBSERVE request.
+      const result = selectedObservation
+        ? publishObservationIdentity(applied, agent, this.world, this.meta)
+        : applied;
       return Response.json(result, { status: commandResultHttpStatus(result) });
     } catch (e) {
       if (e instanceof WorldHeadUnavailableError) {
@@ -1461,7 +1512,7 @@ export class NoemaWorldDO {
   private async load(): Promise<void> {
     await this.loadMeta();
     if (!this.world) {
-      const stored = await this.state.storage.get<WorldState>("world");
+      const stored = await loadWorldSnapshot<WorldState>(this.state.storage);
       const worldId = resolveLoadWorldId(this.requestedWorldId, this.env.DEFAULT_WORLD_ID);
       if (shouldRestoreFromHead(stored)) {
         const supabaseConfigured = Boolean(this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY);
@@ -1497,10 +1548,23 @@ export class NoemaWorldDO {
     }
   }
 
+
+  /** Persist current memory, or restore `prior` so a failed write cannot remain live. */
+  private async persistOrRestore(prior: WorldState): Promise<boolean> {
+    try {
+      const persisted = await this.save();
+      if (!persisted) this.world = prior;
+      return persisted;
+    } catch (error) {
+      this.world = prior;
+      throw error;
+    }
+  }
+
   private async save(): Promise<boolean> {
     if (!this.world) return true;
     try {
-      await this.state.storage.put("world", this.world);
+      await saveWorldSnapshot(this.state.storage, this.world);
       return true;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -1515,7 +1579,7 @@ export class NoemaWorldDO {
       }
       const compacted = { ...this.world, messages: this.world.messages.slice(-20) };
       try {
-        await this.state.storage.put("world", compacted);
+        await saveWorldSnapshot(this.state.storage, compacted);
         // Publish the shortened tail only after persistence succeeds. Failed
         // retries (including non-TOOBIG errors) must not mutate the live world.
         this.world.messages = compacted.messages;
@@ -1668,6 +1732,10 @@ export class NoemaWorldDO {
       }, {
         now: Date.now(),
         worldPaused: this.meta!.status === "PAUSED",
+        // Nonmutating INCIDENT reads must not enter the admission clock, which
+        // otherwise resolves overdue batches even for OBSERVE. Mutations have
+        // already been denied by mutationBlocked above.
+        holdTempoAdmission: !mutating && this.meta!.status === "INCIDENT",
         admission: "hosted",
         onTempoResolved: (outcomes) => resolvedTempoOutcomes.push(...outcomes),
       });
@@ -1745,7 +1813,7 @@ export class NoemaWorldDO {
           const headRead = await readWorldHead(this.env, w.world_id, { mode: "state" });
           if (!headRead.ok) {
             this.world = before;
-            await this.save();
+            try { await this.persistOrRestore(before); } catch { /* already restored */ }
             return settlementResyncResult(envl.request_id);
           }
           const head = headRead.head;
@@ -1782,7 +1850,7 @@ export class NoemaWorldDO {
               this.meta!.revision = soft.metaPatch.revision;
             }
             await this.state.storage.put("world_meta", this.meta);
-            await this.save();
+            try { await this.persistOrRestore(before); } catch { /* already restored */ }
             return soft.result;
           }
           // Contention without soft code: no INCIDENT, ask retry
@@ -1790,7 +1858,7 @@ export class NoemaWorldDO {
           this.meta!.settlement_health = "HEALTHY";
           this.meta!.status = "ACTIVE";
           await this.state.storage.put("world_meta", this.meta);
-          await this.save();
+          try { await this.persistOrRestore(before); } catch { /* already restored */ }
           return {
             ok: false,
             request_id: envl.request_id || "unknown",
@@ -1816,7 +1884,7 @@ export class NoemaWorldDO {
           this.meta!.settlement_health = nextSettlementHealth(health, false);
         }
         await this.state.storage.put("world_meta", this.meta);
-        await this.save();
+        try { await this.persistOrRestore(before); } catch { /* already restored */ }
         return soft.result;
       }
       this.retainCommittedTempoOutcomes(resolvedTempoOutcomes);
@@ -1859,7 +1927,12 @@ export class NoemaWorldDO {
     if (keys.length > 200) {
       for (const k of keys.slice(0, keys.length - 200)) delete w.seen_idempotency[k];
     }
-    const persisted = await this.save();
+    let persisted = false;
+    try {
+      persisted = await this.persistOrRestore(before);
+    } catch {
+      persisted = false;
+    }
     if (!persisted) {
       return {
         ok: false,
@@ -1871,8 +1944,26 @@ export class NoemaWorldDO {
     return result;
   }
 
-  private async scheduleTempoAlarm(now: number, opts?: { retryHeadRead?: boolean }): Promise<void> {
+  private async scheduleTempoAlarm(now: number, opts?: { retryHeadRead?: boolean; rearmHeld?: boolean }): Promise<void> {
     if (!this.world || !isPlayerTempoPinned(this.world)) return;
+    if (this.meta?.status === "INCIDENT") {
+      await this.state.storage.deleteAlarm();
+      return;
+    }
+    const tempo = this.world.player_tempo;
+    const overdueCollect = tempo?.phase === "COLLECT" && tempo.accepted.length > 0 &&
+      typeof tempo.collect_deadline_ms === "number" && tempo.collect_deadline_ms <= now;
+    const overduePresentation = tempo?.phase === "PRESENT" &&
+      typeof tempo.presentation_not_before_ms === "number" && tempo.presentation_not_before_ms <= now;
+    if (overdueCollect || overduePresentation) {
+      if (opts?.rearmHeld) {
+        await this.state.storage.setAlarm(now + 1);
+        return;
+      }
+      // Cached command replays do not service the admission clock. Retain an
+      // existing wakeup without postponing it or replacing head-read backoff.
+      if (!opts?.retryHeadRead && await this.state.storage.getAlarm() != null) return;
+    }
     const next = nextTempoAlarmAt(this.world.player_tempo, now);
     if (next != null) {
       await this.state.storage.setAlarm(next);
@@ -1977,6 +2068,13 @@ export class NoemaWorldDO {
     }
     if (!this.world || !isPlayerTempoPinned(this.world)) return;
     const now = Date.now();
+    // PAUSED permits deterministic completion of admitted work. INCIDENT does
+    // not: no existing explicit policy qualifies completion under that status.
+    // Preserve even PRESENT/empty clocks and pending identities without spinning.
+    if (this.meta?.status === "INCIDENT") {
+      await this.state.storage.deleteAlarm();
+      return;
+    }
     const adv = advanceTempoAdmissionClock(this.world, now);
     if (adv.should_resolve) {
       const resolved = await runPinnedTempoResolve(

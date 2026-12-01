@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import socket
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -24,6 +26,8 @@ from noema.gateway.ui import (
 from noema.protocol.agent_v1 import AgentProtocolV1
 
 MAX_REQUEST_BODY = 256 * 1024
+_REJECT_DRAIN_BYTES = 4 * MAX_REQUEST_BODY
+_REJECT_DRAIN_SECONDS = 0.25
 
 _HTML_CSP = (
     "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
@@ -125,6 +129,33 @@ def make_handler(runtime: NoemaRuntime) -> type[BaseHTTPRequestHandler]:
                 self.send_header(key, value)
             self.end_headers()
             self.wfile.write(raw)
+
+        def _finish_rejected_upload(self) -> None:
+            """Half-close the response, then bound discard of in-flight input."""
+            self.wfile.flush()
+            original_timeout = self.connection.gettimeout()
+            try:
+                # RFC 9112 section 9.6: closing unread input can reset the
+                # response. Keep receiving after FIN so late upload bytes do
+                # not erase the 413 before its client can consume it.
+                self.connection.shutdown(socket.SHUT_WR)
+                deadline = time.monotonic() + _REJECT_DRAIN_SECONDS
+                remaining = _REJECT_DRAIN_BYTES
+                while remaining:
+                    wait = deadline - time.monotonic()
+                    if wait <= 0:
+                        break
+                    self.connection.settimeout(wait)
+                    chunk = self.connection.recv(min(65536, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+            except OSError:
+                # Timeout or peer disconnect ends cleanup, never authorizes
+                # parsing or dispatch of the rejected body/another request.
+                pass
+            finally:
+                self.connection.settimeout(original_timeout)
 
         def _read_json(self) -> dict[str, Any]:
             try:
@@ -524,7 +555,8 @@ def make_handler(runtime: NoemaRuntime) -> type[BaseHTTPRequestHandler]:
                     return self._json(200, runtime.deep_time_ingest(session_id, body.get("records") or body))
                 return self._json(404, {"error": {"code": "NOT_FOUND", "message": path}})
             except RequestEntityTooLarge:
-                return self._json(
+                self.close_connection = True
+                self._json(
                     413,
                     {
                         "error": {
@@ -534,7 +566,9 @@ def make_handler(runtime: NoemaRuntime) -> type[BaseHTTPRequestHandler]:
                             "details": {},
                         }
                     },
+                    headers={"Connection": "close"},
                 )
+                return self._finish_rejected_upload()
             except InvalidRequest as exc:
                 return self._json(
                     400,
