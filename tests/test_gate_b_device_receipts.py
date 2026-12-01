@@ -18,7 +18,7 @@ def official_device_credentials(tmp_path, monkeypatch):
     checkout = os.environ.get("NOEMA_OFFICIAL_CLIENT_REPO")
     esbuild = os.environ.get("NOEMA_ESBUILD")
     if not checkout or not esbuild:
-        pytest.skip("set NOEMA_OFFICIAL_CLIENT_REPO (0.3.2 export) and NOEMA_ESBUILD")
+        pytest.skip("set NOEMA_OFFICIAL_CLIENT_REPO (0.1.21 export) and NOEMA_ESBUILD")
     monkeypatch.syspath_prepend(str(Path(checkout) / "src"))
     from noema_client import __file__ as client_file, __version__
     assert __version__ == "0.3.2"
