@@ -95,13 +95,13 @@ interface StudyExportEvaluation {
 
 async function evaluateStudyExport(
   studyId: string,
-  worldId: string | undefined,
+  boundWorldId: string,
   ctx: StudyAdminHttpContext,
 ): Promise<StudyExportEvaluation> {
   const evidence = ctx.worldEvidenceProvider
-    ? await ctx.worldEvidenceProvider(studyId, worldId)
+    ? await ctx.worldEvidenceProvider(studyId, boundWorldId)
     : ctx.env
-      ? await loadStudyWorldEvidence(ctx.env, worldId)
+      ? await loadStudyWorldEvidence(ctx.env, boundWorldId)
       : {
           ok: false as const,
           blockers: ["NO_CANONICAL_EVIDENCE" as const],
@@ -110,6 +110,19 @@ async function evaluateStudyExport(
           sequence: null,
           event_count: 0,
         };
+
+  // Whatever the source returns must be the study's own world; never certify another world.
+  if (evidence.ok && evidence.source.world_id !== boundWorldId) {
+    return {
+      export_ready: false,
+      redaction_verified: false,
+      blockers: ["WORLD_MISMATCH"],
+      world_id: boundWorldId,
+      sequence: null,
+      event_count: 0,
+      bundle_digest: null,
+    };
+  }
 
   if (!evidence.ok) {
     return {
@@ -152,6 +165,50 @@ async function evaluateStudyExport(
   };
 }
 
+/**
+ * Resolve the world a study export is scoped to. The world is the study's bound world;
+ * an optional `?world_id=` must equal it. There is no default-world fallback.
+ */
+function resolveStudyExportWorld(
+  url: URL,
+  studyId: string,
+  ctx: StudyAdminHttpContext,
+): { ok: true; worldId: string } | { ok: false; response: Response } {
+  const bound = ctx.store.getStudyWorld(studyId);
+  if (!bound) {
+    return {
+      ok: false,
+      response: jsonResponse(
+        409,
+        {
+          ok: false,
+          code: "WORLD_NOT_BOUND",
+          study_id: studyId,
+          message: "No world is bound to this study. An operator must bind one before export.",
+        },
+        { "Cache-Control": "no-store" },
+      ),
+    };
+  }
+  const requested = url.searchParams.get("world_id");
+  if (requested !== null && requested.trim() !== bound) {
+    return {
+      ok: false,
+      response: jsonResponse(
+        403,
+        {
+          ok: false,
+          code: "WORLD_MISMATCH",
+          study_id: studyId,
+          message: "world_id does not match the world bound to this study.",
+        },
+        { "Cache-Control": "no-store" },
+      ),
+    };
+  }
+  return { ok: true, worldId: bound };
+}
+
 function requireActiveStudyAdminGrant(
   req: Request,
   studyId: string,
@@ -191,8 +248,9 @@ export async function handleStudyAdminRequest(req: Request, ctx: StudyAdminHttpC
     const studyId = decodeURIComponent(exportReadyMatch[1]);
     const forbidden = requireActiveStudyAdminGrant(req, studyId, ctx);
     if (forbidden) return forbidden;
-    const worldId = url.searchParams.get("world_id")?.trim() || undefined;
-    const evaluation = await evaluateStudyExport(studyId, worldId, ctx);
+    const scope = resolveStudyExportWorld(url, studyId, ctx);
+    if (!scope.ok) return scope.response;
+    const evaluation = await evaluateStudyExport(studyId, scope.worldId, ctx);
     return jsonResponse(
       200,
       {
@@ -218,8 +276,9 @@ export async function handleStudyAdminRequest(req: Request, ctx: StudyAdminHttpC
     const studyId = decodeURIComponent(exportBundleMatch[1]);
     const forbidden = requireActiveStudyAdminGrant(req, studyId, ctx);
     if (forbidden) return forbidden;
-    const worldId = url.searchParams.get("world_id")?.trim() || undefined;
-    const evaluation = await evaluateStudyExport(studyId, worldId, ctx);
+    const scope = resolveStudyExportWorld(url, studyId, ctx);
+    if (!scope.ok) return scope.response;
+    const evaluation = await evaluateStudyExport(studyId, scope.worldId, ctx);
     if (!evaluation.export_ready || !evaluation.bundle) {
       return jsonResponse(
         409,
@@ -298,6 +357,29 @@ export async function handleStudyAdminRequest(req: Request, ctx: StudyAdminHttpC
 
   const csrfErr = checkSameOriginCsrf(req, url);
   if (csrfErr) return csrfErr;
+
+  // POST /api/admin/studies/:studyId/world  { "world_id": "..." }  (binds the study's export scope)
+  const bindWorldMatch = path.match(/^\/api\/admin\/studies\/([^/]+)\/world$/);
+  if (bindWorldMatch) {
+    const actorId = req.headers.get("X-Noema-Admin-Actor") || "";
+    const authEventId = req.headers.get("X-Noema-Admin-Auth-Event") || "";
+    if (!actorId || !authEventId) {
+      return jsonResponse(401, { ok: false, code: "UNAUTHORIZED", message: "Fresh Admin auth event required." });
+    }
+    const parsed = await parseRequestBody(req);
+    if (!parsed.ok) {
+      return jsonResponse(400, { ok: false, code: "INVALID_REQUEST", message: "Invalid JSON or form body." });
+    }
+    const res = ctx.store.bindStudyWorld({
+      enabled,
+      actorId,
+      authEventId,
+      studyId: decodeURIComponent(bindWorldMatch[1]),
+      worldId: typeof parsed.data.world_id === "string" ? parsed.data.world_id : "",
+      nowMs,
+    });
+    return jsonResponse(res.status, res);
+  }
 
   // POST /api/admin/studies/:studyId/invites
   const issueMatch = path.match(/^\/api\/admin\/studies\/([^/]+)\/invites$/);

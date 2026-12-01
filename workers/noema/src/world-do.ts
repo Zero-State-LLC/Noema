@@ -1426,6 +1426,31 @@ export class NoemaWorldDO {
     }
 
     if (request.method === "GET" && path.endsWith("/study-export-source")) {
+      // Worker-only evidence read. The caller must name the world, and this object must already
+      // not serve any other world's state, and an empty object is never seeded for export.
+      const exportWorld = (request.headers.get("x-noema-world-id") || "").trim();
+      if (!exportWorld) {
+        return Response.json({ ok: false, code: "WORLD_FORBIDDEN" }, { status: 403 });
+      }
+      const exportStored = await this.snapshotStorage.identity();
+      if (
+        (exportStored && exportStored.world_id !== exportWorld) ||
+        (this.world && this.world.world_id !== exportWorld)
+      ) {
+        return Response.json({ ok: false, code: "WORLD_FORBIDDEN" }, { status: 403 });
+      }
+      if (!exportStored && !this.world) {
+        // Nothing persisted for this world: report empty evidence without seeding a world.
+        return Response.json({
+          ok: true,
+          world_id: exportWorld,
+          sequence: 0,
+          cycle: 0,
+          meta: null,
+          world_state: {},
+          events: [],
+        });
+      }
       this.bindAdminGenesisWorld(request);
       await this.load();
       const digestEvents = (await this.state.storage.get<DigestEvent[]>("digest_events")) || [];

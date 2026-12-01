@@ -6,9 +6,15 @@ import { handleStudyAdminRequest } from "../src/study-admin-http";
 import {
   FORBIDDEN_STUDY_KEYS,
   buildRedactedStudyBundle,
+  loadStudyWorldEvidence,
   validateStudyRedaction,
   type StudyWorldSource,
 } from "../src/study-export";
+import {
+  STUDY_EXPORT_ALLOWED_FIELDS,
+  STUDY_EXPORT_ID_KEYED_FIELDS,
+  isForbiddenStudyKey,
+} from "../src/study-export-policy";
 import type { StudyAdminDOState } from "../src/study-admin-do";
 import { resetWorldHeadReadCircuitForTests } from "../src/settle";
 
@@ -100,6 +106,37 @@ function grantStudyAdmin(store: StudyAdminStore, studyId: string, principalId: s
     nowMs: nowMs + 1000,
   });
   if (!accepted.ok) throw new Error("failed to accept invite");
+}
+
+function bindStudyWorldInStore(store: StudyAdminStore, studyId: string, worldId: string): void {
+  const res = store.bindStudyWorld({
+    enabled: true,
+    actorId: "admin-root",
+    authEventId: "auth-bind",
+    studyId,
+    worldId,
+    nowMs: 1_700_000_000_000,
+  });
+  if (!res.ok) throw new Error("failed to bind study world");
+}
+
+async function bindStudyWorldViaDo(
+  studyDo: { fetch(req: Request): Promise<Response> },
+  studyId: string,
+  worldId: string,
+): Promise<void> {
+  const res = await studyDo.fetch(
+    new Request(`https://noema.guru/api/admin/studies/${studyId}/world`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Noema-Admin-Actor": "admin-root",
+        "X-Noema-Admin-Auth-Event": "auth-bind-world",
+      },
+      body: JSON.stringify({ world_id: worldId }),
+    }),
+  );
+  if (res.status !== 201 && res.status !== 200) throw new Error(`failed to bind study world: ${res.status}`);
 }
 
 function richPrivateSource(): StudyWorldSource {
@@ -310,6 +347,7 @@ describe("STUDY Export Redaction & Fail-Closed Gate (ADR-014 / #362)", () => {
   it("fails closed on /export-ready and /export when canonical evidence is absent or redaction fails", async () => {
     const store = new StudyAdminStore();
     grantStudyAdmin(store, "study-alpha", "human-alice");
+    bindStudyWorldInStore(store, "study-alpha", "world.study-test");
 
     // Case 1: Missing canonical evidence
     const missingReady = await handleStudyAdminRequest(
@@ -386,7 +424,6 @@ describe("STUDY Export Redaction & Fail-Closed Gate (ADR-014 / #362)", () => {
     const studyDo = new StudyAdminDO(studyDoState, {
       STUDY_ADMIN_UI_ENABLED: "true",
       WORLD_DO: worldNs,
-      DEFAULT_WORLD_ID: worldId,
     });
 
     // Issue and accept StudyAdmin grant
@@ -411,6 +448,8 @@ describe("STUDY Export Redaction & Fail-Closed Gate (ADR-014 / #362)", () => {
         },
       }),
     );
+
+    await bindStudyWorldViaDo(studyDo, "study-e2e", worldId);
 
     // Before world has any settled commands -> fail-closed
     const emptyReady = await studyDo.fetch(
@@ -530,7 +569,6 @@ describe("STUDY Export Redaction & Fail-Closed Gate (ADR-014 / #362)", () => {
     const studyDoState = makeMemoryDoState();
     const studyDo = new StudyAdminDO(studyDoState, {
       STUDY_ADMIN_UI_ENABLED: "true",
-      DEFAULT_WORLD_ID: "world.pg-canon",
       SUPABASE_URL: "https://sb.example.supabase.co",
       SUPABASE_SERVICE_ROLE_KEY: "srv-key-secret",
     });
@@ -556,6 +594,8 @@ describe("STUDY Export Redaction & Fail-Closed Gate (ADR-014 / #362)", () => {
         },
       }),
     );
+
+    await bindStudyWorldViaDo(studyDo, "study-pg", "world.pg-canon");
 
     const src = richPrivateSource();
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
@@ -642,7 +682,6 @@ describe("STUDY Export Redaction & Fail-Closed Gate (ADR-014 / #362)", () => {
     const studyDo = new StudyAdminDO(makeMemoryDoState(), {
       STUDY_ADMIN_UI_ENABLED: "true",
       WORLD_DO: worldNs,
-      DEFAULT_WORLD_ID: worldId,
     });
     const studyNs = makeNamespaceFromDo(studyDo);
 
@@ -719,6 +758,8 @@ describe("STUDY Export Redaction & Fail-Closed Gate (ADR-014 / #362)", () => {
       env as never,
     );
 
+    await bindStudyWorldViaDo(studyDo, "study-gw", worldId);
+
     const blocked = await worker.fetch(
       new Request(`https://noema.guru/api/study-admin/studies/study-gw/export?world_id=${worldId}`, {
         headers: { Authorization: `Bearer ${humanJwt}` },
@@ -726,5 +767,295 @@ describe("STUDY Export Redaction & Fail-Closed Gate (ADR-014 / #362)", () => {
       env as never,
     );
     expect(blocked.status).toBe(409);
+  });
+});
+
+describe("STUDY export allowlist redaction (#1021 F1)", () => {
+  it("drops unknown keys everywhere (world_state, nested, events, payload, meta) and counts them", async () => {
+    const src = richPrivateSource();
+    const world = src.world_state as Record<string, unknown>;
+    world.zz_unreviewed_top = "UNREVIEWED_TOP_VALUE";
+    (world.players as Record<string, Record<string, unknown>>)["player.alpha"].zz_unreviewed_nested = "UNREVIEWED_NESTED";
+    (src.meta as Record<string, unknown>).zz_unreviewed_meta = "UNREVIEWED_META";
+    (src.events[0].payload as Record<string, unknown>).zz_unreviewed_payload = "UNREVIEWED_PAYLOAD";
+    src.events[1].zz_unreviewed_event = "UNREVIEWED_EVENT";
+
+    const bundle = await buildRedactedStudyBundle("study-alpha", src);
+    const raw = JSON.stringify(bundle);
+    for (const v of ["UNREVIEWED_TOP_VALUE", "UNREVIEWED_NESTED", "UNREVIEWED_META", "UNREVIEWED_PAYLOAD", "UNREVIEWED_EVENT"]) {
+      expect(raw).not.toContain(v);
+    }
+    expect(raw).not.toContain("zz_unreviewed");
+    expect(bundle.redaction_summary.dropped_unknown_key_count).toBeGreaterThanOrEqual(5);
+    // Names of unknown keys are not echoed into the summary.
+    expect(bundle.redaction_summary.stripped_keys.join(",")).not.toContain("zz_unreviewed");
+    expect(validateStudyRedaction(bundle).ok).toBe(true);
+    // Allowlisted public data is preserved.
+    expect(raw).toContain("Relay repaired at Anchor.");
+    expect(raw).toContain("room.anchor");
+    expect(raw).toContain("player.alpha");
+  });
+
+  it("drops private-cognition and credential aliases (prompt, plan, thought, inner_monologue, token, ...)", async () => {
+    const aliases = [
+      "prompt",
+      "plan",
+      "thought",
+      "thoughts",
+      "inner_monologue",
+      "innerMonologue",
+      "Inner-Monologue",
+      "token",
+      "id_token",
+      "bearerToken",
+      "sessionToken",
+      "reasoning",
+      "system_prompt",
+      "chain_of_thought",
+      "scratchpad",
+      "reflection",
+    ];
+    const src = richPrivateSource();
+    const player = (src.world_state.players as Record<string, Record<string, unknown>>)["player.alpha"];
+    const payload = src.events[2].payload as Record<string, unknown>;
+    for (const [i, alias] of aliases.entries()) {
+      player[alias] = `ALIAS_PLAYER_${i}`;
+      payload[alias] = `ALIAS_PAYLOAD_${i}`;
+      (src.meta as Record<string, unknown>)[alias] = `ALIAS_META_${i}`;
+    }
+    const bundle = await buildRedactedStudyBundle("study-alpha", src);
+    const raw = JSON.stringify(bundle);
+    expect(raw).not.toContain("ALIAS_");
+    for (const alias of aliases) {
+      expect(isForbiddenStudyKey(alias)).toBe(true);
+    }
+    expect(validateStudyRedaction(bundle).ok).toBe(true);
+  });
+
+  it("independent verifier rejects unknown keys and aliases even if assembly were bypassed", async () => {
+    const clean = await buildRedactedStudyBundle("study-alpha", richPrivateSource());
+    expect(validateStudyRedaction(clean).ok).toBe(true);
+
+    for (const [mutate, rule] of [
+      [(b: any) => (b.world_state.zz_unreviewed = "x"), "unknown_key"],
+      [(b: any) => (b.events[0].payload.zz_unreviewed = "x"), "unknown_key"],
+      [(b: any) => (b.meta = { ...(b.meta || {}), zz_unreviewed: "x" }), "unknown_key"],
+      [(b: any) => (b.events[0].payload.inner_monologue = "x"), "forbidden_key"],
+      [(b: any) => (b.world_state.players["player.alpha"].plan = "x"), "forbidden_key"],
+      [(b: any) => (b.events[1].payload.token = "x"), "forbidden_key"],
+      [(b: any) => (b.events[1].payload.thought = "x"), "forbidden_key"],
+      [(b: any) => (b.events[1].payload.prompt = "x"), "forbidden_key"],
+    ] as const) {
+      const bad = structuredClone(clean) as any;
+      mutate(bad);
+      const res = validateStudyRedaction(bad);
+      expect(res.ok).toBe(false);
+      expect(res.violations.some((v) => v.rule === rule)).toBe(true);
+    }
+  });
+
+  it("keeps entity ids in id-keyed containers but drops and flags unsafe ids without echoing them", async () => {
+    const src = richPrivateSource();
+    const rooms = src.world_state.rooms as Record<string, unknown>;
+    rooms["room.leaky@private-domain.org"] = { room_id: "room.leaky", name: "Leaky", description: "d", exits: [], entities: [] };
+    const players = src.world_state.players as Record<string, unknown>;
+    players["eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.abcdefghijk"] = { player_id: "player.jwtid" };
+    const bundle = await buildRedactedStudyBundle("study-alpha", src);
+    const raw = JSON.stringify(bundle);
+    expect(raw).toContain("room.anchor");
+    expect(raw).not.toContain("room.leaky@private-domain.org");
+    expect(raw).not.toContain("eyJhbGci");
+    expect(validateStudyRedaction(bundle).ok).toBe(true);
+
+    const bad = structuredClone(bundle) as any;
+    bad.world_state.rooms["room.leaky@private-domain.org"] = { room_id: "x" };
+    const res = validateStudyRedaction(bad);
+    expect(res.ok).toBe(false);
+    expect(JSON.stringify(res.violations)).not.toContain("private-domain.org");
+  });
+
+  it("policy invariants: allowlist and forbidden sets are disjoint; id-keyed fields are allowlisted", () => {
+    for (const field of STUDY_EXPORT_ALLOWED_FIELDS) {
+      expect(isForbiddenStudyKey(field), `allowlisted field ${field} must not be forbidden`).toBe(false);
+    }
+    for (const field of STUDY_EXPORT_ID_KEYED_FIELDS) {
+      expect(STUDY_EXPORT_ALLOWED_FIELDS.has(field), `id-keyed ${field} must be allowlisted`).toBe(true);
+    }
+    for (const forbidden of ["identity_id", "jti", "session_id", "idempotency_key", "last_seen_ms", "seen_idempotency"]) {
+      expect(STUDY_EXPORT_ALLOWED_FIELDS.has(forbidden)).toBe(false);
+    }
+  });
+});
+
+describe("STUDY export world scope (#1021 F2)", () => {
+  const T = 1_700_000_000_000;
+  const adminHeaders = {
+    "Content-Type": "application/json",
+    "X-Noema-Admin-Actor": "admin-root",
+    "X-Noema-Admin-Auth-Event": "auth-w",
+  };
+  const human = { "X-Noema-Human-Principal": "human-alice" };
+
+  function evidenceFor(worldId: string): StudyWorldSource {
+    const src = richPrivateSource();
+    src.world_id = worldId;
+    (src.world_state as Record<string, unknown>).world_id = worldId;
+    for (const ev of src.events) ev.world_id = worldId;
+    return src;
+  }
+
+  it("rejects export and export-ready with 409 WORLD_NOT_BOUND when the study has no bound world (no default fallback)", async () => {
+    const store = new StudyAdminStore();
+    grantStudyAdmin(store, "study-w", "human-alice");
+    const provider = vi.fn(async () => ({ ok: true as const, source: evidenceFor("world-01") }));
+    for (const suffix of ["export-ready", "export", "export?world_id=world-01"]) {
+      const res = await handleStudyAdminRequest(
+        new Request(`https://noema.guru/api/study-admin/studies/study-w/${suffix}`, { headers: human }),
+        { store, envFlag: "true", worldEvidenceProvider: provider },
+      );
+      expect(res!.status).toBe(409);
+      expect(((await res!.json()) as { code: string }).code).toBe("WORLD_NOT_BOUND");
+    }
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it("rejects a world_id that differs from the bound world with 403 and never loads evidence", async () => {
+    const store = new StudyAdminStore();
+    grantStudyAdmin(store, "study-w", "human-alice");
+    bindStudyWorldInStore(store, "study-w", "world.bound");
+    const provider = vi.fn(async (_study: string, world: string) => ({ ok: true as const, source: evidenceFor(world) }));
+    for (const route of ["export-ready", "export"]) {
+      for (const q of ["?world_id=world.other", "?world_id=world-01", "?world_id="]) {
+        const res = await handleStudyAdminRequest(
+          new Request(`https://noema.guru/api/study-admin/studies/study-w/${route}${q}`, { headers: human }),
+          { store, envFlag: "true", worldEvidenceProvider: provider },
+        );
+        expect(res!.status).toBe(403);
+        const body = (await res!.json()) as { code: string };
+        expect(body.code).toBe("WORLD_MISMATCH");
+        expect(JSON.stringify(body)).not.toContain("world.bound");
+      }
+    }
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it("serves the bound world when world_id is omitted or equal, and always loads the bound world", async () => {
+    const store = new StudyAdminStore();
+    grantStudyAdmin(store, "study-w", "human-alice");
+    bindStudyWorldInStore(store, "study-w", "world.bound");
+    const provider = vi.fn(async (_study: string, world: string) => ({ ok: true as const, source: evidenceFor(world) }));
+    for (const q of ["", "?world_id=world.bound", "?world_id=%20world.bound%20"]) {
+      const res = await handleStudyAdminRequest(
+        new Request(`https://noema.guru/api/study-admin/studies/study-w/export${q}`, { headers: human }),
+        { store, envFlag: "true", worldEvidenceProvider: provider },
+      );
+      expect(res!.status).toBe(200);
+      expect(((await res!.json()) as { world_id: string }).world_id).toBe("world.bound");
+    }
+    expect(provider.mock.calls.every((c) => c[1] === "world.bound")).toBe(true);
+  });
+
+  it("fails closed with WORLD_MISMATCH when a source returns a different world than the bound one", async () => {
+    const store = new StudyAdminStore();
+    grantStudyAdmin(store, "study-w", "human-alice");
+    bindStudyWorldInStore(store, "study-w", "world.bound");
+    const wrongWorld = async () => ({ ok: true as const, source: evidenceFor("world.live-other") });
+    const ready = await handleStudyAdminRequest(
+      new Request("https://noema.guru/api/study-admin/studies/study-w/export-ready", { headers: human }),
+      { store, envFlag: "true", worldEvidenceProvider: wrongWorld },
+    );
+    expect(((await ready!.json()) as { export_ready: boolean; blockers: string[] })).toMatchObject({
+      export_ready: false,
+      blockers: ["WORLD_MISMATCH"],
+    });
+    const exp = await handleStudyAdminRequest(
+      new Request("https://noema.guru/api/study-admin/studies/study-w/export", { headers: human }),
+      { store, envFlag: "true", worldEvidenceProvider: wrongWorld },
+    );
+    expect(exp!.status).toBe(409);
+    expect(JSON.stringify(await exp!.json())).not.toContain("world.live-other");
+  });
+
+  it("loader never defaults to DEFAULT_WORLD_ID or world-01 and never touches WORLD_DO without a bound world", async () => {
+    const get = vi.fn();
+    const ns = { idFromName: vi.fn(), get } as unknown as DurableObjectNamespace;
+    for (const bound of [undefined, "", "   "]) {
+      const res = await loadStudyWorldEvidence({ WORLD_DO: ns } as never, bound);
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.blockers).toEqual(["WORLD_NOT_BOUND"]);
+    }
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it("bind route: requires fresh admin auth, validates ids, is idempotent, refuses rebinding, audits, and persists", async () => {
+    const store = new StudyAdminStore();
+    const ctx = { store, envFlag: "true", nowMs: () => T };
+    const bind = (body: unknown, headers: Record<string, string> = adminHeaders) =>
+      handleStudyAdminRequest(
+        new Request("https://noema.guru/api/admin/studies/study-b/world", {
+          method: "POST",
+          headers: { Origin: "https://noema.guru", ...headers },
+          body: JSON.stringify(body),
+        }),
+        ctx,
+      );
+
+    expect((await bind({ world_id: "world.one" }, { "Content-Type": "application/json" }))!.status).toBe(401);
+    for (const bad of ["", "has space", "../x", "a".repeat(200), 5]) {
+      expect((await bind({ world_id: bad }))!.status).toBe(400);
+    }
+    expect(store.getStudyWorld("study-b")).toBeUndefined();
+
+    const first = await bind({ world_id: "world.one" });
+    expect(first!.status).toBe(201);
+    const again = await bind({ world_id: "world.one" });
+    expect(again!.status).toBe(200);
+    expect(((await again!.json()) as { code: string }).code).toBe("ALREADY_BOUND");
+    const conflict = await bind({ world_id: "world.two" });
+    expect(conflict!.status).toBe(409);
+    expect(store.getStudyWorld("study-b")).toBe("world.one");
+    expect(store.getAuditLog().filter((e) => e.event_type === "study_world_bound")).toHaveLength(1);
+
+    const restored = new StudyAdminStore();
+    restored.hydrate(JSON.parse(JSON.stringify(store.serialize())));
+    expect(restored.getStudyWorld("study-b")).toBe("world.one");
+
+    const disabled = await handleStudyAdminRequest(
+      new Request("https://noema.guru/api/admin/studies/study-b/world", {
+        method: "POST",
+        headers: { Origin: "https://noema.guru", ...adminHeaders },
+        body: JSON.stringify({ world_id: "world.one" }),
+      }),
+      { store, envFlag: undefined },
+    );
+    expect(disabled!.status).toBe(404);
+  });
+
+  it("WORLD_DO /study-export-source requires the world header, never serves or seeds another world", async () => {
+    const worldId = "test.world-guard.study";
+    const doState = makeMemoryDoState();
+    const worldDo = new NoemaWorldDO(doState, {
+      NOEMA_ENV: "test",
+      NOEMA_PROTOCOL_VERSION: "1",
+      DEFAULT_WORLD_ID: worldId,
+      ASSETS: { fetch: async () => new Response("ok") } as unknown as Fetcher,
+      WORLD_DO: {} as DurableObjectNamespace,
+    });
+    const call = (headers: Record<string, string>) =>
+      worldDo.fetch(new Request("https://do/study-export-source", { headers }));
+
+    // No world header: refused.
+    expect((await call({})).status).toBe(403);
+    // Nothing persisted yet: empty evidence for the named world, and no world is seeded or saved.
+    const empty = await call({ "x-noema-world-id": worldId });
+    expect(empty.status).toBe(200);
+    expect(await empty.json()).toMatchObject({ ok: true, world_id: worldId, sequence: 0, events: [] });
+    expect(await doState.storage.get("world")).toBeUndefined();
+
+    // Persist the world, then a request naming a different world is refused.
+    await worldDo.fetch(new Request("https://do/health", { headers: { "x-noema-world-id": worldId } }));
+    const wrong = await call({ "x-noema-world-id": "world.some-other" });
+    expect(wrong.status).toBe(403);
+    expect(JSON.stringify(await wrong.json())).not.toContain("world_state");
   });
 });

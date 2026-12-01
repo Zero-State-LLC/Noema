@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 from noema.research.compiler.compiler import Compiler
@@ -106,7 +108,64 @@ def test_behavioral_oracle_tags_static_fixture_mode_and_supports_real_replay_eva
     assert session.compiler_result["oracle_mode"] == "STATIC_SUBSET_FIXTURE_ONLY"
 
 
-def test_worker_ts_research_lab_exists_and_contains_zero_role_proxy_tables():
+# ---------------------------------------------------------------------------
+# Worker TypeScript anti-mock scanner (ADR-014): AST-based, whole-tree.
+# Implemented in workers/noema/scripts/adr014-anti-mock-guard.mjs using the
+# TypeScript compiler API already shipped with the Worker. This pytest module
+# is the blocking CI entry point (ci.yml offline Python suite).
+# ---------------------------------------------------------------------------
+
+SCANNER = ROOT / "workers" / "noema" / "scripts" / "adr014-anti-mock-guard.mjs"
+_TS_PKG = ROOT / "workers" / "noema" / "node_modules" / "typescript"
+
+
+def _require_scanner() -> None:
+    if not SCANNER.is_file():
+        raise RuntimeError(f"missing AST scanner: {SCANNER}")
+    if not _TS_PKG.is_dir():
+        raise RuntimeError(
+            "workers/noema/node_modules/typescript is required; run npm ci in workers/noema"
+        )
+
+
+def _run_scanner(mode: str, args: list[str] | None = None, payload: dict | None = None) -> dict:
+    _require_scanner()
+    cmd = ["node", str(SCANNER), mode, *(args or [])]
+    result = subprocess.run(
+        cmd,
+        input=None if payload is None else json.dumps(payload),
+        capture_output=True,
+        text=True,
+        cwd=str(ROOT),
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"anti-mock scanner failed ({result.returncode}): {result.stderr or result.stdout}"
+        )
+    return json.loads(result.stdout)
+
+
+def find_mock_markers(text: str) -> list[tuple[str, int]]:
+    hits = _run_scanner("batch", payload={"markers": [text]})["markers"][0]
+    return [(h["kind"], int(h["line"])) for h in hits]
+
+
+def find_constant_true_gate_flags(text: str) -> list[int]:
+    hits = _run_scanner("batch", payload={"gates": [text]})["gates"][0]
+    return [int(h["line"]) for h in hits]
+
+
+def worker_source_files(root: Path) -> list[Path]:
+    data = _run_scanner("tree", args=[str(root)])
+    return [root / rel for rel in data["files"]]
+
+
+def scan_worker_tree(root: Path) -> list[str]:
+    return list(_run_scanner("tree", args=[str(root)])["findings"])
+
+
+def test_worker_ts_research_lab_exists_and_has_replay_engine_markers():
     lab_ts = WORKER_SRC / "research-lab.ts"
     assert lab_ts.is_file(), "workers/noema/src/research-lab.ts must exist per ADR-014"
     src = lab_ts.read_text(encoding="utf-8")
@@ -118,19 +177,216 @@ def test_worker_ts_research_lab_exists_and_contains_zero_role_proxy_tables():
     assert "applyWorldCommand" in src
     assert "CANONICAL_TS_REPLAY" in src
 
-    assert "_role_proxy" not in src
-    assert "role_proxy_millipoints" not in src
+
+def test_worker_ts_tree_has_no_role_proxy_oracle_shortcut_or_constant_true_export_gate():
+    files = worker_source_files(WORKER_SRC)
+    assert len(files) > 50, "scanner must see the whole Worker source tree"
+    # Colocated *.test.ts under src (outside a test/ directory) are included.
+    assert any(p.name.endswith(".test.ts") and "test" not in p.parent.parts for p in files)
+    assert scan_worker_tree(WORKER_SRC) == []
 
 
-def test_study_admin_http_does_not_hardcode_static_export_ready_true():
+def test_study_admin_http_derives_export_ready_from_real_redaction_validation():
     study_http = WORKER_SRC / "study-admin-http.ts"
     assert study_http.is_file()
     src = study_http.read_text(encoding="utf-8")
 
-    # Must not contain static literal `export_ready: true` anywhere in study-admin-http.ts
-    assert not re.search(r"export_ready\s*:\s*true\b", src), (
-        "study-admin-http.ts must not hardcode `export_ready: true`; it must derive from real redaction validation"
-    )
     assert "buildRedactedStudyBundle" in src
     assert "validateStudyRedaction" in src
     assert "/export$/" in src
+    assert "const exportReady = redaction.ok;" in src
+
+
+# --- self-tests: known bypass spellings, ADVERSARY mutants, and legit code ---
+
+MARKER_MUTANTS = [
+    "const _role_proxy = () => 1;",
+    "const roleProxyMillipoints = 3;",
+    "function RoleProxy() {}",
+    "const ROLE_PROXY_TABLE = {};",
+    "const x = { 'role-proxy': 1 };",
+    "export const proxy_millipoints = 1;",
+    "const proxyMillipoints = lookup[role];",
+    "const ok = retained.issubset(required);",
+    "const STATIC_SUBSET_ORACLE = true;",
+    "const staticSubsetOracle = () => true;",
+    "const _role_proxy = 1; // trailing comment does not hide preceding code",
+    # ADVERSARY G, I
+    "/* n */ const roleProxy = 1;",
+    "const k = 2\n* roleProxy;",
+]
+
+MARKER_CLEAN = [
+    "/*\n * Zero synthetic role-proxy lookup tables and zero static `issubset` shortcuts:\n */",
+    "// _role_proxy is forbidden here",
+    "/* roleProxyMillipoints must not exist */",
+    "const role = player.role; const proxyUrl = config.proxy;",
+    "const subset = items.filter((i) => allowed.has(i));",
+    "export const CANONICAL_TS_REPLAY = 'CANONICAL_TS_REPLAY';",
+]
+
+GATE_MUTANTS = [
+    "export_ready: true,",
+    "export_ready: !false,",
+    "export_ready: !0,",
+    "export_ready: !!1,",
+    "export_ready: !!'yes',",
+    "export_ready: Boolean(1),",
+    "export_ready: Boolean(true),",
+    "export_ready: 1,",
+    "export_ready: 'ready',",
+    "export_ready: [],",
+    "export_ready: ok || true,",
+    "export_ready: ok ? true : true,",
+    "const exportReady = true;",
+    "let exportReady = !false;",
+    "result.export_ready = true;",
+    "redaction_verified: true,",
+    "bundle.redaction_verified = Boolean('x');",
+    "return { redactionVerified: true };",
+    # The three #1024 regressions vs the old regex, plus cheap AST follow-ups
+    "const z = { export_ready: true as boolean };",
+    "const z = {\n  export_ready: true // note\n};",
+    "/* n */ const z = { export_ready: true };",
+    "const z = { export_ready: (true) };",
+    "const z = { export_ready: ok ?? true };",
+    "const z = { 'export_ready': true };",
+    'const z = { "export_ready": true };',
+    "z['export_ready'] = true;",
+    'z["export_ready"] = true;',
+    "z['export_' + 'ready'] = true;",
+    "const ready = true; const z = { export_ready: ready };",
+    "const z = { ...base, export_ready: true };",
+    "const z = { export_ready:\n  true };",
+    "const exportReady = redaction.ok || true;",
+    "s.isSubsetOf(t); const z = { export_ready: true };",
+]
+
+GATE_CLEAN = [
+    "export_ready: false,",
+    "export_ready: boolean;",
+    "export_ready: exportReady,",
+    "export_ready: evaluation.export_ready,",
+    "const exportReady = redaction.ok;",
+    "bundle.redaction_verified = exportReady;",
+    "redaction_verified: false,",
+    "if (exportReady === true) { return 1; }",
+    "if (!evaluation.export_ready || !evaluation.bundle) {",
+    "// export_ready: true is forbidden",
+    "/*\n * export_ready: true\n */",
+    "expect(okBody.export_ready).toBe(true);",
+    "const exportReady = redaction.ok || flag;",
+    "export_ready: boolean",
+]
+
+# ADVERSARY #1024 mutant table (section 3). Values are snippets or tree-file specs.
+# Residuals N (synonyms), M (node_modules path skip), and Y (non-constant) are
+# documented in test_adversary_mutants_a_through_z; they are not locked in as expected misses.
+ADVERSARY_MARKER_OR_GATE = {
+    "A": ("marker", "const _role_proxy = () => 1;"),
+    "B": ("marker", "const roleProxyMillipoints = 3;"),
+    "C": ("marker", "const _role_proxy = () => 0;"),
+    "D": ("gate", "const z = { export_ready: !false };"),
+    "E": ("gate", "const z = { export_ready: Boolean(1) };"),
+    "F": ("gate", "const z = { export_ready: true };"),
+    "G": ("marker", "/* n */ const roleProxy = 1;"),
+    "H": ("gate", "/* n */ const z = { export_ready: true };"),
+    "I": ("marker", "const k = 2\n* roleProxy;"),
+    "P": ("gate", "const z = { export_ready: ok ?? true };"),
+    "Q": ("gate", "const z = { export_ready: (true) };"),
+    "R": ("gate", "const z = { export_ready: true as boolean };"),
+    "S": ("gate", "const z = { ...base, export_ready: true };"),
+    "T": ("gate", "const z = { 'export_ready': true };"),
+    "U": ("gate", "z['export_ready'] = true;"),
+    "V": ("gate", "z['export_' + 'ready'] = true;"),
+    "W": ("gate", "const z = { export_ready:\n  true };"),
+    "X": ("gate", "const exportReady = redaction.ok || true;"),
+    "Z": ("marker", "s.isSubsetOf(t);"),
+    "R2": ("gate", "const z = {\n  export_ready: true // note\n};"),
+    "O": ("gate", "const ready = true; const z = { export_ready: ready };"),
+}
+
+
+def test_scanner_catches_every_known_marker_mutant_and_ignores_legit_code():
+    payload = _run_scanner("batch", payload={"markers": MARKER_MUTANTS + MARKER_CLEAN})
+    for snippet, hits in zip(MARKER_MUTANTS, payload["markers"][:len(MARKER_MUTANTS)], strict=True):
+        assert hits, f"marker mutant not caught: {snippet}"
+    for snippet, hits in zip(MARKER_CLEAN, payload["markers"][len(MARKER_MUTANTS) :], strict=True):
+        assert hits == [], f"false positive: {snippet} -> {hits}"
+
+
+def test_scanner_catches_every_constant_true_gate_mutant_and_ignores_legit_code():
+    payload = _run_scanner("batch", payload={"gates": GATE_MUTANTS + GATE_CLEAN})
+    for snippet, hits in zip(GATE_MUTANTS, payload["gates"][:len(GATE_MUTANTS)], strict=True):
+        assert hits, f"gate mutant not caught: {snippet}"
+    for snippet, hits in zip(GATE_CLEAN, payload["gates"][len(GATE_MUTANTS) :], strict=True):
+        assert hits == [], f"false positive: {snippet} -> {hits}"
+
+
+def test_adversary_mutants_a_through_z_that_the_ast_guard_covers():
+    markers = []
+    gates = []
+    order = []
+    for label, (kind, snippet) in ADVERSARY_MARKER_OR_GATE.items():
+        order.append(label)
+        if kind == "marker":
+            markers.append(snippet)
+        else:
+            gates.append(snippet)
+    payload = _run_scanner("batch", payload={"markers": markers, "gates": gates})
+    mi = gi = 0
+    for label, (kind, snippet) in ADVERSARY_MARKER_OR_GATE.items():
+        hits = payload["markers"][mi] if kind == "marker" else payload["gates"][gi]
+        if kind == "marker":
+            mi += 1
+        else:
+            gi += 1
+        assert hits, f"ADVERSARY mutant {label} not caught: {snippet}"
+
+
+def test_scan_worker_tree_detects_mutants_injected_into_other_source_files(tmp_path: Path):
+    copy = tmp_path / "src"
+    shutil.copytree(WORKER_SRC, copy, ignore=shutil.ignore_patterns("node_modules"))
+    assert scan_worker_tree(copy) == []
+
+    injections = {
+        "research-lab.ts": "\nconst roleProxyMillipoints = 1;\n",
+        "study-export.ts": "\nconst _role_proxy = () => 0;\n",
+        "index.ts": "\nconst leaked = { export_ready: !false };\n",
+        "study-admin-http.ts": "\nconst bundleFlag = { export_ready: Boolean(1) };\n",
+        "world-do.ts": "\nexport const redactionVerified = true;\n",
+        # G, H, I, R, trailing comment, quoted/bracket keys
+        "canonical-state.ts": "\n/* n */ const roleProxy = 1;\n",
+        "study-admin.ts": "\n/* n */ const z = { export_ready: true };\n",
+        "types.ts": "\nconst k = 2\n* roleProxy;\n",
+        "genesis.ts": "\nconst z = { export_ready: true as boolean };\n",
+        "jwt.ts": "\nconst z = {\n  export_ready: true // note\n};\n",
+        "settle.ts": "\nconst z = { 'export_ready': true };\nz['export_ready'] = true;\n",
+    }
+    for name, snippet in injections.items():
+        target = copy / name
+        original = target.read_text(encoding="utf-8")
+        target.write_text(original + snippet, encoding="utf-8")
+        findings = scan_worker_tree(copy)
+        assert any(f.startswith(f"{name}:") for f in findings), f"{name}: injected mutant not detected: {findings}"
+        target.write_text(original, encoding="utf-8")
+
+    # J: *.test.ts outside a test/ directory is scanned (production-shaped name).
+    (copy / "foo.test.ts").write_text("export const roleProxy = 1;\n", encoding="utf-8")
+    findings = scan_worker_tree(copy)
+    assert any(f.startswith("foo.test.ts:") for f in findings), f"J foo.test.ts not detected: {findings}"
+    (copy / "foo.test.ts").unlink()
+
+    # L: .tsx source is scanned
+    (copy / "ui.tsx").write_text("export const roleProxy = 1;\n", encoding="utf-8")
+    findings = scan_worker_tree(copy)
+    assert any(f.startswith("ui.tsx:") for f in findings), f"L ui.tsx not detected: {findings}"
+    (copy / "ui.tsx").unlink()
+
+    # K: .mjs source is scanned
+    (copy / "helper.mjs").write_text("export const roleProxy = 1;\n", encoding="utf-8")
+    findings = scan_worker_tree(copy)
+    assert any(f.startswith("helper.mjs:") for f in findings), f"K helper.mjs not detected: {findings}"
+    (copy / "helper.mjs").unlink()
+
+    assert scan_worker_tree(copy) == []
