@@ -113,6 +113,12 @@ binding, so they describe the running build rather than the last pin someone
 wrote down. When this disagrees with `spec-compat.json`, **this wins** and the
 pin needs fixing. `/health` is liveness only and carries no build pins.
 
+`official_client` and `specs_git` are baked from `spec-compat.json`
+`hosted_live` into the Worker at build time, so they describe the pins the
+running build was compiled with. A later pin-only PR does not change them
+until that source is deployed. The historical JSON example above predates
+those fields; they are additive and existing keys stay.
+
 ## Unauthenticated probes (recorded 2026-08-13; historical)
 
 Live identity on 2026-08-18 is in [DATA-STORES.md](DATA-STORES.md) and the latest `/ready` addendum in [RUNTIME-READINESS-2026-08-13.md](RUNTIME-READINESS-2026-08-13.md) (`sequence` **307** OBSERVED; earlier same-day 303 after authorized LOOK/LEAVE, then 305). Do not treat the table below as current census.
