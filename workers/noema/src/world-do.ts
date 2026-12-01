@@ -324,8 +324,15 @@ export class NoemaWorldDO {
   private localLedgerHeadDigest: string | null | undefined = undefined;
   private readObserveCache = new Map<string, { intent_digest: string | null; result: CommandResult }>();
 
+  private commandReceiptsEnabled(): boolean {
+    return this.env.NOEMA_COMMAND_RECEIPTS === "1" && (
+      this.env.NOEMA_ENV === "production" ||
+      Boolean(this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY)
+    );
+  }
+
   private serializesWorldWrites(): boolean {
-    return this.env.NOEMA_COMMAND_RECEIPTS === "1" || this.env.NOEMA_BOUNDED_REPLAY_STORAGE === "1";
+    return this.commandReceiptsEnabled() || this.env.NOEMA_BOUNDED_REPLAY_STORAGE === "1";
   }
 
   private serializeCommand<T>(operation: () => Promise<T>): Promise<T> {
@@ -415,7 +422,7 @@ export class NoemaWorldDO {
     const canServeCompleted =
       this.world !== null &&
       this.meta !== null &&
-      (this.env.NOEMA_COMMAND_RECEIPTS !== "1" ||
+      (!this.commandReceiptsEnabled() ||
         (this.commandCacheVerified && !this.commandCacheNeedsRepair));
     if (canServeCompleted && this.watchSnapshotCache) {
       const marker = this.watchFreshnessMarker(this.meta!);
@@ -583,7 +590,7 @@ export class NoemaWorldDO {
     this.watchHeld = heldFromSnapshot(snap);
     if (
       this.watchCacheEpoch === startEpoch &&
-      (this.env.NOEMA_COMMAND_RECEIPTS !== "1" ||
+      (!this.commandReceiptsEnabled() ||
         (this.commandCacheVerified && !this.commandCacheNeedsRepair))
     ) {
       this.watchSnapshotCache = {
@@ -697,7 +704,7 @@ export class NoemaWorldDO {
 
   private async tryReadOnlyObserveRequest(request: Request, url: URL): Promise<Response | null> {
     if (!this.world || !this.meta) return null;
-    if (this.env.NOEMA_COMMAND_RECEIPTS === "1" && (!this.commandCacheVerified || this.commandCacheNeedsRepair)) {
+    if (this.commandReceiptsEnabled() && (!this.commandCacheVerified || this.commandCacheNeedsRepair)) {
       return null;
     }
     if (isPlayerTempoPinned(this.world) || (this.world.unsettled && this.world.unsettled.length > 0)) {
@@ -754,7 +761,7 @@ export class NoemaWorldDO {
     if (actionReplayId && this.pendingActionOutcomes.has(actionReplayId)) return null;
 
     const cached = replayKey ? this.world.seen_idempotency?.[`${agent.player_id}::${replayKey}`] : undefined;
-    if (this.env.NOEMA_COMMAND_RECEIPTS === "1" && canonicalEventsForCommit(cached?.events).length) {
+    if (this.commandReceiptsEnabled() && canonicalEventsForCommit(cached?.events).length) {
       return Response.json(this.receiptError(command, "IDEMPOTENCY_CONFLICT"), { status: 200 });
     }
     const committedOutcome = actionReplayId ? this.committedActionOutcomes.get(actionReplayId) : undefined;
@@ -788,7 +795,7 @@ export class NoemaWorldDO {
     if (command.idempotency_key && actionReplayId) {
       const obsCached = this.readObserveCache.get(actionReplayId);
       if (obsCached) {
-        if (this.env.NOEMA_COMMAND_RECEIPTS === "1") {
+        if (this.commandReceiptsEnabled()) {
           const binding = await commandReceiptBinding(this.world.world_id, agent.player_id, command);
           if (obsCached.intent_digest && obsCached.intent_digest !== binding.intent_digest) {
             return Response.json(this.receiptError(command, "IDEMPOTENCY_CONFLICT"), { status: 200 });
@@ -811,7 +818,7 @@ export class NoemaWorldDO {
       admission: "hosted",
     });
     if (command.idempotency_key && actionReplayId && applied.ok) {
-      const intent_digest = this.env.NOEMA_COMMAND_RECEIPTS === "1"
+      const intent_digest = this.commandReceiptsEnabled()
         ? (await commandReceiptBinding(this.world.world_id, agent.player_id, command)).intent_digest
         : null;
       this.readObserveCache.set(actionReplayId, { intent_digest, result: structuredClone(applied) });
@@ -1666,7 +1673,7 @@ export class NoemaWorldDO {
       // ENTER_WORLD below, never as a side effect of LOOK or another action.
       const playerRec = this.world?.players?.[agent.player_id];
       const lifecycle = playerRec?.lifecycle_status || "ACTIVE";
-      const receiptMutation = this.env.NOEMA_COMMAND_RECEIPTS === "1" &&
+      const receiptMutation = this.commandReceiptsEnabled() &&
         isMutatingCommand(commandForOps(command.command, command.arguments));
       if (lifecycle !== "ACTIVE" && !receiptMutation) {
         return Response.json({
@@ -1866,7 +1873,7 @@ export class NoemaWorldDO {
   }
 
   private async verifyCommandProjection(): Promise<boolean> {
-    if (this.env.NOEMA_COMMAND_RECEIPTS !== "1" || (this.commandCacheVerified && !this.commandCacheNeedsRepair)) {
+    if (!this.commandReceiptsEnabled() || (this.commandCacheVerified && !this.commandCacheNeedsRepair)) {
       return true;
     }
     const worldId = this.world!.world_id;
@@ -2058,7 +2065,7 @@ export class NoemaWorldDO {
     let receipt: CommandReceiptBinding | undefined;
     let firstHead: WorldHead | null = null;
     let usedWarmHead = false;
-    if (mutating && this.env.NOEMA_COMMAND_RECEIPTS === "1") {
+    if (mutating && this.commandReceiptsEnabled()) {
       if (typeof envl.request_id !== "string" || !envl.request_id ||
         (envl.idempotency_key !== undefined && typeof envl.idempotency_key !== "string")) {
         return this.receiptError(envl, "INVALID_REQUEST");
@@ -2083,7 +2090,8 @@ export class NoemaWorldDO {
           return this.receiptError(envl, "MISSING_HEAD");
         }
         if (h?.writer_generation && h.writer_generation !== (this.meta!.writer_generation || "do.1")) {
-          return this.receiptError(envl, "STALE_FENCE");
+          this.commandCacheNeedsRepair = true;
+          return this.receiptError(envl, "SETTLEMENT_RESYNC");
         }
         if ((h?.revision ?? 0) < (this.meta!.revision ?? 0)) {
           return this.receiptError(envl, "SETTLEMENT_RESYNC");
@@ -2201,7 +2209,7 @@ export class NoemaWorldDO {
     const w = receipt ? structuredClone(this.world!) : this.world!;
     evictLeftoverHumanOccupancy(w, principal.player_id);
     const replayKey = envl.idempotency_key || envl.request_id;
-    if (!mutating && this.env.NOEMA_COMMAND_RECEIPTS === "1" &&
+    if (!mutating && this.commandReceiptsEnabled() &&
       canonicalEventsForCommit(w.seen_idempotency?.[`${principal.player_id}::${replayKey}`]?.events).length) {
       return this.receiptError(envl, "IDEMPOTENCY_CONFLICT");
     }
