@@ -1622,7 +1622,10 @@ export class NoemaWorldDO {
         code,
         message: code === "IDEMPOTENCY_CONFLICT"
           ? "That command key is already bound to a different intent."
-          : "The world could not confirm durable settlement. Retry with the same command key.",
+          : code === "COMMAND_RECEIPT_MISSING"
+            // Terminal: no durable receipt exists for this key, so retrying it cannot succeed.
+            ? "That command key's earlier outcome has no durable receipt and cannot be replayed. Do not retry this key. Observe the world, then send a new command key."
+            : "The world could not confirm durable settlement. Retry with the same command key.",
       },
     };
   }
@@ -1724,6 +1727,7 @@ export class NoemaWorldDO {
     principal: PlayerPrincipal, envelope: CommandEnvelope, world: WorldState,
     result: CommandResult, receipt: CommandReceiptBinding, firstHead: WorldHead | null,
     ledgerEvents: NonNullable<CommandResult["events"]>,
+    resolvedTempoOutcomes: ResolvedTempoOutcome[] = [],
   ): Promise<CommandResult> {
     const meta = this.meta!;
     const read = await getCommandHead(this.env, world.world_id);
@@ -1785,6 +1789,10 @@ export class NoemaWorldDO {
     meta.revision = committed.revision;
     meta.settlement_ok = true;
     meta.settlement_health = "HEALTHY";
+    // Co-resolved tempo players have no SQL command receipt of their own. As on the
+    // legacy path (#989), bind their outcomes only after a fresh acceptance, so a
+    // same-key retry after a head resync replays instead of re-executing.
+    this.retainCommittedTempoOutcomes(resolvedTempoOutcomes);
     try {
       this.commandCacheNeedsRepair = !(await this.save(meta));
     } catch {
@@ -1941,6 +1949,16 @@ export class NoemaWorldDO {
       ? JSON.stringify([w.world_id, this.meta!.genesis_id ?? null, principal.player_id, replayKey])
       : null;
     const committedOutcome = actionReplayId ? this.committedActionOutcomes.get(actionReplayId) : undefined;
+    if (receipt && committedOutcome) {
+      // A co-resolved tempo slot settled inside another actor's receipt commit. Its
+      // outcome is already canonical: replay it, never re-commit its events.
+      const slot = this.world!.player_tempo?.last_accepted_snapshot.find((entry) =>
+        entry.player_id === principal.player_id && entry.idempotency_key === receipt!.idempotency_key);
+      if (slot?.receipt_intent_digest && slot.receipt_intent_digest !== receipt.intent_digest) {
+        return this.receiptError(envl, "IDEMPOTENCY_CONFLICT");
+      }
+      return withoutReceiptBinding(structuredClone(committedOutcome));
+    }
     if (committedOutcome && replayKey) {
       w.seen_idempotency ??= {};
       w.seen_idempotency[`${principal.player_id}::${replayKey}`] = structuredClone(committedOutcome);
@@ -2039,7 +2057,7 @@ export class NoemaWorldDO {
     const ledgerEvents = canonicalEventsForCommit(result.events);
     if (receipt && result.ok && ledgerEvents.length) {
       this.finalizeCommandState(w, principal, result);
-      return this.commitCommandReceipt(principal, envl, w, result, receipt, firstHead, ledgerEvents);
+      return this.commitCommandReceipt(principal, envl, w, result, receipt, firstHead, ledgerEvents, resolvedTempoOutcomes);
     }
     if (receipt) {
       this.world = w;
