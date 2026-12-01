@@ -71,6 +71,8 @@ function rpcHint(openapiOk, present) {
 
 const COMMIT_RPC = "noema_commit_canonical_settlement";
 const ADOPT_RPC = "noema_adopt_live_world_head";
+const commandReceiptRpcs = ["noema_commit_command_settlement", "noema_get_command_settlement"];
+const requireCommandReceipts = process.argv.includes("--require-command-receipts");
 const headUrl = `${url}/rest/v1/noema_world_heads?world_id=eq.${encodeURIComponent(worldId)}&select=world_id,cycle,sequence,revision,writer_generation,settlement_health,genesis_id,state_digest,ledger_head_event_id&limit=1`;
 const eventsUrl = `${url}/rest/v1/noema_settled_events?world_id=eq.${encodeURIComponent(worldId)}&select=sequence&order=sequence`;
 const firstReceiptUrl = `${url}/rest/v1/noema_canonical_settlements?world_id=eq.${encodeURIComponent(worldId)}&select=revision,sequence,ledger_head_event_id&order=revision.asc&limit=1`;
@@ -90,6 +92,9 @@ const tablePresent = head.status === 200;
 const openapiOk = openApiAvailable(openapi.status, openapi.body);
 const commitPresent = openapiOk && openApiRpcPresent(openapi.body, COMMIT_RPC);
 const adoptPresent = openapiOk && openApiRpcPresent(openapi.body, ADOPT_RPC);
+const missingCommandReceiptRpcs = commandReceiptRpcs.filter(
+  (name) => !openapiOk || !openApiRpcPresent(openapi.body, name),
+);
 const eventRows = Array.isArray(events.body) ? events.body : [];
 const firstRec = Array.isArray(firstReceipt.body) ? firstReceipt.body[0] : null;
 const lastRec = Array.isArray(lastReceipt.body) ? lastReceipt.body[0] : null;
@@ -110,7 +115,12 @@ function redactReceipt(row) {
 }
 
 const out = {
-  ok: tablePresent && commitPresent && adoptPresent,
+  ok: tablePresent && commitPresent && adoptPresent &&
+    (!requireCommandReceipts || missingCommandReceiptRpcs.length === 0),
+  command_receipts: {
+    required: requireCommandReceipts,
+    missing: missingCommandReceiptRpcs,
+  },
   project_host: (() => {
     try {
       return new URL(url).hostname;

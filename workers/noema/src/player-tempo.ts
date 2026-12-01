@@ -62,6 +62,7 @@ export type AcceptedTempoAction = {
   client_action_sequence: number;
   idempotency_key: string;
   envelope: CommandEnvelope;
+  receipt_intent_digest?: string;
   principal: PlayerPrincipal;
 };
 
@@ -89,7 +90,7 @@ export type PlayerTempoState = {
   prior_cycle: number;
   prior_ledger_sequence: number;
   last_used_sequence: Record<string, number>;
-  last_accepted_snapshot: RecordedTempoAction[];
+  last_accepted_snapshot: Array<RecordedTempoAction & { receipt_intent_digest?: string }>;
   operator_close?: FreezeTrigger;
   settlement_failed?: boolean;
   mode_audit: Array<{ mode: TempoMode; reason: string; at_ms: number; actor: "admin" }>;
@@ -627,6 +628,7 @@ export function admitTempoAction(
     verb: string;
     now: number;
     worldPaused?: boolean;
+    receiptIntentDigest?: string;
   },
 ): { ok: true; action: AcceptedTempoAction } | { ok: false; error: TempoErrorDetail } {
   const loaded = requirePinnedCatalog();
@@ -682,6 +684,7 @@ export function admitTempoAction(
     client_action_sequence: sequence,
     idempotency_key: idempotencyKey,
     envelope: input.envelope,
+    ...(input.receiptIntentDigest && { receipt_intent_digest: input.receiptIntentDigest }),
     principal: input.principal,
   };
   w.player_tempo.accepted.push(action);
@@ -692,7 +695,10 @@ export function admitTempoAction(
 export function markTempoResolveOpen(w: TempoWorld, now: number, reason: string): RecordedTempoAction[] {
   const tempo = w.player_tempo;
   if (!tempo) return [];
-  const snapshot = sortAcceptedActions(tempo.accepted).map(recordAcceptedAction);
+  const snapshot = sortAcceptedActions(tempo.accepted).map((action) => ({
+    ...recordAcceptedAction(action),
+    ...(action.receipt_intent_digest && { receipt_intent_digest: action.receipt_intent_digest }),
+  }));
   tempo.phase = "RESOLVE";
   tempo.phase_close = { reason, at_ms: now, actor: reason.includes("operator") ? "operator" : "system" };
   tempo.last_accepted_snapshot = snapshot;

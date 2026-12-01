@@ -4,7 +4,7 @@
   "private": true,
   "description": "Noema Stage 0 Cloudflare Worker + World Durable Object",
   "scripts": {
-    "dev": "wrangler dev --var NOEMA_ENV:local",
+    "dev": "wrangler dev --var NOEMA_ENV:local --var NOEMA_COMMAND_RECEIPTS:0",
     "deploy": "bash ./scripts/deploy-stage0.sh",
     "types": "wrangler types",
     "typecheck": "npm run types && tsc --noEmit",

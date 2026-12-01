@@ -28,6 +28,9 @@ export interface Env {
   SUPABASE_CANONICAL_WORLD_ID?: string;
   /** Settlement only — never expose to clients/agents. */
   SUPABASE_SERVICE_ROLE_KEY?: string;
+  NOEMA_COMMAND_RECEIPTS?: string;
+  NOEMA_BOUNDED_REPLAY_STORAGE?: string;
+  NOEMA_ALLOW_PROD_BOOTSTRAP?: string;
   /**
    * Operator token for ADMIN control plane (Specs: admin ≠ player).
    * Never grant to player Controllers. Optional in local; required for hosted admin.
@@ -507,6 +510,11 @@ export interface CommandResult {
     agent_id: string;
   };
   settled?: boolean;
+  /**
+   * DO-local replay binding for an eventless receipt-path outcome. Never sent on the wire:
+   * strip it with `withoutReceiptBinding` before returning a cached result.
+   */
+  receipt_intent_digest?: string;
   error?: {
     code: string;
     message: string;
@@ -556,4 +564,11 @@ export interface ResourceEconomyState {
   decay_rate: number;
   production_functions: ProductionFunction[];
   unlocked_affordances: string[];
+}
+
+/** Return a cached command result without its DO-local replay binding. */
+export function withoutReceiptBinding(result: CommandResult): CommandResult {
+  if (result.receipt_intent_digest === undefined) return result;
+  const { receipt_intent_digest: _binding, ...outcome } = result;
+  return outcome;
 }

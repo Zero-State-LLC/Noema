@@ -19,6 +19,7 @@ export const OPERATOR_WATCH_PIN = "operator-watch/1.0";
 export const OPERATOR_WATCH_MAX_LINES = 80;
 
 export type OperatorWatchLine = {
+  settlement_id?: string;
   at: number;
   handle: string;
   room_id?: string;
