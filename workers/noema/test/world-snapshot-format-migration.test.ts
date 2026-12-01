@@ -109,6 +109,21 @@ describe("world snapshot formats: detection never misreads", () => {
     expect(detectWorldFormat(makeWorld(false))).toBe("plain");
   });
 
+  it("refuses non-object roots and unknown format markers instead of reading them as a world", async () => {
+    for (const root of [null, "world", 7, true, [makeWorld(false)]]) {
+      expect(() => detectWorldFormat(root)).toThrow("Malformed world snapshot root");
+    }
+    for (const format of ["noema-world-chunks/2", "", null, 1]) {
+      expect(() => detectWorldFormat({ ...makeWorld(false), format })).toThrow("Unknown world snapshot format");
+    }
+    expect(() => detectWorldFormat({ __noema_world_snapshot__: "native-tree-v2", generation: 1, count: 1, root: 0 })).toThrow("Malformed");
+    const store = new Store();
+    store.data.set("world", "not a world");
+    await expect(new WorldSnapshotStorage(asDO(store), false).load()).rejects.toThrow("Malformed world snapshot root");
+    await expect(new WorldSnapshotStorage(asDO(store), true).save(makeWorld(false))).rejects.toThrow("Malformed world snapshot root");
+    expect(store.data.get("world")).toBe("not a world");
+  });
+
   it("flag off still reads a split world and keeps it split until an explicit migration", async () => {
     const store = new Store();
     const world = makeWorld(true);
@@ -134,16 +149,16 @@ describe("world snapshot formats: migration both ways", () => {
       const direct = store.rows();
 
       const forward = await new WorldSnapshotStorage(asDO(store), false).migrate("noema-world-chunks/1");
-      expect(forward).toEqual({ from: large ? "native-tree-v1" : "plain", to: "noema-world-chunks/1", changed: true });
+      expect(forward).toEqual({ from: large ? "native-tree-v1" : "plain", to: "noema-world-chunks/1", changed: true, dropped_receipts: 0 });
       expect(nativeKeys(store)).toEqual([]);
       expect(await new WorldSnapshotStorage(asDO(store), false).load()).toEqual(world);
       const split = store.rows();
       expect(await new WorldSnapshotStorage(asDO(store), true).migrate("noema-world-chunks/1"))
-        .toEqual({ from: "noema-world-chunks/1", to: "noema-world-chunks/1", changed: false });
+        .toEqual({ from: "noema-world-chunks/1", to: "noema-world-chunks/1", changed: false, dropped_receipts: 0 });
       expect(store.rows()).toEqual(split);
 
       const back = await new WorldSnapshotStorage(asDO(store), true).migrate("native-tree-v1");
-      expect(back).toEqual({ from: "noema-world-chunks/1", to: large ? "native-tree-v1" : "plain", changed: true });
+      expect(back).toEqual({ from: "noema-world-chunks/1", to: large ? "native-tree-v1" : "plain", changed: true, dropped_receipts: 0 });
       expect(splitKeys(store)).toEqual([]);
       expect(await loadWorldSnapshot(asMain(store))).toEqual(world);
       // Deterministic: the same rows as a fresh native write of the materialized world.
@@ -178,9 +193,22 @@ describe("world snapshot formats: migration both ways", () => {
     const store = new Store();
     const world = makeWorld(false, 230);
     await saveWorldSnapshot(asMain(store), structuredClone(world));
-    await new WorldSnapshotStorage(asDO(store), false).migrate("noema-world-chunks/1");
+    const warnings: string[] = [];
+    const warn = console.warn;
+    console.warn = (line: string) => { warnings.push(line); };
+    try {
+      const result = await new WorldSnapshotStorage(asDO(store), false).migrate("noema-world-chunks/1");
+      expect(result).toEqual({ from: "plain", to: "noema-world-chunks/1", changed: true, dropped_receipts: 30 });
+    } finally {
+      console.warn = warn;
+    }
+    expect(warnings.map((line) => JSON.parse(line))).toEqual([{
+      event: "world_snapshot_migration_dropped_replay", world_id: world.world_id, dropped_receipts: 30, kept: 200,
+    }]);
     const restored = (await new WorldSnapshotStorage(asDO(store), false).load())!;
     expect(Object.keys(restored.seen_idempotency)).toEqual(Object.keys(world.seen_idempotency).slice(-200));
+    const back = await new WorldSnapshotStorage(asDO(store), false).migrate("native-tree-v1");
+    expect(back.dropped_receipts).toBe(0);
   });
 });
 
@@ -229,7 +257,7 @@ describe("world snapshot formats: mixed and partial states", () => {
     expect(await new WorldSnapshotStorage(asDO(split), false).load()).toEqual(world);
   });
 
-  it("a back-migration from a stale reader is fenced", async () => {
+  it("a flag-off save from a stale reader of a split root is fenced", async () => {
     const store = new Store();
     const world = makeWorld(false);
     const writer = new WorldSnapshotStorage(asDO(store), true);
@@ -242,4 +270,35 @@ describe("world snapshot formats: mixed and partial states", () => {
     await expect(stale.save(staleWorld)).rejects.toThrow("World snapshot changed before save");
     expect((await new WorldSnapshotStorage(asDO(store), false).load())!.cycle).toBe(3);
   });
+
+  for (const target of ["noema-world-chunks/1", "native-tree-v1"] as const) {
+    for (const large of [false, true]) {
+      it(`migrate("${target}") of a ${large ? "native" : "plain"} root is fenced against a write that lands after its read`, async () => {
+        const store = new Store();
+        const world = makeWorld(large);
+        if (target === "noema-world-chunks/1") await saveWorldSnapshot(asMain(store), structuredClone(world));
+        else await new WorldSnapshotStorage(asDO(store), true).save(structuredClone(world));
+        const newer = structuredClone(world);
+        newer.cycle = 9;
+        const migrating = new WorldSnapshotStorage(asDO(store), false);
+        const internals = migrating as unknown as { read: () => Promise<unknown> };
+        const read = internals.read.bind(migrating);
+        // A concurrent writer commits between migrate()'s read and its write transaction.
+        internals.read = async () => {
+          const snapshot = await read();
+          if (target === "noema-world-chunks/1") await saveWorldSnapshot(asMain(store), structuredClone(newer));
+          else await new WorldSnapshotStorage(asDO(store), true).save(structuredClone(newer), undefined, true);
+          return snapshot;
+        };
+        await expect(migrating.migrate(target)).rejects.toThrow("World snapshot changed before save");
+        const reread = (await new WorldSnapshotStorage(asDO(store), false).load())!;
+        expect(reread.cycle).toBe(9);
+        expect(await new WorldSnapshotStorage(asDO(store), false).format()).toBe(
+          target === "noema-world-chunks/1" ? (large ? "native-tree-v1" : "plain") : "noema-world-chunks/1");
+        const retried = await new WorldSnapshotStorage(asDO(store), false).migrate(target);
+        expect(retried.changed).toBe(true);
+        expect((await new WorldSnapshotStorage(asDO(store), false).load())!.cycle).toBe(9);
+      });
+    }
+  }
 });

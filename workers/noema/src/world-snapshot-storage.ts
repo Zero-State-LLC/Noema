@@ -50,9 +50,16 @@ const NATIVE_TAG = "__noema_world_snapshot__";
 
 export function detectWorldFormat(root: unknown): WorldSnapshotFormat {
   if (root === undefined) return "absent";
-  if (root === null || typeof root !== "object" || Array.isArray(root)) return "plain";
+  // A world value is always a plain object. Anything else is corrupt, never a world.
+  if (root === null || typeof root !== "object" || Array.isArray(root)) {
+    throw new Error("Malformed world snapshot root");
+  }
   const native = Object.hasOwn(root, NATIVE_TAG);
-  const chunked = Object.hasOwn(root, "format") && (root as { format?: unknown }).format === FORMAT;
+  // A world has no own "format" key, so any marker other than ours is an unknown format.
+  if (Object.hasOwn(root, "format") && (root as { format?: unknown }).format !== FORMAT) {
+    throw new Error("Unknown world snapshot format");
+  }
+  const chunked = Object.hasOwn(root, "format");
   if (native && chunked) throw new Error("Ambiguous world snapshot root");
   if (native) {
     if (!isWorldSnapshotManifest(root)) throw new Error("Malformed world snapshot manifest");
@@ -67,6 +74,11 @@ export function detectWorldFormat(root: unknown): WorldSnapshotFormat {
     return FORMAT;
   }
   return "plain";
+}
+
+/** Comparable identity of a stored root: a manifest or pointer names its generation, a plain root is its value. */
+function rootToken(root: unknown): string {
+  return root === undefined ? "absent" : JSON.stringify(root);
 }
 
 function isPointer(world: unknown): world is SnapshotPointer {
@@ -177,36 +189,38 @@ export class WorldSnapshotStorage {
   private cached: Snapshot | undefined;
   /** Set only by migrate("native-tree-v1"), which must retire split chunks atomically. */
   private converting = false;
+  /** Root a migrate() read, rechecked inside its write transaction (stale-writer fence). */
+  private expectedRoot: string | undefined;
 
   constructor(private readonly storage: DurableObjectStorage, private readonly enabled: boolean) {}
 
-  private async read(): Promise<{ world?: WorldRuntime; generation?: string; format: WorldSnapshotFormat }> {
+  private async read(): Promise<{ world?: WorldRuntime; generation?: string; format: WorldSnapshotFormat; root?: unknown }> {
     const root = await this.storage.get<StoredWorld>("world");
     const format = detectWorldFormat(root);
-    if (format === "absent" || format === "plain") return { world: root as WorldRuntime | undefined, format };
+    if (format === "absent" || format === "plain") return { world: root as WorldRuntime | undefined, format, root };
     if (format === "native-tree-v1") {
       // Main's reader, unchanged, in its own read transaction. It refuses a
       // split root, so a concurrent conversion fails closed.
-      return { world: await loadWorldSnapshot<WorldRuntime>(this.storage), format };
+      return { world: await loadWorldSnapshot<WorldRuntime>(this.storage), format, root };
     }
     const pointer = root as SnapshotPointer;
     const cached = this.cached;
     if (cached?.generation === pointer.generation) {
-      return { world: materialize(cached, pointer.world_id), generation: pointer.generation, format };
+      return { world: materialize(cached, pointer.world_id), generation: pointer.generation, format, root };
     }
     const loaded = await this.storage.transaction(async (tx) => {
       const current = await tx.get<StoredWorld>("world");
       const currentFormat = detectWorldFormat(current);
       if (currentFormat !== FORMAT) {
-        return { world: await loadWorldSnapshot<WorldRuntime>({ get: tx.get.bind(tx) }), format: currentFormat };
+        return { world: await loadWorldSnapshot<WorldRuntime>({ get: tx.get.bind(tx) }), format: currentFormat, root: current };
       }
       const currentPointer = current as SnapshotPointer;
-      return { snapshot: await readSnapshot(tx, currentPointer), worldId: currentPointer.world_id, format: currentFormat };
+      return { snapshot: await readSnapshot(tx, currentPointer), worldId: currentPointer.world_id, format: currentFormat, root: current };
     });
-    if (!("snapshot" in loaded) || !loaded.snapshot) return { world: loaded.world, format: loaded.format };
+    if (!("snapshot" in loaded) || !loaded.snapshot) return { world: loaded.world, format: loaded.format, root: loaded.root };
     const world = materialize(loaded.snapshot, loaded.worldId);
     this.cached = loaded.snapshot;
-    return { world, generation: loaded.snapshot.generation, format };
+    return { world, generation: loaded.snapshot.generation, format, root: loaded.root };
   }
 
   /** Stored root format, detected without materializing the world. */
@@ -253,19 +267,40 @@ export class WorldSnapshotStorage {
   /**
    * Explicit, idempotent migration of the stored world. A second call is a no-op.
    * Converting to the split store retains the newest REPLAY_RECEIPT_LIMIT replay
-   * receipts, the same bound the live command path keeps.
+   * receipts, the same bound the live command path keeps; dropped_receipts reports
+   * how many older ones were not carried over. Both directions are fenced: if the
+   * stored root changes between this read and the write, the migration throws and
+   * leaves the newer rows untouched.
    */
-  async migrate(target: "native-tree-v1" | typeof CHUNKED_WORLD_FORMAT): Promise<{ from: WorldSnapshotFormat; to: WorldSnapshotFormat; changed: boolean }> {
-    const { world, format, generation } = await this.read();
+  async migrate(target: "native-tree-v1" | typeof CHUNKED_WORLD_FORMAT): Promise<{
+    from: WorldSnapshotFormat; to: WorldSnapshotFormat; changed: boolean; dropped_receipts: number;
+  }> {
+    const { world, format, generation, root } = await this.read();
     const done = target === FORMAT ? format === FORMAT : format !== FORMAT;
-    if (!world || done) return { from: format, to: format, changed: false };
+    if (!world || done) return { from: format, to: format, changed: false, dropped_receipts: 0 };
     this.generation = generation;
-    if (target === FORMAT) await this.saveChunked(world, undefined, false);
-    else {
-      this.converting = true;
-      try { await this.saveNative(world, undefined, false); } finally { this.converting = false; }
+    const receipts = Object.keys(world.seen_idempotency ?? {}).length;
+    const dropped = target === FORMAT ? Math.max(0, receipts - REPLAY_RECEIPT_LIMIT) : 0;
+    this.expectedRoot = rootToken(root);
+    try {
+      if (target === FORMAT) await this.saveChunked(world, undefined, false);
+      else {
+        this.converting = true;
+        try { await this.saveNative(world, undefined, false); } finally { this.converting = false; }
+      }
+    } finally {
+      this.expectedRoot = undefined;
     }
-    return { from: format, to: await this.format(), changed: true };
+    if (dropped > 0) {
+      console.warn(JSON.stringify({ event: "world_snapshot_migration_dropped_replay", world_id: world.world_id, dropped_receipts: dropped, kept: REPLAY_RECEIPT_LIMIT }));
+    }
+    return { from: format, to: await this.format(), changed: true, dropped_receipts: dropped };
+  }
+
+  private assertExpectedRoot(current: unknown): void {
+    if (this.expectedRoot !== undefined && rootToken(current) !== this.expectedRoot) {
+      throw new Error("World snapshot changed before save");
+    }
   }
 
   private async saveNative(world: WorldRuntime, meta: unknown, replace: boolean): Promise<void> {
@@ -286,6 +321,7 @@ export class WorldSnapshotStorage {
     }
     await this.storage.transaction(async (tx) => {
       const current = await tx.get<StoredWorld>("world");
+      this.assertExpectedRoot(current);
       const currentPointer = isPointer(current) ? current : undefined;
       if (currentPointer && !replace && currentPointer.generation !== previousGeneration) {
         throw new Error("World snapshot changed before save");
@@ -340,6 +376,7 @@ export class WorldSnapshotStorage {
     }
     const generation = await this.storage.transaction(async (tx) => {
       const current = await tx.get<StoredWorld>("world");
+      this.assertExpectedRoot(current);
       const currentFormat = detectWorldFormat(current);
       const currentPointer = currentFormat === FORMAT ? current as SnapshotPointer : undefined;
       // Forward conversion: retire main's native-tree-v1 chunks in this same transaction.
