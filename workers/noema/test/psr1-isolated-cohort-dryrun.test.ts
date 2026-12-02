@@ -449,6 +449,8 @@ describe("PSR-1 Isolated 6-Controller Staging Dry-Run (P08)", () => {
         session_id: string;
         consequential_acts: number;
         total_actions: number;
+        first_seen_at: string | null;
+        last_seen_at: string | null;
       }
     >();
 
@@ -465,6 +467,8 @@ describe("PSR-1 Isolated 6-Controller Staging Dry-Run (P08)", () => {
         session_id: decodeJwtSid(minted.access_token),
         consequential_acts: 0,
         total_actions: 0,
+        first_seen_at: null,
+        last_seen_at: null,
       });
     }
 
@@ -478,6 +482,9 @@ describe("PSR-1 Isolated 6-Controller Staging Dry-Run (P08)", () => {
       const res = await h.sendCommand(st.token, command, args, st.spec.user_agent);
       expect(res.status, `${controllerId} ${command} HTTP status`).toBe(200);
       expect(res.body.ok, `${controllerId} ${command}: ${JSON.stringify(res.body.error)}`).toBe(true);
+      const isoNow = new Date(nowMs).toISOString();
+      if (!st.first_seen_at) st.first_seen_at = isoNow;
+      st.last_seen_at = isoNow;
       st.total_actions += 1;
       if (isConsequential) st.consequential_acts += 1;
       return res.body;
@@ -688,6 +695,15 @@ describe("PSR-1 Isolated 6-Controller Staging Dry-Run (P08)", () => {
       }
 
       if (cycle === 12) {
+        const preDrillPresent = presentPlayerIds(h.liveWorld().players, nowMs);
+        expect(preDrillPresent).toHaveLength(6);
+        censusWindows.push({
+          label: "psr1-dryrun-mid-census",
+          source: "labeled_world_census",
+          cycle: h.liveWorld().cycle,
+          present_player_ids: preDrillPresent,
+        });
+
         const preHead = h.currentHeadSnapshot();
         const inc = await h.adminLifecycle("incident", "psr1-dryrun-path8-enter-incident");
         expect(inc.status).toBe(200);
@@ -716,13 +732,11 @@ describe("PSR-1 Isolated 6-Controller Staging Dry-Run (P08)", () => {
           pre_head: preHead,
           post_head: postHead,
         });
+      }
 
-        censusWindows.push({
-          label: "psr1-dryrun-mid-census",
-          source: "labeled_world_census",
-          cycle: h.liveWorld().cycle,
-          present_player_ids: presentPlayerIds(h.liveWorld().players, nowMs),
-        });
+      if (cycle === 13) {
+        const postRecoverPresent = presentPlayerIds(h.liveWorld().players, nowMs);
+        expect(postRecoverPresent).toHaveLength(6);
       }
 
       if (cycle === 16) {
@@ -780,6 +794,8 @@ describe("PSR-1 Isolated 6-Controller Staging Dry-Run (P08)", () => {
           total_actions: st.total_actions,
           start_cycle: 0,
           end_cycle: h.liveWorld().cycle,
+          first_seen_at: st.first_seen_at,
+          last_seen_at: st.last_seen_at,
           protocol_regressions: 0,
         };
       }),
@@ -808,6 +824,12 @@ describe("PSR-1 Isolated 6-Controller Staging Dry-Run (P08)", () => {
     const summary = collected.psr1_cohort_summary!;
     expect(validateSpecsCohortSummary(summary)).toEqual([]);
     expect(summary.total_controllers).toBe(6);
+    expect(summary.concurrent_controllers).toBe(6);
+    expect(collected.evidence_pack!.psr1_floor_checks.concurrent_controllers).toMatchObject({
+      observed: 6,
+      evidence_source: "labeled_census_and_interval_overlap",
+      status: "PASS",
+    });
     expect(summary.non_first_party_controllers).toBe(2);
     expect(summary.non_first_party_styles).toEqual(["custom-http-ws", "framework-adapter"]);
     expect(summary.tier3_operators).toBe(2);

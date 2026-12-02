@@ -516,4 +516,78 @@ describe("PSR-1 Cohort Collector (P07)", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("P1 #3 regression: fails concurrency when 6 Controllers run in disjoint sequential windows with no census windows", () => {
+    const input = makeValidCohortInput({ census_windows: [] });
+    const disjointWindows: Array<[number, number]> = [
+      [100, 103],
+      [104, 107],
+      [108, 111],
+      [112, 115],
+      [116, 119],
+      [120, 124],
+    ];
+    input.controllers.forEach((c, idx) => {
+      c.start_cycle = disjointWindows[idx][0];
+      c.end_cycle = disjointWindows[idx][1];
+    });
+
+    const result = collectPsr1Cohort(input);
+    expect(result.ok).toBe(false);
+    expect(result.psr1_scenario_ok).toBe(false);
+    expect(result.specs_validator_ok).toBe(false);
+    expect(result.evidence_pack!.psr1_floor_checks.concurrent_controllers).toMatchObject({
+      observed: 1,
+      evidence_source: "controller_cycle_overlap",
+      status: "FAIL",
+    });
+    expect(result.psr1_cohort_summary!.total_controllers).toBe(1);
+    expect(result.psr1_cohort_summary!.concurrent_controllers).toBe(1);
+    expect(result.psr1_cohort_summary!.independent_participating_controllers).toBe(6);
+  });
+
+  it("P1 #3 regression: marks concurrent_controllers NOT_COMPUTABLE and fails when neither valid census nor per-Controller intervals exist", () => {
+    const input = makeValidCohortInput({
+      census_windows: [
+        {
+          label: "weak-ready-only",
+          source: "/ready",
+          cycle: 112,
+          present_player_ids: ["player.oc1", "player.oc2", "player.fa1", "player.fa2", "player.t3a", "player.t3b"],
+        },
+      ],
+    });
+    for (const c of input.controllers) {
+      delete (c as Record<string, unknown>).start_cycle;
+      delete (c as Record<string, unknown>).end_cycle;
+    }
+
+    const result = collectPsr1Cohort(input);
+    expect(result.ok).toBe(false);
+    expect(result.evidence_pack!.psr1_floor_checks.concurrent_controllers).toMatchObject({
+      observed: "NOT_COMPUTABLE",
+      evidence_source: "NOT_COMPUTABLE",
+      status: "NOT_COMPUTABLE",
+    });
+    expect(result.evidence_pack!.honest_markings.concurrent_controllers.status).toBe("NOT_COMPUTABLE");
+    expect(result.psr1_cohort_summary!.total_controllers).toBe(0);
+  });
+
+  it("P1 #3 regression: derives concurrency from overlapping [first_seen_at, last_seen_at] timestamp intervals", () => {
+    const input = makeValidCohortInput({ census_windows: [] });
+    for (const c of input.controllers) {
+      delete (c as Record<string, unknown>).start_cycle;
+      delete (c as Record<string, unknown>).end_cycle;
+      (c as Record<string, unknown>).first_seen_at = "2026-12-02T07:00:00Z";
+      (c as Record<string, unknown>).last_seen_at = "2026-12-02T07:30:00Z";
+    }
+
+    const result = collectPsr1Cohort(input);
+    expect(result.ok).toBe(true);
+    expect(result.evidence_pack!.psr1_floor_checks.concurrent_controllers).toMatchObject({
+      observed: 6,
+      evidence_source: "controller_timestamp_overlap",
+      status: "PASS",
+    });
+  });
 });

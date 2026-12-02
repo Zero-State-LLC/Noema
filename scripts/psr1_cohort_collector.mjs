@@ -100,6 +100,39 @@ function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function parseTimestampMs(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (isNonEmptyString(value)) {
+    const parsed = Date.parse(value.trim());
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+/**
+ * Closed-interval sweep-line returning peak simultaneous overlap across intervals,
+ * or `null` when no valid intervals exist.
+ */
+export function computeMaxIntervalOverlap(intervals) {
+  if (!Array.isArray(intervals) || intervals.length === 0) return null;
+  const events = [];
+  for (const iv of intervals) {
+    if (!iv || typeof iv.start !== "number" || typeof iv.end !== "number") continue;
+    if (!Number.isFinite(iv.start) || !Number.isFinite(iv.end) || iv.start > iv.end) continue;
+    events.push({ pos: iv.start, delta: 1 });
+    events.push({ pos: iv.end, delta: -1 });
+  }
+  if (events.length === 0) return null;
+  events.sort((a, b) => a.pos - b.pos || b.delta - a.delta);
+  let active = 0;
+  let maxActive = 0;
+  for (const ev of events) {
+    active += ev.delta;
+    if (active > maxActive) maxActive = active;
+  }
+  return maxActive;
+}
+
 /**
  * Recursively serialize JSON with sorted object keys for deterministic digests.
  */
@@ -400,6 +433,10 @@ export function collectPsr1Cohort(input, options = {}) {
       total_actions: totalActions ?? 0,
       start_cycle: typeof raw.start_cycle === "number" && Number.isInteger(raw.start_cycle) ? raw.start_cycle : null,
       end_cycle: typeof raw.end_cycle === "number" && Number.isInteger(raw.end_cycle) ? raw.end_cycle : null,
+      first_seen_at: isNonEmptyString(raw.first_seen_at) ? raw.first_seen_at.trim() : null,
+      last_seen_at: isNonEmptyString(raw.last_seen_at) ? raw.last_seen_at.trim() : null,
+      first_seen_ms: parseTimestampMs(raw.first_seen_at),
+      last_seen_ms: parseTimestampMs(raw.last_seen_at),
       protocol_regressions: isNonNegativeInt(raw.protocol_regressions) ? raw.protocol_regressions : 0,
       deviation_note: notes.length > 0 ? notes.join("; ") : null,
       included_in_cohort: included,
@@ -650,7 +687,9 @@ export function collectPsr1Cohort(input, options = {}) {
     }
   }
 
-  // 10. Census windows (reject `/ready` weak public count per PSR-1 honest marking).
+  // 10. Census windows (reject `/ready` weak public count per PSR-1 honest marking)
+  //     and derive verified concurrent independent Controller count from labeled census
+  //     windows and/or overlapping Controller activity intervals (never raw list length).
   const rawCensus = Array.isArray(input.census_windows) ? input.census_windows : [];
   const validCensusWindows = [];
   const rejectedCensusWindows = [];
@@ -667,15 +706,67 @@ export function collectPsr1Cohort(input, options = {}) {
       });
       continue;
     }
+    const presentPlayerIds = Array.isArray(cw.present_player_ids)
+      ? Array.from(new Set(cw.present_player_ids.filter(isNonEmptyString).map((s) => s.trim()))).sort()
+      : [];
+    const presentControllerIds = Array.isArray(cw.present_controller_ids)
+      ? Array.from(new Set(cw.present_controller_ids.filter(isNonEmptyString).map((s) => s.trim()))).sort()
+      : [];
+
+    const matchedIndependentControllers = new Set();
+    if (presentControllerIds.length > 0) {
+      for (const cid of presentControllerIds) {
+        if (includedById.has(cid)) matchedIndependentControllers.add(cid);
+      }
+    } else if (presentPlayerIds.length > 0) {
+      const playerSet = new Set(presentPlayerIds);
+      for (const row of includedControllers) {
+        if (playerSet.has(row.player_id)) matchedIndependentControllers.add(row.controller_id);
+      }
+    }
+
     validCensusWindows.push({
       label: isNonEmptyString(cw.label) ? cw.label.trim() : `census-${i}`,
       source: source || "NOT_COMPUTABLE",
       cycle: typeof cw.cycle === "number" && Number.isInteger(cw.cycle) ? cw.cycle : null,
-      present_player_ids: Array.isArray(cw.present_player_ids)
-        ? Array.from(new Set(cw.present_player_ids.filter(isNonEmptyString).map((s) => s.trim()))).sort()
-        : [],
+      present_player_ids: presentPlayerIds,
+      independent_concurrent_count: matchedIndependentControllers.size,
     });
   }
+
+  const maxCensusConcurrent =
+    validCensusWindows.length > 0
+      ? Math.max(...validCensusWindows.map((w) => w.independent_concurrent_count))
+      : null;
+
+  const timestampIntervals = includedControllers
+    .filter((r) => r.first_seen_ms !== null && r.last_seen_ms !== null && r.first_seen_ms <= r.last_seen_ms)
+    .map((r) => ({ start: r.first_seen_ms, end: r.last_seen_ms }));
+  const maxTimestampOverlap = computeMaxIntervalOverlap(timestampIntervals);
+
+  const cycleIntervals = includedControllers
+    .filter((r) => r.start_cycle !== null && r.end_cycle !== null && r.start_cycle <= r.end_cycle)
+    .map((r) => ({ start: r.start_cycle, end: r.end_cycle }));
+  const maxCycleOverlap = computeMaxIntervalOverlap(cycleIntervals);
+
+  const maxIntervalOverlap = maxTimestampOverlap ?? maxCycleOverlap;
+
+  let concurrentControllers = null;
+  let concurrencyEvidenceSource = "NOT_COMPUTABLE";
+  if (maxCensusConcurrent !== null && maxIntervalOverlap !== null) {
+    concurrentControllers = Math.min(maxCensusConcurrent, maxIntervalOverlap);
+    concurrencyEvidenceSource = "labeled_census_and_interval_overlap";
+  } else if (maxCensusConcurrent !== null) {
+    concurrentControllers = maxCensusConcurrent;
+    concurrencyEvidenceSource = "labeled_census";
+  } else if (maxTimestampOverlap !== null) {
+    concurrentControllers = maxTimestampOverlap;
+    concurrencyEvidenceSource = "controller_timestamp_overlap";
+  } else if (maxCycleOverlap !== null) {
+    concurrentControllers = maxCycleOverlap;
+    concurrencyEvidenceSource = "controller_cycle_overlap";
+  }
+  const concurrencyComputable = concurrentControllers !== null;
 
   // 11. Observed Gateway rate-limit responses (recorded as evidence, NEVER a contract).
   const rawLimits = Array.isArray(input.observed_gateway_limits) ? input.observed_gateway_limits : [];
@@ -697,8 +788,13 @@ export function collectPsr1Cohort(input, options = {}) {
   const psr1FloorChecks = {
     concurrent_controllers: {
       required: `>= ${PSR1_SCENARIO_FLOORS.minConcurrentControllers}`,
-      observed: includedControllers.length,
-      status: includedControllers.length >= PSR1_SCENARIO_FLOORS.minConcurrentControllers ? "PASS" : "FAIL",
+      observed: concurrencyComputable ? concurrentControllers : "NOT_COMPUTABLE",
+      evidence_source: concurrencyEvidenceSource,
+      status: !concurrencyComputable
+        ? "NOT_COMPUTABLE"
+        : concurrentControllers >= PSR1_SCENARIO_FLOORS.minConcurrentControllers
+          ? "PASS"
+          : "FAIL",
     },
     integration_path_official_client: {
       required: `>= ${PSR1_SCENARIO_FLOORS.minPerIntegrationPath}`,
@@ -785,7 +881,10 @@ export function collectPsr1Cohort(input, options = {}) {
     receipt_type: "psr1_cohort_summary",
     world_id: worldId,
     worker_version_id: workerVersionId,
-    total_controllers: includedControllers.length,
+    total_controllers: concurrencyComputable ? concurrentControllers : 0,
+    concurrent_controllers: concurrencyComputable ? concurrentControllers : 0,
+    independent_participating_controllers: includedControllers.length,
+    concurrency_evidence_source: concurrencyEvidenceSource,
     non_first_party_controllers: nonFirstPartyControllers.length,
     non_first_party_styles: nonFirstPartyStyles,
     tier3_operators: tier3Operators,
@@ -813,6 +912,9 @@ export function collectPsr1Cohort(input, options = {}) {
   if (!deltaCycleComputable && !specsValidatorErrors.includes("delta_cycle must be >= 24")) {
     specsValidatorErrors.push("delta_cycle is NOT_COMPUTABLE");
   }
+  if (!concurrencyComputable) {
+    specsValidatorErrors.push("concurrent_controllers is NOT_COMPUTABLE");
+  }
 
   // 14. Honest markings (per PSR-1 contract).
   const honestMarkings = {
@@ -820,6 +922,12 @@ export function collectPsr1Cohort(input, options = {}) {
       status: "NOT_COMPUTABLE",
       reason: "Carried forward per PSR-1 contract; dedicated recovery-receipt objects are not invented.",
     },
+    concurrent_controllers: concurrencyComputable
+      ? { status: "OBSERVED", value: concurrentControllers, evidence_source: concurrencyEvidenceSource }
+      : {
+          status: "NOT_COMPUTABLE",
+          reason: "No valid non-/ready labeled census_windows or per-Controller overlapping presence intervals provided.",
+        },
     delta_cycle: deltaCycleComputable
       ? { status: "OBSERVED", value: deltaCycle, start_cycle: startCycle, end_cycle: endCycle }
       : { status: "NOT_COMPUTABLE", reason: "start_cycle and/or end_cycle missing or invalid; never backfilled from another run." },

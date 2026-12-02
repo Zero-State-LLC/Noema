@@ -8,6 +8,7 @@ import {
   buildPsr2EligibilityLedger,
   EXCLUSION_REASONS,
   LOCKED_RESEARCH_ETHICS_STEWARD,
+  REDACTED_METADATA_PLACEHOLDER,
 } from "../../../scripts/build_psr2_eligibility_ledger.mjs";
 
 const LEDGER_SCRIPT = join(
@@ -450,5 +451,130 @@ describe("PSR-2 Eligibility Ledger Builder (P16)", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("P1 #1 regression: sanitizes secret-bearing obs.exclusions, obs.consent_basis, and IDs so zero secret substrings leak into the serialized ledger", () => {
+    const input = makeValidPsr2Input();
+    const bearerSecret = "Bearer leaked_bearer_token_987654321";
+    const nmaSecret = "nma_live_secret_token_abcdef";
+    const jwtSecret =
+      "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJwbGF5ZXIifQ.leaked_meta_sig_42";
+
+    input.observations.push(
+      {
+        observation_id: "obs.meta.secret.1",
+        player_id: "player.p1",
+        controller_id: "ctrl.p1",
+        world_id: "world.perihelion-reach-3",
+        world_class: "PLAY",
+        cycle: 208,
+        sequence: 1801,
+        action_type: "MOVE",
+        consent_basis: `custom-${nmaSecret}`,
+        research_eligible: true,
+        exclusions: [`reason:${bearerSecret}`],
+        provenance: {
+          source_event_ids: ["evt.1801"],
+          projection_version: "obs/1.0",
+          exclusions: [],
+        },
+      },
+      {
+        observation_id: `obs.${jwtSecret}`,
+        player_id: `player.${nmaSecret}`,
+        controller_id: `ctrl.${bearerSecret}`,
+        world_id: "world.perihelion-reach-3",
+        world_class: "PLAY",
+        cycle: 209,
+        sequence: 1802,
+        action_type: "MOVE",
+        consent_basis: "ADR-002:settled-ledger-public-projection",
+        research_eligible: true,
+        exclusions: [],
+        provenance: {
+          source_event_ids: ["evt.1802"],
+          projection_version: "obs/1.0",
+        },
+      },
+    );
+
+    const ledger = buildPsr2EligibilityLedger(input);
+    expect(ledger.totals.silent_drops).toBe(0);
+    expect(ledger.totals.excluded_observations).toBe(2);
+
+    const serialized = JSON.stringify(ledger);
+    expect(serialized).not.toContain(bearerSecret);
+    expect(serialized).not.toContain("leaked_bearer_token_987654321");
+    expect(serialized).not.toContain(nmaSecret);
+    expect(serialized).not.toContain(jwtSecret);
+
+    const row1 = ledger.excluded_observations.find((o) => o.observation_id === "obs.meta.secret.1")!;
+    expect(row1.exclusion_reasons).toEqual(
+      expect.arrayContaining([
+        EXCLUSION_REASONS.UNREDACTED_OR_PRIVATE_FIELD,
+        EXCLUSION_REASONS.NON_ADR002_BASIS,
+        EXCLUSION_REASONS.UPSTREAM_EXCLUSIONS_PRESENT,
+      ]),
+    );
+    expect(row1.consent_basis).toBe(REDACTED_METADATA_PLACEHOLDER);
+    expect(row1.upstream_exclusions).toEqual([REDACTED_METADATA_PLACEHOLDER]);
+    expect(ledger.counts_by_consent_basis[REDACTED_METADATA_PLACEHOLDER]).toBe(1);
+
+    const row2 = ledger.excluded_observations.find((o) => o.observation_id === REDACTED_METADATA_PLACEHOLDER)!;
+    expect(row2.player_id).toBe(REDACTED_METADATA_PLACEHOLDER);
+    expect(row2.controller_id).toBe(REDACTED_METADATA_PLACEHOLDER);
+    expect(row2.exclusion_reasons).toContain(EXCLUSION_REASONS.UNREDACTED_OR_PRIVATE_FIELD);
+  });
+
+  it("P1 #2 regression: unions obs.exclusions and provenance.exclusions so empty obs.exclusions never erases provenance exclusions", () => {
+    const input = makeValidPsr2Input();
+    // Keep exactly 20 observations for player.p1 so excluding 1 fails the K >= 20 floor.
+    let p1Seen = 0;
+    input.observations = input.observations.filter((o) => {
+      if (o.player_id !== "player.p1") return true;
+      p1Seen += 1;
+      return p1Seen <= 20;
+    });
+    const targetObs = input.observations.find((o) => o.player_id === "player.p1")!;
+    targetObs.exclusions = [];
+    (targetObs.provenance as Record<string, unknown>).exclusions = ["private_inbox_redacted"];
+
+    const ledger = buildPsr2EligibilityLedger(input);
+    expect(ledger.ok).toBe(false);
+    expect(ledger.totals.silent_drops).toBe(0);
+    expect(ledger.per_player_k["player.p1"]).toBe(19);
+    expect(ledger.floor_checks.min_k_per_participating_player.status).toBe("FAIL");
+
+    const excl = ledger.excluded_observations.find((o) => o.observation_id === targetObs.observation_id)!;
+    expect(excl.exclusion_reasons).toContain(EXCLUSION_REASONS.UPSTREAM_EXCLUSIONS_PRESENT);
+    expect(excl.upstream_exclusions).toEqual(["private_inbox_redacted"]);
+  });
+
+  it("P2 #4 regression: matches opt-in and Steward consent receipts as a compatible pair regardless of opt-in array ordering", () => {
+    const input = makeValidPsr2Input();
+    // Prepend a second valid /connect opt-in receipt for player.p1 before optin.1 (referenced by steward.consent.1).
+    input.connect_opt_in_receipts.unshift({
+      receipt_id: "optin.p1.newer_alt",
+      player_id: "player.p1",
+      controller_id: "ctrl.p1",
+      world_id: "world.perihelion-reach-3",
+      route: "device-code:/connect",
+      explicit_opt_in: true,
+      retroactive: false,
+      effective_cycle: 200,
+      recorded_at: "2026-12-02T00:02:00Z",
+      decision_context_hash: "sha256:psr2-ctx-1",
+    });
+
+    const ledger = buildPsr2EligibilityLedger(input);
+    expect(ledger.ok).toBe(true);
+    expect(ledger.per_player_k["player.p1"]).toBe(22);
+    expect(ledger.totals.eligible_k).toBe(66);
+    expect(ledger.totals.excluded_observations).toBe(0);
+
+    const p1Eligible = ledger.eligible_observations.filter((o) => o.player_id === "player.p1");
+    expect(p1Eligible).toHaveLength(22);
+    expect(p1Eligible.every((o) => o.connect_opt_in_receipt_id === "optin.1")).toBe(true);
+    expect(p1Eligible.every((o) => o.steward_consent_receipt_id === "steward.consent.1")).toBe(true);
   });
 });

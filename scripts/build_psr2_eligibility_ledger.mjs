@@ -80,9 +80,77 @@ const JWT_RE = /\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/;
 const NMA_TOKEN_RE = /\bnma_[A-Za-z0-9_-]{4,}\b/i;
 const BEARER_RE = /\bbearer\s+[A-Za-z0-9._~+/=-]{4,}/i;
 const AUTH_HEADER_RE = /\bauthorization\s*:/i;
+const INLINE_SECRET_RE =
+  /(?:token_hash|connect_code|access_token|refresh_token|api_key|apikey|secret|password|passwd|noema\.play\.token)\s*[:=]\s*\S+/i;
+const PROVIDER_TOKEN_RE = /\b(?:sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{12,}|sb_[A-Za-z0-9_-]{12,}|re_[A-Za-z0-9_-]{12,})\b/;
 const PEM_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
 const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/g;
 const HOST_PATH_RE = /(?:^|[\s"'(=])(?:\/(?:home|Users|var|etc|tmp)\/\S+|[A-Za-z]:\\Users\\\S+)/;
+
+export const REDACTED_METADATA_PLACEHOLDER = "[REDACTED_METADATA]";
+
+export function containsSensitivePattern(text) {
+  if (typeof text !== "string" || text.length === 0) return false;
+  if (
+    JWT_RE.test(text) ||
+    NMA_TOKEN_RE.test(text) ||
+    BEARER_RE.test(text) ||
+    AUTH_HEADER_RE.test(text) ||
+    INLINE_SECRET_RE.test(text) ||
+    PROVIDER_TOKEN_RE.test(text) ||
+    PEM_KEY_RE.test(text) ||
+    HOST_PATH_RE.test(text)
+  ) {
+    return true;
+  }
+  EMAIL_RE.lastIndex = 0;
+  let m;
+  while ((m = EMAIL_RE.exec(text)) !== null) {
+    if (!ALLOWED_EMAIL_DOMAINS.has(m[1].toLowerCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function sanitizeMetadataString(value, fallback = "NOT_COMPUTABLE") {
+  if (!isNonEmptyString(value)) return fallback;
+  const trimmed = value.trim();
+  if (containsSensitivePattern(trimmed)) return REDACTED_METADATA_PLACEHOLDER;
+  return trimmed;
+}
+
+/**
+ * Final fail-closed defense-in-depth scan over the entire output ledger object.
+ * Throws without echoing any secret value if any sensitive pattern survives into keys or values.
+ */
+export function assertNoSecretLeaksInLedger(ledger) {
+  function walk(node, path) {
+    if (node === null || node === undefined) return;
+    if (typeof node === "string") {
+      if (containsSensitivePattern(node)) {
+        throw new Error(`PSR-2 ledger output secret-absence check failed at ${path}`);
+      }
+      return;
+    }
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i++) {
+        walk(node[i], `${path}[${i}]`);
+      }
+      return;
+    }
+    if (typeof node === "object") {
+      for (const [k, v] of Object.entries(node)) {
+        const childPath = `${path}.${k}`;
+        if (containsSensitivePattern(k)) {
+          throw new Error(`PSR-2 ledger output secret-absence check failed at key ${childPath}`);
+        }
+        walk(v, childPath);
+      }
+    }
+  }
+  walk(ledger, "$");
+}
 
 function isNonEmptyString(value) {
   return typeof value === "string" && value.trim().length > 0;
@@ -146,24 +214,8 @@ function containsUnredactedOrPrivateData(obs) {
   function walk(node) {
     if (found || node === null || node === undefined) return;
     if (typeof node === "string") {
-      if (
-        JWT_RE.test(node) ||
-        NMA_TOKEN_RE.test(node) ||
-        BEARER_RE.test(node) ||
-        AUTH_HEADER_RE.test(node) ||
-        PEM_KEY_RE.test(node) ||
-        HOST_PATH_RE.test(node)
-      ) {
+      if (containsSensitivePattern(node)) {
         found = true;
-        return;
-      }
-      EMAIL_RE.lastIndex = 0;
-      let m;
-      while ((m = EMAIL_RE.exec(node)) !== null) {
-        if (!ALLOWED_EMAIL_DOMAINS.has(m[1].toLowerCase())) {
-          found = true;
-          return;
-        }
       }
       return;
     }
@@ -244,11 +296,13 @@ export function buildPsr2EligibilityLedger(input) {
     throw new Error("PSR-2 eligibility ledger input must be a plain object");
   }
 
-  const worldId = isNonEmptyString(input.world_id) ? input.world_id.trim() : "NOT_COMPUTABLE";
+  const rawWorldId = isNonEmptyString(input.world_id) ? input.world_id.trim() : "NOT_COMPUTABLE";
+  const worldId = sanitizeMetadataString(rawWorldId, "NOT_COMPUTABLE");
   const defaultWorldClass = isNonEmptyString(input.world_class)
-    ? input.world_class.trim().toUpperCase()
+    ? sanitizeMetadataString(input.world_class.trim().toUpperCase(), "PLAY")
     : "PLAY";
-  const genesisId = isNonEmptyString(input.genesis_id) ? input.genesis_id.trim() : null;
+  const rawGenesisId = isNonEmptyString(input.genesis_id) ? input.genesis_id.trim() : null;
+  const genesisId = rawGenesisId ? sanitizeMetadataString(rawGenesisId, REDACTED_METADATA_PLACEHOLDER) : null;
 
   const windowObj = isPlainObject(input.window) ? input.window : {};
   const winStartCycle = isInt(windowObj.start_cycle) ? windowObj.start_cycle : null;
@@ -325,7 +379,7 @@ export function buildPsr2EligibilityLedger(input) {
       r.revoked !== true &&
       r.status !== "REVOKED" &&
       r.retroactive !== true &&
-      (!genesisId || !isNonEmptyString(r.genesis_id) || r.genesis_id.trim() === genesisId) &&
+      (!rawGenesisId || !isNonEmptyString(r.genesis_id) || r.genesis_id.trim() === rawGenesisId) &&
       optInRef !== null &&
       connectById.has(optInRef);
 
@@ -447,46 +501,87 @@ export function buildPsr2EligibilityLedger(input) {
       continue;
     }
 
-    const observationId = isNonEmptyString(obs.observation_id)
+    const rawObservationId = isNonEmptyString(obs.observation_id)
       ? obs.observation_id.trim()
       : `obs.index.${i}`;
-    const playerId = isNonEmptyString(obs.player_id) ? obs.player_id.trim() : "NOT_COMPUTABLE";
-    const controllerId = isNonEmptyString(obs.controller_id) ? obs.controller_id.trim() : "NOT_COMPUTABLE";
-    const obsWorldId = isNonEmptyString(obs.world_id) ? obs.world_id.trim() : worldId;
+    const rawPlayerId = isNonEmptyString(obs.player_id) ? obs.player_id.trim() : "NOT_COMPUTABLE";
+    const rawControllerId = isNonEmptyString(obs.controller_id) ? obs.controller_id.trim() : "NOT_COMPUTABLE";
+    const rawObsWorldId = isNonEmptyString(obs.world_id) ? obs.world_id.trim() : rawWorldId;
     const obsWorldClass = isNonEmptyString(obs.world_class)
-      ? obs.world_class.trim().toUpperCase()
+      ? sanitizeMetadataString(obs.world_class.trim().toUpperCase(), defaultWorldClass)
       : defaultWorldClass;
     const cycle = isInt(obs.cycle) ? obs.cycle : null;
     const sequence = isInt(obs.sequence) ? obs.sequence : null;
+
+    // Sanitize every metadata field before retaining in aggregates or output rows (never echo secrets).
+    const safeObservationId = sanitizeMetadataString(rawObservationId, `obs.index.${i}`);
+    const safePlayerId = sanitizeMetadataString(rawPlayerId, "NOT_COMPUTABLE");
+    const safeControllerId = sanitizeMetadataString(rawControllerId, "NOT_COMPUTABLE");
+    const safeObsWorldId = sanitizeMetadataString(rawObsWorldId, worldId);
 
     const rawBasis = isNonEmptyString(obs.consent_basis)
       ? obs.consent_basis.trim()
       : isNonEmptyString(obs.provenance?.consent_basis)
         ? obs.provenance.consent_basis.trim()
         : null;
-    const basisBucket = rawBasis || "NOT_COMPUTABLE";
-    countsByConsentBasis[basisBucket] = (countsByConsentBasis[basisBucket] || 0) + 1;
+    const safeBasisBucket = rawBasis ? sanitizeMetadataString(rawBasis, REDACTED_METADATA_PLACEHOLDER) : "NOT_COMPUTABLE";
+    countsByConsentBasis[safeBasisBucket] = (countsByConsentBasis[safeBasisBucket] || 0) + 1;
 
     if (obs.research_eligible === true) countsByResearchEligible.true += 1;
     else if (obs.research_eligible === false) countsByResearchEligible.false += 1;
     else countsByResearchEligible.missing += 1;
 
-    const upstreamExclusions = Array.isArray(obs.exclusions)
-      ? obs.exclusions.filter(isNonEmptyString).map((s) => s.trim())
-      : Array.isArray(obs.provenance?.exclusions)
-        ? obs.provenance.exclusions.filter(isNonEmptyString).map((s) => s.trim())
-        : [];
+    // Union BOTH obs.exclusions AND obs.provenance?.exclusions so an empty wrapper array never erases provenance exclusions.
+    const rawUpstreamExclusions = [
+      ...(Array.isArray(obs.exclusions) ? obs.exclusions : []),
+      ...(Array.isArray(obs.provenance?.exclusions) ? obs.provenance.exclusions : []),
+    ]
+      .filter(isNonEmptyString)
+      .map((s) => s.trim());
+    const safeUpstreamExclusions = Array.from(
+      new Set(rawUpstreamExclusions.map((s) => sanitizeMetadataString(s, REDACTED_METADATA_PLACEHOLDER))),
+    ).sort();
 
     const reasons = [];
 
-    // Control 1: Explicit `/connect` operator opt-in (non-retroactive, non-revoked).
-    const pairKey = `${playerId}::${controllerId}`;
+    // Control 1 & Control 3: Match explicit `/connect` operator opt-in and Steward-registered
+    // durable consent receipts as a compatible pair (order-independent across multiple valid opt-ins).
+    const pairKey = `${rawPlayerId}::${rawControllerId}`;
     const matchingConnectReceipts = (connectByPair.get(pairKey) || []).filter(
-      (r) => (!r.world_id || r.world_id === obsWorldId) && !isRetroactive(r, obs),
+      (r) => (!r.world_id || r.world_id === rawObsWorldId) && !isRetroactive(r, obs),
     );
-    const connectOptIn = matchingConnectReceipts[0] || null;
-    if (!connectOptIn) {
-      reasons.push(EXCLUSION_REASONS.MISSING_CONNECT_OPT_IN);
+    const matchingConnectById = new Map(matchingConnectReceipts.map((r) => [r.receipt_id, r]));
+
+    let connectOptIn = null;
+    let stewardReceipt = null;
+
+    if (obsWorldClass === "PLAY") {
+      const candidateStewardReceipts = (stewardByPair.get(pairKey) || [])
+        .filter((r) => r.world_id === rawObsWorldId && !isRetroactive(r, obs))
+        .sort((a, b) => a.receipt_id.localeCompare(b.receipt_id));
+
+      for (const sr of candidateStewardReceipts) {
+        const linked = matchingConnectById.get(sr.connect_opt_in_receipt_id);
+        if (linked) {
+          connectOptIn = linked;
+          stewardReceipt = sr;
+          break;
+        }
+      }
+      if (!connectOptIn && matchingConnectReceipts.length > 0) {
+        connectOptIn = matchingConnectReceipts[0];
+      }
+      if (!connectOptIn) {
+        reasons.push(EXCLUSION_REASONS.MISSING_CONNECT_OPT_IN);
+      }
+      if (!stewardReceipt) {
+        reasons.push(EXCLUSION_REASONS.MISSING_STEWARD_CONSENT_RECEIPT);
+      }
+    } else {
+      connectOptIn = matchingConnectReceipts[0] || null;
+      if (!connectOptIn) {
+        reasons.push(EXCLUSION_REASONS.MISSING_CONNECT_OPT_IN);
+      }
     }
 
     // Control 2a: ADR-002 settled-ledger / public-projection consent basis.
@@ -499,24 +594,9 @@ export function buildPsr2EligibilityLedger(input) {
       reasons.push(EXCLUSION_REASONS.UNREDACTED_OR_PRIVATE_FIELD);
     }
 
-    // Control 3: Steward-registered durable consent receipt for PLAY-world observations.
-    let stewardReceipt = null;
-    if (obsWorldClass === "PLAY") {
-      const matchingSteward = (stewardByPair.get(pairKey) || []).filter(
-        (r) =>
-          r.world_id === obsWorldId &&
-          !isRetroactive(r, obs) &&
-          (!connectOptIn || r.connect_opt_in_receipt_id === connectOptIn.receipt_id),
-      );
-      stewardReceipt = matchingSteward[0] || null;
-      if (!stewardReceipt) {
-        reasons.push(EXCLUSION_REASONS.MISSING_STEWARD_CONSENT_RECEIPT);
-      }
-    }
-
     // Natural-play window bounds check.
     const outsideWindow =
-      (worldId !== "NOT_COMPUTABLE" && obsWorldId !== worldId) ||
+      (rawWorldId !== "NOT_COMPUTABLE" && rawObsWorldId !== rawWorldId) ||
       cycle === null ||
       (winStartCycle !== null && cycle < winStartCycle) ||
       (winEndCycle !== null && cycle > winEndCycle) ||
@@ -539,7 +619,7 @@ export function buildPsr2EligibilityLedger(input) {
     }
 
     // Independence check (no shared decision context).
-    if (sharedContextControllers.has(controllerId)) {
+    if (sharedContextControllers.has(rawControllerId)) {
       reasons.push(EXCLUSION_REASONS.SHARED_DECISION_CONTEXT_HASH);
     }
 
@@ -550,13 +630,13 @@ export function buildPsr2EligibilityLedger(input) {
     if (obs.research_eligible !== true || obs.provenance?.research_eligible === false) {
       reasons.push(EXCLUSION_REASONS.UPSTREAM_NOT_RESEARCH_ELIGIBLE);
     }
-    if (upstreamExclusions.length > 0) {
+    if (rawUpstreamExclusions.length > 0) {
       reasons.push(EXCLUSION_REASONS.UPSTREAM_EXCLUSIONS_PRESENT);
     }
 
-    const pStat = ensurePlayerStat(playerId);
-    if (controllerId !== "NOT_COMPUTABLE") pStat.controller_ids.add(controllerId);
-    if (sharedContextControllers.has(controllerId)) pStat.has_shared_context = true;
+    const pStat = ensurePlayerStat(safePlayerId);
+    if (safeControllerId !== "NOT_COMPUTABLE") pStat.controller_ids.add(safeControllerId);
+    if (sharedContextControllers.has(rawControllerId)) pStat.has_shared_context = true;
 
     if (reasons.length === 0) {
       pStat.eligible_k += 1;
@@ -564,18 +644,20 @@ export function buildPsr2EligibilityLedger(input) {
       if (consequential) pStat.consequential_eligible_acts += 1;
 
       eligibleObservations.push({
-        observation_id: observationId,
-        player_id: playerId,
-        controller_id: controllerId,
-        world_id: obsWorldId,
+        observation_id: safeObservationId,
+        player_id: safePlayerId,
+        controller_id: safeControllerId,
+        world_id: safeObsWorldId,
         world_class: obsWorldClass,
         cycle,
         sequence,
-        consent_basis: rawBasis,
+        consent_basis: safeBasisBucket,
         research_eligible: true,
         consequential,
-        connect_opt_in_receipt_id: connectOptIn.receipt_id,
-        steward_consent_receipt_id: stewardReceipt ? stewardReceipt.receipt_id : null,
+        connect_opt_in_receipt_id: sanitizeMetadataString(connectOptIn.receipt_id, REDACTED_METADATA_PLACEHOLDER),
+        steward_consent_receipt_id: stewardReceipt
+          ? sanitizeMetadataString(stewardReceipt.receipt_id, REDACTED_METADATA_PLACEHOLDER)
+          : null,
         exclusions: [],
       });
     } else {
@@ -586,16 +668,16 @@ export function buildPsr2EligibilityLedger(input) {
       }
       // Retain sanitized metadata ONLY — never echo private payloads or secrets.
       excludedObservations.push({
-        observation_id: observationId,
-        player_id: playerId,
-        controller_id: controllerId,
-        world_id: obsWorldId,
+        observation_id: safeObservationId,
+        player_id: safePlayerId,
+        controller_id: safeControllerId,
+        world_id: safeObsWorldId,
         world_class: obsWorldClass,
         cycle,
         sequence,
-        consent_basis: basisBucket,
+        consent_basis: safeBasisBucket,
         research_eligible: obs.research_eligible === true,
-        upstream_exclusions: upstreamExclusions,
+        upstream_exclusions: safeUpstreamExclusions,
         exclusion_reasons: uniqueReasons,
       });
     }
@@ -607,20 +689,26 @@ export function buildPsr2EligibilityLedger(input) {
 
   // Determine participating players (explicitly declared OR consented players with valid receipts).
   const declaredParticipating = Array.isArray(input.participating_players)
-    ? Array.from(new Set(input.participating_players.filter(isNonEmptyString).map((s) => s.trim()))).sort()
+    ? Array.from(
+        new Set(
+          input.participating_players
+            .filter(isNonEmptyString)
+            .map((s) => sanitizeMetadataString(s, REDACTED_METADATA_PLACEHOLDER)),
+        ),
+      ).sort()
     : null;
 
   const consentedPlayers = new Set();
   for (const list of stewardByPair.values()) {
     for (const r of list) {
-      if (worldId === "NOT_COMPUTABLE" || r.world_id === worldId) {
-        consentedPlayers.add(r.player_id);
+      if (rawWorldId === "NOT_COMPUTABLE" || r.world_id === rawWorldId) {
+        consentedPlayers.add(sanitizeMetadataString(r.player_id, REDACTED_METADATA_PLACEHOLDER));
       }
     }
   }
   if (defaultWorldClass !== "PLAY") {
     for (const list of connectByPair.values()) {
-      for (const r of list) consentedPlayers.add(r.player_id);
+      for (const r of list) consentedPlayers.add(sanitizeMetadataString(r.player_id, REDACTED_METADATA_PLACEHOLDER));
     }
   }
 
@@ -684,12 +772,16 @@ export function buildPsr2EligibilityLedger(input) {
   for (let i = 0; i < rawCensusWindows.length; i++) {
     const cw = rawCensusWindows[i];
     if (!isPlainObject(cw)) continue;
-    const source = isNonEmptyString(cw.source) ? cw.source.trim() : "";
-    if (source === "/ready" || source.endsWith("/ready")) {
+    const rawSource = isNonEmptyString(cw.source) ? cw.source.trim() : "";
+    const safeSource = rawSource ? sanitizeMetadataString(rawSource, REDACTED_METADATA_PLACEHOLDER) : "";
+    const safeLabel = isNonEmptyString(cw.label)
+      ? sanitizeMetadataString(cw.label, REDACTED_METADATA_PLACEHOLDER)
+      : null;
+    if (rawSource === "/ready" || rawSource.endsWith("/ready")) {
       rejectedCensusWindows.push({
         index: i,
-        label: cw.label ?? null,
-        source,
+        label: safeLabel,
+        source: safeSource,
         reason: "ready_is_weak_public_count_never_census",
       });
       continue;
@@ -702,8 +794,8 @@ export function buildPsr2EligibilityLedger(input) {
     ) {
       rejectedCensusWindows.push({
         index: i,
-        label: cw.label ?? null,
-        source,
+        label: safeLabel,
+        source: safeSource,
         reason: "outside_natural_play_window",
       });
       continue;
@@ -713,7 +805,7 @@ export function buildPsr2EligibilityLedger(input) {
           new Set(
             cw.present_player_ids
               .filter(isNonEmptyString)
-              .map((s) => s.trim())
+              .map((s) => sanitizeMetadataString(s, REDACTED_METADATA_PLACEHOLDER))
               .filter((pid) => {
                 const st = perPlayerStats.get(pid);
                 return !st || !st.has_shared_context;
@@ -722,8 +814,8 @@ export function buildPsr2EligibilityLedger(input) {
         ).sort()
       : [];
     validCensusWindows.push({
-      label: isNonEmptyString(cw.label) ? cw.label.trim() : `census-${i}`,
-      source: source || "labeled_world_census",
+      label: safeLabel || `census-${i}`,
+      source: safeSource || "labeled_world_census",
       cycle: cwCycle,
       present_player_ids: independentPresent,
       concurrent_count: independentPresent.length,
@@ -835,11 +927,15 @@ export function buildPsr2EligibilityLedger(input) {
 
   const ledgerDigest = sha256Digest(deterministicCore);
 
-  return {
+  const ledger = {
     ok,
     ...deterministicCore,
     ledger_digest: ledgerDigest,
   };
+
+  // Final defense-in-depth fail-closed secret-absence check across the entire serialized output.
+  assertNoSecretLeaksInLedger(ledger);
+  return ledger;
 }
 
 function parseCliArgs(argv) {
