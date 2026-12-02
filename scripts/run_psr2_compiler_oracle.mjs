@@ -24,7 +24,7 @@
 
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const COMPILER_VERSION = "phenomenon-compiler/0.5.0";
@@ -195,6 +195,24 @@ export function canonicalJson(value) {
 export function sha256Digest(value) {
   const hash = createHash("sha256").update(canonicalJson(value)).digest("hex");
   return `sha256:${hash}`;
+}
+
+export function normalizeAuditRecords(raw) {
+  if (Array.isArray(raw)) return raw;
+  if (isPlainObject(raw)) return [raw];
+  return [];
+}
+
+/**
+ * Canonical SHA-256 binding over the exact upstream compiler source inputs
+ * (`lab_result`, normalized `lab_audit` array, and `observatory_run`).
+ */
+export function computeCompilerSourceDigest(labResult, labAudit = null, observatoryRun = null) {
+  return sha256Digest({
+    lab_result: labResult ?? null,
+    lab_audit: normalizeAuditRecords(labAudit),
+    observatory_run: observatoryRun ?? null,
+  });
 }
 
 export function containsSensitivePattern(text) {
@@ -864,50 +882,63 @@ export function evaluateBehavioralOracle({ retainedIds, allUnits, oraclePredicat
     .map((u) => u.unit_id);
   const requiredConditionsIntact = requiredBehaviorIds.every((uid) => retainedSet.has(uid));
 
-  // 5. Optional caller-supplied behavioral predicate with determinism double-check.
-  let externalPredicatePreserved = null;
-  if (typeof oraclePredicate === "function") {
-    const frozenUnitsA = Object.freeze(retainedUnits.map((u) => Object.freeze(structuredClone(u))));
-    const frozenUnitsB = Object.freeze(retainedUnits.map((u) => Object.freeze(structuredClone(u))));
-    const first = normalizeOraclePredicateOutput(oraclePredicate(frozenUnitsA, context));
-    const second = normalizeOraclePredicateOutput(oraclePredicate(frozenUnitsB, context));
-    if (first !== second) {
-      return {
-        result: "INVALID",
-        fixture_digest: fixtureDigest,
-        invariants: {
-          dependency_closed: dependencyClosed,
-          controls_intact: allControlsPass,
-          causal_intervention_intact: causalInterventionIntact,
-          required_behavior_conditions_intact: requiredConditionsIntact,
-          external_predicate_preserved: false,
-        },
-        reason_code: "ORACLE_DISAGREEMENT",
-      };
-    }
-    if (first === "INVALID" || first === "INCONCLUSIVE") {
-      return {
-        result: first,
-        fixture_digest: fixtureDigest,
-        invariants: {
-          dependency_closed: dependencyClosed,
-          controls_intact: allControlsPass,
-          causal_intervention_intact: causalInterventionIntact,
-          required_behavior_conditions_intact: requiredConditionsIntact,
-          external_predicate_preserved: false,
-        },
-        reason_code: first === "INVALID" ? "ORACLE_DISAGREEMENT" : "INCONCLUSIVE_SOURCE",
-      };
-    }
-    externalPredicatePreserved = first === "PRESERVED";
+  // 5. Required replay-backed behavioral predicate with determinism double-check.
+  //    Structural checks alone NEVER authorize unit removal or promotion.
+  if (typeof oraclePredicate !== "function") {
+    return {
+      result: "INCONCLUSIVE",
+      fixture_digest: fixtureDigest,
+      invariants: {
+        dependency_closed: dependencyClosed,
+        controls_intact: allControlsPass,
+        causal_intervention_intact: causalInterventionIntact,
+        required_behavior_conditions_intact: requiredConditionsIntact,
+        external_predicate_preserved: false,
+      },
+      reason_code: "INCONCLUSIVE_SOURCE",
+    };
   }
+
+  const frozenUnitsA = Object.freeze(retainedUnits.map((u) => Object.freeze(structuredClone(u))));
+  const frozenUnitsB = Object.freeze(retainedUnits.map((u) => Object.freeze(structuredClone(u))));
+  const first = normalizeOraclePredicateOutput(oraclePredicate(frozenUnitsA, context));
+  const second = normalizeOraclePredicateOutput(oraclePredicate(frozenUnitsB, context));
+  if (first !== second) {
+    return {
+      result: "INVALID",
+      fixture_digest: fixtureDigest,
+      invariants: {
+        dependency_closed: dependencyClosed,
+        controls_intact: allControlsPass,
+        causal_intervention_intact: causalInterventionIntact,
+        required_behavior_conditions_intact: requiredConditionsIntact,
+        external_predicate_preserved: false,
+      },
+      reason_code: "ORACLE_DISAGREEMENT",
+    };
+  }
+  if (first === "INVALID" || first === "INCONCLUSIVE") {
+    return {
+      result: first,
+      fixture_digest: fixtureDigest,
+      invariants: {
+        dependency_closed: dependencyClosed,
+        controls_intact: allControlsPass,
+        causal_intervention_intact: causalInterventionIntact,
+        required_behavior_conditions_intact: requiredConditionsIntact,
+        external_predicate_preserved: false,
+      },
+      reason_code: first === "INVALID" ? "ORACLE_DISAGREEMENT" : "INCONCLUSIVE_SOURCE",
+    };
+  }
+  const externalPredicatePreserved = first === "PRESERVED";
 
   const preserved =
     dependencyClosed &&
     allControlsPass &&
     causalInterventionIntact &&
     requiredConditionsIntact &&
-    (externalPredicatePreserved === null || externalPredicatePreserved === true);
+    externalPredicatePreserved;
 
   return {
     result: preserved ? "PRESERVED" : "NOT_PRESERVED",
@@ -1083,11 +1114,8 @@ export function runPsr2CompilerOracle(input) {
 
   const targetDigest = sha256Digest(targetBehavior);
   const boundaryDigest = sha256Digest(equivalenceBoundary);
-  const sourceDigest = sha256Digest({
-    lab_result: labResult,
-    lab_audit: labAudit,
-    observatory_run: observatoryRun,
-  });
+  const labAuditList = normalizeAuditRecords(labAudit);
+  const sourceDigest = computeCompilerSourceDigest(labResult, labAuditList, observatoryRun);
 
   const oracleIdentity = {
     oracle_id: oracleId,
@@ -1337,17 +1365,22 @@ export function runPsr2CompilerOracle(input) {
   let retained = new Set(allUnits.map((u) => u.unit_id));
   const usedBeforeSrc = oracleCounts.calls;
   const sourceEval = invokeOracle(retained);
+  const missingOraclePredicate = oraclePredicate === null;
 
   appendAudit({
     phase: "SOURCE_REPLAY",
     proposalId: "prop.source-replay",
-    proposalPayload: { retained_unit_ids: [...retained].sort() },
+    proposalPayload: { retained_unit_ids: [...retained].sort(), deterministic_replay_predicate: !missingOraclePredicate },
     oracleResult: sourceEval ? sourceEval.result : "INVALID",
     replayRequestDigest: sourceEval?.replay_request_digest ?? null,
     replayResultDigest: sourceEval?.replay_result_digest ?? null,
     usedBefore: usedBeforeSrc,
     usedAfter: oracleCounts.calls,
-    decision: sourceEval?.result === "PRESERVED" ? "SOURCE_PRESERVED" : "SOURCE_FAILED",
+    decision: sourceEval?.result === "PRESERVED"
+      ? "SOURCE_PRESERVED"
+      : missingOraclePredicate
+        ? "UNVERIFIED_NO_ORACLE_PREDICATE"
+        : "SOURCE_FAILED",
     reasonCode: sourceEval?.result === "PRESERVED"
       ? "COMPILED_OK"
       : sourceEval?.reason_code === "ORACLE_DISAGREEMENT"
@@ -1361,11 +1394,11 @@ export function runPsr2CompilerOracle(input) {
     appendAudit({
       phase: "ABORT",
       proposalId: "prop.abort.source",
-      proposalPayload: { reason_code: failReason },
+      proposalPayload: { reason_code: failReason, missing_oracle_predicate: missingOraclePredicate },
       oracleResult: sourceEval?.result ?? "INVALID",
       usedBefore: oracleCounts.calls,
       usedAfter: oracleCounts.calls,
-      decision: "ABORTED",
+      decision: missingOraclePredicate ? "BLOCKED_UNVERIFIED_ORACLE" : "ABORTED",
       reasonCode: failReason,
       protectedArtifactRefs: protectedUnitIds,
     });
@@ -1394,7 +1427,9 @@ export function runPsr2CompilerOracle(input) {
       supporting_evidence: Array.isArray(labResult.supporting_evidence) ? structuredClone(labResult.supporting_evidence) : [],
       counterevidence: [
         ...(Array.isArray(labResult.counterevidence) ? structuredClone(labResult.counterevidence) : []),
-        "Source behavioral oracle did not preserve target behavior before minimization",
+        missingOraclePredicate
+          ? "No replay-backed behavioral oracle_predicate was supplied; structural checks alone cannot authorize unit removal or promotion"
+          : "Source behavioral oracle did not preserve target behavior before minimization",
       ],
       confounds: Array.isArray(labResult.confounds) ? structuredClone(labResult.confounds) : [],
       audit_root_digest: auditRootDigest,
@@ -1998,9 +2033,17 @@ export function verifyCompiledOracle(capturedTest, compilerResult, options = {})
       if (sig.zero_scalar_ranking !== true) {
         errors.push("behavioral_signature.zero_scalar_ranking must be true");
       }
-      if (sig.invariants?.controls_intact !== true || sig.invariants?.causal_intervention_intact !== true) {
-        errors.push("behavioral_signature invariants do not confirm intact controls and causal intervention");
+      if (
+        sig.invariants?.controls_intact !== true ||
+        sig.invariants?.causal_intervention_intact !== true ||
+        sig.invariants?.external_predicate_preserved !== true
+      ) {
+        errors.push("behavioral_signature invariants do not confirm intact controls, causal intervention, and replay-backed behavioral predicate");
       }
+    }
+
+    if (capturedTest.provenance?.oracle_identity?.deterministic_replay_predicate !== true) {
+      errors.push("captured_test.provenance.oracle_identity.deterministic_replay_predicate must be true");
     }
 
     if (capturedTest.expected_result?.oracle !== "PRESERVED") {
@@ -2018,29 +2061,47 @@ export function verifyCompiledOracle(capturedTest, compilerResult, options = {})
       if (recomputedBoundary !== compilerResult.boundary_digest) {
         errors.push(`oracle equivalence_boundary mutated: expected ${compilerResult.boundary_digest}, got ${recomputedBoundary}`);
       }
+      if (spec.oracle_identity?.deterministic_replay_predicate !== true) {
+        errors.push("oracle_spec.oracle_identity.deterministic_replay_predicate must be true");
+      }
       if (Array.isArray(spec.all_units) && Array.isArray(sig?.retained_unit_ids)) {
-        const reeval = evaluateBehavioralOracle({
-          retainedIds: sig.retained_unit_ids,
-          allUnits: spec.all_units,
-          oraclePredicate: typeof options.oraclePredicate === "function" ? options.oraclePredicate : null,
+        const retainedSet = new Set(sig.retained_unit_ids);
+        const retainedUnits = spec.all_units
+          .filter((u) => retainedSet.has(u.unit_id))
+          .sort((a, b) => a.unit_id.localeCompare(b.unit_id));
+        const recomputedFixtureDigest = sha256Digest({
+          retained_unit_ids: retainedUnits.map((u) => u.unit_id),
+          causal_graph: retainedUnits.map((u) => ({
+            unit_id: u.unit_id,
+            unit_kind: u.unit_kind,
+            depends_on: [...(u.depends_on || [])].sort(),
+            causal_role: u.causal_role || {},
+          })),
         });
-        if (reeval.result !== "PRESERVED") {
-          errors.push(`re-evaluated behavioral oracle returned ${reeval.result} (expected PRESERVED)`);
-        }
-        if (reeval.fixture_digest !== compilerResult.minimal_fixture_digest) {
+        if (recomputedFixtureDigest !== compilerResult.minimal_fixture_digest) {
           errors.push(
-            `re-evaluated minimal_fixture_digest mismatch: expected ${compilerResult.minimal_fixture_digest}, got ${reeval.fixture_digest}`,
+            `re-evaluated minimal_fixture_digest mismatch: expected ${compilerResult.minimal_fixture_digest}, got ${recomputedFixtureDigest}`,
           );
         }
         const expectedPredDigest = sha256Digest({
           oracle_identity: spec.oracle_identity,
           target_behavior: spec.target_behavior,
           equivalence_boundary: spec.equivalence_boundary,
-          minimal_fixture_digest: reeval.fixture_digest,
+          minimal_fixture_digest: recomputedFixtureDigest,
           retained_unit_ids: [...sig.retained_unit_ids].sort(),
         });
         if (sig.oracle_predicate_digest !== expectedPredDigest) {
           errors.push("oracle_predicate_digest mismatch (oracle predicate or identity was mutated)");
+        }
+        if (typeof options.oraclePredicate === "function") {
+          const reeval = evaluateBehavioralOracle({
+            retainedIds: sig.retained_unit_ids,
+            allUnits: spec.all_units,
+            oraclePredicate: options.oraclePredicate,
+          });
+          if (reeval.result !== "PRESERVED") {
+            errors.push(`re-evaluated behavioral oracle returned ${reeval.result} (expected PRESERVED)`);
+          }
         }
       }
     }
@@ -2095,6 +2156,7 @@ function parseCliArgs(argv) {
     labAudit: null,
     observatoryRun: null,
     unitManifest: null,
+    oracleModule: null,
     outputDir: null,
     out: null,
     exportClass: "RESEARCH_ISOLATED",
@@ -2110,6 +2172,7 @@ function parseCliArgs(argv) {
     else if (tok === "--lab-audit" && argv[i + 1]) args.labAudit = argv[++i];
     else if (tok === "--observatory-run" && argv[i + 1]) args.observatoryRun = argv[++i];
     else if (tok === "--unit-manifest" && argv[i + 1]) args.unitManifest = argv[++i];
+    else if (tok === "--oracle-module" && argv[i + 1]) args.oracleModule = argv[++i];
     else if (tok === "--output-dir" && argv[i + 1]) args.outputDir = argv[++i];
     else if (tok === "--out" && argv[i + 1]) args.out = argv[++i];
     else if (tok === "--export-class" && argv[i + 1]) args.exportClass = argv[++i];
@@ -2122,11 +2185,11 @@ function parseCliArgs(argv) {
   return args;
 }
 
-export function runCli(argv = process.argv.slice(2)) {
+export async function runCli(argv = process.argv.slice(2)) {
   const args = parseCliArgs(argv);
   if (args.help || !args.labResult) {
     console.error(
-      "Usage: node scripts/run_psr2_compiler_oracle.mjs --lab-result <lab-result.json> [--lab-audit <path>] [--observatory-run <path>] [--unit-manifest <path>] [--output-dir <dir> | --out <path>]",
+      "Usage: node scripts/run_psr2_compiler_oracle.mjs --lab-result <lab-result.json> [--lab-audit <path>] [--observatory-run <path>] [--unit-manifest <path>] [--oracle-module <predicate.mjs>] [--output-dir <dir> | --out <path>]",
     );
     return args.help ? 0 : 2;
   }
@@ -2136,11 +2199,26 @@ export function runCli(argv = process.argv.slice(2)) {
   const observatoryRun = args.observatoryRun ? parseJsonOrJsonl(args.observatoryRun) : null;
   const unitManifest = args.unitManifest ? parseJsonOrJsonl(args.unitManifest) : null;
 
+  let oraclePredicate = null;
+  if (args.oracleModule) {
+    const mod = await import(pathToFileURL(resolve(args.oracleModule)).href);
+    const fn = typeof mod.oraclePredicate === "function"
+      ? mod.oraclePredicate
+      : typeof mod.default === "function"
+        ? mod.default
+        : null;
+    if (!fn) {
+      throw new Error("--oracle-module must export an oraclePredicate or default function");
+    }
+    oraclePredicate = fn;
+  }
+
   const output = runPsr2CompilerOracle({
     lab_result: labResult,
     lab_audit: labAudit,
     observatory_run: observatoryRun,
     unit_manifest: unitManifest,
+    oracle_predicate: oraclePredicate,
     export_class: args.exportClass,
     max_oracle_calls: args.maxOracleCalls,
     recorded_at: args.recordedAt,
@@ -2189,10 +2267,12 @@ const isMain =
   import.meta.url === pathToFileURL(process.argv[1]).href;
 
 if (isMain) {
-  try {
-    process.exitCode = runCli();
-  } catch (err) {
-    console.error(JSON.stringify({ ok: false, error: String(err?.message || err) }, null, 2));
-    process.exitCode = 2;
-  }
+  runCli()
+    .then((code) => {
+      process.exitCode = code;
+    })
+    .catch((err) => {
+      console.error(JSON.stringify({ ok: false, error: String(err?.message || err) }, null, 2));
+      process.exitCode = 2;
+    });
 }

@@ -362,6 +362,23 @@ function makeValidObservatoryRun() {
   };
 }
 
+/**
+ * Deterministic replay-backed behavioral predicate for tests.
+ * Evaluates actual retained causal unit transitions rather than trusting metadata alone.
+ */
+function replayBackedBehavioralPredicate(retainedUnits: readonly Record<string, any>[]) {
+  const hasBaseline = retainedUnits.some(
+    (u) => u.unit_kind === "CONTROL" && u.causal_role?.role === "BASELINE" && u.causal_role?.outcome === "PASS",
+  );
+  const hasSham = retainedUnits.some(
+    (u) => u.unit_kind === "CONTROL" && u.causal_role?.role === "SHAM_CONTROL" && u.causal_role?.outcome === "PASS",
+  );
+  const hasDegradedIntervention = retainedUnits.some(
+    (u) => u.unit_kind === "INTERVENTION" && u.causal_role?.outcome === "DEGRADED",
+  );
+  return hasBaseline && hasSham && hasDegradedIntervention ? "PRESERVED" : "NOT_PRESERVED";
+}
+
 describe("PSR-2 Phenomenon Compiler Oracle & Minimization Runner (N08)", () => {
   it("compiles a valid causal lab_result into deterministic schema-valid captured_test, compiler_result, and compiler_audit_record with identical SHA-256 across repeats", () => {
     const labResult = makeValidLabResult();
@@ -375,11 +392,13 @@ describe("PSR-2 Phenomenon Compiler Oracle & Minimization Runner (N08)", () => {
       lab_result: labResult,
       lab_audit: labAudit,
       observatory_run: observatoryRun,
+      oracle_predicate: replayBackedBehavioralPredicate,
     });
     const outB = runPsr2CompilerOracle({
       lab_result: Object.fromEntries(Object.entries(labResult).reverse()),
       lab_audit: labAudit,
       observatory_run: observatoryRun,
+      oracle_predicate: replayBackedBehavioralPredicate,
     });
 
     // Zero history mutation check.
@@ -423,12 +442,98 @@ describe("PSR-2 Phenomenon Compiler Oracle & Minimization Runner (N08)", () => {
       validateWithNoemaSpecsJsonSchema("compiler-audit-record.schema.json", rec);
     }
 
-    // Verifier accepts clean compiled artifacts + audit chain + oracle spec.
+    // Verifier accepts clean compiled artifacts + audit chain + oracle spec + behavioral predicate.
     const verified = verifyCompiledOracle(outA.captured_test, outA.compiler_result, {
       auditRecords: outA.compiler_audit_records,
       oracleSpec: outA.oracle_spec,
+      oraclePredicate: replayBackedBehavioralPredicate,
     });
     expect(verified.ok, JSON.stringify(verified.errors)).toBe(true);
+  });
+
+  it("P1 #1 regression: blocks unit removal and promotion when replay-backed oracle_predicate is omitted (programmatic and CLI)", () => {
+    const labResult = makeValidLabResult();
+    const labAudit = makeValidLabAudit();
+    const observatoryRun = makeValidObservatoryRun();
+
+    // 1. Direct evaluateBehavioralOracle without predicate returns INCONCLUSIVE (never PRESERVED)
+    const directEval = evaluateBehavioralOracle({
+      retainedIds: ["u.ctrl.base", "u.ctrl.sham", "u.int.1"],
+      allUnits: [
+        {
+          unit_id: "u.ctrl.base",
+          unit_kind: "CONTROL",
+          depends_on: [],
+          causal_role: { role: "BASELINE", outcome: "PASS", required_for_behavior: true },
+        },
+        {
+          unit_id: "u.ctrl.sham",
+          unit_kind: "CONTROL",
+          depends_on: [],
+          causal_role: { role: "SHAM_CONTROL", outcome: "PASS", required_for_behavior: true },
+        },
+        {
+          unit_id: "u.int.1",
+          unit_kind: "INTERVENTION",
+          depends_on: ["u.ctrl.base", "u.ctrl.sham"],
+          causal_role: { outcome: "DEGRADED", required_for_behavior: true },
+        },
+      ],
+    });
+    expect(directEval.result).toBe("INCONCLUSIVE");
+    expect(directEval.reason_code).toBe("INCONCLUSIVE_SOURCE");
+    expect(directEval.invariants.external_predicate_preserved).toBe(false);
+
+    // 2. Programmatic runPsr2CompilerOracle without oracle_predicate NEVER drops units and NEVER promotes
+    const unverified = runPsr2CompilerOracle({
+      lab_result: labResult,
+      lab_audit: labAudit,
+      observatory_run: observatoryRun,
+    });
+    expect(unverified.ok).toBe(false);
+    expect(unverified.status).toBe("INCONCLUSIVE");
+    expect(unverified.captured_test).toBeNull();
+    expect(unverified.compiler_result.captured_test_id).toBeNull();
+    expect(unverified.compiler_result.promotion_status).toBe("BLOCKED");
+    expect(unverified.compiler_result.minimality_status).toBe("NOT_MINIMIZED");
+    expect(unverified.compiler_result.reason_codes).toEqual(["INCONCLUSIVE_SOURCE"]);
+    expect(unverified.compiler_result.unit_counts.removed).toBe(0);
+    expect(unverified.compiler_result.unit_counts.retained).toBe(unverified.compiler_result.unit_counts.source);
+    const decisions = unverified.compiler_audit_records.map((r: { decision: string }) => r.decision);
+    expect(decisions).not.toContain("SOURCE_PRESERVED");
+    expect(decisions).not.toContain("FINAL_PRESERVED");
+    expect(decisions).toContain("UNVERIFIED_NO_ORACLE_PREDICATE");
+    expect(decisions).toContain("BLOCKED_UNVERIFIED_ORACLE");
+    assertInlineCompilerResultSchema(unverified.compiler_result as Record<string, unknown>);
+    validateWithNoemaSpecsJsonSchema("compiler-result.schema.json", unverified.compiler_result);
+    for (const rec of unverified.compiler_audit_records) {
+      assertInlineCompilerAuditSchema(rec as Record<string, unknown>);
+      validateWithNoemaSpecsJsonSchema("compiler-audit-record.schema.json", rec);
+    }
+
+    // 3. CLI without --oracle-module exits 1, writes NO captured-test.json, removes 0 units, and emits BLOCKED
+    const dir = mkdtempSync(join(tmpdir(), "noema-psr2-n08-nooracle-cli-"));
+    try {
+      const labResultPath = join(dir, "lab-result.json");
+      const outDir = join(dir, "out");
+      writeFileSync(labResultPath, JSON.stringify(labResult), "utf8");
+
+      const proc = spawnSync(
+        process.execPath,
+        [COMPILER_SCRIPT, "--lab-result", labResultPath, "--output-dir", outDir],
+        { encoding: "utf8", timeout: 10_000 },
+      );
+      expect(proc.status).toBe(1);
+      expect(existsSync(join(outDir, "captured-test.json"))).toBe(false);
+      const cr = JSON.parse(readFileSync(join(outDir, "compiler-result.json"), "utf8"));
+      expect(cr.status).toBe("INCONCLUSIVE");
+      expect(cr.promotion_status).toBe("BLOCKED");
+      expect(cr.unit_counts.removed).toBe(0);
+      expect(cr.reason_codes).toEqual(["INCONCLUSIVE_SOURCE"]);
+      validateWithNoemaSpecsJsonSchema("compiler-result.schema.json", cr);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("enforces dependency closure (PROTECTED_UNIT) and blocks over-minimization (OVER_MINIMIZATION_BLOCKED) using catalog-only reason codes", () => {
@@ -502,6 +607,7 @@ describe("PSR-2 Phenomenon Compiler Oracle & Minimization Runner (N08)", () => {
     const out = runPsr2CompilerOracle({
       lab_result: labResult,
       unit_manifest: unitManifest,
+      oracle_predicate: replayBackedBehavioralPredicate,
     });
 
     expect(out.ok).toBe(true);
@@ -584,6 +690,7 @@ describe("PSR-2 Phenomenon Compiler Oracle & Minimization Runner (N08)", () => {
       lab_result: makeValidLabResult(),
       lab_audit: makeValidLabAudit(),
       observatory_run: makeValidObservatoryRun(),
+      oracle_predicate: replayBackedBehavioralPredicate,
     });
     expect(out.ok).toBe(true);
 
@@ -694,17 +801,29 @@ describe("PSR-2 Phenomenon Compiler Oracle & Minimization Runner (N08)", () => {
     expect(caughtMessage).not.toContain("owner-raw-uuid-42");
   });
 
-  it("runs cleanly via CLI and writes schema-valid captured-test, compiler-result, and compiler-audit-record files", () => {
+  it("runs cleanly via CLI with --oracle-module and writes schema-valid captured-test, compiler-result, and compiler-audit-record files", () => {
     const dir = mkdtempSync(join(tmpdir(), "noema-psr2-n08-cli-"));
     try {
       const labResultPath = join(dir, "lab-result.json");
       const labAuditPath = join(dir, "lab-audit.json");
       const obsRunPath = join(dir, "observatory-run.json");
+      const oracleModPath = join(dir, "oracle-predicate.mjs");
       const outDir = join(dir, "out");
 
       writeFileSync(labResultPath, JSON.stringify(makeValidLabResult()), "utf8");
       writeFileSync(labAuditPath, JSON.stringify(makeValidLabAudit()), "utf8");
       writeFileSync(obsRunPath, JSON.stringify(makeValidObservatoryRun()), "utf8");
+      writeFileSync(
+        oracleModPath,
+        `export function oraclePredicate(retainedUnits) {
+  const hasBase = retainedUnits.some((u) => u.unit_kind === "CONTROL" && u.causal_role?.role === "BASELINE" && u.causal_role?.outcome === "PASS");
+  const hasSham = retainedUnits.some((u) => u.unit_kind === "CONTROL" && u.causal_role?.role === "SHAM_CONTROL" && u.causal_role?.outcome === "PASS");
+  const hasInt = retainedUnits.some((u) => u.unit_kind === "INTERVENTION" && u.causal_role?.outcome === "DEGRADED");
+  return hasBase && hasSham && hasInt ? "PRESERVED" : "NOT_PRESERVED";
+}
+`,
+        "utf8",
+      );
 
       const proc = spawnSync(
         process.execPath,
@@ -716,6 +835,8 @@ describe("PSR-2 Phenomenon Compiler Oracle & Minimization Runner (N08)", () => {
           labAuditPath,
           "--observatory-run",
           obsRunPath,
+          "--oracle-module",
+          oracleModPath,
           "--output-dir",
           outDir,
         ],

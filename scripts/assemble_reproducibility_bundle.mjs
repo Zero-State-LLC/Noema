@@ -38,6 +38,7 @@ import {
   COMPILER_REASON_CODES,
   assertZeroSecrets,
   canonicalJson,
+  computeCompilerSourceDigest,
   containsSensitivePattern,
   findSecretViolations,
   sha256Digest,
@@ -330,6 +331,14 @@ function validateCrossArtifactLinkage({
       }
       if (!isNonEmptyString(rec.record_digest) || !SHA256_PATTERN.test(rec.record_digest)) {
         errors.push(`observatory_audit[${i}].record_digest invalid`);
+      } else {
+        const { record_digest: obsRecDigest, ...obsCore } = rec;
+        const expectedObsDigest = sha256Digest(obsCore);
+        if (obsRecDigest !== expectedObsDigest) {
+          errors.push(
+            `observatory_audit[${i}].record_digest mismatch: expected ${expectedObsDigest}, got ${obsRecDigest}`,
+          );
+        }
       }
       prevObs = rec.record_digest;
     }
@@ -344,6 +353,12 @@ function validateCrossArtifactLinkage({
     }
     if (!isNonEmptyString(labResult.digest) || !SHA256_PATTERN.test(labResult.digest)) {
       errors.push("lab_result.digest invalid");
+    } else {
+      const { digest: labDigest, ...labResultCore } = labResult;
+      const expectedLabDigest = sha256Digest(labResultCore);
+      if (labDigest !== expectedLabDigest) {
+        errors.push(`lab_result.digest mismatch: expected ${expectedLabDigest}, got ${labDigest}`);
+      }
     }
   }
 
@@ -366,12 +381,20 @@ function validateCrossArtifactLinkage({
       }
       if (!isNonEmptyString(rec.digest) || !SHA256_PATTERN.test(rec.digest)) {
         errors.push(`lab_audit[${i}].digest invalid`);
+      } else {
+        const { digest: labAuditDigest, ...labAuditCore } = rec;
+        const expectedLabAuditDigest = sha256Digest(labAuditCore);
+        if (labAuditDigest !== expectedLabAuditDigest) {
+          errors.push(
+            `lab_audit[${i}].digest mismatch: expected ${expectedLabAuditDigest}, got ${labAuditDigest}`,
+          );
+        }
       }
       prevLab = rec.digest;
     }
   }
 
-  // 5. Compiler Result + Audit + Captured Test
+  // 5. Compiler Result + Audit + Captured Test (cryptographically bound to packaged source digests)
   const compilerAuditList = normalizeAuditList(compilerAudit);
   const actualCapturedTest =
     isPlainObject(capturedTest) && capturedTest.schema_version === "captured-test/0.5"
@@ -391,6 +414,20 @@ function validateCrossArtifactLinkage({
     }
     if (!Array.isArray(actualCapturedTest.source_experiment_ids) || !actualCapturedTest.source_experiment_ids.includes(labResult.experiment_id)) {
       errors.push("captured_test.source_experiment_ids does not include lab_result.experiment_id");
+    }
+    if (actualCapturedTest.provenance?.source_lab_result_digest !== labResult.digest) {
+      errors.push(
+        `captured_test.provenance.source_lab_result_digest (${String(actualCapturedTest.provenance?.source_lab_result_digest)}) does not match lab_result.digest (${String(labResult.digest)})`,
+      );
+    }
+  }
+
+  if (isPlainObject(compilerResult) && isPlainObject(labResult)) {
+    const expectedSourceDigest = computeCompilerSourceDigest(labResult, labAuditList, observatoryRun);
+    if (compilerResult.source_digest !== expectedSourceDigest) {
+      errors.push(
+        `compiler_result.source_digest (${String(compilerResult.source_digest)}) does not match packaged source inputs (${expectedSourceDigest})`,
+      );
     }
   }
 

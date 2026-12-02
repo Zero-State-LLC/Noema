@@ -219,11 +219,23 @@ function buildValidCampaignArtifacts() {
   };
   const lab_audit = [labAudit0, { ...labAudit1Core, digest: sha256Digest(labAudit1Core) }];
 
-  // 4. N08 Compiler Oracle (built via real runPsr2CompilerOracle)
+  // 4. N08 Compiler Oracle (built via real runPsr2CompilerOracle with deterministic replay-backed predicate)
   const compiled = runPsr2CompilerOracle({
     lab_result,
     lab_audit,
     observatory_run,
+    oracle_predicate: (retainedUnits: readonly Record<string, any>[]) => {
+      const hasBase = retainedUnits.some(
+        (u) => u.unit_kind === "CONTROL" && u.causal_role?.role === "BASELINE" && u.causal_role?.outcome === "PASS",
+      );
+      const hasSham = retainedUnits.some(
+        (u) => u.unit_kind === "CONTROL" && u.causal_role?.role === "SHAM_CONTROL" && u.causal_role?.outcome === "PASS",
+      );
+      const hasInt = retainedUnits.some(
+        (u) => u.unit_kind === "INTERVENTION" && u.causal_role?.outcome === "DEGRADED",
+      );
+      return hasBase && hasSham && hasInt ? "PRESERVED" : "NOT_PRESERVED";
+    },
   });
   expect(compiled.ok).toBe(true);
 
@@ -504,6 +516,142 @@ describe("PSR-2 Reproducibility Bundle Assembler & Cold Verifier (N09)", () => {
         timeout: 15_000,
       });
       expect(privProc.status, privProc.stdout + privProc.stderr).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("P1 #2 regression: rejects revised lab_result (SHAM_CONTROL PASS->FAIL with recomputed digest) paired with original compiled artifacts on both assembly and cold verification", () => {
+    // 1. Assembly rejects mutated lab_result even when IDs stay identical and lab_result.digest is recomputed
+    const revised = buildValidCampaignArtifacts();
+    const { digest: _oldLabDigest, ...labCore } = revised.lab_result;
+    const mutatedLabCore = {
+      ...labCore,
+      control_outcomes: {
+        ...labCore.control_outcomes,
+        SHAM_CONTROL: "FAIL",
+      },
+    };
+    revised.lab_result = {
+      ...mutatedLabCore,
+      digest: sha256Digest(mutatedLabCore),
+    };
+
+    expect(() => assembleReproducibilityBundle(revised)).toThrow(
+      /source_lab_result_digest.*does not match lab_result\.digest|compiler_result\.source_digest.*does not match packaged source inputs/,
+    );
+
+    // 2. Assembly also rejects tampered lab_result whose own digest was NOT recomputed
+    const unresigned = buildValidCampaignArtifacts();
+    unresigned.lab_result.control_outcomes.SHAM_CONTROL = "FAIL";
+    expect(() => assembleReproducibilityBundle(unresigned)).toThrow(/lab_result\.digest mismatch/);
+
+    // 3. Cold verification rejects the same post-compile Lab revision EVEN IF manifest.json digests are re-signed!
+    const dir = mkdtempSync(join(tmpdir(), "noema-psr2-n09-p1-2-"));
+    try {
+      const outDir = join(dir, "bundle");
+      assembleReproducibilityBundle({ ...buildValidCampaignArtifacts(), output_dir: outDir });
+
+      const labPath = join(outDir, "artifacts/lab-result.json");
+      const origLab = JSON.parse(readFileSync(labPath, "utf8"));
+      const { digest: _origD, ...origCore } = origLab;
+      const forgedLabCore = {
+        ...origCore,
+        control_outcomes: { ...origCore.control_outcomes, SHAM_CONTROL: "FAIL" },
+      };
+      const forgedLab = { ...forgedLabCore, digest: sha256Digest(forgedLabCore) };
+      const forgedLabText = serializeCanonicalPrettyJson(forgedLab);
+      writeFileSync(labPath, forgedLabText, "utf8");
+
+      const bundleObj = JSON.parse(readFileSync(join(outDir, "reproducibility-bundle.json"), "utf8"));
+      const manifestObj = JSON.parse(readFileSync(join(outDir, "manifest.json"), "utf8"));
+      manifestObj.artifact_digests["artifacts/lab-result.json"] = {
+        ...manifestObj.artifact_digests["artifacts/lab-result.json"],
+        canonical_sha256: sha256Digest(forgedLab),
+        file_sha256: sha256Bytes(Buffer.from(forgedLabText, "utf8")),
+        bytes: Buffer.byteLength(forgedLabText, "utf8"),
+      };
+      manifestObj.linkage.lab_result_digest = forgedLab.digest;
+      const { bundle_digest: _oldBd, ...manifestCore } = manifestObj;
+      manifestObj.bundle_digest = sha256Digest({
+        manifest_core: manifestCore,
+        reproducibility_bundle: bundleObj,
+      });
+      writeFileSync(join(outDir, "manifest.json"), serializeCanonicalPrettyJson(manifestObj), "utf8");
+
+      const verifyRes = verifyReproducibilityBundle(outDir);
+      expect(verifyRes.ok).toBe(false);
+      expect(verifyRes.checks.linkage_verified).toBe(false);
+      expect(
+        verifyRes.errors.some((e: string) => e.includes("source_lab_result_digest") && e.includes("does not match")),
+      ).toBe(true);
+      expect(
+        verifyRes.errors.some((e: string) => e.includes("compiler_result.source_digest") && e.includes("does not match")),
+      ).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("P2 #3 regression: recomputes upstream Observatory and Lab audit hashes and rejects forged record_digest/digest on assembly and cold verification", () => {
+    const unrelatedDigest = sha256Digest({ unrelated: "forged-upstream-hash" });
+
+    // 1. Forged Observatory audit record_digest fails assembly
+    const badObs = buildValidCampaignArtifacts();
+    badObs.observatory_audit[0].record_digest = unrelatedDigest;
+    expect(() => assembleReproducibilityBundle(badObs)).toThrow(/observatory_audit\[0\]\.record_digest mismatch/);
+
+    // 2. Forged Lab audit digest fails assembly
+    const badLab = buildValidCampaignArtifacts();
+    badLab.lab_audit[0].digest = unrelatedDigest;
+    badLab.lab_audit[1].previous_digest = unrelatedDigest;
+    expect(() => assembleReproducibilityBundle(badLab)).toThrow(/lab_audit\[0\]\.digest mismatch/);
+
+    // 3. Cold verification rejects forged Observatory & Lab audit hashes EVEN IF manifest.json is re-signed
+    const dir = mkdtempSync(join(tmpdir(), "noema-psr2-n09-p2-3-"));
+    try {
+      const outDir = join(dir, "bundle");
+      assembleReproducibilityBundle({ ...buildValidCampaignArtifacts(), output_dir: outDir });
+
+      const obsAuditPath = join(outDir, "artifacts/observatory-audit.json");
+      const forgedObsAudit = JSON.parse(readFileSync(obsAuditPath, "utf8"));
+      forgedObsAudit[0].record_digest = unrelatedDigest;
+      const forgedObsText = serializeCanonicalPrettyJson(forgedObsAudit);
+      writeFileSync(obsAuditPath, forgedObsText, "utf8");
+
+      const labAuditPath = join(outDir, "artifacts/lab-audit.json");
+      const forgedLabAudit = JSON.parse(readFileSync(labAuditPath, "utf8"));
+      forgedLabAudit[0].digest = unrelatedDigest;
+      forgedLabAudit[1].previous_digest = unrelatedDigest;
+      const forgedLabAuditText = serializeCanonicalPrettyJson(forgedLabAudit);
+      writeFileSync(labAuditPath, forgedLabAuditText, "utf8");
+
+      const bundleObj = JSON.parse(readFileSync(join(outDir, "reproducibility-bundle.json"), "utf8"));
+      const manifestObj = JSON.parse(readFileSync(join(outDir, "manifest.json"), "utf8"));
+      manifestObj.artifact_digests["artifacts/observatory-audit.json"] = {
+        ...manifestObj.artifact_digests["artifacts/observatory-audit.json"],
+        canonical_sha256: sha256Digest(forgedObsAudit),
+        file_sha256: sha256Bytes(Buffer.from(forgedObsText, "utf8")),
+        bytes: Buffer.byteLength(forgedObsText, "utf8"),
+      };
+      manifestObj.artifact_digests["artifacts/lab-audit.json"] = {
+        ...manifestObj.artifact_digests["artifacts/lab-audit.json"],
+        canonical_sha256: sha256Digest(forgedLabAudit),
+        file_sha256: sha256Bytes(Buffer.from(forgedLabAuditText, "utf8")),
+        bytes: Buffer.byteLength(forgedLabAuditText, "utf8"),
+      };
+      const { bundle_digest: _oldBd, ...manifestCore } = manifestObj;
+      manifestObj.bundle_digest = sha256Digest({
+        manifest_core: manifestCore,
+        reproducibility_bundle: bundleObj,
+      });
+      writeFileSync(join(outDir, "manifest.json"), serializeCanonicalPrettyJson(manifestObj), "utf8");
+
+      const verifyRes = verifyReproducibilityBundle(outDir);
+      expect(verifyRes.ok).toBe(false);
+      expect(verifyRes.checks.linkage_verified).toBe(false);
+      expect(verifyRes.errors.some((e: string) => e.includes("observatory_audit[0].record_digest mismatch"))).toBe(true);
+      expect(verifyRes.errors.some((e: string) => e.includes("lab_audit[0].digest mismatch"))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
