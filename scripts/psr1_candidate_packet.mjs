@@ -102,17 +102,17 @@ const SENSITIVE_KEY_RE =
   /(?:^|[_.-])(?:owner_id|raw_owner_id|private_inbox|inbox_messages|private_cognition|controller_prompt|system_prompt|hidden_prompt|chain_of_thought|latent_activations|direct_message_body|raw_email|user_email|operator_email|token|tokens|secret|secrets|bearer|authorization|password|passwd|api_key|apikey|private_key|connect_code|device_code|access_token|refresh_token|session_cookie|cookie|credential|credentials)(?:$|[_.-])/i;
 
 const FILENAME_SENSITIVE_RE =
-  /(?:^|[_./-])(?:token|secret|password|passwd|credential|credentials|private[_-]?key|owner[_-]?id|connect[_-]?code|device[_-]?code)(?:$|[_./-])/i;
+  /(?:^|[_./-])(?:token|tokens|secret|secrets|bearer|password|passwd|credential|credentials|private[_-]?key|owner[_-]?id|connect[_-]?code|device[_-]?code)(?:$|[_./-])/i;
 
 const JWT_RE = /\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}(?:\.[A-Za-z0-9_-]{6,})?\b/;
-const NMA_TOKEN_RE = /\b(?:nma_[A-Za-z0-9_-]{4,}|noema_(?:live|secret|tok)[A-Za-z0-9_-]{4,})\b/i;
+const NMA_TOKEN_RE = /(?:^|[^A-Za-z0-9])(?:nma_[A-Za-z0-9_-]{4,}|noema_(?:live|secret|tok)[A-Za-z0-9_-]{4,})/i;
 const BEARER_RE = /\bbearer\s+[A-Za-z0-9._~+/=-]{4,}/i;
 const AUTH_HEADER_RE = /\bauthorization\s*:/i;
 const CREDENTIAL_HEADER_RE = /\b(?:x-api-key|x-noema-admin-token|cookie)\s*:/i;
 const INLINE_SECRET_RE =
   /(?:token_hash|connect_code|device_code|access_token|refresh_token|api_key|apikey|client_secret|signing_secret|secret|password|passwd|noema\.play\.token|owner_id|raw_owner_id)\s*[:=]\s*\S+/i;
 const PROVIDER_TOKEN_RE =
-  /\b(?:sk-[A-Za-z0-9_-]{8,}|sk_(?:live|test)_[A-Za-z0-9_-]{8,}|rk_(?:live|test)_[A-Za-z0-9_-]{8,}|whsec_[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,}|sb_[A-Za-z0-9_-]{10,}|sbp_[A-Za-z0-9_-]{10,}|re_[A-Za-z0-9_-]{12,}|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[0-9A-Za-z-]{10,}|glpat-[A-Za-z0-9_-]{12,}|npm_[A-Za-z0-9]{12,})\b/;
+  /(?:^|[^A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{8,}|sk_(?:live|test)_[A-Za-z0-9_-]{8,}|rk_(?:live|test)_[A-Za-z0-9_-]{8,}|whsec_[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,}|sb_[A-Za-z0-9_-]{10,}|sbp_[A-Za-z0-9_-]{10,}|re_[A-Za-z0-9_-]{12,}|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[0-9A-Za-z-]{10,}|glpat-[A-Za-z0-9_-]{12,}|npm_[A-Za-z0-9]{12,})\b/;
 const PEM_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
 const URL_BASIC_AUTH_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:[^/\s@]+@[^\s/]+/i;
 const URL_SECRET_PARAM_RE = /[?&](?:token|access_token|refresh_token|api_key|apikey|secret|password|sig|signature|x-amz-signature)=[^&#\s]+/i;
@@ -470,7 +470,9 @@ export function validatePsr1CandidateDeclaration(declaration, enrollmentsOrOptio
 
   const normalizedControllers = [];
   const firstPartyOperators = new Set();
+  const firstPartyOrgs = new Set();
   const tier3Operators = new Set();
+  const tier3ControllerOrgs = new Set();
   const tier3OperatorControllerCounts = new Map();
 
   if (rawControllers) {
@@ -488,7 +490,8 @@ export function validatePsr1CandidateDeclaration(declaration, enrollmentsOrOptio
       const operatorClass = isNonEmptyString(raw.operator_class) ? raw.operator_class.trim() : null;
       const operatorIdRaw = raw.operator_id ?? raw.operator_org;
       const operatorId = isNonEmptyString(operatorIdRaw) ? operatorIdRaw.trim() : null;
-      const operatorOrg = isNonEmptyString(raw.operator_org) ? raw.operator_org.trim() : operatorId;
+      const explicitOperatorOrg = isNonEmptyString(raw.operator_org) ? raw.operator_org.trim() : null;
+      const operatorOrg = explicitOperatorOrg;
       const hostIsolationBoundary = isNonEmptyString(raw.host_isolation_boundary)
         ? raw.host_isolation_boundary.trim()
         : null;
@@ -603,11 +606,15 @@ export function validatePsr1CandidateDeclaration(declaration, enrollmentsOrOptio
             errors.push(`controllers[${i}] on tier3_external cannot attribute to first-party Zero-State operator`);
           } else {
             tier3Operators.add(opLower);
+            if (operatorOrg) {
+              tier3ControllerOrgs.add(operatorOrg.toLowerCase());
+            }
             tier3OperatorControllerCounts.set(opLower, (tier3OperatorControllerCounts.get(opLower) || 0) + 1);
           }
         }
-      } else if (operatorClass === "first-party" && operatorId) {
-        firstPartyOperators.add(operatorId.toLowerCase());
+      } else if (operatorClass === "first-party") {
+        if (operatorId) firstPartyOperators.add(operatorId.toLowerCase());
+        if (operatorOrg) firstPartyOrgs.add(operatorOrg.toLowerCase());
       }
 
       const collectorPath =
@@ -627,7 +634,7 @@ export function validatePsr1CandidateDeclaration(declaration, enrollmentsOrOptio
         client_version: clientVersion || "INVALID",
         operator_class: operatorClass || "INVALID",
         operator_id: operatorId || "INVALID",
-        operator_org: operatorOrg || "INVALID",
+        operator_org: operatorOrg,
         host_isolation_boundary: hostIsolationBoundary || "INVALID",
         decision_context_hash: normalizedContextHash || "INVALID",
         shared_host_state: typeof raw.shared_host_state === "boolean" ? raw.shared_host_state : null,
@@ -640,11 +647,17 @@ export function validatePsr1CandidateDeclaration(declaration, enrollmentsOrOptio
     }
   }
 
-  // Ensure no Tier-3 operator collides with a first-party operator identifier.
+  // Ensure no Tier-3 operator or org collides with a first-party operator identifier or org.
   for (const op of tier3Operators) {
     if (firstPartyOperators.has(op)) {
       invalidTier3OperatorAttributionCount += 1;
       errors.push(`tier3_external operator '${op}' collides with a first-party operator_id`);
+    }
+  }
+  for (const org of tier3ControllerOrgs) {
+    if (firstPartyOrgs.has(org) || firstPartyOperators.has(org)) {
+      invalidTier3OperatorAttributionCount += 1;
+      errors.push(`tier3_external operator_org '${org}' collides with a first-party operator`);
     }
   }
 
@@ -690,6 +703,7 @@ export function validatePsr1CandidateDeclaration(declaration, enrollmentsOrOptio
   const seenEnrollmentPlayerIds = new Set();
   const matchedTier3PlayerIds = new Set();
   const matchedTier3ReceiptOperators = new Set();
+  const matchedTier3ReceiptOrgs = new Set();
   let invalidEnrollmentCount = 0;
 
   if (!Array.isArray(enrollments)) {
@@ -771,6 +785,28 @@ export function validatePsr1CandidateDeclaration(declaration, enrollmentsOrOptio
         }
       }
 
+      const receiptOperatorOrg = isNonEmptyString(receipt.operator_org) ? receipt.operator_org.trim() : null;
+      const receiptOperatorId = isNonEmptyString(receipt.operator_id) ? receipt.operator_id.trim() : null;
+      const receiptAttribution = receiptOperatorOrg || receiptOperatorId;
+      if (receipt.operator_org !== undefined && !receiptOperatorOrg) {
+        receiptErrors.push("operator_org must be a non-empty string when provided");
+      }
+      if (receipt.operator_id !== undefined && !receiptOperatorId) {
+        receiptErrors.push("operator_id must be a non-empty string when provided");
+      }
+      if (!receiptAttribution) {
+        receiptErrors.push("operator_org (or operator_id) must be a non-empty string");
+      } else {
+        const attrLower = receiptAttribution.toLowerCase();
+        if (
+          FIRST_PARTY_ORG_RE.test(receiptAttribution) ||
+          firstPartyOperators.has(attrLower) ||
+          firstPartyOrgs.has(attrLower)
+        ) {
+          receiptErrors.push("receipt operator attribution cannot belong to a first-party operator");
+        }
+      }
+
       const matchedCtrl = playerId ? tier3ControllersByPlayerId.get(playerId) : null;
       if (!matchedCtrl) {
         receiptErrors.push(
@@ -793,6 +829,23 @@ export function validatePsr1CandidateDeclaration(declaration, enrollmentsOrOptio
         if (receiptContextHash && matchedCtrl.decision_context_hash !== receiptContextHash) {
           receiptErrors.push("receipt decision_context_hash does not match declared Controller decision_context_hash");
         }
+        if (
+          receiptOperatorOrg &&
+          matchedCtrl.operator_org &&
+          receiptOperatorOrg.toLowerCase() !== matchedCtrl.operator_org.toLowerCase()
+        ) {
+          receiptErrors.push(
+            `operator_org '${receiptOperatorOrg}' does not match declared Controller operator_org '${matchedCtrl.operator_org}'`,
+          );
+        }
+        if (
+          receiptOperatorId &&
+          receiptOperatorId.toLowerCase() !== matchedCtrl.operator_id.toLowerCase()
+        ) {
+          receiptErrors.push(
+            `operator_id '${receiptOperatorId}' does not match declared Controller operator_id '${matchedCtrl.operator_id}'`,
+          );
+        }
       }
 
       if (receiptErrors.length > 0) {
@@ -807,6 +860,7 @@ export function validatePsr1CandidateDeclaration(declaration, enrollmentsOrOptio
       seenEnrollmentPlayerIds.add(playerId);
       matchedTier3PlayerIds.add(playerId);
       matchedTier3ReceiptOperators.add(matchedCtrl.operator_id.toLowerCase());
+      matchedTier3ReceiptOrgs.add(receiptAttribution.toLowerCase());
 
       // Back-fill linked enrollment_id on the normalized Tier-3 controller if omitted on controller row.
       if (!matchedCtrl.enrollment_id) {
@@ -825,9 +879,7 @@ export function validatePsr1CandidateDeclaration(declaration, enrollmentsOrOptio
           ? receipt.worker_version_id.trim()
           : workerVersionId || "NOT_COMPUTABLE",
         operator_tier: 3,
-        operator_org: isNonEmptyString(receipt.operator_org)
-          ? receipt.operator_org.trim()
-          : matchedCtrl.operator_org,
+        operator_org: receiptAttribution,
         approver_amr: REQUIRED_APPROVER_AMR,
         enrollment_route: isNonEmptyString(receipt.enrollment_route)
           ? receipt.enrollment_route.trim()
@@ -858,9 +910,18 @@ export function validatePsr1CandidateDeclaration(declaration, enrollmentsOrOptio
       `at least ${CANDIDATE_PREFLIGHT_FLOORS.minLinkedTier3Enrollments} valid linked psr1_tier3_enrollment receipts are required (got ${normalizedEnrollments.length})`,
     );
   }
+  const distinctEnrolledTier3Operators = Math.min(
+    matchedTier3ReceiptOperators.size,
+    matchedTier3ReceiptOrgs.size,
+  );
   if (matchedTier3ReceiptOperators.size < CANDIDATE_PREFLIGHT_FLOORS.minDistinctTier3Operators) {
     errors.push(
       `linked psr1_tier3_enrollment receipts must cover >= ${CANDIDATE_PREFLIGHT_FLOORS.minDistinctTier3Operators} distinct external Tier-3 operators (got ${matchedTier3ReceiptOperators.size})`,
+    );
+  }
+  if (matchedTier3ReceiptOrgs.size < CANDIDATE_PREFLIGHT_FLOORS.minDistinctTier3Operators) {
+    errors.push(
+      `linked psr1_tier3_enrollment receipts must cover >= ${CANDIDATE_PREFLIGHT_FLOORS.minDistinctTier3Operators} distinct external Tier-3 operator_org values (got ${matchedTier3ReceiptOrgs.size})`,
     );
   }
 
@@ -902,8 +963,14 @@ export function validatePsr1CandidateDeclaration(declaration, enrollmentsOrOptio
       "planned_drills.path8_recover_in_window must be true (PRE == POST head verification required)",
     );
   }
-  if (rawDrills && rawDrills.path8_pre_eq_post_required === false) {
-    errors.push("planned_drills.path8_pre_eq_post_required cannot be false (PRE == POST head verification required)");
+  if (
+    rawDrills &&
+    rawDrills.path8_pre_eq_post_required !== undefined &&
+    rawDrills.path8_pre_eq_post_required !== true
+  ) {
+    errors.push(
+      "planned_drills.path8_pre_eq_post_required must be boolean true when provided (PRE == POST head verification required)",
+    );
   }
   if (!rateLimitObservationPlanned) {
     errors.push("planned_drills.rate_limit_observation_planned must be true");
@@ -1046,7 +1113,7 @@ export function validatePsr1CandidateDeclaration(declaration, enrollmentsOrOptio
     invalidEnrollmentCount === 0 &&
     missingTier3Enrollments.length === 0 &&
     sortedEnrollments.length >= CANDIDATE_PREFLIGHT_FLOORS.minLinkedTier3Enrollments &&
-    matchedTier3ReceiptOperators.size >= CANDIDATE_PREFLIGHT_FLOORS.minDistinctTier3Operators;
+    distinctEnrolledTier3Operators >= CANDIDATE_PREFLIGHT_FLOORS.minDistinctTier3Operators;
 
   const plannedDrillsOk =
     remintCycles !== null &&
@@ -1102,7 +1169,8 @@ export function validatePsr1CandidateDeclaration(declaration, enrollmentsOrOptio
       status: tier3EnrollmentsOk ? "PASS" : "FAIL",
       valid_receipt_count: sortedEnrollments.length,
       required_receipt_count: CANDIDATE_PREFLIGHT_FLOORS.minLinkedTier3Enrollments,
-      distinct_enrolled_tier3_operators: matchedTier3ReceiptOperators.size,
+      distinct_enrolled_tier3_operators: distinctEnrolledTier3Operators,
+      distinct_enrolled_tier3_orgs: matchedTier3ReceiptOrgs.size,
       missing_controller_ids: missingTier3Enrollments.sort(),
       required_approver_amr: REQUIRED_APPROVER_AMR,
     },
@@ -1131,7 +1199,11 @@ export function validatePsr1CandidateDeclaration(declaration, enrollmentsOrOptio
     },
   };
 
-  const ok = errors.length === 0;
+  const allChecksPass = Object.values(checks).every((c) => c.status === "PASS");
+  if (!allChecksPass && errors.length === 0) {
+    errors.push("one or more pre-flight checks did not pass");
+  }
+  const ok = errors.length === 0 && allChecksPass;
 
   const normalized = {
     candidate_id: candidateId,
@@ -1526,20 +1598,23 @@ export function verifyPsr1CandidatePacketDir(packetDir) {
     };
   }
 
-  // Scan every filename inside the packet directory (recursively) for secrets/PII.
-  function scanDirEntries(dir, relPrefix = "") {
+  // Scan every filename and text file inside the packet directory (recursively) for secrets/PII.
+  // Always use index-based redacted labels so credential-bearing filenames are NEVER echoed in findings or logs.
+  let entryCounter = 0;
+  function scanDirEntries(dir) {
     const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
       a.name.localeCompare(b.name),
     );
     for (const entry of entries) {
-      const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
-      secretFindings.push(...scanFilenameForSecrets(entry.name, `$.files.${rel}`));
+      const label = `packet_file[${entryCounter}]`;
+      entryCounter += 1;
+      secretFindings.push(...scanFilenameForSecrets(entry.name, `$.files.${label}`));
       const abs = join(dir, entry.name);
       if (entry.isDirectory()) {
-        scanDirEntries(abs, rel);
+        scanDirEntries(abs);
       } else if (entry.isFile() && /\.(?:json|md|txt|yaml|yml|jsonl|ndjson|log)$/i.test(entry.name)) {
         const text = readFileSync(abs, "utf8");
-        secretFindings.push(...findSecretViolations(text, `$.file_text.${rel}`));
+        secretFindings.push(...findSecretViolations(text, `$.file_text.${label}`));
       }
     }
   }

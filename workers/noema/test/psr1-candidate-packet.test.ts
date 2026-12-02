@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -638,5 +638,123 @@ describe("PSR-1 Candidate Packet Generator & Pre-Flight Validator (Slice N12)", 
     const missingVerify = verifyPsr1CandidatePacketDir(missingFileDir);
     expect(missingVerify.ok).toBe(false);
     expect(missingVerify.errors.some((e: string) => e.includes("missing required file: CANDIDATE.md"))).toBe(true);
+  });
+
+  it("regression (Codex P1): redacts credential-bearing filenames in verifyPsr1CandidatePacketDir and --verify CLI output (with and without manifest)", () => {
+    const packet = buildPsr1CandidatePacket(makeValidDeclaration(), makeValidEnrollments());
+    expect(packet.ok).toBe(true);
+
+    const credA = j("sk", "-proj-secret-123456");
+    const credB = j("nma", "_abc123456");
+    const credC = j("sk", "-proj-bare-998877");
+    const credDir = j("nma", "_nested_dir_7766");
+
+    // Case 1: Packet directory WITH valid manifest + credential-bearing files.
+    const withManifestDir = makeTempDir("psr1-n12-credname-manifest-");
+    writePsr1CandidatePacket(packet, withManifestDir);
+    writeFileSync(join(withManifestDir, `${credA}.txt`), "clean body\n", "utf8");
+    writeFileSync(join(withManifestDir, `bearer_token_${credB}.json`), "{}\n", "utf8");
+
+    const resWithManifest = verifyPsr1CandidatePacketDir(withManifestDir);
+    expect(resWithManifest.ok).toBe(false);
+    expect(resWithManifest.status).toBe("REJECTED_SECRET_LEAK");
+    const serializedWithManifest = JSON.stringify(resWithManifest);
+    expect(serializedWithManifest).not.toContain(credA);
+    expect(serializedWithManifest).not.toContain(credB);
+
+    const cliWithManifest = runCandidateCli(["--verify", withManifestDir]);
+    expect(cliWithManifest.status).toBe(2);
+    expect(cliWithManifest.stdout).not.toContain(credA);
+    expect(cliWithManifest.stdout).not.toContain(credB);
+    expect(cliWithManifest.stderr).not.toContain(credA);
+    expect(cliWithManifest.stderr).not.toContain(credB);
+
+    // Case 2: Bare directory WITHOUT manifest + credential-bearing file and nested credential-bearing directory.
+    const bareDir = makeTempDir("psr1-n12-credname-bare-");
+    writeFileSync(join(bareDir, `${credC}.txt`), "body\n", "utf8");
+    const nestedCredDir = join(bareDir, credDir);
+    mkdirSync(nestedCredDir, { recursive: true });
+    writeFileSync(join(nestedCredDir, "note.txt"), `leak ${credC}\n`, "utf8");
+
+    const resBare = verifyPsr1CandidatePacketDir(bareDir);
+    expect(resBare.ok).toBe(false);
+    expect(resBare.status).toBe("REJECTED_SECRET_LEAK");
+    const serializedBare = JSON.stringify(resBare);
+    expect(serializedBare).not.toContain(credC);
+    expect(serializedBare).not.toContain(credDir);
+
+    const cliBare = runCandidateCli(["--verify", bareDir]);
+    expect(cliBare.status).toBe(2);
+    expect(cliBare.stdout).not.toContain(credC);
+    expect(cliBare.stdout).not.toContain(credDir);
+    expect(cliBare.stderr).not.toContain(credC);
+    expect(cliBare.stderr).not.toContain(credDir);
+  });
+
+  it("regression (Codex P2): rejects duplicate receipt operator_org even when declared Tier-3 operator_ids differ, and rejects operator_org contradictions", () => {
+    // Case 1: Second Tier-3 receipt shares operator_org with first receipt while declared operator_ids differ.
+    const sharedOrgReceipts = makeValidEnrollments();
+    sharedOrgReceipts[1].operator_org = sharedOrgReceipts[0].operator_org;
+    const sharedOrgRes = validatePsr1CandidateDeclaration(makeValidDeclaration(), sharedOrgReceipts);
+    expect(sharedOrgRes.ok).toBe(false);
+    expect(sharedOrgRes.checks.linked_tier3_enrollment_receipts.status).toBe("FAIL");
+    expect(
+      sharedOrgRes.errors.some((e: string) => e.includes("operator_org")),
+    ).toBe(true);
+
+    // Case 2: Even if controllers omit operator_org and keep distinct operator_ids, two receipts sharing operator_org MUST fail.
+    const omittedOrgDecl = makeValidDeclaration();
+    delete (omittedOrgDecl.controllers[4] as { operator_org?: string }).operator_org;
+    delete (omittedOrgDecl.controllers[5] as { operator_org?: string }).operator_org;
+    const omittedOrgRes = validatePsr1CandidateDeclaration(omittedOrgDecl, sharedOrgReceipts);
+    expect(omittedOrgRes.ok).toBe(false);
+    expect(omittedOrgRes.checks.linked_tier3_enrollment_receipts.status).toBe("FAIL");
+    expect(
+      omittedOrgRes.errors.some((e: string) => e.includes("distinct external Tier-3 operator_org")),
+    ).toBe(true);
+
+    // Case 3: Contradictory operator_org between receipt and declared Controller fails closed.
+    const mismatchOrgReceipts = makeValidEnrollments();
+    mismatchOrgReceipts[1].operator_org = "Unrelated External Org";
+    const mismatchOrgRes = validatePsr1CandidateDeclaration(makeValidDeclaration(), mismatchOrgReceipts);
+    expect(mismatchOrgRes.ok).toBe(false);
+    expect(
+      mismatchOrgRes.errors.some((e: string) => e.includes("does not match declared Controller operator_org")),
+    ).toBe(true);
+
+    // Case 4: Valid receipts with distinct operator_org still pass when controllers omit operator_org and cold-verify cleanly.
+    const validOmittedOrgPkt = buildPsr1CandidatePacket(omittedOrgDecl, makeValidEnrollments());
+    expect(validOmittedOrgPkt.ok, JSON.stringify(validOmittedOrgPkt.errors)).toBe(true);
+    const omittedOrgDir = makeTempDir("psr1-n12-omitted-org-");
+    writePsr1CandidatePacket(validOmittedOrgPkt, omittedOrgDir);
+    expect(verifyPsr1CandidatePacketDir(omittedOrgDir).ok).toBe(true);
+  });
+
+  it("regression (Codex P2): rejects non-boolean and non-true path8_pre_eq_post_required declarations ('false', 0, null, false, 'true', 1)", () => {
+    for (const badVal of ["false", 0, null, false, "true", 1] as unknown[]) {
+      const decl = makeValidDeclaration();
+      (decl.planned_drills as Record<string, unknown>).path8_pre_eq_post_required = badVal;
+      const res = validatePsr1CandidateDeclaration(decl, makeValidEnrollments());
+      expect(res.ok, `expected ok=false for path8_pre_eq_post_required=${String(badVal)}`).toBe(false);
+      expect(res.status, `expected FAIL for path8_pre_eq_post_required=${String(badVal)}`).toBe("FAIL");
+      expect(res.checks.planned_resilience_drills.status).toBe("FAIL");
+      expect(
+        res.errors.some((e: string) => e.includes("path8_pre_eq_post_required")),
+        `expected error mentioning path8_pre_eq_post_required for ${String(badVal)}`,
+      ).toBe(true);
+
+      const pkt = buildPsr1CandidatePacket(decl, makeValidEnrollments());
+      expect(pkt.ok).toBe(false);
+      expect(pkt.manifest).toBeNull();
+    }
+
+    // Omitting path8_pre_eq_post_required (undefined) when path8_recover_in_window=true remains valid and cold-verifies.
+    const omittedFlagDecl = makeValidDeclaration();
+    delete (omittedFlagDecl.planned_drills as { path8_pre_eq_post_required?: boolean }).path8_pre_eq_post_required;
+    const omittedFlagPkt = buildPsr1CandidatePacket(omittedFlagDecl, makeValidEnrollments());
+    expect(omittedFlagPkt.ok, JSON.stringify(omittedFlagPkt.errors)).toBe(true);
+    const omittedFlagDir = makeTempDir("psr1-n12-omitted-prepost-");
+    writePsr1CandidatePacket(omittedFlagPkt, omittedFlagDir);
+    expect(verifyPsr1CandidatePacketDir(omittedFlagDir).ok).toBe(true);
   });
 });
