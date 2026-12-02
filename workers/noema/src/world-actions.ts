@@ -7,6 +7,7 @@ import {
   COSTS,
   DEFAULT_BUDGETS,
   MAX_INFLUENCE,
+  MAX_TEXT_COMMAND_LENGTH,
   allocateOrgId,
   assignedOrgRole,
   canPay,
@@ -16,6 +17,7 @@ import {
   debit,
   deriveAffordances,
   enrichEntity,
+  hasPrototypePollutionKey,
   helpText,
   isAdvisoryRuleDecisionAffordance,
   isHarvestable,
@@ -2475,6 +2477,16 @@ async function applyWorldCommandOnce(
   opts?: ApplyWorldCommandOptions,
 ): Promise<CommandResult> {
   const request_id = envl.request_id || crypto.randomUUID();
+  if (hasPrototypePollutionKey(envl) || hasPrototypePollutionKey(envl.arguments)) {
+    return fail(request_id, "INVALID_REQUEST", "prototype-pollution keys are not accepted");
+  }
+  if (
+    typeof envl.command !== "string" ||
+    envl.command.length > MAX_TEXT_COMMAND_LENGTH ||
+    /[\u0000-\u001f\u007f]/.test(envl.command)
+  ) {
+    return fail(request_id, "INVALID_REQUEST", "invalid command syntax");
+  }
   migrateWorldRuntime(w);
   if (!w.seen_idempotency || typeof w.seen_idempotency !== "object") w.seen_idempotency = {};
   if (!Array.isArray(w.unsettled)) w.unsettled = [];

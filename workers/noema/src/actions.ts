@@ -1184,6 +1184,26 @@ function resolveContestTarget(
   return { ok: false, error: "That contest form is not allowed.", code: "FORM_FORBIDDEN" };
 }
 
+export const MAX_TEXT_COMMAND_LENGTH = 2048;
+export const MAX_STRUCTURED_COMMAND_LENGTH = 128;
+
+const ASCII_CONTROL_RE = /[\u0000-\u001f\u007f]/;
+const PROTOTYPE_POLLUTION_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+/** Detect own prototype-pollution keys anywhere in an untrusted command payload. */
+export function hasPrototypePollutionKey(value: unknown, depth = 0): boolean {
+  if (!value || typeof value !== "object" || depth > 6) return false;
+  if (Array.isArray(value)) {
+    return value.some((item) => hasPrototypePollutionKey(item, depth + 1));
+  }
+  const obj = value as Record<string, unknown>;
+  for (const key of Object.getOwnPropertyNames(obj)) {
+    if (PROTOTYPE_POLLUTION_KEYS.has(key.toLowerCase())) return true;
+    if (hasPrototypePollutionKey(obj[key], depth + 1)) return true;
+  }
+  return false;
+}
+
 function parseResourceMap(spec: string): Record<string, number> | null {
   // energy:3,storage:1
   const out: Record<string, number> = {};
@@ -1191,9 +1211,11 @@ function parseResourceMap(spec: string): Record<string, number> | null {
   for (const part of spec.split(",")) {
     const m = part.trim().match(/^([a-zA-Z_]+):(-?\d+)$/);
     if (!m) return null;
+    const key = m[1].toLowerCase();
+    if (PROTOTYPE_POLLUTION_KEYS.has(key)) return null;
     const n = Number(m[2]);
     if (!Number.isFinite(n) || n <= 0) return null;
-    out[m[1].toLowerCase()] = n;
+    out[key] = n;
   }
   return out;
 }
@@ -1366,8 +1388,17 @@ function parseHumanCommandCore(
     hintCommands?: () => string[];
   } = {},
 ): ParseResult {
+  if (typeof line !== "string") {
+    return { ok: false, error: "Invalid command input.", code: "INVALID_REQUEST" };
+  }
+  if (line.length > MAX_TEXT_COMMAND_LENGTH) {
+    return { ok: false, error: "Command input exceeds maximum length.", code: "INPUT_TOO_LONG" };
+  }
+  if (ASCII_CONTROL_RE.test(line)) {
+    return { ok: false, error: "Control characters are not allowed in commands.", code: "INVALID_REQUEST" };
+  }
   const trimmed = line.trim();
-  if (!trimmed) return { ok: false, error: "Type a command, or use an action below." };
+  if (!trimmed) return { ok: false, error: "Type a command, or use an action below.", code: "INVALID_REQUEST" };
 
   const reportM = trimmed.match(/^(?:report)\s+(\S+)\s+["'](.+)["'](?:\s+about\s+(\S+))?\s*$/i);
   if (reportM) {
@@ -2733,6 +2764,12 @@ export function normalizeStructuredCommand(
   command: string,
   args: Record<string, unknown> = {},
 ): ParseResult {
+  if (typeof command !== "string" || !command.trim() || command.length > MAX_STRUCTURED_COMMAND_LENGTH || ASCII_CONTROL_RE.test(command)) {
+    return { ok: false, error: "Invalid command name.", code: "INVALID_REQUEST" };
+  }
+  if (hasPrototypePollutionKey(args)) {
+    return { ok: false, error: "prototype-pollution keys are not accepted", code: "INVALID_REQUEST" };
+  }
   const cmd = command.toUpperCase();
   if (cmd === "LOOK" || cmd === "WAIT" || cmd === "OBSERVE" || cmd === "ENTER_WORLD" || cmd === "JOIN") {
     const verb = cmd === "JOIN" ? "ENTER_WORLD" : (cmd as "LOOK" | "WAIT" | "OBSERVE" | "ENTER_WORLD");

@@ -3,6 +3,8 @@
 export const MAX_ALIAS_DEPTH = 4;
 export const MAX_MACRO_STEPS = 5;
 export const MAX_ALIASES = 16;
+const MAX_ALIAS_LINE_LENGTH = 2048;
+const ALIAS_CONTROL_RE = /[\u0000-\u001f\u007f]/;
 
 const RESERVED = new Set(
   [
@@ -87,8 +89,11 @@ export type AliasCommand =
   | { ok: false; error: string };
 
 export function parseAliasCommand(line: string): AliasCommand | null {
-  const t = String(line || "").trim();
+  const raw = String(line || "");
+  const t = raw.trim();
   if (!/^alias\b/i.test(t)) return null;
+  if (raw.length > MAX_ALIAS_LINE_LENGTH) return { ok: false, error: "Alias line is too long." };
+  if (ALIAS_CONTROL_RE.test(raw)) return { ok: false, error: "Control characters are not allowed in aliases." };
   const rest = t.replace(/^alias\b/i, "").trim();
   if (!rest || rest.toLowerCase() === "list") return { ok: true, op: "list" };
   const rm = rest.match(/^(?:rm|remove|unset)\s+(\S+)\s*$/i);
@@ -128,7 +133,14 @@ export function applyAliasCommand(aliases: AliasMap, cmd: AliasCommand): { alias
 }
 
 export function macroStepsFromLine(line: string): { steps: string[]; error?: string } {
-  let body = String(line || "").trim();
+  const raw = String(line || "");
+  if (raw.length > MAX_ALIAS_LINE_LENGTH) {
+    return { steps: [], error: "Macro line is too long." };
+  }
+  if (ALIAS_CONTROL_RE.test(raw)) {
+    return { steps: [], error: "Control characters are not allowed in macros." };
+  }
+  let body = raw.trim();
   if (/^do\b/i.test(body)) body = body.replace(/^do\b/i, "").trim();
   const steps = splitMacroSteps(body);
   if (steps.length > MAX_MACRO_STEPS) {
