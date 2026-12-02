@@ -814,6 +814,9 @@ function publicPlayerLabel(p: WatchPlayerIn, rooms?: Iterable<OccupantRoomRef>):
 }
 
 const INTERNAL_ID_RE = /\b(?:player|room|entity|ctrl|event|controller|device|org|sess)\.[a-z0-9._-]+/i;
+const PUBLIC_EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+const PUBLIC_TOKEN_RE =
+  /(?:\bBearer\s+[A-Za-z0-9._~+/=-]{8,}|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?\b|\b(?:noema_|sk_|ghp_|pat_|sb_secret_)[A-Za-z0-9._-]{8,})/i;
 const RESERVED_SYSTEM_PLAYER_RE = /^player\.(?:reach-maint|tester|system-)/i;
 
 export function containsInternalId(text: string | undefined | null): boolean {
@@ -821,12 +824,17 @@ export function containsInternalId(text: string | undefined | null): boolean {
   return INTERNAL_ID_RE.test(text);
 }
 
+export function containsPublicLeak(text: string | undefined | null): boolean {
+  if (!text) return false;
+  return INTERNAL_ID_RE.test(text) || PUBLIC_EMAIL_RE.test(text) || PUBLIC_TOKEN_RE.test(text);
+}
+
 function sanitizePublicLabel(raw: string | undefined | null): string | undefined {
   const cleaned = String(raw || "")
     .replace(/[\u0000-\u001f\u007f]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  if (!cleaned || containsInternalId(cleaned)) return undefined;
+  if (!cleaned || containsPublicLeak(cleaned)) return undefined;
   return cleaned.slice(0, 64);
 }
 
@@ -836,7 +844,7 @@ function sanitizePublicSpeech(raw: unknown): string | undefined {
     .replace(/[\u0000-\u001f\u007f]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  if (!cleaned || containsInternalId(cleaned)) return undefined;
+  if (!cleaned || containsPublicLeak(cleaned)) return undefined;
   return cleaned.slice(0, 180);
 }
 
@@ -1024,7 +1032,10 @@ function sourceToWatchEvent(
   const targetLabel = rfc0132Act ? undefined : resolvePublicTargetLabel(located, publicRooms, publicRoomId);
   const rawCause = explicitWatchCause(ev.payload);
   const causedBy =
-    rawCause && !/\b(?:player|ctrl|controller|device|sess)\./i.test(rawCause)
+    rawCause &&
+    !/\b(?:player|ctrl|controller|device|sess)\./i.test(rawCause) &&
+    !PUBLIC_EMAIL_RE.test(rawCause) &&
+    !PUBLIC_TOKEN_RE.test(rawCause)
       ? rawCause.slice(0, 80)
       : undefined;
   return {

@@ -158,6 +158,10 @@ body.is-low-noise .home-now-card{
   .hero-gate input,.hero-gate button.btn.primary.form-submit{border-radius:var(--r-md);margin:0}
   .hero-gate button.btn.primary.form-submit{margin-top:.5rem}
 }
+@media(prefers-reduced-motion:reduce){
+  .home-now-card[data-state=live]{animation:none}
+  #home-now{transition:none}
+}
 `;
 
 const MISS_CSS = `

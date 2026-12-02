@@ -245,7 +245,24 @@ body:has(.watch-stage) .wrap{width:min(88rem,calc(100% - 2*var(--pad)));padding-
 .watch-feed .line{overflow-wrap:anywhere}
 .watch-feed .line{display:block}
 .watch-feed .facts{display:block;margin-top:.2rem;color:var(--muted);font:.74rem/1.4 var(--font-mono)}
+.watch-feed .watch-cause{
+  display:inline-block;margin-top:.22rem;padding:.12rem .42rem;
+  border:1px solid var(--line-hot);border-radius:var(--r);
+  color:var(--muted);font:.7rem/1.35 var(--font-mono);overflow-wrap:anywhere;
+}
 .watch-feed .meta{display:block;margin-top:.12rem;color:var(--faint);font:.7rem}
+.watch-history-bar{display:flex;flex-wrap:wrap;gap:.45rem .65rem;align-items:center;margin:.55rem 0 .25rem}
+.watch-history-bar .btn{min-height:2.2rem;padding:.35rem .7rem;font-size:.76rem}
+.watch-history-status{color:var(--faint);font:.72rem/1.4 var(--font-mono)}
+.watch-orgs{margin:.75rem 0 0;padding:.6rem 0 0;border-top:1px solid var(--line)}
+.watch-orgs-list{display:grid;gap:.4rem;margin:.35rem 0 0;padding:0;list-style:none}
+.watch-orgs-list li.watch-org-row{
+  padding:.45rem .55rem;border:1px solid var(--line);border-radius:var(--r);background:var(--panel);
+}
+.watch-org-head{display:flex;flex-wrap:wrap;gap:.35rem .65rem;align-items:baseline;justify-content:space-between}
+.watch-org-name{color:var(--ink);font:600 .82rem/1.35 var(--font-body)}
+.watch-org-counts{color:var(--faint);font:.7rem/1.35 var(--font-mono)}
+.watch-org-notice{margin:.22rem 0 0;color:var(--muted);font:.74rem/1.4 var(--font-mono);overflow-wrap:anywhere}
 .watch-empty{
   display:block;color:var(--muted);font:var(--text-body)/1.45 var(--font-mono);
   padding:.75rem .7rem;border-left:2px solid var(--line);background:var(--panel);
@@ -460,6 +477,10 @@ export function watchHtml(opts?: { mode?: string }): string {
         <h2 id="watch-feed-label">Recently</h2>
         <p class="lede">Public movement and change. Private LOOK and MESSAGE stay off this window.</p>
         <ol class="watch-feed" id="watch-feed"></ol>
+        <div class="watch-history-bar">
+          <button type="button" class="btn quiet" id="watch-load-history" aria-label="Load earlier public history" disabled>Load earlier history</button>
+          <span class="watch-history-status" id="watch-history-status" aria-live="polite"></span>
+        </div>
         <details id="watch-public-recent" aria-live="off">
           <summary id="watch-public-recent-summary">Recent public events</summary>
           <p class="lede">Bounded public projection, not world truth or complete history.</p>
@@ -481,6 +502,11 @@ export function watchHtml(opts?: { mode?: string }): string {
             <button type="button" class="btn quiet" id="watch-predict-clear">Clear score</button>
           </div>
         </details>
+        <section class="watch-orgs" id="watch-orgs" aria-labelledby="watch-orgs-label">
+          <h2 id="watch-orgs-label">Organizations</h2>
+          <p class="lede">Active public organizations. Private channels and treasuries stay off this window.</p>
+          <ul class="watch-orgs-list" id="watch-orgs-list"><li class="watch-empty">No active public organizations yet.</li></ul>
+        </section>
         <section class="watch-withheld" id="watch-withheld" aria-labelledby="watch-withheld-label">
           <h2 id="watch-withheld-label">Withheld</h2>
           <p class="lede">${WITHHELD_LEDE}</p>
@@ -503,7 +529,7 @@ export function watchHtml(opts?: { mode?: string }): string {
     const POLL_MS = 10000;
     const TIER_RANK = { NORMAL: 1, NOTABLE: 2, MAJOR: 3 };
     const GLYPHS = ${JSON.stringify(glyphCatalog())};
-    const state = { paused: false, busy: false, held: null, majorLeft: 0, reduce: false, sock: null, focusRoomId: "", last: null, prevTopSeq: 0, headKey: "", follow: null, mode: "3d", mapBusy: false, mapLast: null, mapCoords: [], mapCamId: "", mapFollowId: "", activePlaceId: "", pendingPlaceSlug: "", roomFollowHandle: "", roomDrawerOpen: true, roomSelectedEntity: "", roomLabelMode: "focus", roomCameraPreset: 1 };
+    const state = { paused: false, busy: false, held: null, majorLeft: 0, reduce: false, sock: null, focusRoomId: "", last: null, prevTopSeq: 0, headKey: "", follow: null, mode: "3d", mapBusy: false, mapLast: null, mapCoords: [], mapCamId: "", mapFollowId: "", activePlaceId: "", pendingPlaceSlug: "", roomFollowHandle: "", roomDrawerOpen: true, roomSelectedEntity: "", roomLabelMode: "focus", roomCameraPreset: 1, historyEvents: [], historyBeforeSeq: null, historyHasMore: true, historyLoading: false, historyWorldId: "" };
     const $ = id => document.getElementById(id);
 
     try {
@@ -1703,6 +1729,152 @@ export function watchHtml(opts?: { mode?: string }): string {
       for (let i = 0; i < heldLines.length; i++) heldList.append(el("li", "", heldLines[i]));
       return { whoLine, whereLine, conLine, actorsLine, sitesLine, occupancy, heldLines };
     }
+    function safePublicField(raw, maxLen, allowEventRef) {
+      const cleaned = String(raw || "").replace(/[\\u0000-\\u001f\\u007f]/g, " ").replace(/\\s+/g, " ").trim();
+      if (!cleaned) return "";
+      const idRe = allowEventRef
+        ? /\\b(?:player|room|entity|ctrl|device|sess)\\.[a-z0-9._-]+/i
+        : /\\b(?:player|room|entity|ctrl|device|sess|event|org)\\.[a-z0-9._-]+/i;
+      if (idRe.test(cleaned)) return "";
+      if (/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}/.test(cleaned)) return "";
+      if (/(?:\\bBearer\\s+[A-Za-z0-9._~+/=-]{8,}|\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}|\\b(?:noema_|sk_|ghp_|pat_|sb_secret_)[A-Za-z0-9._-]{8,})/i.test(cleaned)) return "";
+      return cleaned.slice(0, maxLen);
+    }
+    function eventCauseText(ev) {
+      if (!ev || typeof ev !== "object") return "";
+      const raw = ev.cause_text ?? ev.cause ?? ev.caused_by;
+      if (typeof raw !== "string") return "";
+      return safePublicField(raw, 80, true);
+    }
+    function renderOrganizations(data) {
+      const list = $("watch-orgs-list");
+      if (!list) return;
+      list.replaceChildren();
+      if (data === null) {
+        list.append(el("li", "watch-empty", "Organizations unavailable."));
+        return;
+      }
+      const rawOrgs = data && data.projection === "public" && Array.isArray(data.organizations)
+        ? data.organizations.slice(0, 12) : [];
+      let rendered = 0;
+      for (const org of rawOrgs) {
+        if (!org || typeof org !== "object") continue;
+        const name = safePublicField(org.name, 64);
+        if (!name) continue;
+        const offices = Number.isFinite(Number(org.office_count)) ? Math.max(0, Math.floor(Number(org.office_count))) : 0;
+        const agreements = Number.isFinite(Number(org.active_agreement_count)) ? Math.max(0, Math.floor(Number(org.active_agreement_count))) : 0;
+        const notice = typeof org.public_notice === "string" ? safePublicField(org.public_notice, 160) : "";
+        const li = el("li", "watch-org-row");
+        const head = el("div", "watch-org-head");
+        head.append(el("span", "watch-org-name", name));
+        const counts = offices + (offices === 1 ? " office" : " offices") + " · " + agreements + (agreements === 1 ? " active agreement" : " active agreements");
+        head.append(el("span", "watch-org-counts", counts));
+        li.append(head);
+        if (notice) li.append(el("p", "watch-org-notice", notice));
+        list.append(li);
+        rendered += 1;
+      }
+      if (!rendered) {
+        list.append(el("li", "watch-empty", "No active public organizations yet."));
+      }
+    }
+    function mergedFeedEvents(liveEvents) {
+      const out = [];
+      const seen = new Set();
+      for (const ev of liveEvents || []) {
+        if (!ev || typeof ev !== "object") continue;
+        const seq = Number.isSafeInteger(ev.sequence) ? ev.sequence : null;
+        if (seq !== null) {
+          if (seen.has(seq)) continue;
+          seen.add(seq);
+        }
+        out.push(ev);
+      }
+      const older = [...state.historyEvents].sort((a, b) => (b.sequence || 0) - (a.sequence || 0));
+      for (const ev of older) {
+        if (!ev || typeof ev !== "object") continue;
+        const seq = Number.isSafeInteger(ev.sequence) ? ev.sequence : null;
+        if (seq !== null) {
+          if (seen.has(seq)) continue;
+          seen.add(seq);
+        }
+        out.push(ev);
+      }
+      return out;
+    }
+    function nextHistoryCursor(liveEvents) {
+      if (state.historyBeforeSeq !== null && Number.isSafeInteger(state.historyBeforeSeq) && state.historyBeforeSeq > 0) {
+        return state.historyBeforeSeq;
+      }
+      const all = mergedFeedEvents(liveEvents);
+      const seqs = all.map((e) => e && e.sequence).filter((s) => Number.isSafeInteger(s) && s > 0);
+      if (!seqs.length) return null;
+      const minSeq = Math.min(...seqs);
+      return minSeq > 1 ? minSeq : null;
+    }
+    function syncHistoryButton(liveEvents) {
+      const btn = $("watch-load-history");
+      if (!btn) return;
+      const cursor = nextHistoryCursor(liveEvents);
+      const disabled = state.historyLoading || !state.historyHasMore || cursor === null || cursor <= 0;
+      btn.disabled = disabled;
+      btn.setAttribute("data-before-sequence", cursor !== null ? String(cursor) : "");
+    }
+    async function loadEarlierHistory() {
+      const btn = $("watch-load-history");
+      const status = $("watch-history-status");
+      const data = state.last;
+      const liveEvents = data && Array.isArray(data.narrative?.recently)
+        ? data.narrative.recently
+        : (data && Array.isArray(data.recent_events) ? data.recent_events : []);
+      const cursor = nextHistoryCursor(liveEvents);
+      if (state.historyLoading || !state.historyHasMore || cursor === null || cursor <= 0) {
+        if (btn) btn.disabled = true;
+        return;
+      }
+      state.historyLoading = true;
+      if (btn) btn.disabled = true;
+      if (status) setLiveText(status, "Loading earlier history…");
+      try {
+        const res = await fetch("/v1/watch/live?before_sequence=" + encodeURIComponent(String(cursor)) + "&limit=8");
+        const page = await res.json();
+        if (!res.ok || !page || page.projection !== "public" || !Array.isArray(page.recent_events)) {
+          throw new Error((page && page.error && page.error.message) || res.statusText || "History unavailable");
+        }
+        const existingSeqs = new Set(mergedFeedEvents(liveEvents).map((e) => e && e.sequence).filter((s) => Number.isSafeInteger(s)));
+        let added = 0;
+        for (const ev of page.recent_events) {
+          if (!ev || typeof ev !== "object" || typeof ev.line !== "string" || !ev.line.trim()) continue;
+          if (!Number.isSafeInteger(ev.sequence) || existingSeqs.has(ev.sequence)) continue;
+          existingSeqs.add(ev.sequence);
+          state.historyEvents.push(ev);
+          added += 1;
+        }
+        if (state.historyEvents.length > 80) {
+          state.historyEvents = state.historyEvents
+            .sort((a, b) => (b.sequence || 0) - (a.sequence || 0))
+            .slice(0, 80);
+        }
+        state.historyHasMore = Boolean(page.has_more);
+        state.historyBeforeSeq = page.has_more && Number.isSafeInteger(page.next_before_sequence)
+          ? page.next_before_sequence
+          : null;
+        if (state.last) render(state.last);
+        if (status) {
+          setLiveText(
+            status,
+            added > 0
+              ? ("Loaded " + added + " earlier public " + (added === 1 ? "event" : "events") + (state.historyHasMore ? "." : ". End of available public history."))
+              : "No earlier public history available.",
+          );
+        }
+      } catch (e) {
+        if (status) setLiveText(status, "Earlier history unavailable.");
+      } finally {
+        state.historyLoading = false;
+        syncHistoryButton(liveEvents);
+      }
+    }
     function renderPublicRecent(data) {
       const list = $("watch-public-recent-list");
       const status = $("watch-public-recent-status");
@@ -1748,6 +1920,8 @@ export function watchHtml(opts?: { mode?: string }): string {
         if (row.verb) facts.push("Deed: " + String(row.verb).slice(0, 80));
         if (row.room_id) facts.push("Site: " + roomName(data.rooms, row.room_id));
         if (row.consequence) facts.push("Consequence: " + String(row.consequence).slice(0, 640));
+        const rowCause = eventCauseText(row);
+        if (rowCause) facts.push("Cause: " + rowCause);
         detail.append(el("p", "lede", facts.join(" · ")));
         li.append(detail);
         list.append(li);
@@ -1811,6 +1985,7 @@ export function watchHtml(opts?: { mode?: string }): string {
       if (state.mode === "3d") applyMapFocus(head, rooms, events);
       renderFollowChrome(data, rooms, events, head);
       renderStanding(data);
+      renderOrganizations(data);
       const agentsBox = $("watch-live-agents");
       if (agentsBox) {
         const focusedHandle = document.activeElement && document.activeElement.getAttribute ? document.activeElement.getAttribute("data-agent-handle") : "";
@@ -1881,17 +2056,19 @@ export function watchHtml(opts?: { mode?: string }): string {
 
       const feed = $("watch-feed");
       feed.replaceChildren();
+      const feedEvents = mergedFeedEvents(events);
       const topSeq = Math.max(0, ...events.map(e => e.sequence || 0));
-      if (!events.length) {
+      if (!feedEvents.length) {
         feed.append(el("li", "watch-empty", "Nothing public yet."));
       } else {
-        events.forEach((ev, i) => {
+        feedEvents.forEach((ev, i) => {
           const fresh = !state.reduce && state.prevTopSeq > 0 && (ev.sequence || 0) > state.prevTopSeq;
           const tierClass = ev.tier === "MAJOR" ? "major" : ev.tier === "NOTABLE" ? "notable" : "";
           // §9: tiers are never color-only — every row carries a text mark, and
           // NOTABLE/MAJOR rows never fade into the i>=2 quiet treatment.
           // §4.G: follow adds restrained emphasis only; every row stays visible.
           const li = el("li", tierClass + (i >= 2 && !tierClass ? " quiet" : "") + (fresh ? " fresh" : "") + (isFollowHit(ev) ? " follow-hit" : ""));
+          if (Number.isSafeInteger(ev.sequence)) li.setAttribute("data-sequence", String(ev.sequence));
           li.append(el("span", "mark", markFor(ev.tier)));
           li.append(glyphNode(ev.glyph || "event"));
           const wrap = el("div", "");
@@ -1900,6 +2077,12 @@ export function watchHtml(opts?: { mode?: string }): string {
           if (facts) {
             wrap.append(document.createTextNode(" · "));
             wrap.append(el("span", "facts", facts));
+          }
+          const causeText = eventCauseText(ev);
+          if (causeText) {
+            const causeBadge = el("span", "watch-cause", "Cause: " + causeText);
+            causeBadge.setAttribute("data-cause", causeText);
+            wrap.append(causeBadge);
           }
           const meta = ago(ev.occurred_at);
           if (meta) {
@@ -1910,6 +2093,7 @@ export function watchHtml(opts?: { mode?: string }): string {
           feed.append(li);
         });
       }
+      syncHistoryButton(events);
       state.prevTopSeq = Math.max(state.prevTopSeq, topSeq);
 
       const map = $("watch-map");
@@ -2072,6 +2256,9 @@ export function watchHtml(opts?: { mode?: string }): string {
 
     function showUnavailable(msg) {
       renderPublicRecent(null);
+      renderOrganizations(null);
+      const histBtn = $("watch-load-history");
+      if (histBtn) histBtn.disabled = true;
       if (state.last) state.last = { ...state.last, freshness: "stale" };
       $("watch-live-agents").replaceChildren();
       $("watch-summary").replaceChildren(el("p", "", "Public follow unavailable. Last location is not current evidence."));
@@ -2097,8 +2284,14 @@ export function watchHtml(opts?: { mode?: string }): string {
       if (state.last && data && state.last.world_id !== data.world_id) {
         state.follow = null;
         state.roomFollowHandle = "";
+        state.historyEvents = [];
+        state.historyBeforeSeq = null;
+        state.historyHasMore = true;
+        const histStatus = $("watch-history-status");
+        if (histStatus) setLiveText(histStatus, "");
         try { localStorage.removeItem(FOLLOW_KEY); } catch (e) { /* preference only */ }
       }
+      if (data && data.world_id) state.historyWorldId = data.world_id;
       if (data && data.projection === "public") progress = watchProgress(progress, data, Date.now());
       render(data);
       if (state.mode === "3d") refreshMap();
@@ -2295,6 +2488,8 @@ export function watchHtml(opts?: { mode?: string }): string {
     });
     // §4.G: CLEAR is one obvious control and Esc-reachable at the page level.
     $("watch-history-scope").addEventListener("change", () => renderPublicRecent(state.last));
+    const loadHistoryBtn = $("watch-load-history");
+    if (loadHistoryBtn) loadHistoryBtn.addEventListener("click", loadEarlierHistory);
     $("watch-follow-clear").addEventListener("click", () => setFollow(null));
     document.addEventListener("keydown", (ev) => {
       if (!ev || ev.key !== "Escape") return;
