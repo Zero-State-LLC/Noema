@@ -9,6 +9,7 @@
 
 import { canonicalWorldState } from "./canonical-state";
 import { sha256Hex, stableStringify } from "./genesis";
+import { EMAIL_SOURCE, compileSecretPatterns } from "./leak-patterns";
 import { readWorldHead } from "./settle";
 import type { Env } from "./types";
 import type { WorldRuntime } from "./world-actions";
@@ -32,28 +33,12 @@ const ALLOWED_EMAIL_DOMAINS = new Set<string>([
   "users.noreply.github.com",
 ]);
 
-const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/g;
-const PEM_PRIVATE_KEY_RE =
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----)?/g;
-const BEARER_TOKEN_RE =
-  /\b(?:Authorization\s*:\s*)?Bearer\s+(?!\[REDACTED\])[A-Za-z0-9._~+/=-]{6,}/gi;
-const SECRET_ASSIGNMENT_RE =
-  /\b(?:token_hash|connect_code|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|admin[_-]?token|resume[_-]?token|service[_-]?role[_-]?key|supabase_service_role_key|password|passwd|secret)\s*[:=]\s*(?!\[REDACTED\])(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"',;}\]]+)/gi;
-const JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
-const API_TOKEN_RE =
-  /\b(?:nma_[A-Za-z0-9._-]{6,}|sk-(?:live-|test-|proj-|ant-)?[A-Za-z0-9._-]{6,}|gh[pousr]_[A-Za-z0-9_]{8,}|sbp_[A-Za-z0-9_]{8,})\b/g;
-const NOEMA_PLAY_TOKEN_RE = /\bnoema\.play\.token(?:[=:]\S+)?/gi;
+const EMAIL_RE = new RegExp(`\\b${EMAIL_SOURCE}\\b`, "g");
+// Credential patterns come from the shared leak-patterns module (one source of truth).
 const PRIVATE_INBOX_RE =
   /"(?:private_inbox|inbox_messages)"\s*:\s*(?!null\b|"\[REDACTED\]"|\[\])/;
 
-const VALUE_SECRET_PATTERNS: readonly RegExp[] = [
-  PEM_PRIVATE_KEY_RE,
-  BEARER_TOKEN_RE,
-  SECRET_ASSIGNMENT_RE,
-  JWT_RE,
-  API_TOKEN_RE,
-  NOEMA_PLAY_TOKEN_RE,
-];
+const VALUE_SECRET_PATTERNS: readonly RegExp[] = compileSecretPatterns("g");
 
 function hasSensitiveSecretPattern(value: string): boolean {
   for (const pattern of VALUE_SECRET_PATTERNS) {
