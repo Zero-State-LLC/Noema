@@ -130,8 +130,25 @@ export function laterTraceInputs(input: LaterTraceInput): Pick<
   };
 }
 
+const PUBLIC_TRACE_INTERNAL_ID_RE =
+  /\b(?:player|room|entity|ctrl|controller|device|sess|event|org)\.[a-z0-9._-]+/i;
+const PUBLIC_TRACE_EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+const PUBLIC_TRACE_TOKEN_RE =
+  /(?:\bBearer\s+[A-Za-z0-9._~+/=-]{8,}|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?\b|\b(?:noema_|sk_|ghp_|pat_|sb_secret_)[A-Za-z0-9._-]{8,})/i;
+
+export function containsSensitiveTraceLeak(raw: string | undefined | null): boolean {
+  if (!raw) return false;
+  return (
+    PUBLIC_TRACE_INTERNAL_ID_RE.test(raw) ||
+    PUBLIC_TRACE_EMAIL_RE.test(raw) ||
+    PUBLIC_TRACE_TOKEN_RE.test(raw)
+  );
+}
+
 function publicText(raw: string): string {
-  return sanitizeInlineText(raw).slice(0, 160);
+  const cleaned = sanitizeInlineText(raw).slice(0, 160);
+  if (!cleaned || containsSensitiveTraceLeak(cleaned)) return "";
+  return cleaned;
 }
 
 export function safePlateHandle(raw: string | undefined): string | null {
@@ -142,7 +159,7 @@ export function safePlateHandle(raw: string | undefined): string | null {
     .trim()
     .slice(0, 32);
   if (!h) return null;
-  if (/(?:player|entity|ctrl)\./i.test(h)) return null;
+  if (/(?:player|entity|ctrl)\./i.test(h) || containsSensitiveTraceLeak(h)) return null;
   return h;
 }
 
