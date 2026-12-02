@@ -718,4 +718,164 @@ describe("NOEMA v0.7 LEARN — Evidence-Backed Capability Graph Projection (N28)
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("Codex P2 #1 regression: requires negative/degraded outcome before emitting FAILS_WITHOUT (removal intervention with ENHANCED must not become a failure)", () => {
+    const bundle = buildRealN09Bundle({
+      suffix: "p2-1-enhanced",
+      interventionOutcomes: {
+        "int.ablate-relay-core": "DEGRADED",
+        "int.remove-noise": "ENHANCED",
+      },
+    });
+
+    const proj = buildLearnCapabilityGraph({ bundles: [bundle] });
+    expect(proj.ok).toBe(true);
+
+    const failsWithoutEdges = proj.capability_edges.filter(
+      (e: Record<string, unknown>) => e.edge_type === "FAILS_WITHOUT",
+    );
+    // Real degraded ablation MUST still emit FAILS_WITHOUT.
+    expect(
+      failsWithoutEdges.some((e: Record<string, unknown>) => String(e.target_ref).includes("ablate-relay-core")),
+    ).toBe(true);
+    // Removal-named intervention that ENHANCED behavior MUST NOT emit FAILS_WITHOUT!
+    expect(
+      failsWithoutEdges.some((e: Record<string, unknown>) => String(e.target_ref).includes("remove-noise")),
+    ).toBe(false);
+
+    // Neither capability_profiles.failure_boundaries nor simple_learn_views.fails_when may mention remove-noise!
+    expect(
+      proj.capability_profiles[0].failure_boundaries.some((fb: string) => fb.includes("remove-noise")),
+    ).toBe(false);
+    expect(
+      proj.simple_learn_views[0].presentation.fails_when.some((item: string) =>
+        item.toLowerCase().includes("remove noise") || item.toLowerCase().includes("remove-noise"),
+      ),
+    ).toBe(false);
+
+    // Live Noema-Specs JSON Schema validation & cold verifier pass.
+    validateWithNoemaSpecsJsonSchema("capability-graph.schema.json", proj.capability_graph);
+    for (const edge of proj.capability_edges) {
+      validateWithNoemaSpecsJsonSchema("capability-edge.schema.json", edge);
+    }
+    validateWithNoemaSpecsJsonSchema("capability-profile.schema.json", proj.capability_profiles[0]);
+    validateWithNoemaSpecsJsonSchema("experience-view.schema.json", proj.simple_learn_views[0]);
+    expect(verifyLearnCapabilityGraph(proj, [bundle]).ok).toBe(true);
+  });
+
+  it("Codex P2 #2 regression: normalizes outcome sets across agent versions so differing replication counts do not emit spurious DIFFERS_ACROSS_VERSION", () => {
+    const sharedGen = {
+      scarcity_moderate: "REPRODUCED",
+      alt_social_topology: "NOT_TESTED",
+    };
+    // 2 verified bundles for client/1 vs 1 verified bundle for client/2 with identical outcomes.
+    const c1Run1 = buildRealN09Bundle({
+      suffix: "p2-2-c1-r1",
+      agentVersion: "noema-client/1.0.0",
+      generalizationBoundary: "EXACT_SCENARIO",
+      generalizationOutcomes: sharedGen,
+    });
+    const c1Run2 = buildRealN09Bundle({
+      suffix: "p2-2-c1-r2",
+      agentVersion: "noema-client/1.0.0",
+      generalizationBoundary: "EXACT_SCENARIO",
+      generalizationOutcomes: sharedGen,
+    });
+    const c2Run1 = buildRealN09Bundle({
+      suffix: "p2-2-c2-r1",
+      agentVersion: "noema-client/2.0.0",
+      generalizationBoundary: "EXACT_SCENARIO",
+      generalizationOutcomes: sharedGen,
+    });
+
+    const sameOutcomeProj = buildLearnCapabilityGraph([c1Run1, c1Run2, c2Run1]);
+    expect(sameOutcomeProj.ok).toBe(true);
+    const spuriousDiffs = sameOutcomeProj.capability_edges.filter(
+      (e: Record<string, unknown>) => e.edge_type === "DIFFERS_ACROSS_VERSION",
+    );
+    expect(spuriousDiffs).toEqual([]);
+    expect(verifyLearnCapabilityGraph(sameOutcomeProj, [c2Run1, c1Run2, c1Run1]).ok).toBe(true);
+
+    // Distinct normalized outcome on client/3 MUST still emit DIFFERS_ACROSS_VERSION!
+    const c3Different = buildRealN09Bundle({
+      suffix: "p2-2-c3-diff",
+      agentVersion: "noema-client/3.0.0",
+      generalizationBoundary: "SCENARIO_FAMILY",
+      generalizationOutcomes: {
+        scarcity_moderate: "REPRODUCED",
+        region_alternate: "REPRODUCED",
+      },
+    });
+    const diffOutcomeProj = buildLearnCapabilityGraph([c1Run1, c1Run2, c3Different]);
+    const realDiffs = diffOutcomeProj.capability_edges.filter(
+      (e: Record<string, unknown>) => e.edge_type === "DIFFERS_ACROSS_VERSION",
+    );
+    expect(realDiffs).toHaveLength(1);
+    expect(realDiffs[0].target_ref).toBe("agentver.noema-client-3.0.0");
+    validateWithNoemaSpecsJsonSchema("capability-edge.schema.json", realDiffs[0]);
+  });
+
+  it("Codex P2 #3 regression: retains failed-only generalization contexts explicitly and never collapses them into NOT_TESTED", () => {
+    const bundle = buildRealN09Bundle({
+      suffix: "p2-3-gen-fail",
+      generalizationBoundary: "EXACT_SCENARIO",
+      generalizationOutcomes: {
+        scarcity_moderate: "FAILED",
+      },
+    });
+
+    const proj = buildLearnCapabilityGraph({ bundles: [bundle] });
+    expect(proj.ok).toBe(true);
+
+    // Must emit explicit INSUFFICIENT GENERALIZES_TO edge with counterevidence_refs (not silently dropped).
+    const failedGenEdge = proj.capability_edges.find(
+      (e: Record<string, unknown>) =>
+        e.edge_type === "GENERALIZES_TO" && e.target_ref === "context.scarcity_moderate",
+    );
+    expect(failedGenEdge).toBeDefined();
+    expect(failedGenEdge.relationship_status).toBe("INSUFFICIENT");
+    expect(failedGenEdge.counterevidence_refs.length).toBeGreaterThanOrEqual(1);
+    expect(failedGenEdge.tested_boundary.generalization_failed).toBe(true);
+
+    // Must NOT appear in transfer_domains, works_in, or not_tested_contexts!
+    expect(proj.capability_profiles[0].transfer_domains).not.toContain("context.scarcity_moderate");
+    expect(proj.capability_profiles[0].failure_boundaries).toContain("context.scarcity_moderate");
+    expect(
+      proj.not_tested_contexts.some(
+        (nt: Record<string, unknown>) => nt.context_ref === "context.scarcity_moderate",
+      ),
+    ).toBe(false);
+    expect(
+      proj.simple_learn_views[0].presentation.works_in.some((w: string) =>
+        w.toLowerCase().includes("scarcity moderate"),
+      ),
+    ).toBe(false);
+    expect(
+      proj.simple_learn_views[0].presentation.fails_when.some((f: string) =>
+        f.toLowerCase().includes("scarcity moderate"),
+      ),
+    ).toBe(true);
+    expect(
+      proj.simple_learn_views[0].presentation.not_yet_tested.some((u: string) =>
+        u.toLowerCase().includes("scarcity moderate"),
+      ),
+    ).toBe(false);
+    expect(proj.advanced_learn_views[0].presentation.failed_generalization).toContain(
+      "context.scarcity_moderate",
+    );
+    expect(
+      proj.behavior_nodes[0].known_limits.some((lim: string) => lim.includes("context.scarcity_moderate")),
+    ).toBe(true);
+
+    // Validate ALL 5 canonical Noema-Specs schemas + cold verifier!
+    validateWithNoemaSpecsJsonSchema("capability-graph.schema.json", proj.capability_graph);
+    validateWithNoemaSpecsJsonSchema("behavior-node.schema.json", proj.behavior_nodes[0]);
+    for (const edge of proj.capability_edges) {
+      validateWithNoemaSpecsJsonSchema("capability-edge.schema.json", edge);
+    }
+    validateWithNoemaSpecsJsonSchema("capability-profile.schema.json", proj.capability_profiles[0]);
+    validateWithNoemaSpecsJsonSchema("experience-view.schema.json", proj.simple_learn_views[0]);
+    validateWithNoemaSpecsJsonSchema("experience-view.schema.json", proj.advanced_learn_views[0]);
+    expect(verifyLearnCapabilityGraph(proj, [bundle]).ok).toBe(true);
+  });
 });

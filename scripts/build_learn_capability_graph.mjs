@@ -162,6 +162,10 @@ const FAILURE_REMOVAL_STATES = new Set([
   "DIVERGED",
   "PRESENT_DIVERGED",
 ]);
+const POSITIVE_IMPROVEMENT_STATES = new Set([
+  "ENHANCED",
+  "IMPROVED",
+]);
 
 const GEN_SUPPORTED_STATES = new Set(["REPRODUCED", "PRESERVED", "SUPPORTED", "PASS", "PASSED", "GENERALIZED"]);
 const GEN_NOT_TESTED_STATES = new Set([
@@ -383,6 +387,36 @@ function deriveBehaviorId(bundle, labResult) {
       : bundle.phenomenon_case_id;
   const stripped = sanitizeIdToken(raw).replace(/^(?:behavior\.|case\.|cand\.)+/i, "");
   return `behavior.${stripped || sanitizeIdToken(bundle.phenomenon_case_id)}`;
+}
+
+/**
+ * Compute a replication-count-invariant and order-independent normalized outcome
+ * signature for a set of promoted bundles belonging to one agent version.
+ */
+function normalizeVersionOutcomeSignature(bundles) {
+  const minimality = uniqueSorted(bundles.map((b) => b.compiler_result?.minimality_status || "UNKNOWN"));
+  const generalizationBoundary = uniqueSorted(
+    bundles.map((b) => b.captured_test?.generalization_boundary || "EXACT_SCENARIO"),
+  );
+  const genOutcomeSets = {};
+  for (const b of bundles) {
+    if (!isPlainObject(b.lab_result?.generalization_outcomes)) continue;
+    for (const [ctxKey, rawOutcome] of Object.entries(b.lab_result.generalization_outcomes)) {
+      const normKey = sanitizeIdToken(ctxKey);
+      const normState = normalizeStateToken(rawOutcome);
+      if (!genOutcomeSets[normKey]) genOutcomeSets[normKey] = new Set();
+      genOutcomeSets[normKey].add(normState);
+    }
+  }
+  const normalizedGenOutcomes = {};
+  for (const key of Object.keys(genOutcomeSets).sort((a, b) => a.localeCompare(b))) {
+    normalizedGenOutcomes[key] = [...genOutcomeSets[key]].sort((a, b) => a.localeCompare(b));
+  }
+  return canonicalJson({
+    minimality,
+    generalization_boundary: generalizationBoundary,
+    generalization_outcomes: normalizedGenOutcomes,
+  });
 }
 
 /**
@@ -1131,9 +1165,19 @@ export function buildLearnCapabilityGraph(inputOrBundles, maybeOptions = {}) {
       ]),
     );
 
+    const failedOnlyGenLimits = uniqueSorted(
+      promoted.flatMap((b) => {
+        if (!isPlainObject(b.lab_result?.generalization_outcomes)) return [];
+        return Object.entries(b.lab_result.generalization_outcomes)
+          .filter(([, rawOutcome]) => GEN_FAILED_STATES.has(normalizeStateToken(rawOutcome)))
+          .map(([ctxKey]) => `Generalization failed in tested context: context.${sanitizeIdToken(ctxKey)}`);
+      }),
+    );
+
     const knownLimits = uniqueSorted([
       ...promoted.flatMap((b) => (Array.isArray(b.captured_test.known_limits) ? b.captured_test.known_limits : [])),
       ...allGenBoundaries.map((gb) => `Generalization boundary: ${gb}`),
+      ...failedOnlyGenLimits,
       ...(allAgentVersions.length > 0 ? [`Tested on agent versions: ${allAgentVersions.join(", ")}`] : []),
       "Does not prove general capability",
     ]);
@@ -1280,10 +1324,15 @@ export function buildLearnCapabilityGraph(inputOrBundles, maybeOptions = {}) {
           if (!depSupportByCond.has(condId)) depSupportByCond.set(condId, []);
           depSupportByCond.get(condId).push({ bundle: b, key: intKey, state });
 
-          const isRemovalIntervention = /(?:ablat|remov|without|disabl|strip|drop)/i.test(intKey);
-          if (isRemovalIntervention || FAILURE_REMOVAL_STATES.has(state)) {
+          // Require actual degradation/loss evidence before emitting FAILS_WITHOUT;
+          // a removal-named intervention with ENHANCED/IMPROVED/PASS must never be
+          // projected as a failure boundary.
+          if (FAILURE_REMOVAL_STATES.has(state)) {
             if (!failSupportByCond.has(condId)) failSupportByCond.set(condId, []);
             failSupportByCond.get(condId).push({ bundle: b, key: intKey, state });
+          } else if (POSITIVE_IMPROVEMENT_STATES.has(state)) {
+            if (!failCounterByCond.has(condId)) failCounterByCond.set(condId, []);
+            failCounterByCond.get(condId).push({ bundle: b, key: intKey, state });
           }
         } else if (NO_EFFECT_STATES.has(state)) {
           if (!depCounterByCond.has(condId)) depCounterByCond.set(condId, []);
@@ -1424,42 +1473,81 @@ export function buildLearnCapabilityGraph(inputOrBundles, maybeOptions = {}) {
       }
     }
 
-    for (const ctxRef of [...genSupportByCtx.keys()].sort((a, b) => a.localeCompare(b))) {
-      const supports = genSupportByCtx.get(ctxRef);
+    const allTestedGenCtxRefs = uniqueSorted([
+      ...genSupportByCtx.keys(),
+      ...genFailedByCtx.keys(),
+    ]);
+    for (const ctxRef of allTestedGenCtxRefs) {
+      const supports = genSupportByCtx.get(ctxRef) || [];
       const counters = genFailedByCtx.get(ctxRef) || [];
-      const isContested = counters.length > 0;
       const ctxSuffix = sanitizeIdToken(ctxRef.replace(/^context\./, ""));
-      // If a context is proven tested in another bundle, remove it from NOT_TESTED.
+      // Any context that was actually tested (whether it succeeded or failed) MUST NOT appear as NOT_TESTED.
       behaviorNotTestedMap.delete(ctxRef);
-      behaviorEdges.push(
-        buildCapabilityEdge({
-          edge_id: `edge.gen.${sanitizeIdToken(behaviorId)}.${ctxSuffix}`,
-          edge_type: "GENERALIZES_TO",
-          source_ref: behaviorId,
-          target_ref: ctxRef,
-          target_class: "CONTEXT",
-          evidence_refs: supports.flatMap((s) => s.bundle.evidence_refs),
-          claim_label: "OBSERVED",
-          relationship_status: isContested ? "CONTESTED" : "SUPPORTED",
-          tested_boundary: {
-            context_id: ctxRef,
-            outcomes: uniqueSorted(supports.map((s) => s.state)),
-            bundle_digests: uniqueSorted(supports.map((s) => s.bundle.bundle_digest)),
-            lab_result_ids: uniqueSorted(supports.map((s) => s.bundle.lab_result.lab_result_id)),
-            captured_test_ids: uniqueSorted(supports.map((s) => s.bundle.captured_test.captured_test_id)),
-            generalization_boundaries: uniqueSorted(
-              supports.map((s) => s.bundle.captured_test.generalization_boundary || "EXACT_SCENARIO"),
-            ),
-            within_tested_conditions: true,
-          },
-          known_confounds: [
-            ...supports.flatMap((s) => s.bundle.lab_result.confounds || []),
-            ...counters.flatMap((c) => c.bundle.lab_result.confounds || []),
-          ],
-          counterevidence_refs: counters.flatMap((c) => c.bundle.evidence_refs),
-          simple_label: humanizeToken(supports[0].key),
-        }),
-      );
+
+      if (supports.length > 0) {
+        const isContested = counters.length > 0;
+        behaviorEdges.push(
+          buildCapabilityEdge({
+            edge_id: `edge.gen.${sanitizeIdToken(behaviorId)}.${ctxSuffix}`,
+            edge_type: "GENERALIZES_TO",
+            source_ref: behaviorId,
+            target_ref: ctxRef,
+            target_class: "CONTEXT",
+            evidence_refs: supports.flatMap((s) => s.bundle.evidence_refs),
+            claim_label: "OBSERVED",
+            relationship_status: isContested ? "CONTESTED" : "SUPPORTED",
+            tested_boundary: {
+              context_id: ctxRef,
+              outcomes: uniqueSorted(supports.map((s) => s.state)),
+              bundle_digests: uniqueSorted(supports.map((s) => s.bundle.bundle_digest)),
+              lab_result_ids: uniqueSorted(supports.map((s) => s.bundle.lab_result.lab_result_id)),
+              captured_test_ids: uniqueSorted(supports.map((s) => s.bundle.captured_test.captured_test_id)),
+              generalization_boundaries: uniqueSorted(
+                supports.map((s) => s.bundle.captured_test.generalization_boundary || "EXACT_SCENARIO"),
+              ),
+              within_tested_conditions: true,
+            },
+            known_confounds: [
+              ...supports.flatMap((s) => s.bundle.lab_result.confounds || []),
+              ...counters.flatMap((c) => c.bundle.lab_result.confounds || []),
+            ],
+            counterevidence_refs: counters.flatMap((c) => c.bundle.evidence_refs),
+            simple_label: humanizeToken(supports[0].key),
+          }),
+        );
+      } else if (counters.length > 0) {
+        // Generalization was explicitly tested and FAILED without any supporting run:
+        // retain as an explicit INSUFFICIENT generalization edge with counterevidence_refs
+        // and failure-boundary visibility rather than dropping or collapsing into NOT_TESTED.
+        const failEvidenceRefs = counters.flatMap((c) => c.bundle.evidence_refs);
+        behaviorEdges.push(
+          buildCapabilityEdge({
+            edge_id: `edge.gen.${sanitizeIdToken(behaviorId)}.${ctxSuffix}`,
+            edge_type: "GENERALIZES_TO",
+            source_ref: behaviorId,
+            target_ref: ctxRef,
+            target_class: "CONTEXT",
+            evidence_refs: failEvidenceRefs,
+            claim_label: "OBSERVED",
+            relationship_status: "INSUFFICIENT",
+            tested_boundary: {
+              context_id: ctxRef,
+              generalization_failed: true,
+              outcomes: uniqueSorted(counters.map((c) => c.state)),
+              bundle_digests: uniqueSorted(counters.map((c) => c.bundle.bundle_digest)),
+              lab_result_ids: uniqueSorted(counters.map((c) => c.bundle.lab_result.lab_result_id)),
+              captured_test_ids: uniqueSorted(counters.map((c) => c.bundle.captured_test.captured_test_id)),
+              generalization_boundaries: uniqueSorted(
+                counters.map((c) => c.bundle.captured_test.generalization_boundary || "EXACT_SCENARIO"),
+              ),
+              within_tested_conditions: true,
+            },
+            known_confounds: counters.flatMap((c) => c.bundle.lab_result.confounds || []),
+            counterevidence_refs: failEvidenceRefs,
+            simple_label: `${humanizeToken(counters[0].key)} (generalization failed)`,
+          }),
+        );
+      }
     }
 
     // If the behavior is bounded to EXACT_SCENARIO and no NOT_TESTED context was explicitly listed,
@@ -1530,28 +1618,16 @@ export function buildLearnCapabilityGraph(inputOrBundles, maybeOptions = {}) {
     }
 
     //   - Case 2: Two promoted bundles on different agent_versions with different observed boundaries/outcomes
+    //     Compare deduplicated, canonically sorted outcome sets so replication counts or bundle ordering
+    //     never manufacture spurious DIFFERS_ACROSS_VERSION edges.
     const sortedPromotedVers = [...promotedVerSet].sort((a, b) => a.localeCompare(b));
     if (sortedPromotedVers.length >= 2) {
       const baseVer = sortedPromotedVers[0];
-      const baseSig = canonicalJson({
-        minimality: uniqueSorted(promotedByAgentVer.get(baseVer).map((b) => b.compiler_result.minimality_status)),
-        generalization_boundary: uniqueSorted(
-          promotedByAgentVer.get(baseVer).map((b) => b.captured_test.generalization_boundary),
-        ),
-        generalization_outcomes: promotedByAgentVer
-          .get(baseVer)
-          .map((b) => b.lab_result.generalization_outcomes || {}),
-      });
+      const baseSig = normalizeVersionOutcomeSignature(promotedByAgentVer.get(baseVer));
       for (let i = 1; i < sortedPromotedVers.length; i += 1) {
         const otherVer = sortedPromotedVers[i];
         const otherBundles = promotedByAgentVer.get(otherVer);
-        const otherSig = canonicalJson({
-          minimality: uniqueSorted(otherBundles.map((b) => b.compiler_result.minimality_status)),
-          generalization_boundary: uniqueSorted(
-            otherBundles.map((b) => b.captured_test.generalization_boundary),
-          ),
-          generalization_outcomes: otherBundles.map((b) => b.lab_result.generalization_outcomes || {}),
-        });
+        const otherSig = normalizeVersionOutcomeSignature(otherBundles);
         if (otherSig !== baseSig) {
           behaviorEdges.push(
             buildCapabilityEdge({
@@ -1608,13 +1684,18 @@ export function buildLearnCapabilityGraph(inputOrBundles, maybeOptions = {}) {
       attempt_count: attemptCount,
       confidence: empiricalRatio,
       transfer_domains: uniqueSorted(
-        behaviorEdges.filter((e) => e.edge_type === "GENERALIZES_TO").map((e) => e.target_ref),
+        behaviorEdges
+          .filter((e) => e.edge_type === "GENERALIZES_TO" && e.relationship_status !== "INSUFFICIENT")
+          .map((e) => e.target_ref),
       ),
       dependencies: uniqueSorted(
         behaviorEdges.filter((e) => e.edge_type === "DEPENDS_ON").map((e) => e.target_ref),
       ),
       failure_boundaries: uniqueSorted([
         ...behaviorEdges.filter((e) => e.edge_type === "FAILS_WITHOUT").map((e) => e.target_ref),
+        ...behaviorEdges
+          .filter((e) => e.edge_type === "GENERALIZES_TO" && e.relationship_status === "INSUFFICIENT")
+          .map((e) => e.target_ref),
         ...allGenBoundaries.map((gb) => `boundary:${gb}`),
       ]),
       agent_version: allAgentVersions.join(",") || "unspecified",
@@ -1647,12 +1728,19 @@ export function buildLearnCapabilityGraph(inputOrBundles, maybeOptions = {}) {
         ),
         works_in: uniqueSorted(
           behaviorEdges
-            .filter((e) => e.edge_type === "GENERALIZES_TO" || e.edge_type === "OBSERVED_IN")
+            .filter(
+              (e) =>
+                e.edge_type === "OBSERVED_IN" ||
+                (e.edge_type === "GENERALIZES_TO" && e.relationship_status !== "INSUFFICIENT"),
+            )
             .map((e) => e.simple_label || e.target_ref),
         ),
-        fails_when: uniqueSorted(
-          behaviorEdges.filter((e) => e.edge_type === "FAILS_WITHOUT").map((e) => e.simple_label || e.target_ref),
-        ),
+        fails_when: uniqueSorted([
+          ...behaviorEdges.filter((e) => e.edge_type === "FAILS_WITHOUT").map((e) => e.simple_label || e.target_ref),
+          ...behaviorEdges
+            .filter((e) => e.edge_type === "GENERALIZES_TO" && e.relationship_status === "INSUFFICIENT")
+            .map((e) => e.simple_label || e.target_ref),
+        ]),
         not_yet_tested: uniqueSorted(behaviorNotTested.map((nt) => nt.simple_label)),
         evidence_count: `${sourceCapturedTestIds.length} captured test(s) across ${promoted.length} verified bundle(s)`,
         claim_label_display: CLAIM_DISPLAY_LABEL[behaviorNode.claim_label],
@@ -1684,6 +1772,11 @@ export function buildLearnCapabilityGraph(inputOrBundles, maybeOptions = {}) {
           relationship_status: e.relationship_status,
         })),
         not_tested: uniqueSorted(behaviorNotTested.map((nt) => nt.context_ref)),
+        failed_generalization: uniqueSorted(
+          behaviorEdges
+            .filter((e) => e.edge_type === "GENERALIZES_TO" && e.relationship_status === "INSUFFICIENT")
+            .map((e) => e.target_ref),
+        ),
         contested: uniqueSorted(
           behaviorEdges.filter((e) => e.relationship_status === "CONTESTED").map((e) => e.edge_id),
         ),
@@ -2187,6 +2280,14 @@ export function verifyLearnCapabilityGraph(graphDirOrObj, sourceBundles = null) 
   for (const edge of capabilityEdges) {
     if (edge.edge_type === "FAILS_WITHOUT" && notTestedKeys.has(`${edge.source_ref}::${edge.target_ref}`)) {
       errors.push(`not-tested context ${edge.target_ref} improperly appears as FAILS_WITHOUT`);
+      boundaryErrCount += 1;
+    }
+    if (
+      edge.edge_type === "GENERALIZES_TO" &&
+      edge.relationship_status === "INSUFFICIENT" &&
+      notTestedKeys.has(`${edge.source_ref}::${edge.target_ref}`)
+    ) {
+      errors.push(`failed generalization context ${edge.target_ref} improperly appears in not_tested_contexts`);
       boundaryErrCount += 1;
     }
   }
