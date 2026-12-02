@@ -497,6 +497,8 @@ export const WORLD_HEAD_STATE_SELECT = `${WORLD_HEAD_META_SELECT},state_json`;
 
 export const HEAD_READ_BACKOFF_MS = 1_000;
 export const HEAD_READ_BACKOFF_CAP_MS = 30_000;
+/** Bounded fetch timeout for head reads so hung upstream reads cannot stall single-flight WATCH waiters. */
+export const HEAD_READ_TIMEOUT_MS = 5_000;
 
 export type WorldHeadReadMode = "meta" | "state";
 
@@ -516,6 +518,7 @@ const defaultWorldHeadReadClock: WorldHeadReadClock = {
 };
 
 let worldHeadReadClock: WorldHeadReadClock = defaultWorldHeadReadClock;
+let headReadTimeoutMsOverride: number | null = null;
 
 type HeadReadCircuit = { failures: number; retryAt: number };
 const worldHeadReadCircuits = new Map<string, HeadReadCircuit>();
@@ -524,9 +527,37 @@ export function configureWorldHeadReadForTests(next: WorldHeadReadClock | null):
   worldHeadReadClock = next ?? defaultWorldHeadReadClock;
 }
 
+export function configureWorldHeadReadTimeoutForTests(timeoutMs: number | null): void {
+  headReadTimeoutMsOverride = timeoutMs;
+}
+
 export function resetWorldHeadReadCircuitForTests(): void {
   worldHeadReadCircuits.clear();
   worldHeadReadClock = defaultWorldHeadReadClock;
+  headReadTimeoutMsOverride = null;
+}
+
+async function withHeadReadTimeout<T>(
+  operation: (signal: AbortSignal) => Promise<T>,
+  timeoutMsOverride?: number,
+): Promise<T> {
+  const timeoutMs = timeoutMsOverride ?? headReadTimeoutMsOverride ?? HEAD_READ_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new DOMException("Head read timed out", "AbortError");
+      controller.abort(error);
+      reject(error);
+    }, timeoutMs);
+  });
+  try {
+    const work = operation(controller.signal);
+    work.catch(() => {});
+    return await Promise.race([work, timeoutPromise]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 function jitteredHeadReadDelay(baseMs: number): number {
@@ -572,7 +603,7 @@ function retryableHeadReadFailure(status: number, body: unknown): boolean {
 export async function readWorldHead(
   env: Env,
   worldId: string,
-  options?: { mode?: WorldHeadReadMode; strict?: boolean },
+  options?: { mode?: WorldHeadReadMode; strict?: boolean; timeoutMs?: number },
 ): Promise<WorldHeadRead> {
   const rest = restBase(env);
   if (!rest) return { ok: false, code: "SETTLEMENT_UNCONFIGURED" };
@@ -580,42 +611,45 @@ export async function readWorldHead(
   const mode = options?.mode ?? "state";
   const select = mode === "meta" ? WORLD_HEAD_META_SELECT : WORLD_HEAD_STATE_SELECT;
   try {
-    const res = await fetch(
-      `${rest.url}/rest/v1/noema_world_heads?world_id=eq.${encodeURIComponent(worldId)}&select=${select}`,
-      {
-        headers: {
-          apikey: rest.key,
-          Authorization: `Bearer ${rest.key}`,
-          Accept: "application/json",
+    return await withHeadReadTimeout(async (signal) => {
+      const res = await fetch(
+        `${rest.url}/rest/v1/noema_world_heads?world_id=eq.${encodeURIComponent(worldId)}&select=${select}`,
+        {
+          headers: {
+            apikey: rest.key,
+            Authorization: `Bearer ${rest.key}`,
+            Accept: "application/json",
+          },
+          signal,
         },
-      },
-    );
-    if (res.ok) {
-      const rows = (await res.json()) as WorldHead[];
-      if (Array.isArray(rows)) {
-        recordWorldHeadReadSuccess(worldId);
-        // #999 strict mode: a present row must be exactly this world's well-formed
-        // snapshot; a malformed or cross-world row is uncertain, never absence.
-        if (!options?.strict || rows.length === 0) return { ok: true, head: rows[0] ?? null };
-        const head = rows[0];
-        if (
-          rows.length === 1 && head?.world_id === worldId &&
-          Number.isSafeInteger(head.revision) && head.revision! >= 0 &&
-          Number.isSafeInteger(head.sequence) && head.sequence >= 0 &&
-          (mode === "meta" || (
-            head.state_json?.world_id === worldId &&
-            head.state_json.rooms && typeof head.state_json.rooms === "object" &&
-            !Array.isArray(head.state_json.rooms)
-          ))
-        ) return { ok: true, head };
-        return { ok: false, code: "SETTLEMENT_UNCERTAIN" };
+      );
+      if (res.ok) {
+        const rows = (await res.json()) as WorldHead[];
+        if (Array.isArray(rows)) {
+          recordWorldHeadReadSuccess(worldId);
+          // #999 strict mode: a present row must be exactly this world's well-formed
+          // snapshot; a malformed or cross-world row is uncertain, never absence.
+          if (!options?.strict || rows.length === 0) return { ok: true, head: rows[0] ?? null };
+          const head = rows[0];
+          if (
+            rows.length === 1 && head?.world_id === worldId &&
+            Number.isSafeInteger(head.revision) && head.revision! >= 0 &&
+            Number.isSafeInteger(head.sequence) && head.sequence >= 0 &&
+            (mode === "meta" || (
+              head.state_json?.world_id === worldId &&
+              head.state_json.rooms && typeof head.state_json.rooms === "object" &&
+              !Array.isArray(head.state_json.rooms)
+            ))
+          ) return { ok: true, head };
+          return { ok: false, code: "SETTLEMENT_UNCERTAIN" };
+        }
       }
-    }
-    const body = await res.json().catch(() => null);
-    if (retryableHeadReadFailure(res.status, body)) {
-      recordWorldHeadReadFailure(worldId);
-    }
-    return { ok: false, code: "SETTLEMENT_RESYNC" };
+      const body = await res.json().catch(() => null);
+      if (retryableHeadReadFailure(res.status, body)) {
+        recordWorldHeadReadFailure(worldId);
+      }
+      return { ok: false, code: "SETTLEMENT_RESYNC" };
+    }, options?.timeoutMs);
   } catch {
     recordWorldHeadReadFailure(worldId);
     return { ok: false, code: "SETTLEMENT_RESYNC" };
@@ -708,28 +742,34 @@ export async function getCommandReceipt(
 
 type CommandHead = Pick<WorldHead, "revision" | "writer_generation" | "sequence" | "ledger_head_digest">;
 export async function getCommandHead(
-  env: Env, worldId: string,
+  env: Env, worldId: string, options?: { timeoutMs?: number },
 ): Promise<{ ok: true; head: CommandHead | null } | ReceiptFailure> {
   const rest = restBase(env);
   if (!rest) return { ok: false, code: "SETTLEMENT_UNCONFIGURED" };
   try {
-    const response = await fetch(
-      `${rest.url}/rest/v1/noema_world_heads?world_id=eq.${encodeURIComponent(worldId)}&select=revision,writer_generation,sequence,ledger_head_digest`,
-      { headers: { apikey: rest.key, Authorization: `Bearer ${rest.key}`, Accept: "application/json" } },
-    );
-    if (response.ok) {
-      const rows = await response.json() as CommandHead[];
-      if (Array.isArray(rows)) {
-        if (rows.length === 0) return { ok: true, head: null };
-        const head = rows[0];
-        if (
-          rows.length === 1 && head && Number.isSafeInteger(head.revision) && head.revision! >= 0 &&
-          Number.isSafeInteger(head.sequence) && head.sequence >= 0 &&
-          (head.writer_generation === null || typeof head.writer_generation === "string") &&
-          (head.ledger_head_digest === null || typeof head.ledger_head_digest === "string")
-        ) return { ok: true, head };
+    return await withHeadReadTimeout(async (signal) => {
+      const response = await fetch(
+        `${rest.url}/rest/v1/noema_world_heads?world_id=eq.${encodeURIComponent(worldId)}&select=revision,writer_generation,sequence,ledger_head_digest`,
+        {
+          headers: { apikey: rest.key, Authorization: `Bearer ${rest.key}`, Accept: "application/json" },
+          signal,
+        },
+      );
+      if (response.ok) {
+        const rows = await response.json() as CommandHead[];
+        if (Array.isArray(rows)) {
+          if (rows.length === 0) return { ok: true as const, head: null };
+          const head = rows[0];
+          if (
+            rows.length === 1 && head && Number.isSafeInteger(head.revision) && head.revision! >= 0 &&
+            Number.isSafeInteger(head.sequence) && head.sequence >= 0 &&
+            (head.writer_generation === null || typeof head.writer_generation === "string") &&
+            (head.ledger_head_digest === null || typeof head.ledger_head_digest === "string")
+          ) return { ok: true as const, head };
+        }
       }
-    }
+      return { ok: false as const, code: "SETTLEMENT_UNCERTAIN" };
+    }, options?.timeoutMs);
   } catch {
     // Absence must be established by a successful empty result.
   }

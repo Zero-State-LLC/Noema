@@ -9,7 +9,13 @@
 
 import { canonicalWorldState } from "./canonical-state";
 import { sha256Hex, stableStringify } from "./genesis";
-import { EMAIL_SOURCE, compileSecretPatterns } from "./leak-patterns";
+import {
+  EMAIL_SOURCE,
+  compileSecretPatterns,
+  hasSecretPattern,
+  leakCheckViews,
+  normalizeForLeakCheck,
+} from "./leak-patterns";
 import { readWorldHead } from "./settle";
 import type { Env } from "./types";
 import type { WorldRuntime } from "./world-actions";
@@ -40,12 +46,24 @@ const PRIVATE_INBOX_RE =
 
 const VALUE_SECRET_PATTERNS: readonly RegExp[] = compileSecretPatterns("g");
 
-function hasSensitiveSecretPattern(value: string): boolean {
-  for (const pattern of VALUE_SECRET_PATTERNS) {
-    pattern.lastIndex = 0;
-    if (pattern.test(value)) return true;
+function hasDisallowedEmailInView(text: string): boolean {
+  EMAIL_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = EMAIL_RE.exec(text)) !== null) {
+    if (!ALLOWED_EMAIL_DOMAINS.has(match[1].toLowerCase())) return true;
   }
   return false;
+}
+
+function hasDisallowedEmail(value: string): boolean {
+  const views = leakCheckViews(value);
+  if (views === null) return false;
+  if (views === "OVERSIZED") return true;
+  return views.some(hasDisallowedEmailInView);
+}
+
+function hasSensitiveSecretPattern(value: string): boolean {
+  return hasSecretPattern(value);
 }
 
 export type StudyExportBlocker =
@@ -151,17 +169,11 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 /** True when an entity-id key (inside an id-keyed container) is itself safe to export. */
 function isSafeIdKey(key: string): boolean {
   if (!key || isForbiddenStudyKey(key) || hasSensitiveSecretPattern(key)) return false;
-  EMAIL_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = EMAIL_RE.exec(key)) !== null) {
-    if (!ALLOWED_EMAIL_DOMAINS.has(match[1].toLowerCase())) return false;
-  }
-  return true;
+  return !hasDisallowedEmail(key);
 }
 
-/** Scrub PII/credential substrings inside an allowlisted string value, replacing matches with `[REDACTED]`. */
-function scrubSensitiveString(value: string, stats: ScrubState): string {
-  let out = value;
+function replaceSensitiveInText(input: string, stats: ScrubState): string {
+  let out = input;
   for (const pattern of VALUE_SECRET_PATTERNS) {
     pattern.lastIndex = 0;
     out = out.replace(pattern, () => {
@@ -175,6 +187,33 @@ function scrubSensitiveString(value: string, stats: ScrubState): string {
     stats.redactedValueCount += 1;
     return "[REDACTED]";
   });
+  return out;
+}
+
+/** Scrub PII/credential substrings inside an allowlisted string value, replacing matches with `[REDACTED]`. */
+function scrubSensitiveString(value: string, stats: ScrubState): string {
+  const views = leakCheckViews(value);
+  if (views === null) return value;
+  if (views === "OVERSIZED") {
+    stats.redactedValueCount += 1;
+    return "[REDACTED]";
+  }
+  if (!hasSecretPattern(value) && !hasDisallowedEmail(value)) {
+    return value;
+  }
+  const beforeCount = stats.redactedValueCount;
+  // Pass 1: scrub NFKC text with format chars intact so invisible boundaries
+  // like `note\u200bghp_...` match at `\b`, then strip invisible format chars.
+  const nfkc = value.normalize("NFKC");
+  const pass1 = normalizeForLeakCheck(replaceSensitiveInText(nfkc, stats));
+  // Pass 2: scrub the format-stripped text so internally split tokens like
+  // `g\u200bh\u200dp_...` are also replaced cleanly.
+  const out = replaceSensitiveInText(pass1, stats);
+  // Fail closed if any view still matches or nothing was replaced after detection.
+  if (stats.redactedValueCount === beforeCount || hasSecretPattern(out) || hasDisallowedEmail(out)) {
+    stats.redactedValueCount += 1;
+    return "[REDACTED]";
+  }
   return out;
 }
 
@@ -338,14 +377,14 @@ function scanValueForPrivacyViolations(
   idKeyed = false,
 ): void {
   if (typeof value === "string") {
-    EMAIL_RE.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = EMAIL_RE.exec(value)) !== null) {
-      const domain = match[1].toLowerCase();
-      if (!ALLOWED_EMAIL_DOMAINS.has(domain)) {
-        violations.push({ rule: "raw_email", path });
-        break;
-      }
+    const views = leakCheckViews(value);
+    if (views === null) return;
+    if (views === "OVERSIZED") {
+      violations.push({ rule: "session_or_callback_token", path });
+      return;
+    }
+    if (views.some(hasDisallowedEmailInView)) {
+      violations.push({ rule: "raw_email", path });
     }
     if (hasSensitiveSecretPattern(value)) {
       violations.push({ rule: "session_or_callback_token", path });
