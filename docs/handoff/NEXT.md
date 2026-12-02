@@ -1,5 +1,24 @@
 # Next
 
+## Offline PSR-2, PSR-1 Candidate Packet & v0.7 LEARN Spine Landed — Machine Handoff (2026-12-02 14:55Z)
+
+All offline engineering and rehearsal slices (`N06–N10`, `N12` tooling, `N28`, `N29`) are CI-verified, Codex-reviewed, and squash-merged to `main` (`4e42b88`) with **zero production Cloudflare deploy, zero `wrangler.toml` / `STUDY_ADMIN_UI_ENABLED` mutation, zero `event-catalog/0.2` mutation (`OD-07`), and zero impact on live Worker `d28b974a-ea19-470d-868a-020d5bbee5ac` / `world.perihelion-reach-3`**.
+
+### Landed on `Zero-State-LLC/Noema` `main` (since `b288d27`)
+- **`#1048` (`N08` + `N09`):** `scripts/run_psr2_compiler_oracle.mjs` (replay-backed `oracle_predicate` / `--oracle-module` required for promotion, `ONE_MINIMAL` dependency-closed minimization, strictly `compiler-reason-catalog.v05.json` reason codes) and `scripts/assemble_reproducibility_bundle.mjs` (`reproducibility-bundle/1.0` assembler + cold verifier recomputing Observatory/Lab/Compiler/Lab-result digests and passing `validate_study_privacy_redaction.py` exit `0`).
+- **`#1049` (`N06` + `N07`):** `scripts/run_psr2_observatory_dossier.mjs` (`observatory-analysis-run/0.3` + hash-chained `observatory-audit/0.3`, per-world feature isolation, window-scoped snapshot deltas, honest `0`-candidate reporting) and non-mocked TS Lab runner `workers/noema/src/psr2-ts-lab-runner.ts` + `scripts/run_psr2_ts_lab_ablation.mjs` (`baseline`, `sham_control`, `ablation`, `replication` on `research-lab.ts`, canonical `./leak-patterns` import, preserved `Checkpoint` snapshot replay).
+- **`#1050` (`N10`):** `workers/noema/test/psr2-end-to-end-dryrun.test.ts` — zero-mock (`ADR-014`) 8-stage isolated `NoemaWorldDO` rehearsal (`study-export.ts` → `validate_study_privacy_redaction.py` → `P16` → `N06` → `N07` → `N08` → `N09`) with live `Noema-Specs` JSON Schema validation, byte-for-byte determinism, and fail-closed `UNKNOWN` control preservation.
+- **`#1051` (`N12` tooling):** `scripts/psr1_candidate_packet.mjs` + `workers/noema/test/psr1-candidate-packet.test.ts` — deterministic `CANDIDATE.md` + `candidate_manifest.json` generator and cold `--verify` validator enforcing 6-Controller 3-path coverage, `PSR-1:66` independence, `N11` `admin_session` receipt & distinct `operator_org` attribution, and redacted zero-secret findings.
+- **`#1052` (`N28`):** `scripts/build_learn_capability_graph.mjs` + `workers/noema/test/learn-capability-graph.test.ts` — offline, derived `v0.7 LEARN` capability graph projection (`capability-graph/0.7`, `behavior-node/0.7`, `capability-edge/0.7`, `capability-profile/1.0`, `experience-view/1.0`) over cold-verified `N08`/`N09` bundles.
+- **`#1053` (`N29`):** `workers/noema/test/v10-acceptance-dryrun.test.ts` — zero-mock isolated `ROADMAP.md` `v1.0` loop (`PLAY -> NOTICE -> TEST -> CAPTURE -> BUNDLE -> LEARN`) validating all 14 `Noema-Specs` schemas + blocked-evidence seam (`GENERALIZATION_METADATA_KEYS` fixed).
+
+### Companion Repos & Remaining Gates for Next Machine
+- `noema-client`: `main` `57e885e`, **`v0.3.4` live on PyPI** (run `46878164336`; wire-compatible with live Worker `d28b974a`). Promoting `official_client` on Cloudflare remains a separate explicit deploy gate.
+- `Noema-Specs`: `main` `78fc203`; Draft PR `#494` updated at `fda50ce` (CI green, held in Draft per `#1040` deferral).
+- `Noema-Orin`: `main` `ba83743` (runtime untouched; `m01`/`m04`/`m05` `0.3.3` canary active on physical Orin). Next steps on the Orin-attached machine: evaluate `m01`/`m04`/`m05` closed-session receipts (`N04`/`N05` → close `Orin#355`), then onboard 2 outside Tier-3 operators (`N11`) and execute live `PSR-1` (`N12–N15`) and `PSR-2` (`N16–N20`).
+
+---
+
 ## Governance affordance compatibility repair (2026-12-02)
 
 [Noema #1040](https://github.com/Zero-State-LLC/Noema/issues/1040) was closed by #1045; the separate negotiated-design proposal remains deferred. #1044 removes only #1042's unnegotiated governance publication affordance and its generated payload. Existing structured publication, notice posting, and #1045's organization/office enforcement stay intact. The actual `OBSERVE` regression reproduced before the fix; 34 focused governance/observation tests and Worker type-check passed on the reconciled tree. Deploy only with separate explicit approval. Do not roll back the entire Worker version: it combines unrelated settlement/Study changes and a forward database migration.
