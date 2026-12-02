@@ -60,6 +60,15 @@ def rpc(conn, name, args):
     return conn.execute(call, args).fetchone()[0]
 
 
+def checkpoint_args(command, is_checkpoint=None, delta_patch=None):
+    """Extend 16 positional command args with p_force_checkpoint, p_is_checkpoint, p_delta_patch, p_peer_receipts."""
+    args = list(command)
+    if is_checkpoint is False:
+        args[7] = None  # p_state_json
+        args[8] = None  # p_canonical_state_json
+    return (*args, False, is_checkpoint, None if delta_patch is None else Jsonb(delta_patch), Jsonb([]))
+
+
 class CommandSettlement(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -82,6 +91,9 @@ class CommandSettlement(unittest.TestCase):
             for migration in sorted(migrations.glob("*.sql")):
                 if migration.name.endswith("_noema_command_settlement.sql"):
                     rpc(conn, LEGACY_COMMIT, commit_args("historical", 0, 0))
+                if migration.name.endswith("_noema_delta_checkpoint_settlement.sql"):
+                    # A world that predates the checkpoint table (no checkpoint row).
+                    rpc(conn, LEGACY_COMMIT, commit_args("pre-checkpoint", 0, 0))
                 with conn.transaction():
                     conn.execute(migration.read_text())
 
@@ -226,6 +238,83 @@ class CommandSettlement(unittest.TestCase):
                     rpc(conn, LOOKUP, ("blocked", "actor", "key", digest("MOVE")))
                 with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                     rpc(conn, COMMAND_COMMIT, command_args(commit_args("blocked", 0, 0), "key"))
+
+    def checkpoint_rows(self, world):
+        with self.connect() as conn:
+            return [r[0] for r in conn.execute(
+                "SELECT revision FROM noema_world_checkpoints WHERE world_id=%s ORDER BY revision", (world,)).fetchall()]
+
+    def commit_chain(self, conn, world, count, is_checkpoint=None, start_rev=0, previous=None, delta_patch=None):
+        for rev in range(start_rev, start_rev + count):
+            legacy = commit_args(world, rev, rev, previous=previous)
+            ack = rpc(conn, COMMAND_COMMIT, checkpoint_args(
+                command_args(legacy, f"{world}-key-{rev}"), is_checkpoint,
+                delta_patch if is_checkpoint is False else None))
+            self.assertEqual(ack["revision"], rev + 1)
+            previous = legacy[9]
+        return previous
+
+    def test_default_full_snapshot_path_writes_no_checkpoint_rows(self):
+        world = "checkpoint-default"
+        with self.connect(service=True) as conn:
+            self.commit_chain(conn, world, 10)
+            restored = rpc(conn, "noema_get_checkpoint_and_deltas", (world,))
+        self.assertEqual(self.checkpoint_rows(world), [])
+        self.assertEqual(restored["checkpoint_source"], "head")
+        self.assertEqual(restored["checkpoint_revision"], 10)
+        self.assertEqual(restored["head_revision"], 10)
+        self.assertEqual(restored["checkpoint_state_json"]["sequence"], 9)
+        self.assertEqual(restored["deltas"], [])
+
+    def test_explicit_checkpoints_are_retained_and_bounded(self):
+        world = "checkpoint-retention"
+        with self.connect(service=True) as conn:
+            self.commit_chain(conn, world, 6, is_checkpoint=True)
+            restored = rpc(conn, "noema_get_checkpoint_and_deltas", (world,))
+            self.assertEqual(rpc(conn, "noema_prune_world_checkpoints", (world, 1)), 2)
+        self.assertEqual(self.checkpoint_rows(world), [6])
+        self.assertEqual(restored["checkpoint_source"], "checkpoint")
+        self.assertEqual(restored["checkpoint_revision"], 6)
+        self.assertEqual(restored["deltas"], [])
+
+    def test_retention_keeps_newest_three_rows(self):
+        world = "checkpoint-retention-3"
+        with self.connect(service=True) as conn:
+            self.commit_chain(conn, world, 5, is_checkpoint=True)
+        self.assertEqual(self.checkpoint_rows(world), [3, 4, 5])
+
+    def test_pre_checkpoint_world_returns_every_delta_after_head_snapshot(self):
+        world = "pre-checkpoint"
+        self.assertEqual(self.checkpoint_rows(world), [])
+        with self.connect() as conn:
+            previous = conn.execute(
+                "SELECT ledger_head_digest FROM noema_world_heads WHERE world_id=%s", (world,)).fetchone()[0]
+        with self.connect(service=True) as conn:
+            self.commit_chain(conn, world, 2, is_checkpoint=False, start_rev=1, previous=previous,
+                              delta_patch={"ops": [{"op": "replace", "path": "/candidate", "value": "move"}]})
+            restored = rpc(conn, "noema_get_checkpoint_and_deltas", (world,))
+        self.assertEqual(restored["checkpoint_source"], "head")
+        self.assertEqual(restored["head_revision"], 3)
+        self.assertEqual(restored["checkpoint_revision"], 1)
+        self.assertEqual(restored["checkpoint_state_json"]["sequence"], 0)
+        self.assertEqual([d["revision"] for d in restored["deltas"]], [2, 3])
+        self.assertTrue(all(d["delta_patch"] for d in restored["deltas"]))
+
+    def test_reader_refuses_a_delta_range_with_a_missing_patch(self):
+        world = "checkpoint-gap"
+        with self.connect(service=True) as conn:
+            previous = self.commit_chain(conn, world, 1)
+            self.commit_chain(conn, world, 1, is_checkpoint=False, start_rev=1, previous=previous)
+            with self.assertRaisesRegex(psycopg.Error, "CHECKPOINT_DELTA_GAP"):
+                rpc(conn, "noema_get_checkpoint_and_deltas", (world,))
+
+    def test_checkpoint_gate_migration_is_idempotent(self):
+        migration = next((Path(__file__).resolve().parents[1] / "migrations").glob("*_noema_checkpoint_gate_retention.sql"))
+        with self.connect() as conn:
+            with conn.transaction():
+                conn.execute(migration.read_text())
+        with self.connect(service=True) as conn:
+            self.assertEqual(rpc(conn, "noema_get_checkpoint_and_deltas", ("no-such-world",)), None)
 
     def test_migration_gives_up_quickly_behind_a_held_lock_and_retries_cleanly(self):
         name = f"noema_receipts_lock_{uuid4().hex}"
