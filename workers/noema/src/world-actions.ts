@@ -2014,6 +2014,8 @@ export type AdmissionMode = "hosted" | "developer";
 export type ResolvedTempoOutcome = {
   player_id: string;
   idempotency_key: string;
+  receipt_intent_digest?: string;
+  envelope?: CommandEnvelope;
   result: CommandResult;
 };
 
@@ -2328,7 +2330,13 @@ export async function runPinnedTempoResolve(
       allEvents.push(...(result.events || []));
       const idem = `${slot.principal.player_id}::${slot.idempotency_key}`;
       w.seen_idempotency[idem] = result;
-      outcomes.push({ player_id: slot.principal.player_id, idempotency_key: slot.idempotency_key, result: structuredClone(result) });
+      outcomes.push({
+        player_id: slot.principal.player_id,
+        idempotency_key: slot.idempotency_key,
+        ...(slot.receipt_intent_digest ? { receipt_intent_digest: slot.receipt_intent_digest } : {}),
+        envelope: structuredClone(slot.envelope),
+        result: structuredClone(result),
+      });
     }
     w.cycle += 1;
     const settleEv = async (ev: {

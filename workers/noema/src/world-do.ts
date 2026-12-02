@@ -62,9 +62,11 @@ import {
   commitAdoptedLiveHead,
   canonicalEventsForCommit,
   commandResultHttpStatus,
+  buildPeerCommandReceipts,
   commandReceiptBinding,
   getCommandHead,
   getCommandReceipt,
+  type CanonicalCommit,
   type CommandReceiptBinding,
   type WorldHead,
   commitCanonicalSettlement,
@@ -82,6 +84,7 @@ import {
   worldAfterHeadRead,
   worldFromHead,
 } from "./settle";
+import { compactWorldForDurability } from "./world-compaction";
 import { checkExpectedHead, isContentionSettlementFail, isTransientStoreSettlementFail, SETTLEMENT_RETRY, planTempoCommitFailure } from "./settle-fence";
 import { buildRollbackEvidence } from "./rollback-evidence";
 import { buildCompatibilityEvidence } from "./compatibility-evidence";
@@ -289,6 +292,13 @@ function locateInstitutionWatchPulse(
 }
 
 
+function cloneWorldForCandidate(world: WorldState): WorldState {
+  const { seen_idempotency, ...rest } = world;
+  const cloned = structuredClone(rest) as WorldState;
+  cloned.seen_idempotency = seen_idempotency ? { ...seen_idempotency } : {};
+  return cloned;
+}
+
 class WorldHeadUnavailableError extends Error {
   readonly code = "SETTLEMENT_RESYNC" as const;
   constructor() {
@@ -332,6 +342,8 @@ export class NoemaWorldDO {
   private commandVerifyFailures = 0;
   private commandVerifyRetryAt = 0;
   private localLedgerHeadDigest: string | null | undefined = undefined;
+  private localStateDigest: string | null = null;
+  private forceNextCheckpoint = false;
   private readObserveCache = new Map<string, { intent_digest: string | null; result: CommandResult }>();
 
   private commandReceiptsEnabled(): boolean {
@@ -1907,23 +1919,47 @@ export class NoemaWorldDO {
       if (!msg.includes("TOOBIG")) throw e;
       // Actor classification is not a disposal policy. Even non-entered
       // system Players may own budgets, lots, memory or economic references.
-      // Keep Players, trades and exact replay results intact. The existing
-      // message-tail retention is the only compaction allowed here.
-      if (!Array.isArray(this.world.messages) || this.world.messages.length <= 20) {
+      // Run non-destructive bounded archival compaction (S13) before giving up
+      // on TOOBIG: Players, items, organizations, active agreements, trades,
+      // replay receipts, and fossilized landmarks are strictly invariant.
+      const archival = compactWorldForDurability(this.world);
+      let candidate = archival.stats.totalTrimmed > 0 ? archival.world : null;
+      if (!candidate && Array.isArray(this.world.messages) && this.world.messages.length > 20) {
+        candidate = compactWorldForDurability(this.world, {
+          maxMessages: 20,
+          messageRetentionCycles: Number.MAX_SAFE_INTEGER,
+        }).world;
+      }
+      if (!candidate) {
         console.error("save TOOBIG; no safe compaction available");
         return false;
       }
-      const compacted = { ...this.world, messages: this.world.messages.slice(-20) };
       try {
-        await this.snapshotStorage.save(compacted, meta);
-        // Publish the shortened tail only after persistence succeeds. Failed
+        await this.snapshotStorage.save(candidate, meta);
+        // Publish compacted world only after persistence succeeds. Failed
         // retries (including non-TOOBIG errors) must not mutate the live world.
-        this.world.messages = compacted.messages;
+        this.world = candidate;
         return true;
       } catch (e2) {
         const msg2 = e2 instanceof Error ? e2.message : String(e2);
         if (!msg2.includes("TOOBIG")) throw e2;
-        console.error("save still TOOBIG after safe message-tail compaction");
+        if (Array.isArray(candidate.messages) && candidate.messages.length > 20) {
+          const emergency = compactWorldForDurability(candidate, {
+            maxMessages: 20,
+            messageRetentionCycles: Number.MAX_SAFE_INTEGER,
+          });
+          if (emergency.stats.totalTrimmed > 0) {
+            try {
+              await this.snapshotStorage.save(emergency.world, meta);
+              this.world = emergency.world;
+              return true;
+            } catch (e3) {
+              const msg3 = e3 instanceof Error ? e3.message : String(e3);
+              if (!msg3.includes("TOOBIG")) throw e3;
+            }
+          }
+        }
+        console.error("save still TOOBIG after non-destructive archival compaction");
         return false;
       }
     }
@@ -1960,6 +1996,9 @@ export class NoemaWorldDO {
     if (head.ledger_head_digest !== undefined) {
       this.localLedgerHeadDigest = head.ledger_head_digest ?? null;
       this.meta!.ledger_head_digest = this.localLedgerHeadDigest;
+    }
+    if (head.state_digest !== undefined) {
+      this.localStateDigest = head.state_digest ?? null;
     }
   }
 
@@ -2142,7 +2181,9 @@ export class NoemaWorldDO {
       return this.receiptError(envelope, "MISSING_HEAD");
     }
     let nextLedgerDigest: string | null = this.localLedgerHeadDigest ?? null;
+    let nextStateDigest: string | null = this.localStateDigest;
     const beforeCycle = this.world?.cycle ?? world.cycle;
+    const peerReceipts = await buildPeerCommandReceipts(world.world_id, receipt, resolvedTempoOutcomes);
     const committed = await commitCanonicalSettlement(this.env, {
       settlement_id: receipt.settlement_id,
       expected_revision: head?.revision ?? 0,
@@ -2151,13 +2192,22 @@ export class NoemaWorldDO {
       status: meta.status,
       settlement_health: "HEALTHY",
       world,
+      before_world: this.world ?? undefined,
+      previous_state_digest: this.localStateDigest ?? firstHead?.state_digest ?? null,
       principal,
       events: bootstrap ? withIsolatedBootstrapEvent(ledgerEvents, world.world_id, meta.genesis_id) : ledgerEvents,
       previous_digest: head?.ledger_head_digest ?? null,
       allow_bootstrap: bootstrap,
-      force_checkpoint: bootstrap || world.cycle > beforeCycle,
-      on_committed_head: ({ ledger_head_digest }) => { nextLedgerDigest = ledger_head_digest; },
-    }, { binding: receipt, outcome: result });
+      force_checkpoint: bootstrap || world.cycle > beforeCycle || this.forceNextCheckpoint,
+      on_committed_head: ({ ledger_head_digest, state_digest }) => {
+        nextLedgerDigest = ledger_head_digest;
+        if (state_digest) nextStateDigest = state_digest;
+      },
+    }, {
+      binding: receipt,
+      outcome: result,
+      ...(peerReceipts.length ? { peer_receipts: peerReceipts } : {}),
+    });
 
     if (!committed.ok) {
       if (committed.code === "IDEMPOTENCY_CONFLICT") return this.receiptError(envelope, committed.code);
@@ -2181,10 +2231,11 @@ export class NoemaWorldDO {
     meta.settlement_ok = true;
     meta.settlement_health = "HEALTHY";
     this.localLedgerHeadDigest = nextLedgerDigest;
+    this.localStateDigest = nextStateDigest;
+    this.forceNextCheckpoint = false;
     meta.ledger_head_digest = nextLedgerDigest;
-    // Co-resolved tempo players have no SQL command receipt of their own. As on the
-    // legacy path (#989), bind their outcomes only after a fresh acceptance, so a
-    // same-key retry after a head resync replays instead of re-executing.
+    // Retain co-resolved tempo outcomes in DO-local memory alongside the durable
+    // SQL peer receipts persisted atomically in noema_command_settlements (S12).
     this.retainCommittedTempoOutcomes(resolvedTempoOutcomes);
     try {
       this.commandCacheNeedsRepair = !(await this.save(meta));
@@ -2379,7 +2430,7 @@ export class NoemaWorldDO {
         }
       }
     }
-    const w = receipt ? structuredClone(this.world!) : this.world!;
+    const w = receipt ? cloneWorldForCandidate(this.world!) : this.world!;
     evictLeftoverHumanOccupancy(w, principal.player_id);
     const replayKey = envl.idempotency_key || envl.request_id;
     if (!mutating && this.commandReceiptsEnabled() &&
@@ -2512,7 +2563,13 @@ export class NoemaWorldDO {
     }
     if (receipt) {
       this.world = w;
-      if (result.ok && !ledgerEvents.length) this.bindEventlessReceipt(w, principal, receipt);
+      if (result.ok && !ledgerEvents.length) {
+        this.bindEventlessReceipt(w, principal, receipt);
+        // Eventless mutating commands (e.g. non-quorum WAIT) update local semantic state
+        // without a Postgres commit; force a full checkpoint on the next canonical commit
+        // so delta patches never diff against an uncommitted base state.
+        if (mutating) this.forceNextCheckpoint = true;
+      }
     }
     // A cached action outcome is not a new candidate. Rebuilding its event
     // lineage at the current head would change the original settlement request.
@@ -2784,8 +2841,8 @@ export class NoemaWorldDO {
       authentication_context: "tempo-alarm",
     };
     let nextTempoDigest: string | null = this.localLedgerHeadDigest ?? null;
-    const committed = await commitCanonicalSettlement(this.env, {
-      settlement_id: `settlement.${toCommit.map((event) => event.event_id).join(".")}`,
+    let nextTempoStateDigest: string | null = this.localStateDigest;
+    const baseCommitInput = {
       expected_revision: this.meta!.revision ?? 0,
       writer_generation: this.meta!.writer_generation || "do.1",
       genesis_id: this.meta!.genesis_id || null,
@@ -2797,8 +2854,37 @@ export class NoemaWorldDO {
       previous_digest: durable?.ledger_head_digest ?? null,
       allow_bootstrap: bootstrapEmpty,
       force_checkpoint: true,
-      on_committed_head: ({ ledger_head_digest }) => { nextTempoDigest = ledger_head_digest; },
-    });
+      on_committed_head: ({ ledger_head_digest, state_digest }: { ledger_head_digest: string | null; state_digest?: string }) => {
+        nextTempoDigest = ledger_head_digest;
+        if (state_digest) nextTempoStateDigest = state_digest;
+      },
+    };
+    let committed: CanonicalCommit;
+    const alarmPrimaryCandidate = this.commandReceiptsEnabled()
+      ? outcomes.find((entry) => entry.result?.ok === true && entry.envelope && typeof entry.result.request_id === "string")
+      : undefined;
+    if (alarmPrimaryCandidate && alarmPrimaryCandidate.envelope) {
+      const primaryBinding = await commandReceiptBinding(
+        this.world!.world_id,
+        alarmPrimaryCandidate.player_id,
+        alarmPrimaryCandidate.envelope,
+      );
+      const peerReceipts = await buildPeerCommandReceipts(this.world!.world_id, primaryBinding, outcomes);
+      committed = await commitCanonicalSettlement(
+        this.env,
+        { ...baseCommitInput, settlement_id: primaryBinding.settlement_id },
+        {
+          binding: primaryBinding,
+          outcome: withoutReceiptBinding(structuredClone(alarmPrimaryCandidate.result)),
+          ...(peerReceipts.length ? { peer_receipts: peerReceipts } : {}),
+        },
+      );
+    } else {
+      committed = await commitCanonicalSettlement(this.env, {
+        ...baseCommitInput,
+        settlement_id: `settlement.${toCommit.map((event) => event.event_id).join(".")}`,
+      });
+    }
     if (!committed.ok) {
       const head = isContentionSettlementFail(committed.code)
         ? await getWorldHead(this.env, this.world!.world_id) : null;
@@ -2825,6 +2911,7 @@ export class NoemaWorldDO {
     this.meta!.settlement_ok = true;
     this.meta!.settlement_health = "HEALTHY";
     this.localLedgerHeadDigest = nextTempoDigest;
+    this.localStateDigest = nextTempoStateDigest;
     this.meta!.ledger_head_digest = nextTempoDigest;
     this.invalidateWatchCache();
     await this.state.storage.put("world_meta", this.meta);
