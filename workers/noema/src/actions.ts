@@ -4447,15 +4447,19 @@ export function deriveAffordances(input: {
           }
         }
         if (office.authority_profile === "PUBLISH_NOTICE") {
+          const noticeOk = canPay(budgets, COSTS.ORG_OFFICE_ACT);
           out.push({
             action: "ORG_OFFICE_ACT",
             verb: "COMMIT",
             operation: "ORG_OFFICE_ACT",
             label: `Post notice for ${org.name}`,
             cmd: `notice ${org.org_id} "posted"`,
+            org_id: org.org_id,
+            office_id: office.office_id,
             target_id: org.org_id,
             requires: COSTS.ORG_OFFICE_ACT,
-            available: canPay(budgets, COSTS.ORG_OFFICE_ACT),
+            available: noticeOk,
+            reason: noticeOk ? undefined : "You need compute 1.",
             kind: "org",
           });
         }

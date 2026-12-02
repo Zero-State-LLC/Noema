@@ -1954,6 +1954,25 @@ export class NoemaWorldDO {
     if (expireStalePresence(this.world.players) || filledHarvest || sanitizedStocks) {
       await this.save();
     }
+    // Noema#777: if a prior DO eviction dropped a pending tempo alarm (retryAlarm: false),
+    // re-arm it on load so passive cold rehydration never strands a pinned world.
+    // Preserve INCIDENT fail-closed guard (never schedule alarms in INCIDENT).
+    if (
+      isPlayerTempoPinned(this.world) &&
+      this.meta?.status !== "INCIDENT" &&
+      typeof this.state.storage.getAlarm === "function" &&
+      (await this.state.storage.getAlarm()) == null
+    ) {
+      const now = Date.now();
+      const tempo = this.world.player_tempo;
+      const overdueCollect = tempo?.phase === "COLLECT" && tempo.accepted.length > 0 &&
+        typeof tempo.collect_deadline_ms === "number" && tempo.collect_deadline_ms <= now;
+      const overduePresentation = tempo?.phase === "PRESENT" &&
+        typeof tempo.presentation_not_before_ms === "number" && tempo.presentation_not_before_ms <= now;
+      if (overdueCollect || overduePresentation || nextTempoAlarmAt(tempo, now) != null) {
+        await this.scheduleTempoAlarm(now, { rearmHeld: true });
+      }
+    }
   }
 
 
@@ -2937,7 +2956,15 @@ export class NoemaWorldDO {
       }
       // Cached command replays do not service the admission clock. Retain an
       // existing wakeup without postponing it or replacing head-read backoff.
-      if (!opts?.retryHeadRead && await this.state.storage.getAlarm() != null) return;
+      // If the alarm was dropped (e.g. retryAlarm: false eviction), re-arm
+      // instead of falling through to deleteAlarm().
+      if (!opts?.retryHeadRead) {
+        if (typeof this.state.storage.getAlarm === "function" && (await this.state.storage.getAlarm()) != null) {
+          return;
+        }
+        await this.state.storage.setAlarm(now + 1);
+        return;
+      }
     }
     const next = nextTempoAlarmAt(this.world.player_tempo, now);
     if (next != null) {

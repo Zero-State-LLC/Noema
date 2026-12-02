@@ -124,16 +124,16 @@ def test_python_ci_enables_official_client_boundaries():
     client_steps = [step for step in steps if "noema-client.git" in step]
     assert len(client_steps) == 1
     client = client_steps[0]
-    # The official Zero-State-LLC release SHA (v0.3.2), not a moving tag, main,
+    # The official Zero-State-LLC release SHA (v0.3.3), not a moving tag, main,
     # or a personal-slug remote, is the compatibility oracle.
     assert "https://github.com/Zero-State-LLC/noema-client.git" in client
     assert "scrimshawlife-ctrl" not in client
-    assert "CLIENT_PIN=d64f7cdf5bbbc413b0f17e7873dd441df07513e1" in client
+    assert "CLIENT_PIN=207d21149c6406024b2b7d3fafe0bbd666f18ae1" in client
     assert 'git -C "$NOEMA_OFFICIAL_CLIENT_REPO" checkout --quiet "$CLIENT_PIN"' in client
     assert 'python -m venv "$NOEMA_OFFICIAL_CLIENT_REPO/.venv"' in client
     assert '"$NOEMA_OFFICIAL_CLIENT_REPO/.venv/bin/python" -m pip install -e "$NOEMA_OFFICIAL_CLIENT_REPO"' in client
     assert '"$NOEMA_OFFICIAL_CLIENT_REPO/.venv/bin/noema" --version' in client
     assert "import noema_client; print(noema_client.__version__)" in client
-    assert '= "0.3.2"' in client
+    assert '= "0.3.3"' in client
     assert 'test -x "$NOEMA_ESBUILD"' in client
     assert steps.index("npm ci") < steps.index(client) < steps.index("python -m pytest -q -ra")
