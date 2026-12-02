@@ -257,11 +257,16 @@ export class WorldSnapshotStorage {
    * convert an already split world back implicitly; it stays readable and writable
    * until migrate("native-tree-v1") is run.
    */
-  async save(world: WorldRuntime, meta?: unknown, replace = false): Promise<void> {
-    if (this.enabled || this.generation !== undefined) return this.saveChunked(world, meta, replace);
+  async save(
+    world: WorldRuntime,
+    meta?: unknown,
+    replace = false,
+    extra?: Record<string, unknown>,
+  ): Promise<void> {
+    if (this.enabled || this.generation !== undefined) return this.saveChunked(world, meta, replace, extra);
     const root = await this.storage.get<StoredWorld>("world");
-    if (detectWorldFormat(root) === FORMAT) return this.saveChunked(world, meta, replace);
-    return this.saveNative(world, meta, replace);
+    if (detectWorldFormat(root) === FORMAT) return this.saveChunked(world, meta, replace, extra);
+    return this.saveNative(world, meta, replace, extra);
   }
 
   /**
@@ -303,16 +308,22 @@ export class WorldSnapshotStorage {
     }
   }
 
-  private async saveNative(world: WorldRuntime, meta: unknown, replace: boolean): Promise<void> {
+  private async saveNative(
+    world: WorldRuntime,
+    meta: unknown,
+    replace: boolean,
+    extra?: Record<string, unknown>,
+  ): Promise<void> {
     const previousGeneration = this.generation;
+    const extraEntries = extra ? Object.entries(extra) : [];
     if (!this.storage.transaction) {
-      // Legacy test/platform adapters only. Main's writer, plus the meta pairing
-      // the non-transactional reset path already used.
-      if (meta === undefined) await saveWorldSnapshot(this.storage, world);
-      else await this.storage.put({ world, world_meta: meta });
+      // Legacy test/platform adapters without a transaction API.
+      await saveWorldSnapshot(this.storage, world);
+      if (meta !== undefined) await this.storage.put("world_meta", meta);
+      for (const [key, value] of extraEntries) await this.storage.put(key, value);
       return;
     }
-    if (meta === undefined && previousGeneration === undefined && !this.converting) {
+    if (meta === undefined && extraEntries.length === 0 && previousGeneration === undefined && !this.converting) {
       // Default production path: byte-for-byte main behavior.
       await saveWorldSnapshot(this.storage, world);
       this.generation = undefined;
@@ -328,13 +339,19 @@ export class WorldSnapshotStorage {
       }
       await saveWorldSnapshotInTransaction(tx, world);
       if (meta !== undefined) await tx.put("world_meta", meta);
+      for (const [key, value] of extraEntries) await tx.put(key, value);
       if (currentPointer) for (const group of batch(pointerKeys(currentPointer))) await tx.delete(group);
     });
     this.generation = undefined;
     this.cached = undefined;
   }
 
-  private async saveChunked(world: WorldRuntime, meta: unknown, replace: boolean): Promise<void> {
+  private async saveChunked(
+    world: WorldRuntime,
+    meta: unknown,
+    replace: boolean,
+    extra?: Record<string, unknown>,
+  ): Promise<void> {
     const previousGeneration = this.generation;
 
     // Canonical snapshots and wire results are JSON. Retain insertion order for FIFO eviction.
@@ -404,6 +421,7 @@ export class WorldSnapshotStorage {
         currentPointer.replay.every((ref, index) => ref.digest === next.replay[index].digest);
       if (!samePointer) puts.world = next;
       if (meta !== undefined) puts.world_meta = meta;
+      if (extra) Object.assign(puts, extra);
       for (const group of batch(Object.entries(puts))) await tx.put(Object.fromEntries(group));
       const obsolete = [...previousKeys].filter((key) => !allKeys.has(key)).concat(nativeKeys);
       for (const group of batch(obsolete)) await tx.delete(group);

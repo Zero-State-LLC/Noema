@@ -433,17 +433,23 @@ export async function handleStudyAdminRequest(req: Request, ctx: StudyAdminHttpC
     }
     const worldId = typeof parsed.data.world_id === "string" ? parsed.data.world_id.trim() : "";
     let authoritativeWorldType: StudyWorldType | null = null;
+    let metadataLookupFailed = false;
     if (worldId && ctx.worldMetadataProvider) {
       try {
         const meta = await ctx.worldMetadataProvider(worldId);
         if (meta && (meta.world_type === "PLAY" || meta.world_type === "STUDY")) {
+          // Explicit WORLD_DO classification is authoritative and cannot be overridden by StudyAdminStore.
           authoritativeWorldType = meta.world_type;
         }
       } catch {
-        // Fail closed on metadata lookup errors -> falls back to stored metadata or PLAY.
+        // Fail closed on DO lookup error so StudyAdminStore can never downgrade an unreadable PLAY world.
+        metadataLookupFailed = true;
+        authoritativeWorldType = "PLAY";
       }
     }
-    if (!authoritativeWorldType && worldId) {
+    if (!authoritativeWorldType && !metadataLookupFailed && worldId) {
+      // WORLD_DO reported unclassified (`world_type: null`) or no DO provider is wired:
+      // consult Steward-registered metadata in StudyAdminStore (still fails closed to PLAY if absent).
       authoritativeWorldType = ctx.store.getWorldMetadata(worldId)?.world_type ?? null;
     }
     const rawConsent = parsed.data.allow_play_world_consent;

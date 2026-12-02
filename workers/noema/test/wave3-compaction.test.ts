@@ -620,4 +620,189 @@ describe("Wave 3 S13 — bounded archival compaction", () => {
     expect(adminStatus.compaction_receipts![0].receipt_id).toBe(storedReceipts[0].receipt_id);
     expect(adminStatus.meta?.last_compaction_receipt?.receipt_id).toBe(storedReceipts[0].receipt_id);
   });
+
+  it("persists compacted snapshot, world_meta (do_digest + force_next_checkpoint + last_compaction_receipt), and compaction_receipts atomically in one transaction on save() without explicit meta, and rolls back cleanly on mid-transaction failure", async () => {
+    const makeTransactionalHarness = (opts: { failOnMetaPutInTx?: boolean } = {}) => {
+      const bloated = buildBloatedTenMiBWorld();
+      const bag = new Map<string, unknown>([
+        ["world", structuredClone(bloated)],
+        [
+          "world_meta",
+          {
+            status: "ACTIVE",
+            genesis_id: "genesis.atomic.compact",
+            config_frozen: true,
+            settlement_health: "HEALTHY",
+          },
+        ],
+      ]);
+      const byteCap = 2_500_000;
+      const topLevelPuts: string[] = [];
+      const committedTransactions: string[][] = [];
+
+      const storage = {
+        async get(key: string | string[]) {
+          if (Array.isArray(key)) {
+            const out = new Map<string, unknown>();
+            for (const k of key) if (bag.has(k)) out.set(k, structuredClone(bag.get(k)));
+            return out;
+          }
+          return bag.has(key) ? structuredClone(bag.get(key)) : undefined;
+        },
+        async put(key: string | Record<string, unknown>, value?: unknown) {
+          const entries = typeof key === "string" ? [[key, value] as const] : Object.entries(key);
+          for (const [k, v] of entries) {
+            topLevelPuts.push(k);
+            if (k === "world") {
+              const size = new TextEncoder().encode(JSON.stringify(v)).byteLength;
+              if (size > byteCap) throw new Error("string or blob too big: SQLITE_TOOBIG");
+            }
+            bag.set(k, structuredClone(v));
+          }
+        },
+        async delete(key: string | string[]) {
+          const keys = Array.isArray(key) ? key : [key];
+          let count = 0;
+          for (const k of keys) if (bag.delete(k)) count++;
+          return Array.isArray(key) ? count : count > 0;
+        },
+        async transaction<T>(fn: (tx: DurableObjectTransaction) => Promise<T>): Promise<T> {
+          // Real copy-on-write snapshot semantics: rollback completely if fn throws.
+          const staged = new Map<string, unknown>(
+            Array.from(bag.entries(), ([k, v]) => [k, structuredClone(v)]),
+          );
+          const writtenKeys: string[] = [];
+          const tx = {
+            async get(key: string | string[]) {
+              if (Array.isArray(key)) {
+                const out = new Map<string, unknown>();
+                for (const k of key) if (staged.has(k)) out.set(k, structuredClone(staged.get(k)));
+                return out;
+              }
+              return staged.has(key) ? structuredClone(staged.get(key)) : undefined;
+            },
+            async put(key: string | Record<string, unknown>, value?: unknown) {
+              const entries = typeof key === "string" ? [[key, value] as const] : Object.entries(key);
+              for (const [k, v] of entries) {
+                if (k === "world") {
+                  const valueSize = new TextEncoder().encode(JSON.stringify(v)).byteLength;
+                  // Reject direct oversized world writes AND oversized chunked manifests (simulating DO quota).
+                  let chunkBytes = 0;
+                  for (const [sk, sv] of staged.entries()) {
+                    if (sk.startsWith("__noema_world_chunk:")) {
+                      chunkBytes += new TextEncoder().encode(JSON.stringify(sv)).byteLength;
+                    }
+                  }
+                  if (valueSize > byteCap || chunkBytes > byteCap) {
+                    throw new Error("string or blob too big: SQLITE_TOOBIG");
+                  }
+                }
+                if (opts.failOnMetaPutInTx && k === "world_meta") {
+                  throw new Error("INJECTED_TX_META_WRITE_FAILURE");
+                }
+                writtenKeys.push(k);
+                staged.set(k, structuredClone(v));
+              }
+            },
+            async delete(key: string | string[]) {
+              const keys = Array.isArray(key) ? key : [key];
+              let count = 0;
+              for (const k of keys) if (staged.delete(k)) count++;
+              return Array.isArray(key) ? count : count > 0;
+            },
+          } as unknown as DurableObjectTransaction;
+          const result = await fn(tx);
+          // Commit only if fn completed without throwing.
+          bag.clear();
+          for (const [k, v] of staged.entries()) bag.set(k, v);
+          committedTransactions.push(writtenKeys);
+          return result;
+        },
+        async setAlarm() {},
+        async deleteAlarm() {},
+        async getAlarm() {
+          return null;
+        },
+      } as unknown as DurableObjectState["storage"];
+
+      const env = {
+        TOKEN_SIGNING_SECRET: "wave3-atomic-compaction-test",
+        NOEMA_ENV: "production",
+        DEFAULT_WORLD_ID: WORLD,
+      } as Env;
+      const doInstance = new NoemaWorldDO({ storage } as unknown as DurableObjectState, env);
+      return { doInstance, bag, bloated, topLevelPuts, committedTransactions };
+    };
+
+    const actor: PlayerPrincipal = {
+      player_id: "player.citizen-1",
+      agent_id: "agent.citizen-1",
+      session_id: "sess.citizen-1",
+      controller_id: "ctrl.citizen-1",
+      controller_type: "agent",
+      scopes: ["noema.player.read", "noema.world.observe", "noema.action.submit"],
+      protocol_version: "1",
+      authentication_context: "test",
+    };
+
+    // 1. Success path: save() without explicit meta (LOOK triggers save()) commits
+    //    world + world_meta + compaction_receipts together in ONE atomic transaction!
+    const okHarness = makeTransactionalHarness();
+    const okRes = (await (
+      await okHarness.doInstance.fetch(
+        new Request("https://do/command", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-noema-world-id": WORLD },
+          body: JSON.stringify({
+            principal: actor,
+            envelope: { request_id: "req.atomic.ok", command: "LOOK", arguments: {} },
+            world_id: WORLD,
+          }),
+        }),
+      )
+    ).json()) as CommandResult;
+    expect(okRes.ok).toBe(true);
+    // Only the initial uncompacted world write hit top-level put (throwing TOOBIG);
+    // zero standalone post-commit writes to world_meta or compaction_receipts occurred.
+    expect(okHarness.topLevelPuts).not.toContain("world_meta");
+    expect(okHarness.topLevelPuts).not.toContain(COMPACTION_RECEIPTS_STORAGE_KEY);
+    expect(okHarness.committedTransactions).toHaveLength(1);
+    expect(okHarness.committedTransactions[0]).toEqual(
+      expect.arrayContaining(["world", "world_meta", COMPACTION_RECEIPTS_STORAGE_KEY]),
+    );
+    const committedWorld = okHarness.bag.get("world") as WorldRuntime;
+    const committedMeta = okHarness.bag.get("world_meta") as {
+      do_digest?: string;
+      force_next_checkpoint?: boolean;
+      last_compaction_receipt?: CompactionReceipt;
+    };
+    const committedMat = await canonicalStateMaterial(committedWorld);
+    expect(committedMeta.do_digest).toBe(committedMat.state_digest);
+    expect(committedMeta.force_next_checkpoint).toBe(true);
+    expect(committedMeta.last_compaction_receipt?.after_state_digest).toBe(committedMat.state_digest);
+
+    // 2. Mid-transaction failure path: if writing world_meta throws inside the compaction
+    //    transaction, rollback leaves NEITHER compacted snapshot NOR updated metadata NOR receipt.
+    const failHarness = makeTransactionalHarness({ failOnMetaPutInTx: true });
+    const worldBefore = structuredClone(failHarness.bag.get("world"));
+    const metaBefore = structuredClone(failHarness.bag.get("world_meta"));
+    const failRes = (await (
+      await failHarness.doInstance.fetch(
+        new Request("https://do/command", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-noema-world-id": WORLD },
+          body: JSON.stringify({
+            principal: actor,
+            envelope: { request_id: "req.atomic.fail", command: "LOOK", arguments: {} },
+            world_id: WORLD,
+          }),
+        }),
+      )
+    ).json()) as CommandResult;
+    expect(failRes.ok).toBe(false);
+    expect(failHarness.committedTransactions).toHaveLength(0);
+    expect(failHarness.bag.get("world")).toEqual(worldBefore);
+    expect(failHarness.bag.get("world_meta")).toEqual(metaBefore);
+    expect(failHarness.bag.get(COMPACTION_RECEIPTS_STORAGE_KEY)).toBeUndefined();
+  });
 });

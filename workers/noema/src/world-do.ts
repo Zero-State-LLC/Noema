@@ -1487,12 +1487,13 @@ export class NoemaWorldDO {
       const explicitType =
         storedMeta?.world_type === "STUDY" || storedMeta?.world_type === "PLAY"
           ? storedMeta.world_type
-          : "PLAY";
+          : null;
       return Response.json({
         ok: true,
         world_id: requestedWorld,
         exists: true,
         world_type: explicitType,
+        classification_source: explicitType ? "explicit" : "unset",
       });
     }
 
@@ -1993,14 +1994,14 @@ export class NoemaWorldDO {
       last_compaction_receipt: receipt,
       force_next_checkpoint: true,
     };
-    await this.snapshotStorage.save(compacted, meta !== undefined ? nextMeta : undefined);
-    if (meta === undefined) {
-      await this.state.storage.put("world_meta", nextMeta);
-    }
     const existingReceipts =
       (await this.state.storage.get<CompactionReceipt[]>(COMPACTION_RECEIPTS_STORAGE_KEY)) || [];
     const nextReceipts = [...existingReceipts, receipt].slice(-MAX_COMPACTION_RECEIPTS);
-    await this.state.storage.put(COMPACTION_RECEIPTS_STORAGE_KEY, nextReceipts);
+    // Persist compacted snapshot, updated world_meta (do_digest + force_next_checkpoint +
+    // last_compaction_receipt), and compaction_receipts atomically in one storage transaction.
+    await this.snapshotStorage.save(compacted, nextMeta, false, {
+      [COMPACTION_RECEIPTS_STORAGE_KEY]: nextReceipts,
+    });
     // Publish compacted world + recomputed digest + forced checkpoint latch only after
     // persistence succeeds so failed retries never mutate live world state.
     this.world = compacted;

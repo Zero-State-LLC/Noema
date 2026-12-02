@@ -54,13 +54,14 @@ export class StudyAdminDO {
         method: "GET",
         headers: { "x-noema-world-id": worldId },
       });
-      if (!res.ok) return null;
+      if (!res.ok) return { world_type: "PLAY" as const };
       const body = (await res.json().catch(() => null)) as {
         ok?: boolean;
         exists?: boolean;
         world_type?: StudyWorldType | null;
+        classification_source?: "explicit" | "unset";
       } | null;
-      if (!body || body.ok !== true) return null;
+      if (!body || body.ok !== true) return { world_type: "PLAY" as const };
       return {
         exists: body.exists === true,
         world_type:

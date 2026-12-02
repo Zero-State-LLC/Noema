@@ -789,4 +789,146 @@ describe("StudyAdminDO study-to-world bind hardening (#1028)", () => {
       consent_receipt_id: "rcpt.steward.durable.1",
     });
   });
+
+  it("uses StudyAdminStore STUDY registration for unclassified existing WORLD_DO worlds while preserving explicit DO PLAY precedence and fail-closed default", async () => {
+    const makeExistingWorldDo = (worldId: string, worldType?: "PLAY" | "STUDY") => {
+      const wMap = new Map<string, unknown>([
+        [
+          "world",
+          {
+            world_id: worldId,
+            world_name: worldId,
+            cycle: 3,
+            sequence: 12,
+            entry_room_id: "room.a",
+            rooms: {},
+            players: {},
+            trades: {},
+            messages: [],
+            organizations: {},
+            seen_idempotency: {},
+            unsettled: [],
+          },
+        ],
+        [
+          "world_meta",
+          {
+            status: "ACTIVE",
+            config_frozen: true,
+            ...(worldType ? { world_type: worldType } : {}),
+          },
+        ],
+      ]);
+      const storage = {
+        async get(key: string) {
+          return wMap.has(key) ? structuredClone(wMap.get(key)) : undefined;
+        },
+        async put(key: string | Record<string, unknown>, value?: unknown) {
+          if (typeof key === "string") wMap.set(key, structuredClone(value));
+          else for (const [k, v] of Object.entries(key)) wMap.set(k, structuredClone(v));
+        },
+        async delete(key: string) {
+          return wMap.delete(key);
+        },
+        async setAlarm() {},
+        async deleteAlarm() {},
+        async getAlarm() {
+          return null;
+        },
+      } as unknown as DurableObjectState["storage"];
+      return new NoemaWorldDO({ storage } as unknown as DurableObjectState, {
+        NOEMA_ENV: "test",
+        NOEMA_PROTOCOL_VERSION: "1",
+        DEFAULT_WORLD_ID: worldId,
+      } as never);
+    };
+
+    const worlds = new Map<string, NoemaWorldDO>([
+      ["world.existing-unclassified-study", makeExistingWorldDo("world.existing-unclassified-study")],
+      ["world.existing-explicit-play", makeExistingWorldDo("world.existing-explicit-play", "PLAY")],
+      ["world.existing-unclassified-unregistered", makeExistingWorldDo("world.existing-unclassified-unregistered")],
+    ]);
+    const worldNs = {
+      idFromName: (name: string) => ({ name, toString: () => name }) as unknown as DurableObjectId,
+      get: (id: { name?: string; toString: () => string }) => {
+        const w = worlds.get(id.name || id.toString());
+        return {
+          fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+            w ? w.fetch(new Request(input, init)) : Promise.resolve(new Response("not found", { status: 404 })),
+        } as unknown as DurableObjectStub;
+      },
+    } as unknown as DurableObjectNamespace;
+
+    const studyDo = new StudyAdminDO(makeMemoryStudyDoState(), {
+      STUDY_ADMIN_UI_ENABLED: "true",
+      WORLD_DO: worldNs,
+    });
+
+    // Verify /do/world-metadata distinguishes explicit vs unset classification
+    const unsetMetaRes = await worlds.get("world.existing-unclassified-study")!.fetch(
+      new Request("https://world-do/do/world-metadata", {
+        headers: { "x-noema-world-id": "world.existing-unclassified-study" },
+      }),
+    );
+    expect(await unsetMetaRes.json()).toMatchObject({
+      ok: true,
+      exists: true,
+      world_type: null,
+      classification_source: "unset",
+    });
+
+    // (a) Existing WORLD_DO world with unset world_type + Steward-registered STUDY -> binds cleanly as STUDY
+    const regStudy = await studyDo.fetch(
+      new Request("https://noema.guru/api/admin/worlds/world.existing-unclassified-study/metadata", {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({ world_type: "STUDY" }),
+      }),
+    );
+    expect(regStudy.status).toBe(201);
+    const bindRegisteredStudy = await studyDo.fetch(
+      new Request("https://noema.guru/api/admin/studies/s-legacy-study/world", {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({ world_id: "world.existing-unclassified-study" }),
+      }),
+    );
+    expect(bindRegisteredStudy.status).toBe(201);
+    expect(await bindRegisteredStudy.json()).toMatchObject({
+      ok: true,
+      code: "BOUND",
+      world_id: "world.existing-unclassified-study",
+      world_type: "STUDY",
+    });
+
+    // (b) Existing WORLD_DO world with explicit world_type="PLAY" CANNOT be downgraded by StudyAdminStore
+    const attemptDowngrade = await studyDo.fetch(
+      new Request("https://noema.guru/api/admin/worlds/world.existing-explicit-play/metadata", {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({ world_type: "STUDY" }),
+      }),
+    );
+    expect(attemptDowngrade.status).toBe(201);
+    const bindExplicitPlay = await studyDo.fetch(
+      new Request("https://noema.guru/api/admin/studies/s-explicit-play/world", {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({ world_id: "world.existing-explicit-play" }),
+      }),
+    );
+    expect(bindExplicitPlay.status).toBe(400);
+    expect(((await bindExplicitPlay.json()) as { code: string }).code).toBe("INVALID_WORLD_SCOPE");
+
+    // (c) Existing WORLD_DO world with unset world_type and NO StudyAdminStore registration fails closed to PLAY
+    const bindUnregistered = await studyDo.fetch(
+      new Request("https://noema.guru/api/admin/studies/s-unregistered/world", {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({ world_id: "world.existing-unclassified-unregistered" }),
+      }),
+    );
+    expect(bindUnregistered.status).toBe(400);
+    expect(((await bindUnregistered.json()) as { code: string }).code).toBe("INVALID_WORLD_SCOPE");
+  });
 });
