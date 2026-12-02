@@ -317,10 +317,16 @@ export class WorldSnapshotStorage {
     const previousGeneration = this.generation;
     const extraEntries = extra ? Object.entries(extra) : [];
     if (!this.storage.transaction) {
-      // Legacy test/platform adapters without a transaction API.
-      await saveWorldSnapshot(this.storage, world);
-      if (meta !== undefined) await this.storage.put("world_meta", meta);
-      for (const [key, value] of extraEntries) await this.storage.put(key, value);
+      // Legacy test/platform adapters without a transaction API. Preserve atomic
+      // batch put pairing when meta or extra entries accompany the world snapshot.
+      if (meta === undefined && extraEntries.length === 0) {
+        await saveWorldSnapshot(this.storage, world);
+      } else {
+        const entries: Record<string, unknown> = { world };
+        if (meta !== undefined) entries.world_meta = meta;
+        if (extra) Object.assign(entries, extra);
+        await this.storage.put(entries);
+      }
       return;
     }
     if (meta === undefined && extraEntries.length === 0 && previousGeneration === undefined && !this.converting) {
