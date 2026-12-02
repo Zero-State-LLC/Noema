@@ -1,7 +1,19 @@
 import type { CommandEnvelope, CommandResult, Env, PlayerPrincipal } from "./types";
-import type { UnsettledEvent, WorldRuntime } from "./world-actions";
-import { canonicalEventDigest, canonicalStateMaterial } from "./canonical-state";
+import { withoutReceiptBinding } from "./types";
+import type { ResolvedTempoOutcome, UnsettledEvent, WorldRuntime } from "./world-actions";
+import {
+  canonicalEventDigest,
+  canonicalStateDigestView,
+  canonicalStateMaterial,
+  canonicalWorldView,
+} from "./canonical-state";
 import { sha256Hex, stableStringify } from "./genesis";
+import {
+  computeCanonicalDelta,
+  resolveCheckpointInterval,
+  shouldPersistCheckpoint,
+  type WorldStateDeltaPatch,
+} from "./settlement-delta";
 
 export interface SettlementEvent {
   event_id: string;
@@ -25,6 +37,7 @@ export type WorldHead = {
   state_json: WorldRuntime;
   updated_at?: string;
   revision?: number;
+  checkpoint_revision?: number | null;
   ledger_head_event_id?: string | null;
   state_digest?: string | null;
   writer_generation?: string | null;
@@ -723,6 +736,52 @@ export async function getCommandHead(
   return { ok: false, code: "SETTLEMENT_UNCERTAIN" };
 }
 
+export type PeerCommandReceipt = {
+  actor_id: string;
+  idempotency_key: string;
+  intent_digest: string;
+  outcome: CommandResult;
+};
+
+const INTENT_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
+
+/**
+ * Build durable SQL peer receipt entries for all successful co-resolved tempo
+ * actors other than the primary command actor.
+ */
+export async function buildPeerCommandReceipts(
+  worldId: string,
+  primary: Pick<CommandReceiptBinding, "actor_id" | "idempotency_key"> | null,
+  outcomes: ResolvedTempoOutcome[],
+): Promise<PeerCommandReceipt[]> {
+  if (!outcomes.length) return [];
+  const seen = new Set<string>();
+  if (primary) {
+    seen.add(`${primary.actor_id}::${primary.idempotency_key}`);
+  }
+  const peers: PeerCommandReceipt[] = [];
+  for (const entry of outcomes) {
+    if (!entry.player_id || !entry.idempotency_key) continue;
+    if (entry.result?.ok !== true || typeof entry.result.request_id !== "string") continue;
+    const scopeKey = `${entry.player_id}::${entry.idempotency_key}`;
+    if (seen.has(scopeKey)) continue;
+    let intentDigest = entry.receipt_intent_digest;
+    if (!intentDigest || !INTENT_DIGEST_RE.test(intentDigest)) {
+      if (!entry.envelope) continue;
+      const bound = await commandReceiptBinding(worldId, entry.player_id, entry.envelope);
+      intentDigest = bound.intent_digest;
+    }
+    seen.add(scopeKey);
+    peers.push({
+      actor_id: entry.player_id,
+      idempotency_key: entry.idempotency_key,
+      intent_digest: intentDigest,
+      outcome: withoutReceiptBinding(structuredClone(entry.result)),
+    });
+  }
+  return peers;
+}
+
 type CanonicalCommitInput = {
   settlement_id: string;
   expected_revision: number;
@@ -731,30 +790,54 @@ type CanonicalCommitInput = {
   status: string;
   settlement_health: string;
   world: WorldRuntime;
+  /** Optional pre-command world snapshot used to emit an O(delta) patch on non-checkpoint ticks. */
+  before_world?: WorldRuntime;
+  /** Optional precomputed state digest of `before_world` to avoid double hashing. */
+  previous_state_digest?: string | null;
+  /** Optional caller-supplied delta patch (overrides automatic diffing). */
+  delta_patch?: WorldStateDeltaPatch | null;
   principal: PlayerPrincipal;
   events: NonNullable<CommandResult["events"]>;
   previous_digest: string | null;
   allow_bootstrap?: boolean;
   force_checkpoint?: boolean;
-  /** Optional in-memory hook reporting the committed ledger_head_digest without changing wire return fields. */
-  on_committed_head?: (info: { ledger_head_digest: string | null }) => void;
+  /** Optional in-memory hook reporting committed head metadata without changing wire return fields. */
+  on_committed_head?: (info: {
+    ledger_head_digest: string | null;
+    state_digest?: string;
+    is_checkpoint?: boolean;
+    payload_bytes?: number;
+  }) => void;
+};
+
+type CanonicalCommandReceiptArg = {
+  binding: CommandReceiptBinding;
+  outcome: CommandResult;
+  peer_receipts?: PeerCommandReceipt[];
 };
 
 export function commitCanonicalSettlement(env: Env, input: CanonicalCommitInput): Promise<CanonicalCommit>;
 export function commitCanonicalSettlement(
-  env: Env, input: CanonicalCommitInput, command: { binding: CommandReceiptBinding; outcome: CommandResult },
+  env: Env, input: CanonicalCommitInput, command: CanonicalCommandReceiptArg,
 ): Promise<ReceiptFound | ReceiptFailure>;
 /**
  * The only hosted mutation acknowledgement boundary.  The RPC owns the single
  * Postgres transaction; a failed or ambiguous response is never an ACK.
  */
 export async function commitCanonicalSettlement(
-  env: Env, input: CanonicalCommitInput, command?: { binding: CommandReceiptBinding; outcome: CommandResult },
+  env: Env, input: CanonicalCommitInput, command?: CanonicalCommandReceiptArg,
 ): Promise<CanonicalCommit | ReceiptFound> {
   const rest = restBase(env);
   if (!rest) return { ok: false, code: "SETTLEMENT_UNCONFIGURED" };
   try {
-    const material = await canonicalStateMaterial(input.world);
+    const checkpointInterval = resolveCheckpointInterval(env.NOEMA_CHECKPOINT_INTERVAL);
+    const persistStateCheckpoint = shouldPersistCheckpoint({
+      checkpointInterval,
+      expectedRevision: input.expected_revision,
+      allowBootstrap: input.allow_bootstrap,
+      forceCheckpoint: input.force_checkpoint,
+    });
+    const material = await canonicalStateDigestView(input.world);
     let previous = input.previous_digest;
     const events = [];
     for (const event of input.events) {
@@ -782,17 +865,50 @@ export async function commitCanonicalSettlement(
       });
       previous = digest;
     }
-    const parsedInterval = env.NOEMA_CHECKPOINT_INTERVAL
-      ? Number.parseInt(env.NOEMA_CHECKPOINT_INTERVAL, 10)
-      : 1;
-    const checkpointInterval = Number.isFinite(parsedInterval) && parsedInterval > 1 ? parsedInterval : 1;
-    const persistStateCheckpoint =
-      checkpointInterval <= 1 ||
-      input.force_checkpoint === true ||
-      input.expected_revision === 0 ||
-      input.allow_bootstrap === true ||
-      (input.expected_revision + 1) % checkpointInterval === 0;
+    const deltaPatch: WorldStateDeltaPatch | null =
+      !persistStateCheckpoint
+        ? (input.delta_patch ??
+          (input.before_world
+            ? computeCanonicalDelta(canonicalWorldView(input.before_world), material.state_view, {
+                base_revision: input.expected_revision,
+                target_revision: input.expected_revision + 1,
+                ...(input.previous_state_digest ? { base_digest: input.previous_state_digest } : {}),
+                target_digest: material.state_digest,
+              })
+            : null))
+        : null;
     const rpc = command ? "noema_commit_command_settlement" : "noema_commit_canonical_settlement";
+    const requestPayload = JSON.stringify({
+      p_settlement_id: input.settlement_id,
+      p_world_id: input.world.world_id,
+      p_expected_revision: input.expected_revision,
+      p_writer_generation: input.writer_generation,
+      p_genesis_id: input.genesis_id ?? null,
+      p_status: input.status,
+      p_settlement_health: input.settlement_health,
+      p_state_json: persistStateCheckpoint ? material.state_view : null,
+      p_canonical_state_json: null,
+      p_state_digest: material.state_digest,
+      p_events: events,
+      p_allow_bootstrap: input.allow_bootstrap === true,
+      ...(command && {
+        ...receiptArgs(command.binding),
+        p_outcome: command.outcome,
+        ...(checkpointInterval > 1 || input.force_checkpoint === true
+          ? { p_force_checkpoint: persistStateCheckpoint }
+          : {}),
+        ...(checkpointInterval > 1
+          ? {
+              p_is_checkpoint: persistStateCheckpoint,
+              ...(deltaPatch ? { p_delta_patch: deltaPatch } : {}),
+            }
+          : {}),
+        ...(command.peer_receipts?.length
+          ? { p_peer_receipts: command.peer_receipts }
+          : {}),
+      }),
+    });
+    const payloadBytes = new TextEncoder().encode(requestPayload).byteLength;
     const res = await fetch(`${rest.url}/rest/v1/rpc/${rpc}`, {
       method: "POST",
       headers: {
@@ -800,27 +916,7 @@ export async function commitCanonicalSettlement(
         Authorization: `Bearer ${rest.key}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        p_settlement_id: input.settlement_id,
-        p_world_id: input.world.world_id,
-        p_expected_revision: input.expected_revision,
-        p_writer_generation: input.writer_generation,
-        p_genesis_id: input.genesis_id ?? null,
-        p_status: input.status,
-        p_settlement_health: input.settlement_health,
-        p_state_json: persistStateCheckpoint ? material.state_json : null,
-        p_canonical_state_json: null,
-        p_state_digest: material.state_digest,
-        p_events: events,
-        p_allow_bootstrap: input.allow_bootstrap === true,
-        ...(command && {
-          ...receiptArgs(command.binding),
-          p_outcome: command.outcome,
-          ...(checkpointInterval > 1 || input.force_checkpoint === true
-            ? { p_force_checkpoint: persistStateCheckpoint }
-            : {}),
-        }),
-      }),
+      body: requestPayload,
     });
     const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
     if (!res.ok || !body || body.ok !== true) return { ok: false, code: rpcFailureCode(body, res.status) };
@@ -830,14 +926,24 @@ export async function commitCanonicalSettlement(
         body.revision !== input.expected_revision + 1 ||
         body.sequence !== events.at(-1)?.sequence
       ) return { ok: false, code: "SETTLEMENT_UNCERTAIN" };
-      input.on_committed_head?.({ ledger_head_digest: events.at(-1)?.digest ?? null });
+      input.on_committed_head?.({
+        ledger_head_digest: events.at(-1)?.digest ?? null,
+        state_digest: material.state_digest,
+        is_checkpoint: persistStateCheckpoint,
+        payload_bytes: payloadBytes,
+      });
       // JSONB stores the supplied outcome. Normalize the original to its wire
       // representation, the same form returned by a later receipt lookup.
       const outcome = JSON.parse(JSON.stringify(command.outcome)) as CommandResult;
       return parseReceipt({ ...body, outcome }, false);
     }
     if (body.idempotent !== true) {
-      input.on_committed_head?.({ ledger_head_digest: events.at(-1)?.digest ?? null });
+      input.on_committed_head?.({
+        ledger_head_digest: events.at(-1)?.digest ?? null,
+        state_digest: material.state_digest,
+        is_checkpoint: persistStateCheckpoint,
+        payload_bytes: payloadBytes,
+      });
     }
     return { ok: true, revision: Number(body.revision), sequence: Number(body.sequence), idempotent: body.idempotent === true };
   } catch {
