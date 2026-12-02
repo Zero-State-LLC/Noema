@@ -76,7 +76,7 @@ export function roomOverlayHtml(): string {
         <nav id="watch-room-exits" class="room-exits" aria-label="Room exits"></nav>
       </div>
       <div class="room-bar-right">
-        <button type="button" class="btn quiet room-follow-chip" id="watch-room-follow-chip" hidden></button>
+        <button type="button" class="btn quiet room-follow-chip" id="watch-room-follow-chip" aria-label="Clear followed resident" hidden></button>
         <button type="button" class="btn quiet room-ctrl-btn" id="watch-room-reset">Reset view</button>
         <button type="button" class="btn quiet room-ctrl-btn" id="watch-room-drawer-btn" aria-expanded="true" aria-controls="watch-room-drawer">Activity</button>
       </div>
