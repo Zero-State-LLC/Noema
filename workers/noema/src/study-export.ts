@@ -9,7 +9,13 @@
 
 import { canonicalWorldState } from "./canonical-state";
 import { sha256Hex, stableStringify } from "./genesis";
-import { EMAIL_SOURCE, compileSecretPatterns } from "./leak-patterns";
+import {
+  EMAIL_SOURCE,
+  MAX_LEAK_CHECK_LENGTH,
+  compileSecretPatterns,
+  hasSecretPattern,
+  normalizeForLeakCheck,
+} from "./leak-patterns";
 import { readWorldHead } from "./settle";
 import type { Env } from "./types";
 import type { WorldRuntime } from "./world-actions";
@@ -40,12 +46,17 @@ const PRIVATE_INBOX_RE =
 
 const VALUE_SECRET_PATTERNS: readonly RegExp[] = compileSecretPatterns("g");
 
-function hasSensitiveSecretPattern(value: string): boolean {
-  for (const pattern of VALUE_SECRET_PATTERNS) {
-    pattern.lastIndex = 0;
-    if (pattern.test(value)) return true;
+function hasDisallowedEmailNormalized(normalized: string): boolean {
+  EMAIL_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = EMAIL_RE.exec(normalized)) !== null) {
+    if (!ALLOWED_EMAIL_DOMAINS.has(match[1].toLowerCase())) return true;
   }
   return false;
+}
+
+function hasSensitiveSecretPattern(value: string): boolean {
+  return hasSecretPattern(value);
 }
 
 export type StudyExportBlocker =
@@ -151,17 +162,27 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 /** True when an entity-id key (inside an id-keyed container) is itself safe to export. */
 function isSafeIdKey(key: string): boolean {
   if (!key || isForbiddenStudyKey(key) || hasSensitiveSecretPattern(key)) return false;
-  EMAIL_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = EMAIL_RE.exec(key)) !== null) {
-    if (!ALLOWED_EMAIL_DOMAINS.has(match[1].toLowerCase())) return false;
-  }
-  return true;
+  if (key.length > MAX_LEAK_CHECK_LENGTH) return false;
+  const normalized = normalizeForLeakCheck(key);
+  if (normalized.length > MAX_LEAK_CHECK_LENGTH) return false;
+  return !hasDisallowedEmailNormalized(normalized);
 }
 
 /** Scrub PII/credential substrings inside an allowlisted string value, replacing matches with `[REDACTED]`. */
 function scrubSensitiveString(value: string, stats: ScrubState): string {
-  let out = value;
+  if (value.length > MAX_LEAK_CHECK_LENGTH) {
+    stats.redactedValueCount += 1;
+    return "[REDACTED]";
+  }
+  const normalized = normalizeForLeakCheck(value);
+  if (normalized.length > MAX_LEAK_CHECK_LENGTH) {
+    stats.redactedValueCount += 1;
+    return "[REDACTED]";
+  }
+  if (!hasSecretPattern(normalized) && !hasDisallowedEmailNormalized(normalized)) {
+    return value;
+  }
+  let out = normalized;
   for (const pattern of VALUE_SECRET_PATTERNS) {
     pattern.lastIndex = 0;
     out = out.replace(pattern, () => {
@@ -175,6 +196,11 @@ function scrubSensitiveString(value: string, stats: ScrubState): string {
     stats.redactedValueCount += 1;
     return "[REDACTED]";
   });
+  // Fail closed if nested/recombined fragments still match after one pass.
+  if (hasSecretPattern(out) || hasDisallowedEmailNormalized(out)) {
+    stats.redactedValueCount += 1;
+    return "[REDACTED]";
+  }
   return out;
 }
 
@@ -338,16 +364,19 @@ function scanValueForPrivacyViolations(
   idKeyed = false,
 ): void {
   if (typeof value === "string") {
-    EMAIL_RE.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = EMAIL_RE.exec(value)) !== null) {
-      const domain = match[1].toLowerCase();
-      if (!ALLOWED_EMAIL_DOMAINS.has(domain)) {
-        violations.push({ rule: "raw_email", path });
-        break;
-      }
+    if (value.length > MAX_LEAK_CHECK_LENGTH) {
+      violations.push({ rule: "session_or_callback_token", path });
+      return;
     }
-    if (hasSensitiveSecretPattern(value)) {
+    const normalized = normalizeForLeakCheck(value);
+    if (normalized.length > MAX_LEAK_CHECK_LENGTH) {
+      violations.push({ rule: "session_or_callback_token", path });
+      return;
+    }
+    if (hasDisallowedEmailNormalized(normalized)) {
+      violations.push({ rule: "raw_email", path });
+    }
+    if (hasSensitiveSecretPattern(normalized)) {
       violations.push({ rule: "session_or_callback_token", path });
     }
     return;

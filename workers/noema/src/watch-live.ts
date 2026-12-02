@@ -4,7 +4,7 @@
  */
 
 import { isHiddenRoom } from "./construction";
-import { hasSecretOrEmail } from "./leak-patterns";
+import { MAX_LEAK_CHECK_LENGTH, hasSecretOrEmail, normalizeForLeakCheck } from "./leak-patterns";
 import { ensureCulture, siteMarks, traditionStatus, type CultureState, type TraditionStatus } from "./culture";
 import { isPresentNow, isPublicActivityPlayer, type PresencePlayer } from "./ops";
 import { publicTitleLine, type PracticeState } from "./practice";
@@ -819,31 +819,39 @@ const RESERVED_SYSTEM_PLAYER_RE = /^player\.(?:reach-maint|tester|system-)/i;
 
 export function containsInternalId(text: string | undefined | null): boolean {
   if (!text) return false;
-  return INTERNAL_ID_RE.test(text);
+  if (text.length > MAX_LEAK_CHECK_LENGTH) return true;
+  const normalized = normalizeForLeakCheck(text);
+  if (normalized.length > MAX_LEAK_CHECK_LENGTH) return true;
+  return INTERNAL_ID_RE.test(normalized);
 }
 
 export function containsPublicLeak(text: string | undefined | null): boolean {
   if (!text) return false;
-  return INTERNAL_ID_RE.test(text) || hasSecretOrEmail(text);
+  return hasSecretOrEmail(text) || containsInternalId(text);
 }
 
 function sanitizePublicLabel(raw: string | undefined | null): string | undefined {
-  const cleaned = String(raw || "")
+  const rawStr = String(raw || "");
+  if (!rawStr.trim() || containsPublicLeak(rawStr)) return undefined;
+  const cleaned = rawStr
     .replace(/[\u0000-\u001f\u007f]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   if (!cleaned || containsPublicLeak(cleaned)) return undefined;
-  return cleaned.slice(0, 64);
+  const cut = cleaned.slice(0, 64);
+  return containsPublicLeak(cut) ? undefined : cut;
 }
 
 function sanitizePublicSpeech(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
+  if (!raw.trim() || containsPublicLeak(raw)) return undefined;
   const cleaned = raw
     .replace(/[\u0000-\u001f\u007f]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   if (!cleaned || containsPublicLeak(cleaned)) return undefined;
-  return cleaned.slice(0, 180);
+  const cut = cleaned.slice(0, 180);
+  return containsPublicLeak(cut) ? undefined : cut;
 }
 
 export function verbForEvent(ev: WatchSourceEvent, projectionId?: string | null): string {
@@ -1029,12 +1037,17 @@ function sourceToWatchEvent(
   // RFC-0132 pins RESTORE/VEST/PROMOTE recent_events items free of entity labels/class names.
   const targetLabel = rfc0132Act ? undefined : resolvePublicTargetLabel(located, publicRooms, publicRoomId);
   const rawCause = explicitWatchCause(ev.payload);
-  const causedBy =
+  const normalizedCause =
+    rawCause && rawCause.length <= MAX_LEAK_CHECK_LENGTH ? normalizeForLeakCheck(rawCause) : null;
+  const candidateCause =
     rawCause &&
-    !/\b(?:player|ctrl|controller|device|sess)\./i.test(rawCause) &&
+    normalizedCause !== null &&
+    normalizedCause.length <= MAX_LEAK_CHECK_LENGTH &&
+    !/\b(?:player|ctrl|controller|device|sess)\./i.test(normalizedCause) &&
     !hasSecretOrEmail(rawCause)
       ? rawCause.slice(0, 80)
       : undefined;
+  const causedBy = candidateCause && !hasSecretOrEmail(candidateCause) ? candidateCause : undefined;
   return {
     sequence: ev.sequence,
     cycle: ev.cycle ?? 0,

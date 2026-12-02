@@ -1,6 +1,6 @@
 /** Read-only PLAY traces from existing world residue. No new events. */
 
-import { hasSecretOrEmail } from "./leak-patterns";
+import { MAX_LEAK_CHECK_LENGTH, hasSecretOrEmail, normalizeForLeakCheck } from "./leak-patterns";
 import type { ObservationTrace } from "./types";
 
 export type PlayTraceKind = "scar" | "construction" | "notice";
@@ -76,13 +76,25 @@ function sanitizeInlineText(raw: string): string {
     .trim();
 }
 
-function publicOrgName(raw: string): string {
-  return sanitizeInlineText(raw)
+function publicOrgName(raw: string, allowOrgIdPrefix = false): string {
+  const rawStr = String(raw || "");
+  if (!rawStr.trim()) return "";
+  // Raw-text-first check BEFORE stripping `org.`, replacing `[_-]+` with spaces,
+  // or slicing to 48 chars so tokens like `sk-proj-...` or `nma_...` cannot evade detection.
+  if (hasSecretOrEmail(rawStr)) return "";
+  const rawForId = allowOrgIdPrefix ? rawStr.replace(/^\s*org\./i, "") : rawStr;
+  if (containsSensitiveTraceLeak(rawForId)) return "";
+  const sanitized = sanitizeInlineText(rawStr);
+  if (!sanitized || hasSecretOrEmail(sanitized)) return "";
+  const sanitizedForId = allowOrgIdPrefix ? sanitized.replace(/^org\./i, "") : sanitized;
+  if (containsSensitiveTraceLeak(sanitizedForId)) return "";
+  const cleaned = sanitized
     .replace(/^org\./i, "")
     .replace(/[_-]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 48);
+  return !cleaned || containsSensitiveTraceLeak(cleaned) ? "" : cleaned;
 }
 
 /** Bind later Feature D families (rumor / insignia / memorial) to a room from canonical state. */
@@ -108,19 +120,25 @@ export function laterTraceInputs(input: LaterTraceInput): Pick<
   const vacant_offices: NonNullable<TraceRoom["vacant_offices"]> = [];
   // Canonical records may be reconstructed in a different insertion order.
   // Sort before display-name deduplication so its provenance is stable too.
+  const orgDisplay = (org: LaterTraceOrg) =>
+    org.name ? publicOrgName(org.name) : publicOrgName(org.org_id, true);
   const orgs = [...(input.orgs || [])].sort((a, b) =>
-    publicOrgName(a.name || a.org_id).localeCompare(publicOrgName(b.name || b.org_id)) ||
+    orgDisplay(a).localeCompare(orgDisplay(b)) ||
     a.org_id.localeCompare(b.org_id));
   for (const org of orgs) {
     if (!orgIds.has(org.org_id)) continue;
-    const name = publicOrgName(org.name || org.org_id);
+    const name = orgDisplay(org);
     if (!name) continue;
     if (!org_marks.some((m) => m.name === name)) org_marks.push({ org_id: org.org_id, name });
     for (const office of Object.values(org.offices || {}).sort((a, b) =>
       sanitizeInlineText(a.display_name || "").localeCompare(sanitizeInlineText(b.display_name || "")))) {
       if (String(office.status || "").toUpperCase() !== "VACANT") continue;
-      const office_name = sanitizeInlineText(office.display_name || "").slice(0, 48);
-      if (!office_name) continue;
+      const rawOffice = String(office.display_name || "");
+      if (containsSensitiveTraceLeak(rawOffice)) continue;
+      const fullOffice = sanitizeInlineText(rawOffice);
+      if (!fullOffice || containsSensitiveTraceLeak(fullOffice)) continue;
+      const office_name = fullOffice.slice(0, 48);
+      if (!office_name || containsSensitiveTraceLeak(office_name)) continue;
       vacant_offices.push({ org_id: org.org_id, org_name: name, office_name });
     }
   }
@@ -136,26 +154,30 @@ const PUBLIC_TRACE_INTERNAL_ID_RE =
 
 export function containsSensitiveTraceLeak(raw: string | undefined | null): boolean {
   if (!raw) return false;
-  return PUBLIC_TRACE_INTERNAL_ID_RE.test(raw) || hasSecretOrEmail(raw);
+  if (raw.length > MAX_LEAK_CHECK_LENGTH) return true;
+  if (hasSecretOrEmail(raw)) return true;
+  const normalized = normalizeForLeakCheck(raw);
+  if (normalized.length > MAX_LEAK_CHECK_LENGTH) return true;
+  return PUBLIC_TRACE_INTERNAL_ID_RE.test(normalized);
 }
 
 function publicText(raw: string): string {
+  // Check the raw string BEFORE any rewriting, ANSI stripping, or clipping.
+  if (!raw || containsSensitiveTraceLeak(raw)) return "";
   const full = sanitizeInlineText(raw);
-  // Check the whole string first: a cut at 160 must never hide part of a token.
+  // Check the whole sanitized string BEFORE slicing at 160 so a cut cannot hide a token.
   if (!full || containsSensitiveTraceLeak(full)) return "";
   const cleaned = full.slice(0, 160);
   return containsSensitiveTraceLeak(cleaned) ? "" : cleaned;
 }
 
 export function safePlateHandle(raw: string | undefined): string | null {
-  const h = String(raw || "")
-    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
-    .replace(/\s+/g, " ")
-    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "")
-    .trim()
-    .slice(0, 32);
-  if (!h) return null;
-  if (/(?:player|entity|ctrl)\./i.test(h) || containsSensitiveTraceLeak(h)) return null;
+  const rawStr = String(raw || "");
+  if (!rawStr.trim() || containsSensitiveTraceLeak(rawStr)) return null;
+  const full = sanitizeInlineText(rawStr);
+  if (!full || /(?:player|entity|ctrl)\./i.test(full) || containsSensitiveTraceLeak(full)) return null;
+  const h = full.slice(0, 32);
+  if (!h || /(?:player|entity|ctrl)\./i.test(h) || containsSensitiveTraceLeak(h)) return null;
   return h;
 }
 
@@ -186,6 +208,7 @@ export function projectRoomTraces(room: TraceRoom | null | undefined): Projected
     .filter(isScar)
     .sort(byEntity);
   for (const e of scars) {
+    if (containsSensitiveTraceLeak(e.label)) continue;
     add("scar", `A scar remains (${e.label}).`, {
       kind: "entity",
       entity_id: String(e.entity_id || ""),
@@ -210,6 +233,7 @@ export function projectRoomTraces(room: TraceRoom | null | undefined): Projected
     .filter((e) => e.in_progress === true)
     .sort(byEntity);
   for (const e of works) {
+    if (containsSensitiveTraceLeak(e.label)) continue;
     add("construction", `Work is unfinished (${e.label}).`, {
       kind: "entity",
       entity_id: String(e.entity_id || ""),
@@ -221,6 +245,9 @@ export function projectRoomTraces(room: TraceRoom | null | undefined): Projected
     .filter((e) => e.unclaimed === true && !isScar(e))
     .sort(byEntity);
   for (const e of abandoned) {
+    // Raw-text-first check BEFORE replacing `-` with spaces so hyphenated keys
+    // such as `sk-proj-...` cannot evade leak detection.
+    if (containsSensitiveTraceLeak(e.label)) continue;
     add("construction", `The ${String(e.label).replace(/-/g, " ")} is unclaimed.`, {
       kind: "entity",
       entity_id: String(e.entity_id || ""),
@@ -253,8 +280,12 @@ export function projectRoomTraces(room: TraceRoom | null | undefined): Projected
     a.org_id.localeCompare(b.org_id) ||
     sanitizeInlineText(a.office_name).localeCompare(sanitizeInlineText(b.office_name)))) {
     const org_name = publicOrgName(seat.org_name);
-    const office_name = sanitizeInlineText(seat.office_name || "").slice(0, 48);
-    if (!org_name || !office_name) continue;
+    const rawOffice = String(seat.office_name || "");
+    if (!org_name || containsSensitiveTraceLeak(rawOffice)) continue;
+    const fullOffice = sanitizeInlineText(rawOffice);
+    if (!fullOffice || containsSensitiveTraceLeak(fullOffice)) continue;
+    const office_name = fullOffice.slice(0, 48);
+    if (!office_name || containsSensitiveTraceLeak(office_name)) continue;
     add("notice", `${office_name} of ${org_name} stands vacant.`, {
       kind: "org",
       org_id: seat.org_id,

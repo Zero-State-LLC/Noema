@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { commandReceiptBinding, commitCanonicalSettlement, getCommandHead, readWorldHead } from "../src/settle";
+import {
+  HEAD_READ_BACKOFF_CAP_MS,
+  HEAD_READ_TIMEOUT_MS,
+  commandReceiptBinding,
+  commitCanonicalSettlement,
+  getCommandHead,
+  readWorldHead,
+} from "../src/settle";
 import { NoemaWorldDO } from "../src/world-do";
 import type { CommandEnvelope, CommandResult, Env, PlayerPrincipal } from "../src/types";
 import type { WorldRuntime } from "../src/world-actions";
@@ -315,5 +322,92 @@ describe("command receipt follow-ups", () => {
     expect(await watch()).toMatchObject({ sequence: 2 });
     expect(sql.fullHeadReads()).toBe(fullReads);
     expect(values.get("world_meta")).toMatchObject({ revision: 2 });
+  });
+
+  it("aborts a hung single-flight WATCH head read on timeout and transitions waiters into bounded backoff (#1032 item 3)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
+    try {
+      const { watch } = createObject();
+      const signals: AbortSignal[] = [];
+      let hang = true;
+      const fence = { revision: 1, sequence: 1, writer_generation: "do.1", ledger_head_digest: null };
+      const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.signal) signals.push(init.signal);
+        if (!hang) return Promise.resolve(Response.json([fence]));
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(init.signal?.reason ?? new DOMException("aborted", "AbortError"));
+          });
+        });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      // Four concurrent WATCH readers share one hung head read.
+      const pending = Promise.all([watch(), watch(), watch(), watch()]);
+      await vi.advanceTimersByTimeAsync(HEAD_READ_TIMEOUT_MS - 1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(signals).toHaveLength(1);
+      expect(signals[0].aborted).toBe(false);
+
+      // At the timeout boundary, the AbortController fires and all waiters unblock cleanly.
+      await vi.advanceTimersByTimeAsync(1);
+      expect(signals[0].aborted).toBe(true);
+      const responses = await pending;
+      for (const body of responses) {
+        expect(body).toMatchObject({ error: { code: "SETTLEMENT_RESYNC" } });
+      }
+      expect(vi.getTimerCount()).toBe(0);
+
+      // Immediately after timeout, WATCH is in 1s backoff and fails fast without calling fetch.
+      await vi.advanceTimersByTimeAsync(500);
+      expect(await watch()).toMatchObject({ error: { code: "SETTLEMENT_RESYNC" } });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Once backoff elapses and upstream recovers, WATCH probes once, cleans up its timer, and serves.
+      hang = false;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(await watch()).toMatchObject({ sequence: 1 });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("doubles WATCH verification backoff (1s -> 2s -> 4s -> 8s -> 16s -> 30s -> 30s) and holds strictly at the 30s cap (#1032 item 3)", async () => {
+    const { watch } = createObject();
+    const sql = fakeCanonicalSql();
+    vi.stubGlobal("fetch", sql.fetch);
+    let now = 1_800_000_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const expectedDelays = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000];
+      expect(HEAD_READ_BACKOFF_CAP_MS).toBe(30_000);
+      sql.failHeadReads(expectedDelays.length);
+
+      let expectedReads = 0;
+      for (const delay of expectedDelays) {
+        // Trigger a failed probe.
+        expect(await watch()).toMatchObject({ error: { code: "SETTLEMENT_RESYNC" } });
+        expectedReads += 1;
+        expect(sql.headReads()).toBe(expectedReads);
+
+        // 1ms before backoff expires: must fail fast with zero upstream reads.
+        now += delay - 1;
+        expect(await watch()).toMatchObject({ error: { code: "SETTLEMENT_RESYNC" } });
+        expect(sql.headReads()).toBe(expectedReads);
+
+        // Exactly at the backoff boundary: next iteration is allowed to probe.
+        now += 1;
+      }
+
+      // Next probe succeeds and resets backoff cleanly.
+      expect(await watch()).toMatchObject({ sequence: 1 });
+      expect(sql.headReads()).toBe(expectedReads + 1);
+      expect(sql.fullHeadReads()).toBe(0);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });

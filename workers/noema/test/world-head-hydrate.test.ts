@@ -5,6 +5,8 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  HEAD_READ_BACKOFF_CAP_MS,
+  HEAD_READ_TIMEOUT_MS,
   commitAdoptedLiveHead,
   getWorldHead,
   readWorldHead,
@@ -261,6 +263,60 @@ describe("head-read 5xx / 57014 backoff and circuit breaker", () => {
     const follow = await readWorldHead(env(), "world.a", { mode: "meta" });
     expect(follow.ok).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("aborts a hung readWorldHead fetch at HEAD_READ_TIMEOUT_MS and caps circuit backoff at 30s", async () => {
+    vi.useFakeTimers();
+    const now = { t: 10_000 };
+    configureWorldHeadReadForTests({
+      now: () => now.t,
+      sleep: async () => {},
+      random: () => 1, // max equal-jitter factor = 1.0 -> exact 1s, 2s, 4s, 8s, 16s, 30s, 30s
+    });
+    try {
+      const signals: AbortSignal[] = [];
+      const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.signal) signals.push(init.signal);
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(init.signal?.reason ?? new DOMException("aborted", "AbortError"));
+          });
+        });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      // First hung read aborts on timeout and opens the 1s circuit.
+      const pending = readWorldHead(env(), "world.hung", { mode: "meta" });
+      await vi.advanceTimersByTimeAsync(HEAD_READ_TIMEOUT_MS);
+      const first = await pending;
+      expect(first).toEqual({ ok: false, code: "SETTLEMENT_RESYNC" });
+      expect(signals[0]?.aborted).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+
+      // Verify exact progression 1s -> 2s -> 4s -> 8s -> 16s -> 30s -> 30s across subsequent 504 failures.
+      fetchMock.mockImplementation(async () => jsonRes({ message: "timeout" }, 504));
+      const expectedDelays = [1_000, 2_000, 4_000, 8_000, 16_000, HEAD_READ_BACKOFF_CAP_MS, HEAD_READ_BACKOFF_CAP_MS];
+      let calls = 1;
+      for (const delay of expectedDelays) {
+        now.t += delay - 1;
+        expect(await readWorldHead(env(), "world.hung", { mode: "meta" })).toEqual({
+          ok: false,
+          code: "SETTLEMENT_RESYNC",
+        });
+        expect(fetchMock).toHaveBeenCalledTimes(calls);
+
+        now.t += 1;
+        expect(await readWorldHead(env(), "world.hung", { mode: "meta" })).toEqual({
+          ok: false,
+          code: "SETTLEMENT_RESYNC",
+        });
+        calls += 1;
+        expect(fetchMock).toHaveBeenCalledTimes(calls);
+      }
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
