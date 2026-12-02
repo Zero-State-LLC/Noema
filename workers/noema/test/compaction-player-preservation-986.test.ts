@@ -35,12 +35,22 @@ function harness() {
   const state = {
     storage: {
       async get(key: string) { return structuredClone(bag.get(key)); },
-      async put(key: string, value: unknown) {
-        if (key === "world") {
+      async put(keyOrEntries: string | Record<string, unknown>, value?: unknown) {
+        if (typeof keyOrEntries === "string") {
+          if (keyOrEntries === "world") {
+            worldPuts++;
+            if (failures > 0) { failures--; throw new Error("string or blob too big: SQLITE_TOOBIG"); }
+          }
+          bag.set(keyOrEntries, structuredClone(value));
+          return;
+        }
+        if ("world" in keyOrEntries) {
           worldPuts++;
           if (failures > 0) { failures--; throw new Error("string or blob too big: SQLITE_TOOBIG"); }
         }
-        bag.set(key, structuredClone(value));
+        for (const [k, v] of Object.entries(keyOrEntries)) {
+          bag.set(k, structuredClone(v));
+        }
       },
       async setAlarm() {}, async deleteAlarm() {}, async getAlarm() { return null; },
     },
