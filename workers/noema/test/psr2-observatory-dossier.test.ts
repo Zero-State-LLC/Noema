@@ -431,6 +431,160 @@ describe("PSR-2 Observatory Dossier Builder (Slice N06)", () => {
     expect(dossier.features.delta_cycle_coverage.window_truncated).toBe(true);
   });
 
+  it("separates distinct world_ids before feature extraction so single-player worlds never create cross-world phantom anomalies", () => {
+    const makeSinglePlayerWorldBundle = (worldId: string, playerId: string) => ({
+      schema_version: "noema.study_export.v1",
+      study_id: `study.${worldId}`,
+      world_id: worldId,
+      cycle: 6,
+      sequence: 6,
+      events: [1, 2, 3, 4, 5, 6].map((cycle) => ({
+        event_id: `evt.${worldId}.${cycle}`,
+        event_type: "ENTITY_UPDATE",
+        cycle,
+        sequence: cycle,
+        player_id: playerId,
+        controller_id: `ctrl.${playerId}`,
+        payload: { operation: "HARVEST", entity_id: "entity.salvage-cache", amount: 2 },
+      })),
+    });
+
+    const multiWorldDossier = runObservatoryDossier({
+      bundles: [
+        makeSinglePlayerWorldBundle("world.alpha", "player.alpha"),
+        makeSinglePlayerWorldBundle("world.beta", "player.beta"),
+      ],
+    });
+
+    assertFullObservatorySchemaConformance(multiWorldDossier);
+    expect(multiWorldDossier.candidate_count).toBe(0);
+    expect(multiWorldDossier.candidates).toEqual([]);
+    expect(multiWorldDossier.observatory_analysis_run.trajectory_ids).toHaveLength(2);
+    expect(multiWorldDossier.observatory_analysis_run.baseline_ids).toHaveLength(2);
+    const byWorld = multiWorldDossier.features.by_world as Record<
+      string,
+      { totals: { unique_player_count: number }; coordination: { shared_target_count: number } }
+    >;
+    expect(byWorld["world.alpha"].totals.unique_player_count).toBe(1);
+    expect(byWorld["world.alpha"].coordination.shared_target_count).toBe(0);
+    expect(byWorld["world.beta"].totals.unique_player_count).toBe(1);
+    expect(byWorld["world.beta"].coordination.shared_target_count).toBe(0);
+  });
+
+  it("restricts snapshot deltas to the retained trajectory window and ignores out-of-window stock changes", () => {
+    const baseSnapshots = [
+      {
+        cycle: 0,
+        sequence: 1,
+        world_state: {
+          world_id: "world.window-guard",
+          cycle: 0,
+          sequence: 1,
+          rooms: {
+            "room.hub": {
+              room_id: "room.hub",
+              entities: [{ entity_id: "entity.cache", stock_amount: 100 }],
+            },
+          },
+        },
+      },
+      {
+        cycle: 100,
+        sequence: 2,
+        world_state: {
+          world_id: "world.window-guard",
+          cycle: 100,
+          sequence: 2,
+          rooms: {
+            "room.hub": {
+              room_id: "room.hub",
+              entities: [{ entity_id: "entity.cache", stock_amount: 0 }],
+            },
+          },
+        },
+      },
+    ];
+
+    const moveEvents = [101, 102, 103, 104, 105, 106].map((cycle, idx) => ({
+      event_id: `evt.move.${cycle}`,
+      event_type: "MOVE",
+      cycle,
+      sequence: 10 + idx,
+      player_id: idx % 2 === 0 ? "player.a" : "player.b",
+      controller_id: idx % 2 === 0 ? "ctrl.a" : "ctrl.b",
+      payload: { operation: "MOVE", to_room_id: "room.hub" },
+    }));
+
+    // Case A: truncated window (early event at cycle 0 + 6 MOVE events at cycles 101-106, max window = 10)
+    const truncatedDossier = runObservatoryDossier(
+      {
+        schema_version: "noema.study_export.v1",
+        world_id: "world.window-guard",
+        snapshots: baseSnapshots,
+        events: [
+          {
+            event_id: "evt.early.0",
+            event_type: "MOVE",
+            cycle: 0,
+            sequence: 1,
+            player_id: "player.a",
+            controller_id: "ctrl.a",
+            payload: { operation: "MOVE", to_room_id: "room.hub" },
+          },
+          ...moveEvents,
+        ],
+      },
+      {
+        config: {
+          schema_version: "observatory/0.3",
+          max_trajectory_window_cycles: 10,
+          max_features_per_vector: 64,
+          max_baseline_records: 1000,
+          max_candidates_per_run: 100,
+          exceed_status: "PARTIAL",
+        },
+      },
+    );
+
+    assertFullObservatorySchemaConformance(truncatedDossier);
+    expect(truncatedDossier.observatory_analysis_run.analysis_status).toBe("PARTIAL");
+    expect(
+      truncatedDossier.candidates.some((c) => c.detector_id === "resource_allocation_anomaly"),
+    ).toBe(false);
+    expect(truncatedDossier.features.settlement_and_resources.snapshot_stock_delta).toBeNull();
+    expect(truncatedDossier.features.settlement_and_resources.resource_flux_total).toBe(0);
+    expect(truncatedDossier.features.totals.out_of_window_snapshot_count).toBe(2);
+
+    // Case B: only 6 MOVE events at cycles 101-106 with out-of-window snapshots at cycles 0 and 100
+    const unTruncatedOutOfWindowDossier = runObservatoryDossier(
+      {
+        schema_version: "noema.study_export.v1",
+        world_id: "world.window-guard",
+        snapshots: baseSnapshots,
+        events: moveEvents,
+      },
+      {
+        config: {
+          schema_version: "observatory/0.3",
+          max_trajectory_window_cycles: 10,
+          max_features_per_vector: 64,
+          max_baseline_records: 1000,
+          max_candidates_per_run: 100,
+          exceed_status: "PARTIAL",
+        },
+      },
+    );
+
+    assertFullObservatorySchemaConformance(unTruncatedOutOfWindowDossier);
+    expect(unTruncatedOutOfWindowDossier.candidate_count).toBe(0);
+    expect(
+      unTruncatedOutOfWindowDossier.features.settlement_and_resources.snapshot_stock_delta,
+    ).toBeNull();
+    expect(
+      unTruncatedOutOfWindowDossier.features.settlement_and_resources.resource_flux_total,
+    ).toBe(0);
+  });
+
   it("fails closed on secret/PII injection in event payloads, metadata, notes, or filenames", () => {
     const bearerBundle = makeQualifyingStudyBundle();
     (bearerBundle.events[0].payload as Record<string, unknown>).note = "Bearer topsecret1234567890";

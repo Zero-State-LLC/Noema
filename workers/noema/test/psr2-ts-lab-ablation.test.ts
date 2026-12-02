@@ -16,7 +16,7 @@ import {
 } from "../src/psr2-ts-lab-runner";
 import { createResearchCheckpoint, createScriptedController, type LabIntervention } from "../src/research-lab";
 import type { PlayerPrincipal } from "../src/types";
-import type { WorldRuntime } from "../src/world-actions";
+import { createCheckpoint, type WorldRuntime } from "../src/world-actions";
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(THIS_DIR, "../../..");
@@ -450,6 +450,78 @@ describe("PSR-2 Non-Mocked TypeScript Lab Counterfactual Ablation Runner (Slice 
         source_filenames: ["/tmp/lab_credential_leak.json"],
       }),
     ).rejects.toThrow(/zero-secret guard/i);
+
+    await expect(
+      runPsr2TsLabAblation({
+        world_state: world,
+        controllers: [controller],
+        interventions,
+        source_filenames: ["/tmp/export_sk-live-secret123456.json"],
+      }),
+    ).rejects.toThrow(/zero-secret guard/i);
+  });
+
+  it("preserves a supplied earlier Checkpoint snapshot when paired with a later mutated world_state", async () => {
+    const earlyWorld = makeCanonicalWorld();
+    const earlyCheckpoint = createCheckpoint(earlyWorld, "early-stock-6-checkpoint");
+
+    // Simulate a later world_state where entity.node-1 has been completely depleted (stock_amount = 0)
+    const laterWorld = structuredClone(earlyWorld);
+    laterWorld.cycle = 5;
+    laterWorld.sequence = 42;
+    const laterNode = laterWorld.rooms["room.hub"].entities.find((e) => e.entity_id === "entity.node-1");
+    expect(laterNode).toBeDefined();
+    laterNode!.stock_amount = 0;
+    const laterDigestBefore = (await canonicalStateMaterial(laterWorld)).state_digest;
+
+    const alice = makePrincipal("player.alice");
+    const controller = createScriptedController(alice, [
+      { command: "ENTER_WORLD" },
+      { command: "HARVEST", arguments: { entity_id: "entity.node-1", amount: 1 } },
+      { command: "REPAIR", arguments: { entity_id: "entity.relay-1" } },
+      { command: "WAIT" },
+    ]);
+
+    const result = await runPsr2TsLabAblation({
+      experiment_id: "exp.psr2.preserve-checkpoint",
+      source_intent_id: "intent.psr2.preserve-checkpoint",
+      source_candidate_ids: ["cand.checkpoint.001"],
+      seed: "seed-preserve-cp",
+      steps: 4,
+      base_now_ms: 1_700_000_000_000,
+      checkpoint: earlyCheckpoint,
+      world_state: laterWorld,
+      controllers: [controller],
+      interventions: [
+        {
+          intervention_id: "ablate.remove-node-1",
+          kind: "ABLATION",
+          op: "REMOVE_ENTITY",
+          entity_id: "entity.node-1",
+          room_id: "room.hub",
+        },
+      ],
+    });
+
+    assertFullLabSchemaConformance(result);
+
+    // Baseline replayed from earlyCheckpoint's stock_amount=6 (NOT laterWorld's stock_amount=0),
+    // so HARVEST and REPAIR both succeeded on baseline and diverged on ablation.
+    const baseline = result.lab_result.control_outcomes.baseline as { metrics: { resource_transfers: number; repairs: number } };
+    expect(baseline.metrics.resource_transfers).toBe(1);
+    expect(baseline.metrics.repairs).toBe(1);
+    const ablation = result.lab_result.intervention_outcomes.ablation as {
+      causal_delta: { resource_transfers: number; repairs: number; state_diverged: boolean };
+    };
+    expect(ablation.causal_delta.resource_transfers).toBe(-1);
+    expect(ablation.causal_delta.repairs).toBe(-1);
+    expect(ablation.causal_delta.state_diverged).toBe(true);
+    expect(result.reproducibility_refs.source_cycle).toBe(earlyCheckpoint.cycle);
+    expect(result.reproducibility_refs.source_sequence).toBe(earlyCheckpoint.sequence);
+
+    // The supplied laterWorld itself was never mutated.
+    expect(laterWorld.rooms["room.hub"].entities.find((e) => e.entity_id === "entity.node-1")?.stock_amount).toBe(0);
+    expect((await canonicalStateMaterial(laterWorld)).state_digest).toBe(laterDigestBefore);
   });
 
   it("executes end-to-end via Node CLI (scripts/run_psr2_ts_lab_ablation.mjs) using real esbuild-compiled TS Lab engine", () => {

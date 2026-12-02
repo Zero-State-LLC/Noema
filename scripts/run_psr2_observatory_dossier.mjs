@@ -384,7 +384,14 @@ function extractNormalizedEvents(input, eligibilityLedger) {
       }
     }
     if (isPlainObject(bundle.world_state)) {
+      const snapWorldId = isNonEmptyString(bundle.world_state.world_id)
+        ? bundle.world_state.world_id.trim()
+        : isNonEmptyString(bundle.world_id)
+          ? bundle.world_id.trim()
+          : "world.unknown";
+      worldIds.add(snapWorldId);
       snapshots.push({
+        world_id: snapWorldId,
         cycle: Number.isInteger(bundle.cycle)
           ? bundle.cycle
           : Number.isInteger(bundle.world_state.cycle)
@@ -402,7 +409,16 @@ function extractNormalizedEvents(input, eligibilityLedger) {
       for (const snap of bundle.snapshots) {
         if (!isPlainObject(snap)) continue;
         const ws = isPlainObject(snap.world_state) ? snap.world_state : snap;
+        const snapWorldId = isNonEmptyString(snap.world_id)
+          ? snap.world_id.trim()
+          : isNonEmptyString(ws.world_id)
+            ? ws.world_id.trim()
+            : isNonEmptyString(bundle.world_id)
+              ? bundle.world_id.trim()
+              : "world.unknown";
+        worldIds.add(snapWorldId);
         snapshots.push({
+          world_id: snapWorldId,
           cycle: Number.isInteger(snap.cycle) ? snap.cycle : Number.isInteger(ws.cycle) ? ws.cycle : 0,
           sequence: Number.isInteger(snap.sequence)
             ? snap.sequence
@@ -685,12 +701,22 @@ function extractTrajectoryFeatures(events, snapshots, config) {
     }
   }
 
-  // Extract snapshot institutional & resource deltas.
+  // Extract snapshot institutional & resource deltas strictly within the retained
+  // trajectory event window (`[startCycle, endCycle]`). Out-of-window snapshots are
+  // never allowed to inject resource flux or institutional activity into a truncated window.
+  const inWindowSnapshots =
+    windowedEvents.length > 0
+      ? snapshots.filter((s) => s.cycle >= startCycle && s.cycle <= endCycle)
+      : [];
+  const outOfWindowSnapshotCount = snapshots.length - inWindowSnapshots.length;
+
   let snapshotOrganizations = 0;
   let snapshotOffices = 0;
   let snapshotAgreements = 0;
-  let snapshotStockDelta = 0;
-  let snapshotConditionDelta = 0;
+  /** @type {number | null} */
+  let snapshotStockDelta = null;
+  /** @type {number | null} */
+  let snapshotConditionDelta = null;
 
   const summarizeSnapshot = (ws) => {
     const orgCount = isPlainObject(ws.organizations) ? Object.keys(ws.organizations).length : 0;
@@ -715,13 +741,13 @@ function extractTrajectoryFeatures(events, snapshots, config) {
     return { orgCount, officeCount, agrCount, totalStock, totalCondition };
   };
 
-  if (snapshots.length > 0) {
-    const firstSnap = summarizeSnapshot(snapshots[0].world_state);
-    const lastSnap = summarizeSnapshot(snapshots[snapshots.length - 1].world_state);
+  if (inWindowSnapshots.length > 0) {
+    const firstSnap = summarizeSnapshot(inWindowSnapshots[0].world_state);
+    const lastSnap = summarizeSnapshot(inWindowSnapshots[inWindowSnapshots.length - 1].world_state);
     snapshotOrganizations = lastSnap.orgCount;
     snapshotOffices = lastSnap.officeCount;
     snapshotAgreements = lastSnap.agrCount;
-    if (snapshots.length >= 2) {
+    if (inWindowSnapshots.length >= 2) {
       snapshotStockDelta = round6(lastSnap.totalStock - firstSnap.totalStock);
       snapshotConditionDelta = round6(lastSnap.totalCondition - firstSnap.totalCondition);
     }
@@ -758,8 +784,8 @@ function extractTrajectoryFeatures(events, snapshots, config) {
       repairEvents +
       constructEvents +
       resourceTransfers +
-      Math.abs(snapshotStockDelta) +
-      (Math.abs(snapshotConditionDelta) > 0 ? 1 : 0),
+      (snapshotStockDelta !== null ? Math.abs(snapshotStockDelta) : 0) +
+      (snapshotConditionDelta !== null && Math.abs(snapshotConditionDelta) > 0 ? 1 : 0),
   );
 
   const perPlayer = Array.from(playersMap.values())
@@ -805,7 +831,8 @@ function extractTrajectoryFeatures(events, snapshots, config) {
         event_count: windowedEvents.length,
         consequential_event_count: consequentialCount,
         unique_player_count: perPlayer.length,
-        snapshot_count: snapshots.length,
+        snapshot_count: inWindowSnapshots.length,
+        out_of_window_snapshot_count: outOfWindowSnapshotCount,
       },
       coordination: {
         agreements_formed: agreementsFormed,
@@ -1213,20 +1240,89 @@ export function runObservatoryDossier(input, options = {}) {
         : sha256Digest(ledger);
   }
 
-  const primaryWorldId = worldIds[0] || "world.unknown";
-  const trajectoryIds =
-    normalizedEvents.length > 0
-      ? [
-          `traj.${sanitizeIdFragment(primaryWorldId)}.${normalizedEvents[0].cycle}-${normalizedEvents[normalizedEvents.length - 1].cycle}.${normalizedEventsDigest.slice(7, 15)}`,
-        ]
-      : [];
-  const baselineId = `base.self_history.${sanitizeIdFragment(primaryWorldId)}`;
-  const baselineIds = [baselineId];
+  const activeWorldIds = worldIds.length > 0 ? worldIds : ["world.unknown"];
+  const primaryWorldId = activeWorldIds[0];
+
+  // Partition events and snapshots strictly by `world_id` BEFORE extracting features
+  // or running detectors so distinct worlds never create cross-world phantom interactions.
+  /** @type {Map<string, any[]>} */
+  const eventsByWorld = new Map();
+  /** @type {Map<string, any[]>} */
+  const snapshotsByWorld = new Map();
+  for (const wid of activeWorldIds) {
+    eventsByWorld.set(wid, []);
+    snapshotsByWorld.set(wid, []);
+  }
+  for (const ev of normalizedEvents) {
+    const wid = ev.world_id || "world.unknown";
+    if (!eventsByWorld.has(wid)) eventsByWorld.set(wid, []);
+    eventsByWorld.get(wid).push(ev);
+  }
+  for (const snap of snapshots) {
+    const wid = snap.world_id || "world.unknown";
+    if (!snapshotsByWorld.has(wid)) snapshotsByWorld.set(wid, []);
+    snapshotsByWorld.get(wid).push(snap);
+  }
+
+  /** @type {string[]} */
+  const trajectoryIds = [];
+  /** @type {string[]} */
+  const baselineIds = [];
+  /** @type {Record<string, any>} */
+  const byWorldFeatures = {};
+  const evaluatedDetectors = [
+    "coordination_anomaly",
+    "resource_allocation_anomaly",
+    "social_topology_anomaly",
+    "frequency_anomaly",
+  ];
+  /** @type {any[]} */
+  const allCandidates = [];
+  let anyWindowExceeded = false;
+
+  for (const wid of activeWorldIds) {
+    const wEvents = eventsByWorld.get(wid) || [];
+    const wSnapshots = snapshotsByWorld.get(wid) || [];
+    const wBaselineId = `base.self_history.${sanitizeIdFragment(wid)}`;
+    baselineIds.push(wBaselineId);
+
+    const { windowExceeded: wWindowExceeded, features: wFeatures } = extractTrajectoryFeatures(
+      wEvents,
+      wSnapshots,
+      config,
+    );
+    if (wWindowExceeded) anyWindowExceeded = true;
+    byWorldFeatures[wid] = wFeatures;
+
+    if (wEvents.length > 0) {
+      const wEventsDigest = sha256Digest(wEvents);
+      const wTrajId = `traj.${sanitizeIdFragment(wid)}.${wEvents[0].cycle}-${wEvents[wEvents.length - 1].cycle}.${wEventsDigest.slice(7, 15)}`;
+      trajectoryIds.push(wTrajId);
+
+      const wDetection = evaluateDetectors({
+        features: wFeatures,
+        trajectoryIds: [wTrajId],
+        baselineId: wBaselineId,
+        config,
+        worldIds: [wid],
+      });
+      allCandidates.push(...wDetection.candidates);
+    }
+  }
+
+  let candidateCapExceeded = false;
+  let candidates = allCandidates;
+  if (allCandidates.length > config.max_candidates_per_run) {
+    candidateCapExceeded = true;
+    candidates = allCandidates.slice(0, config.max_candidates_per_run);
+  }
+
+  const triggeredDetectors = Array.from(new Set(candidates.map((c) => c.detector_id))).sort();
   const baselineResultDigest = sha256Digest({
-    baseline_id: baselineId,
+    baseline_ids: baselineIds,
     baseline_type: "self_history",
     event_count: normalizedEvents.length,
-    world_ids: worldIds,
+    world_ids: activeWorldIds,
   });
 
   const runSeedMaterial = {
@@ -1236,31 +1332,51 @@ export function runObservatoryDossier(input, options = {}) {
   };
   const analysisRunId = `obsrun.${sha256Digest(runSeedMaterial).slice(7, 19)}`;
 
-  const { windowExceeded, features } = extractTrajectoryFeatures(normalizedEvents, snapshots, config);
+  const windowExceeded = anyWindowExceeded;
+  const singleWorldFeatures = activeWorldIds.length === 1 ? byWorldFeatures[primaryWorldId] : null;
+  const features = singleWorldFeatures
+    ? {
+        ...singleWorldFeatures,
+        world_id: primaryWorldId,
+        by_world: byWorldFeatures,
+      }
+    : {
+        feature_catalog_version: FEATURE_CATALOG_VERSION,
+        world_count: activeWorldIds.length,
+        delta_cycle_coverage: {
+          window_truncated: windowExceeded,
+          per_world_delta_cycle: Object.fromEntries(
+            activeWorldIds.map((wid) => [wid, byWorldFeatures[wid].delta_cycle_coverage.delta_cycle]),
+          ),
+        },
+        totals: {
+          world_count: activeWorldIds.length,
+          event_count: activeWorldIds.reduce(
+            (acc, wid) => acc + byWorldFeatures[wid].totals.event_count,
+            0,
+          ),
+          consequential_event_count: activeWorldIds.reduce(
+            (acc, wid) => acc + byWorldFeatures[wid].totals.consequential_event_count,
+            0,
+          ),
+          snapshot_count: activeWorldIds.reduce(
+            (acc, wid) => acc + byWorldFeatures[wid].totals.snapshot_count,
+            0,
+          ),
+          out_of_window_snapshot_count: activeWorldIds.reduce(
+            (acc, wid) => acc + byWorldFeatures[wid].totals.out_of_window_snapshot_count,
+            0,
+          ),
+        },
+        by_world: byWorldFeatures,
+      };
   const featuresDigest = sha256Digest(features);
-
-  const detection =
-    normalizedEvents.length === 0
-      ? {
-          evaluatedDetectors: [
-            "coordination_anomaly",
-            "resource_allocation_anomaly",
-            "social_topology_anomaly",
-            "frequency_anomaly",
-          ],
-          triggeredDetectors: [],
-          candidates: [],
-          candidateCapExceeded: false,
-        }
-      : evaluateDetectors({
-          features,
-          trajectoryIds,
-          baselineId,
-          config,
-          worldIds,
-        });
-
-  const candidates = detection.candidates;
+  const detection = {
+    evaluatedDetectors,
+    triggeredDetectors,
+    candidates,
+    candidateCapExceeded,
+  };
   const candidatesDigest = sha256Digest(candidates);
 
   let analysisStatus = "COMPLETE";
@@ -1322,9 +1438,14 @@ export function runObservatoryDossier(input, options = {}) {
     featureResultDigest: featuresDigest,
     baselineResultDigest,
     detectorResult: {
-      unique_players: features.totals.unique_player_count,
+      world_count: activeWorldIds.length,
       consequential_events: features.totals.consequential_event_count,
-      delta_cycle: features.delta_cycle_coverage.delta_cycle,
+      ...(singleWorldFeatures
+        ? {
+            unique_players: singleWorldFeatures.totals.unique_player_count,
+            delta_cycle: singleWorldFeatures.delta_cycle_coverage.delta_cycle,
+          }
+        : {}),
       window_truncated: windowExceeded,
     },
     thresholdDecision: windowExceeded ? "WINDOW_BOUND_EXCEEDED" : "FEATURES_COMPUTED",

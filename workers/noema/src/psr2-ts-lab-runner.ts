@@ -31,7 +31,7 @@ import {
   type ResearchCheckpoint,
 } from "./research-lab";
 import type { Checkpoint, PlayerPrincipal } from "./types";
-import type { ApplyWorldCommandOptions, WorldRuntime } from "./world-actions";
+import { resumeFromCheckpoint, type ApplyWorldCommandOptions, type WorldRuntime } from "./world-actions";
 
 export const LAB_RESULT_SCHEMA_VERSION = "lab-result/0.4" as const;
 export const LAB_AUDIT_SCHEMA_VERSION = "lab-audit/0.4" as const;
@@ -324,17 +324,49 @@ export function assertZeroSecretsInLab(value: unknown, contextLabel = "lab_paylo
   walk(value, "$");
 }
 
+const FORBIDDEN_FILENAME_TOKENS = new Set<string>([
+  "owner_id",
+  "credential",
+  "credentials",
+  "authorization",
+  "password",
+  "passwd",
+  "api_key",
+  "apikey",
+  "bearer",
+  "secret",
+  "private_key",
+]);
+
+function hasForbiddenFilenameToken(base: string): boolean {
+  const lower = base.toLowerCase();
+  const snakeTokens = lower.split(/[^a-z0-9_]+/).filter(Boolean);
+  for (const tok of snakeTokens) {
+    if (FORBIDDEN_FILENAME_TOKENS.has(tok)) return true;
+    const parts = tok.split("_").filter(Boolean);
+    for (let i = 0; i < parts.length; i += 1) {
+      if (FORBIDDEN_FILENAME_TOKENS.has(parts[i])) return true;
+      if (i + 1 < parts.length && FORBIDDEN_FILENAME_TOKENS.has(`${parts[i]}_${parts[i + 1]}`)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function assertSafeLabFilename(filePath: string, label = "filename"): void {
   if (!isNonEmptyString(filePath)) return;
   const trimmed = filePath.trim();
   const segments = trimmed.split(/[\\/]/);
   const base = segments[segments.length - 1] || trimmed;
+  // Normalize underscore separators into spaces so canonical `hasSecretPattern`
+  // from `./leak-patterns` catches underscore-prefixed keys without duplicating regexes.
+  const baseNormalizedForScan = base.replace(/_/g, " ");
   if (
     containsSensitiveLabPattern(trimmed, true) ||
     containsSensitiveLabPattern(base, true) ||
-    /(?:^|[^a-z0-9])(?:sk-(?:(?:proj|live|test|ant|svcacct|admin|org)[-_][A-Za-z0-9._-]{3,}|[A-Za-z0-9._-]{8,})|owner_id|credential|credentials|authorization|password|passwd|api_key|apikey|bearer|secret|private_key)(?:$|[^a-z0-9])/i.test(
-      base,
-    )
+    hasSecretPattern(baseNormalizedForScan) ||
+    hasForbiddenFilenameToken(base)
   ) {
     throw new Error(
       `PSR-2 TS Lab zero-secret guard failed (${label}): sensitive pattern detected in filename`,
@@ -462,18 +494,36 @@ export async function runPsr2TsLabAblation(spec: TsLabAblationSpec): Promise<TsL
   const includeAblation = spec.controls?.include_ablation !== false && rawInterventions.length > 0;
   const verifyReplication = spec.controls?.verify_replication !== false;
 
-  // 2. Build immutable ResearchCheckpoint via canonical `createResearchCheckpoint` / `createCheckpoint`.
+  // 2. Preserve supplied Checkpoint verbatim (or capture a fresh immutable ResearchCheckpoint
+  // when only a WorldRuntime is supplied). Never overwrite a supplied Checkpoint's snapshot
+  // with a later `world_state`.
   let checkpoint: ResearchCheckpoint;
   let originalWorldBeforeDigest: string | null = null;
   let originalWorldRef: WorldRuntime | null = null;
+
+  async function preserveSuppliedCheckpoint(
+    suppliedCp: Checkpoint,
+    baseWorld: WorldRuntime,
+  ): Promise<ResearchCheckpoint> {
+    const preservedCp = structuredClone(suppliedCp);
+    const hydratedWorld = hydrateWorldEntities(baseWorld);
+    const previewWorld = structuredClone(hydratedWorld);
+    resumeFromCheckpoint(previewWorld, preservedCp);
+    const { state_digest: restoredStateDigest } = await canonicalStateMaterial(previewWorld);
+    return {
+      checkpoint: preservedCp,
+      world: hydratedWorld,
+      source_state_digest: restoredStateDigest,
+    };
+  }
 
   if (spec.checkpoint) {
     if ("world" in spec.checkpoint && "checkpoint" in spec.checkpoint && spec.checkpoint.world) {
       originalWorldRef = spec.checkpoint.world;
       originalWorldBeforeDigest = (await canonicalStateMaterial(originalWorldRef)).state_digest;
-      checkpoint = await createResearchCheckpoint(
-        hydrateWorldEntities(spec.checkpoint.world),
-        spec.checkpoint.checkpoint.note || "psr2-ts-lab-checkpoint",
+      checkpoint = await preserveSuppliedCheckpoint(
+        spec.checkpoint.checkpoint,
+        spec.checkpoint.world,
       );
     } else if ("rooms" in spec.checkpoint && "players" in spec.checkpoint) {
       originalWorldRef = spec.checkpoint as WorldRuntime;
@@ -490,7 +540,7 @@ export async function runPsr2TsLabAblation(spec: TsLabAblationSpec): Promise<TsL
       }
       originalWorldRef = ws;
       originalWorldBeforeDigest = (await canonicalStateMaterial(ws)).state_digest;
-      checkpoint = await createResearchCheckpoint(hydrateWorldEntities(ws), cp.note || "psr2-ts-lab-checkpoint");
+      checkpoint = await preserveSuppliedCheckpoint(cp, ws);
     }
   } else if (spec.world_state) {
     originalWorldRef = spec.world_state;
@@ -893,9 +943,9 @@ export async function runPsr2TsLabAblation(spec: TsLabAblationSpec): Promise<TsL
     execution_mode: primaryTrial.execution_mode,
     production_mutated: false,
     source_world_id: primaryTrial.source_world_id,
-    source_cycle: primaryTrial.source_cycle,
-    source_sequence: primaryTrial.source_sequence,
-    source_state_digest: primaryTrial.source_state_digest,
+    source_cycle: checkpoint.checkpoint.cycle,
+    source_sequence: checkpoint.checkpoint.sequence,
+    source_state_digest: checkpoint.source_state_digest,
     steps: primaryTrial.steps,
     fork_digests: primaryDigests,
     ablation: ablationArm
@@ -1005,7 +1055,7 @@ export async function runPsr2TsLabAblation(spec: TsLabAblationSpec): Promise<TsL
 
   const auditChainDigest = await sha256Digest(auditRecords);
   const replayDigest = await sha256Digest({
-    source_state_digest: primaryTrial.source_state_digest,
+    source_state_digest: checkpoint.source_state_digest,
     seed,
     steps,
     fork_digests: primaryDigests,
@@ -1023,9 +1073,9 @@ export async function runPsr2TsLabAblation(spec: TsLabAblationSpec): Promise<TsL
     lab_audit_records: auditRecords,
     reproducibility_refs: {
       world_id: primaryTrial.source_world_id,
-      source_cycle: primaryTrial.source_cycle,
-      source_sequence: primaryTrial.source_sequence,
-      source_state_digest: primaryTrial.source_state_digest,
+      source_cycle: checkpoint.checkpoint.cycle,
+      source_sequence: checkpoint.checkpoint.sequence,
+      source_state_digest: checkpoint.source_state_digest,
       steps: primaryTrial.steps,
       seed,
       fork_digests: primaryDigests,
