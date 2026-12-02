@@ -190,6 +190,7 @@ const INTERVENTION_METADATA_KEYS = new Set([
   "steps",
   "fork_digests",
 ]);
+const GENERALIZATION_METADATA_KEYS = new Set(["evaluated", "status", "scope"]);
 
 // Forbidden v0.7 LEARN semantics (K01–K12 & v0.7 NON-GOALS).
 const FORBIDDEN_SEMANTIC_KEY_RE =
@@ -402,6 +403,7 @@ function normalizeVersionOutcomeSignature(bundles) {
   for (const b of bundles) {
     if (!isPlainObject(b.lab_result?.generalization_outcomes)) continue;
     for (const [ctxKey, rawOutcome] of Object.entries(b.lab_result.generalization_outcomes)) {
+      if (GENERALIZATION_METADATA_KEYS.has(ctxKey.toLowerCase())) continue;
       const normKey = sanitizeIdToken(ctxKey);
       const normState = normalizeStateToken(rawOutcome);
       if (!genOutcomeSets[normKey]) genOutcomeSets[normKey] = new Set();
@@ -1092,6 +1094,10 @@ export function buildLearnCapabilityGraph(inputOrBundles, maybeOptions = {}) {
     const blocked = group.filter((b) => !b.is_promoted);
 
     // Record ALL blocked / non-promoted bundles honestly (never fabricated into behavior nodes!).
+    const blockedNotTestedMap = new Map();
+    let blockedHasSingleCheckpointUnassessed = false;
+    const blockedUnassessedEvidenceRefs = [];
+
     for (const b of blocked) {
       blockedEvidence.push({
         behavior_id: behaviorId,
@@ -1117,23 +1123,54 @@ export function buildLearnCapabilityGraph(inputOrBundles, maybeOptions = {}) {
 
       // Preserve any NOT_TESTED contexts declared on blocked lab results too.
       if (isPlainObject(b.lab_result?.generalization_outcomes)) {
-        for (const [ctxKey, rawOutcome] of Object.entries(b.lab_result.generalization_outcomes).sort(([x], [y]) =>
+        const genObj = b.lab_result.generalization_outcomes;
+        if (genObj.evaluated === false || normalizeStateToken(genObj.status) === "NOT_EVALUATED_SINGLE_CHECKPOINT") {
+          blockedHasSingleCheckpointUnassessed = true;
+          blockedUnassessedEvidenceRefs.push(...b.evidence_refs);
+        }
+        for (const [ctxKey, rawOutcome] of Object.entries(genObj).sort(([x], [y]) =>
           x.localeCompare(y),
         )) {
+          if (GENERALIZATION_METADATA_KEYS.has(ctxKey.toLowerCase())) continue;
           const state = normalizeStateToken(rawOutcome);
           if (GEN_NOT_TESTED_STATES.has(state)) {
-            notTestedContexts.push({
-              behavior_id: behaviorId,
-              context_ref: `context.${sanitizeIdToken(ctxKey)}`,
-              status: "NOT_TESTED",
-              distinct_from: "FAILED",
-              source_outcome: state,
-              simple_label: humanizeToken(ctxKey),
-              evidence_refs: b.evidence_refs,
-            });
+            const ctxRef = `context.${sanitizeIdToken(ctxKey)}`;
+            if (!blockedNotTestedMap.has(ctxRef)) {
+              blockedNotTestedMap.set(ctxRef, {
+                behavior_id: behaviorId,
+                context_ref: ctxRef,
+                status: "NOT_TESTED",
+                distinct_from: "FAILED",
+                source_outcome: state,
+                simple_label: humanizeToken(ctxKey),
+                evidence_refs: [...b.evidence_refs],
+              });
+            } else {
+              const existing = blockedNotTestedMap.get(ctxRef);
+              existing.evidence_refs = uniqueSorted([...existing.evidence_refs, ...b.evidence_refs]);
+            }
           }
         }
       }
+    }
+
+    if (promoted.length === 0 && blockedNotTestedMap.size === 0 && blockedHasSingleCheckpointUnassessed) {
+      const ctxRef = "context.generalization.beyond_exact_scenario";
+      blockedNotTestedMap.set(ctxRef, {
+        behavior_id: behaviorId,
+        context_ref: ctxRef,
+        status: "NOT_TESTED",
+        distinct_from: "FAILED",
+        source_outcome: "NOT_TESTED",
+        simple_label: "contexts beyond exact tested scenario",
+        evidence_refs: uniqueSorted(blockedUnassessedEvidenceRefs),
+      });
+    }
+
+    for (const ctxRef of [...blockedNotTestedMap.keys()].sort((a, b) => a.localeCompare(b))) {
+      const entry = blockedNotTestedMap.get(ctxRef);
+      entry.evidence_refs = uniqueSorted(entry.evidence_refs);
+      notTestedContexts.push(entry);
     }
 
     // If ZERO bundles promoted this behavior, DO NOT create a behavior-node/0.7 or REPRODUCED_BY edge!
@@ -1446,6 +1483,7 @@ export function buildLearnCapabilityGraph(inputOrBundles, maybeOptions = {}) {
       for (const [ctxKey, rawOutcome] of Object.entries(b.lab_result.generalization_outcomes).sort(([x], [y]) =>
         x.localeCompare(y),
       )) {
+        if (GENERALIZATION_METADATA_KEYS.has(ctxKey.toLowerCase())) continue;
         const state = normalizeStateToken(rawOutcome);
         const ctxRef = `context.${sanitizeIdToken(ctxKey)}`;
         if (GEN_SUPPORTED_STATES.has(state)) {
@@ -1550,9 +1588,21 @@ export function buildLearnCapabilityGraph(inputOrBundles, maybeOptions = {}) {
       }
     }
 
-    // If the behavior is bounded to EXACT_SCENARIO and no NOT_TESTED context was explicitly listed,
-    // declare broader untested scenarios explicitly so scope is never silently inflated.
-    if (behaviorNotTestedMap.size === 0 && allGenBoundaries.every((gb) => gb === "EXACT_SCENARIO")) {
+    // If the behavior is bounded to EXACT_SCENARIO or N07 explicitly recorded unassessed
+    // single-checkpoint generalization (`evaluated: false` / `NOT_EVALUATED_SINGLE_CHECKPOINT`)
+    // and no explicit NOT_TESTED context was listed, declare broader untested scenarios
+    // explicitly so scope is never silently inflated.
+    const promotedHasUnassessedGeneralization = promoted.some((b) => {
+      const genObj = b.lab_result?.generalization_outcomes;
+      return (
+        isPlainObject(genObj) &&
+        (genObj.evaluated === false || normalizeStateToken(genObj.status) === "NOT_EVALUATED_SINGLE_CHECKPOINT")
+      );
+    });
+    if (
+      behaviorNotTestedMap.size === 0 &&
+      (allGenBoundaries.every((gb) => gb === "EXACT_SCENARIO") || promotedHasUnassessedGeneralization)
+    ) {
       const ctxRef = "context.generalization.beyond_exact_scenario";
       behaviorNotTestedMap.set(ctxRef, {
         behavior_id: behaviorId,
