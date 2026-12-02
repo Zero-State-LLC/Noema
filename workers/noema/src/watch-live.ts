@@ -4,6 +4,7 @@
  */
 
 import { isHiddenRoom } from "./construction";
+import { hasSecretOrEmail } from "./leak-patterns";
 import { ensureCulture, siteMarks, traditionStatus, type CultureState, type TraditionStatus } from "./culture";
 import { isPresentNow, isPublicActivityPlayer, type PresencePlayer } from "./ops";
 import { publicTitleLine, type PracticeState } from "./practice";
@@ -814,9 +815,6 @@ function publicPlayerLabel(p: WatchPlayerIn, rooms?: Iterable<OccupantRoomRef>):
 }
 
 const INTERNAL_ID_RE = /\b(?:player|room|entity|ctrl|event|controller|device|org|sess)\.[a-z0-9._-]+/i;
-const PUBLIC_EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
-const PUBLIC_TOKEN_RE =
-  /(?:\bBearer\s+[A-Za-z0-9._~+/=-]{8,}|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?\b|\b(?:noema_|sk_|ghp_|pat_|sb_secret_)[A-Za-z0-9._-]{8,})/i;
 const RESERVED_SYSTEM_PLAYER_RE = /^player\.(?:reach-maint|tester|system-)/i;
 
 export function containsInternalId(text: string | undefined | null): boolean {
@@ -826,7 +824,7 @@ export function containsInternalId(text: string | undefined | null): boolean {
 
 export function containsPublicLeak(text: string | undefined | null): boolean {
   if (!text) return false;
-  return INTERNAL_ID_RE.test(text) || PUBLIC_EMAIL_RE.test(text) || PUBLIC_TOKEN_RE.test(text);
+  return INTERNAL_ID_RE.test(text) || hasSecretOrEmail(text);
 }
 
 function sanitizePublicLabel(raw: string | undefined | null): string | undefined {
@@ -1034,8 +1032,7 @@ function sourceToWatchEvent(
   const causedBy =
     rawCause &&
     !/\b(?:player|ctrl|controller|device|sess)\./i.test(rawCause) &&
-    !PUBLIC_EMAIL_RE.test(rawCause) &&
-    !PUBLIC_TOKEN_RE.test(rawCause)
+    !hasSecretOrEmail(rawCause)
       ? rawCause.slice(0, 80)
       : undefined;
   return {

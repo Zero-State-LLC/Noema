@@ -1,5 +1,6 @@
 /** Public WATCH — Lightweight Spectator Upgrade (watch-live/1.0). */
 
+import { leakGuardInlineSource } from "./leak-patterns";
 import { LOW_NOISE_KEY, parseLowNoiseFlag } from "./low-noise";
 import { watchFollowInlineSource } from "./watch-follow";
 import { glyphCatalog, legendHtml } from "./presentation/glyphs";
@@ -1729,6 +1730,7 @@ export function watchHtml(opts?: { mode?: string }): string {
       for (let i = 0; i < heldLines.length; i++) heldList.append(el("li", "", heldLines[i]));
       return { whoLine, whereLine, conLine, actorsLine, sitesLine, occupancy, heldLines };
     }
+    ${leakGuardInlineSource()}
     function safePublicField(raw, maxLen, allowEventRef) {
       const cleaned = String(raw || "").replace(/[\\u0000-\\u001f\\u007f]/g, " ").replace(/\\s+/g, " ").trim();
       if (!cleaned) return "";
@@ -1736,9 +1738,9 @@ export function watchHtml(opts?: { mode?: string }): string {
         ? /\\b(?:player|room|entity|ctrl|device|sess)\\.[a-z0-9._-]+/i
         : /\\b(?:player|room|entity|ctrl|device|sess|event|org)\\.[a-z0-9._-]+/i;
       if (idRe.test(cleaned)) return "";
-      if (/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}/.test(cleaned)) return "";
-      if (/(?:\\bBearer\\s+[A-Za-z0-9._~+/=-]{8,}|\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}|\\b(?:noema_|sk_|ghp_|pat_|sb_secret_)[A-Za-z0-9._-]{8,})/i.test(cleaned)) return "";
-      return cleaned.slice(0, maxLen);
+      if (noemaHasSecretOrEmail(cleaned)) return "";
+      const cut = cleaned.slice(0, maxLen);
+      return noemaHasSecretOrEmail(cut) ? "" : cut;
     }
     function eventCauseText(ev) {
       if (!ev || typeof ev !== "object") return "";
