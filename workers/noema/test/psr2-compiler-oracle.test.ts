@@ -859,4 +859,36 @@ describe("PSR-2 Phenomenon Compiler Oracle & Minimization Runner (N08)", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("P2 regression: preserves null or incomplete declared controls as UNKNOWN and blocks promotion fail-closed", () => {
+    const withNullControl = makeValidLabResult({
+      control_outcomes: {
+        BASELINE: "PASS",
+        SHAM_CONTROL: "PASS",
+        NEGATIVE_CONTROL: null,
+      },
+    });
+    const withIncompleteControlObj = makeValidLabResult({
+      control_outcomes: {
+        BASELINE: "PASS",
+        SHAM_CONTROL: "PASS",
+        NEGATIVE_CONTROL: { note: "missing status and outcome" },
+      },
+    });
+
+    for (const labResult of [withNullControl, withIncompleteControlObj]) {
+      const out = runPsr2CompilerOracle({
+        lab_result: labResult,
+        lab_audit: makeValidLabAudit(),
+        observatory_run: makeValidObservatoryRun(),
+        oracle_predicate: replayBackedBehavioralPredicate,
+      });
+
+      expect(out.captured_test).toBeNull();
+      expect(out.compiler_result.promotion_status).toBe("BLOCKED");
+      expect(out.compiler_result.status).not.toBe("COMPILED");
+      assertInlineCompilerResultSchema(out.compiler_result);
+      assertInlineCompilerAuditSchema(out.compiler_audit_record);
+    }
+  });
 });

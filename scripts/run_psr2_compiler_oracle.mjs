@@ -179,20 +179,16 @@ const REPLICATION_OUTCOME_METADATA_KEYS = new Set([
   "digests_match",
 ]);
 
-function isStructuredOutcomeValue(value) {
-  return typeof value === "string" || (isPlainObject(value) && ("status" in value || "outcome" in value));
+function isControlOutcomeEntry(key) {
+  return !CONTROL_OUTCOME_METADATA_KEYS.has(key.toLowerCase());
 }
 
-function isControlOutcomeEntry(key, value) {
-  return !CONTROL_OUTCOME_METADATA_KEYS.has(key.toLowerCase()) && isStructuredOutcomeValue(value);
+function isInterventionOutcomeEntry(key) {
+  return !INTERVENTION_OUTCOME_METADATA_KEYS.has(key.toLowerCase());
 }
 
-function isInterventionOutcomeEntry(key, value) {
-  return !INTERVENTION_OUTCOME_METADATA_KEYS.has(key.toLowerCase()) && isStructuredOutcomeValue(value);
-}
-
-function isReplicationOutcomeEntry(key, value) {
-  return !REPLICATION_OUTCOME_METADATA_KEYS.has(key.toLowerCase()) && isStructuredOutcomeValue(value);
+function isReplicationOutcomeEntry(key) {
+  return !REPLICATION_OUTCOME_METADATA_KEYS.has(key.toLowerCase());
 }
 
 // Fail-closed recursive secret & private-field detection.
