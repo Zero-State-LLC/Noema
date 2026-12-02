@@ -13,16 +13,23 @@
  *     SQL receipts for every settled peer actor atomically.
  *  5) `buildPeerCommandReceipts` deduplicates, excludes the primary actor, and skips failed outcomes.
  */
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mintControllerToken } from "../src/auth";
 import { pinPlayerTempo } from "../src/player-tempo";
 import {
   buildPeerCommandReceipts,
+  canonicalizePeerReceipts,
   commandReceiptBinding,
+  commitCanonicalSettlement,
   configureWorldHeadReadForTests,
+  peerReceiptsBindingDigest,
+  settlementRequestBindingDigest,
   type PeerCommandReceipt,
 } from "../src/settle";
-import type { CommandEnvelope, CommandResult, PlayerPrincipal } from "../src/types";
+import type { CommandEnvelope, CommandResult, Env, PlayerPrincipal } from "../src/types";
 import { applyWorldCommand, type WorldRuntime } from "../src/world-actions";
 import { fixtureWorld, harness } from "./agent-http-do-fixture";
 
@@ -401,5 +408,199 @@ describe("Wave 3 S12 — co-resolved tempo peer durable SQL receipts", () => {
       intent_digest: bindingB.intent_digest,
       outcome: { ok: true, request_id: "req.b" },
     });
+  });
+
+  it("binds canonicalized peer_receipts into request_binding_digest and rejects retries with a different peer set", async () => {
+    const peerA: PeerCommandReceipt = {
+      actor_id: "player.alpha",
+      idempotency_key: "k.alpha",
+      intent_digest: "sha256:" + "1".repeat(64),
+      outcome: { ok: true, request_id: "req.alpha" },
+    };
+    const peerB: PeerCommandReceipt = {
+      actor_id: "player.beta",
+      idempotency_key: "k.beta",
+      intent_digest: "sha256:" + "2".repeat(64),
+      outcome: { ok: true, request_id: "req.beta" },
+    };
+    const peerC: PeerCommandReceipt = {
+      actor_id: "player.gamma",
+      idempotency_key: "k.gamma",
+      intent_digest: "sha256:" + "3".repeat(64),
+      outcome: { ok: true, request_id: "req.gamma" },
+    };
+
+    // Permutation-invariant canonicalization and digest
+    expect(canonicalizePeerReceipts([peerB, peerA]).map((p) => p.actor_id)).toEqual([
+      "player.alpha",
+      "player.beta",
+    ]);
+    const digestAB = await peerReceiptsBindingDigest([peerA, peerB]);
+    const digestBA = await peerReceiptsBindingDigest([peerB, peerA]);
+    const digestAOnly = await peerReceiptsBindingDigest([peerA]);
+    const digestAC = await peerReceiptsBindingDigest([peerA, peerC]);
+    const digestEmpty = await peerReceiptsBindingDigest([]);
+    expect(digestAB).toBe(digestBA);
+    expect(digestAB).not.toBe(digestAOnly);
+    expect(digestAB).not.toBe(digestAC);
+    expect(digestAB).not.toBe(digestEmpty);
+
+    const reqBase = {
+      world_id: "world.bind.test",
+      expected_revision: 0,
+      writer_generation: "do.1",
+      genesis_id: null,
+      status: "ACTIVE",
+      settlement_health: "HEALTHY",
+      state_digest: "sha256:" + "9".repeat(64),
+      events: [{ event_id: "evt.1", sequence: 1, digest: "sha256:" + "8".repeat(64) }],
+    };
+    const reqDigestAB = await settlementRequestBindingDigest({ ...reqBase, peer_receipts: [peerA, peerB] });
+    const reqDigestBA = await settlementRequestBindingDigest({ ...reqBase, peer_receipts: [peerB, peerA] });
+    const reqDigestAC = await settlementRequestBindingDigest({ ...reqBase, peer_receipts: [peerA, peerC] });
+    expect(reqDigestAB).toBe(reqDigestBA);
+    expect(reqDigestAB).not.toBe(reqDigestAC);
+
+    // End-to-end replay check against a mock SQL server enforcing 20261202030000 peer-receipt binding!
+    const storedByScope = new Map<
+      string,
+      { intent_digest: string; peer_binding: string; revision: number; sequence: number; outcome: CommandResult }
+    >();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: string | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body || "{}")) as {
+          p_world_id: string;
+          p_actor_id: string;
+          p_idempotency_key: string;
+          p_intent_digest: string;
+          p_outcome: CommandResult;
+          p_peer_receipts?: PeerCommandReceipt[];
+          p_expected_revision: number;
+          p_events: Array<{ sequence: number }>;
+        };
+        const scope = JSON.stringify([body.p_world_id, body.p_actor_id, body.p_idempotency_key]);
+        const incomingPeerBinding = await peerReceiptsBindingDigest(body.p_peer_receipts || []);
+        const existing = storedByScope.get(scope);
+        if (existing) {
+          if (existing.intent_digest !== body.p_intent_digest || existing.peer_binding !== incomingPeerBinding) {
+            return Response.json({ code: "P0001", message: "IDEMPOTENCY_CONFLICT" }, { status: 409 });
+          }
+          return Response.json({
+            ok: true,
+            idempotent: true,
+            revision: existing.revision,
+            sequence: existing.sequence,
+            outcome: existing.outcome,
+          });
+        }
+        const rev = body.p_expected_revision + 1;
+        const seq = body.p_events.at(-1)!.sequence;
+        storedByScope.set(scope, {
+          intent_digest: body.p_intent_digest,
+          peer_binding: incomingPeerBinding,
+          revision: rev,
+          sequence: seq,
+          outcome: body.p_outcome,
+        });
+        return Response.json({ ok: true, idempotent: false, revision: rev, sequence: seq });
+      }),
+    );
+
+    const world = fixtureWorld();
+    const principal: PlayerPrincipal = {
+      player_id: "player.primary",
+      agent_id: "agent.primary",
+      session_id: "sess.primary",
+      controller_id: "ctrl.primary",
+      controller_type: "agent",
+      scopes: ["noema.player.read", "noema.world.observe", "noema.action.submit"],
+      protocol_version: "1",
+      authentication_context: "test",
+    };
+    const binding = await commandReceiptBinding(world.world_id, principal.player_id, {
+      request_id: "req.bind.1",
+      idempotency_key: "key.bind.1",
+      command: "WAIT",
+      arguments: {},
+    });
+    const env = {
+      SUPABASE_URL: "https://peer-binding.invalid",
+      SUPABASE_SERVICE_ROLE_KEY: "service-role",
+    } as Env;
+    const baseInput = {
+      settlement_id: binding.settlement_id,
+      expected_revision: 0,
+      writer_generation: "do.1",
+      status: "ACTIVE",
+      settlement_health: "HEALTHY",
+      world,
+      principal,
+      events: [
+        {
+          event_id: "evt.bind.1",
+          event_type: "WAIT",
+          sequence: 1,
+          payload: {},
+        },
+      ],
+      previous_digest: null,
+      allow_bootstrap: true,
+    };
+
+    let reportedPeerDigest: string | undefined;
+    let reportedReqDigest: string | undefined;
+    const first = await commitCanonicalSettlement(
+      env,
+      {
+        ...baseInput,
+        on_committed_head: ({ peer_receipts_digest, request_binding_digest }) => {
+          reportedPeerDigest = peer_receipts_digest;
+          reportedReqDigest = request_binding_digest;
+        },
+      },
+      { binding, outcome: { ok: true, request_id: "req.bind.1" }, peer_receipts: [peerB, peerA] },
+    );
+    expect(first.ok).toBe(true);
+    expect(reportedPeerDigest).toBe(digestAB);
+    expect(reportedReqDigest).toMatch(/^sha256:[0-9a-f]{64}$/);
+
+    // Same peer set in permuted order -> accepted as idempotent replay!
+    const exactReplay = await commitCanonicalSettlement(env, baseInput, {
+      binding,
+      outcome: { ok: true, request_id: "req.bind.1" },
+      peer_receipts: [peerA, peerB],
+    });
+    expect(exactReplay.ok).toBe(true);
+    if (exactReplay.ok) expect(exactReplay.idempotent).toBe(true);
+
+    // Different peer set (peerC instead of peerB, or dropped peers) -> REJECTED as IDEMPOTENCY_CONFLICT!
+    const mutatedReplay = await commitCanonicalSettlement(env, baseInput, {
+      binding,
+      outcome: { ok: true, request_id: "req.bind.1" },
+      peer_receipts: [peerA, peerC],
+    });
+    expect(mutatedReplay).toEqual({ ok: false, code: "IDEMPOTENCY_CONFLICT" });
+
+    const droppedReplay = await commitCanonicalSettlement(env, baseInput, {
+      binding,
+      outcome: { ok: true, request_id: "req.bind.1" },
+      peer_receipts: [],
+    });
+    expect(droppedReplay).toEqual({ ok: false, code: "IDEMPOTENCY_CONFLICT" });
+  });
+
+  it("ships forward migration 20261202030000 with CREATE OR REPLACE, duplicate index cleanup, and peer binding", () => {
+    const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+    const sql = readFileSync(
+      resolve(repoRoot, "supabase/migrations/20261202030000_noema_wave3_hygiene_and_peer_binding.sql"),
+      "utf8",
+    );
+    expect(sql).toContain("DROP INDEX IF EXISTS public.noema_canonical_settlements_world_rev_idx");
+    expect(sql).toContain("DROP INDEX IF EXISTS public.noema_world_checkpoints_world_rev_desc_idx");
+    expect(sql).toContain("CREATE OR REPLACE FUNCTION public.noema_peer_receipts_binding_digest");
+    expect(sql).toContain("CREATE OR REPLACE FUNCTION public.noema_commit_command_settlement");
+    expect(sql).toContain("peer_receipts_digest");
+    expect(sql).not.toMatch(/CREATE\s+FUNCTION\s+(?!OR\s+REPLACE)/i);
   });
 });

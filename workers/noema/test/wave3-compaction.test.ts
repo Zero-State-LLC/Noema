@@ -1,5 +1,5 @@
 /**
- * Wave 3 (S13): Non-destructive bounded archival compaction tests.
+ * Wave 3 (S13): Bounded archival compaction tests.
  *
  * Verifies:
  *  1) Compacts a bloated ~10 MiB world fixture down dramatically while preserving EVERY:
@@ -17,17 +17,23 @@
  *     - evidence_fragments (bounded 200, prioritizes unarchived; mirrors co_evolution.deep_time)
  *  3) Never mutates the input world object in place.
  *  4) Wired safely into `NoemaWorldDO.save()` TOOBIG path: recovers from SQLITE_TOOBIG
- *     without ever deleting a Player or protected entity.
+ *     without ever deleting a Player or protected entity, records a durable operator
+ *     compaction receipt (`compaction_receipts` + checkpoint `world_meta`), recomputes
+ *     `state_digest`, and forces a checkpoint so cold checkpoint+delta hydration matches
+ *     the live head digest.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { canonicalStateMaterial } from "../src/canonical-state";
 import type { EvidenceFragment, ScarRecord } from "../src/deep-time";
 import type { FormalAgreement } from "../src/diplomacy";
 import type { PortableItem } from "../src/items";
+import { hydrateFromCheckpointAndDeltas, type WorldStateDeltaPatch } from "../src/settlement-delta";
 import type { ClearingTapeEntry } from "../src/shops";
 import type { SocialEvent } from "../src/social-memory";
 import type { CommandResult, Env, PlayerPrincipal } from "../src/types";
 import type { WorldRuntime } from "../src/world-actions";
 import {
+  COMPACTION_RECEIPTS_STORAGE_KEY,
   compactWorldForDurability,
   DEFAULT_MAX_CLEARING_TAPE,
   DEFAULT_MAX_EVIDENCE_FRAGMENTS,
@@ -36,9 +42,15 @@ import {
   DEFAULT_MAX_NON_FOSSILIZED_SCARS,
   DEFAULT_MAX_PUBLIC_SOCIAL_EVENTS,
   DEFAULT_MIN_SCAR_STRENGTH,
+  type CompactionReceipt,
 } from "../src/world-compaction";
 import { NoemaWorldDO } from "../src/world-do";
 import { fixtureWorld, WORLD } from "./agent-http-do-fixture";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 function buildBloatedTenMiBWorld(): WorldRuntime {
   const world = fixtureWorld();
@@ -215,7 +227,7 @@ function buildBloatedTenMiBWorld(): WorldRuntime {
   return world;
 }
 
-describe("Wave 3 S13 — non-destructive bounded archival compaction", () => {
+describe("Wave 3 S13 — bounded archival compaction", () => {
   it("compacts a ~10 MiB bloated world fixture while keeping Players, items, orgs, active agreements, and fossilized landmarks strictly invariant", () => {
     const bloated = buildBloatedTenMiBWorld();
     const snapshotBefore = {
@@ -372,5 +384,240 @@ describe("Wave 3 S13 — non-destructive bounded archival compaction", () => {
     expect(persisted.public_social_events).toHaveLength(DEFAULT_MAX_PUBLIC_SOCIAL_EVENTS);
     expect(persisted.clearing_tape).toHaveLength(DEFAULT_MAX_CLEARING_TAPE);
     expect(persisted.messages.length).toBeLessThanOrEqual(DEFAULT_MAX_MESSAGES);
+
+    // Durable operator compaction receipt + updated digest + forced checkpoint latch recorded!
+    const receipts = bag.get(COMPACTION_RECEIPTS_STORAGE_KEY) as CompactionReceipt[] | undefined;
+    expect(receipts).toHaveLength(1);
+    const compactedMat = await canonicalStateMaterial(persisted);
+    expect(receipts![0].after_state_digest).toBe(compactedMat.state_digest);
+    expect(receipts![0].total_trimmed).toBeGreaterThan(7000);
+    const metaAfter = bag.get("world_meta") as {
+      do_digest?: string;
+      force_next_checkpoint?: boolean;
+      last_compaction_receipt?: CompactionReceipt;
+    };
+    expect(metaAfter.do_digest).toBe(compactedMat.state_digest);
+    expect(metaAfter.force_next_checkpoint).toBe(true);
+    expect(metaAfter.last_compaction_receipt?.receipt_id).toBe(receipts![0].receipt_id);
+  });
+
+  it("compacts world, forces a checkpoint, commits a subsequent delta, and cold-hydrates to exact live state_digest with durable compaction receipt", async () => {
+    const bloated = buildBloatedTenMiBWorld();
+    const initialMat = await canonicalStateMaterial(bloated);
+    const bag = new Map<string, unknown>([
+      ["world", structuredClone(bloated)],
+      [
+        "world_meta",
+        {
+          status: "ACTIVE",
+          genesis_id: "genesis.compact.hydrate",
+          config_frozen: true,
+          revision: 1,
+          writer_generation: "do.compact.1",
+          settlement_health: "HEALTHY",
+          do_digest: initialMat.state_digest,
+        },
+      ],
+    ]);
+    const byteCap = 2_500_000;
+    const storage = {
+      async get(key: string) {
+        return structuredClone(bag.get(key));
+      },
+      async put(key: string | Record<string, unknown>, value?: unknown) {
+        const entries = typeof key === "string" ? [[key, value] as const] : Object.entries(key);
+        for (const [k, v] of entries) {
+          if (k === "world") {
+            const size = new TextEncoder().encode(JSON.stringify(v)).byteLength;
+            if (size > byteCap) {
+              throw new Error("string or blob too big: SQLITE_TOOBIG");
+            }
+          }
+          bag.set(k, structuredClone(v));
+        }
+      },
+      async delete(key: string) {
+        return bag.delete(key);
+      },
+      async setAlarm() {},
+      async deleteAlarm() {},
+      async getAlarm() {
+        return null;
+      },
+    } as unknown as DurableObjectState["storage"];
+
+    // Mock Postgres tracking checkpoints, deltas, and head digests.
+    let headRevision = 1;
+    let headSequence = bloated.sequence;
+    let headDigest: string | null = "sha256:" + "a".repeat(64);
+    let headStateDigest = initialMat.state_digest;
+    let headCheckpointRevision = 1;
+    let headStateJson = initialMat.state_json;
+    const checkpoints: Array<{ revision: number; state_json: Record<string, unknown>; state_digest: string }> = [
+      { revision: 1, state_json: initialMat.state_json, state_digest: initialMat.state_digest },
+    ];
+    const deltas: Array<{ revision: number; state_digest: string; delta_patch: WorldStateDeltaPatch | null }> = [];
+    const commitRecords: Array<{ revision: number; is_checkpoint: boolean; has_delta: boolean }> = [];
+    const receipts = new Map<string, { intent_digest: string; revision: number; sequence: number; outcome: CommandResult }>();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/noema_get_command_settlement")) {
+          const body = JSON.parse(String(init?.body || "{}")) as Record<string, string>;
+          const found = receipts.get(JSON.stringify([body.p_world_id, body.p_actor_id, body.p_idempotency_key]));
+          if (!found) return Response.json(null);
+          return Response.json({ ok: true, idempotent: true, ...found });
+        }
+        if (url.endsWith("/noema_commit_command_settlement")) {
+          const body = JSON.parse(String(init?.body || "{}")) as {
+            p_world_id: string;
+            p_expected_revision: number;
+            p_state_json: Record<string, unknown> | null;
+            p_state_digest: string;
+            p_is_checkpoint?: boolean;
+            p_delta_patch?: WorldStateDeltaPatch | null;
+            p_events: Array<{ sequence: number; digest: string }>;
+            p_actor_id: string;
+            p_idempotency_key: string;
+            p_intent_digest: string;
+            p_outcome: CommandResult;
+          };
+          const nextRev = body.p_expected_revision + 1;
+          const lastEv = body.p_events.at(-1)!;
+          const isCp = body.p_is_checkpoint ?? body.p_state_json !== null;
+          if (isCp) {
+            headCheckpointRevision = nextRev;
+            headStateJson = body.p_state_json!;
+            checkpoints.push({
+              revision: nextRev,
+              state_json: body.p_state_json!,
+              state_digest: body.p_state_digest,
+            });
+          }
+          deltas.push({
+            revision: nextRev,
+            state_digest: body.p_state_digest,
+            delta_patch: body.p_delta_patch ?? null,
+          });
+          commitRecords.push({
+            revision: nextRev,
+            is_checkpoint: isCp,
+            has_delta: Boolean(body.p_delta_patch),
+          });
+          headRevision = nextRev;
+          headSequence = lastEv.sequence;
+          headDigest = lastEv.digest;
+          headStateDigest = body.p_state_digest;
+          receipts.set(JSON.stringify([body.p_world_id, body.p_actor_id, body.p_idempotency_key]), {
+            intent_digest: body.p_intent_digest,
+            revision: headRevision,
+            sequence: headSequence,
+            outcome: body.p_outcome,
+          });
+          return Response.json({
+            ok: true,
+            idempotent: false,
+            revision: headRevision,
+            sequence: headSequence,
+          });
+        }
+        const fence = {
+          revision: headRevision,
+          checkpoint_revision: headCheckpointRevision,
+          sequence: headSequence,
+          writer_generation: "do.compact.1",
+          ledger_head_digest: headDigest,
+          state_digest: headStateDigest,
+        };
+        return Response.json([
+          url.endsWith(",state_json") ? { ...fence, world_id: WORLD, state_json: headStateJson } : fence,
+        ]);
+      }),
+    );
+
+    const env = {
+      TOKEN_SIGNING_SECRET: "wave3-compaction-hydrate-test",
+      NOEMA_ENV: "production",
+      DEFAULT_WORLD_ID: WORLD,
+      SUPABASE_URL: "https://compaction-hydrate.invalid",
+      SUPABASE_SERVICE_ROLE_KEY: "service-role-compact",
+      NOEMA_COMMAND_RECEIPTS: "1",
+      NOEMA_CHECKPOINT_INTERVAL: "25",
+    } as Env;
+
+    const actor: PlayerPrincipal = {
+      player_id: "player.citizen-1",
+      agent_id: "agent.citizen-1",
+      session_id: "sess.citizen-1",
+      controller_id: "ctrl.citizen-1",
+      controller_type: "agent",
+      scopes: ["noema.player.read", "noema.world.observe", "noema.action.submit"],
+      protocol_version: "1",
+      authentication_context: "test",
+    };
+
+    const doInstance = new NoemaWorldDO({ storage } as unknown as DurableObjectState, env);
+    const send = async (envelope: { request_id: string; idempotency_key?: string; command: string; arguments?: Record<string, unknown> }) =>
+      (await (
+        await doInstance.fetch(
+          new Request("https://do/do/command", {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-noema-world-id": WORLD },
+            body: JSON.stringify({ principal: actor, envelope, world_id: WORLD }),
+          }),
+        )
+      ).json()) as CommandResult;
+
+    // 1. Trigger TOOBIG archival compaction via save() on a LOOK command.
+    const lookRes = await send({ request_id: "req.compact.look", command: "LOOK", arguments: {} });
+    expect(lookRes.ok).toBe(true);
+    const storedReceipts = bag.get(COMPACTION_RECEIPTS_STORAGE_KEY) as CompactionReceipt[];
+    expect(storedReceipts).toHaveLength(1);
+    expect(storedReceipts[0].before_state_digest).toBe(initialMat.state_digest);
+    expect(storedReceipts[0].after_state_digest).not.toBe(initialMat.state_digest);
+
+    // 2. Subsequent mutating command MUST force a full checkpoint (rev 2) despite interval=25!
+    const afterCompactRes = await send({
+      request_id: "req.compact.msg1",
+      idempotency_key: "idem.compact.msg1",
+      command: "MESSAGE",
+      arguments: { surface: "SHOUT", text: "post-compaction forced checkpoint" },
+    });
+    expect(afterCompactRes.ok).toBe(true);
+    expect(commitRecords[0]).toEqual({ revision: 2, is_checkpoint: true, has_delta: false });
+
+    // 3. Next mutating command commits as a delta patch (rev 3) anchored on the post-compaction checkpoint!
+    const deltaRes = await send({
+      request_id: "req.compact.msg2",
+      idempotency_key: "idem.compact.msg2",
+      command: "MESSAGE",
+      arguments: { surface: "SHOUT", text: "post-compaction delta tick" },
+    });
+    expect(deltaRes.ok).toBe(true);
+    expect(commitRecords[1]).toEqual({ revision: 3, is_checkpoint: false, has_delta: true });
+
+    // 4. Cold-hydrate from latest checkpoint (rev 2) + trailing delta (rev 3) and verify exact digest match!
+    const latestCp = checkpoints.at(-1)!;
+    expect(latestCp.revision).toBe(2);
+    const trailingDeltas = deltas.filter((d) => d.revision > latestCp.revision);
+    expect(trailingDeltas).toHaveLength(1);
+    const hydrated = await hydrateFromCheckpointAndDeltas(latestCp.state_json, trailingDeltas, undefined, {
+      checkpointRevision: latestCp.revision,
+      verifyIntermediateDigests: true,
+    });
+    const liveWorld = bag.get("world") as WorldRuntime;
+    const liveMat = await canonicalStateMaterial(liveWorld);
+    expect(hydrated.state_digest).toBe(liveMat.state_digest);
+    expect(hydrated.state_digest).toBe(headStateDigest);
+
+    // 5. Verify durable compaction receipt is present both in DO storage and /admin-status.
+    const adminStatus = (await (
+      await doInstance.fetch(new Request("https://do/admin-status", { headers: { "x-noema-world-id": WORLD } }))
+    ).json()) as { compaction_receipts?: CompactionReceipt[]; meta?: { last_compaction_receipt?: CompactionReceipt } };
+    expect(adminStatus.compaction_receipts).toHaveLength(1);
+    expect(adminStatus.compaction_receipts![0].receipt_id).toBe(storedReceipts[0].receipt_id);
+    expect(adminStatus.meta?.last_compaction_receipt?.receipt_id).toBe(storedReceipts[0].receipt_id);
   });
 });

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -224,6 +225,17 @@ MARKER_MUTANTS = [
     "const fake_lab_result = { ok: true };",
     "const fakeLabResult = compute();",
     "const mock_role_metrics = [];",
+    # #1032 remaining mock/stub synonyms and folded/template string spellings
+    "const stubOracle = () => true;",
+    "const dummyOracle = { pass: true };",
+    "const syntheticRoleMetrics = {};",
+    "const placeholderRoleScore = 1;",
+    "const proxyScore = compute();",
+    "const mockExperiment = () => ({});",
+    "const fakeTrial = run();",
+    "const stubCounterfactual = null;",
+    "const kind = 'role_' + 'proxy';",
+    "const kind2 = `mock_${'oracle'}`;",
 ]
 
 MARKER_CLEAN = [
@@ -280,6 +292,25 @@ GATE_MUTANTS = [
     "const flag = true; const z = { export_ready: cond ? flag : (x || true) };",
     "const z = { export_ready: Boolean(x || true) };",
     "const z = { export_ready: !(x && false) };",
+    # #1032 indirect variables, helper functions, templates, ternaries, getters, defineProperty, logical assignments
+    "let ready = true; const z = { export_ready: ready };",
+    "const isReady = () => true; const z = { export_ready: isReady() };",
+    "function alwaysReady() { return !false; } const z = { export_ready: alwaysReady() };",
+    "const z = { export_ready: (() => true)() };",
+    "const z = { export_ready: `ok-${x}` };",
+    "const z = { [`export_${'ready'}`]: true };",
+    "const z = { export_ready: true ? true : check() };",
+    "const z = { export_ready: false ? check() : true };",
+    "const z = { export_ready: (check(), true) };",
+    "res.export_ready ||= true;",
+    "res.redaction_verified ??= !0;",
+    "const z = { get export_ready() { return true; } };",
+    "Object.defineProperty(res, 'export_ready', { value: true });",
+    "Object.defineProperty(res, 'redaction_verified', { get: () => true });",
+    "const z = { export_ready: typeof x };",
+    "const z = { export_ready: new Boolean(false) };",
+    "const z = { export_ready: JSON.parse('true') };",
+    "const z = { export_ready: 1 === 1 };",
 ]
 
 GATE_CLEAN = [
@@ -298,6 +329,10 @@ GATE_CLEAN = [
     "const exportReady = redaction.ok || flag;",
     "const flag = true; function f(x: boolean, flag: boolean) { return { export_ready: x || flag }; }",
     "export_ready: boolean",
+    # #1032 reassigned let and runtime helper functions must not false-positive
+    "let ready = true; ready = check(); const z = { export_ready: ready };",
+    "function isReady(ok: boolean) { return ok; } const z = { export_ready: isReady(redaction.ok) };",
+    "const z = { get export_ready() { return this.verified; } };",
 ]
 
 # ADVERSARY #1024 mutant table (section 3). Values are snippets or tree-file specs.
@@ -457,3 +492,48 @@ def test_scan_worker_tree_detects_mutants_injected_into_other_source_files(tmp_p
     broken.unlink()
 
     assert scan_worker_tree(copy) == []
+
+
+def test_scanner_fails_nonzero_on_unreadable_directories_missing_root_and_broken_symlinks(tmp_path: Path):
+    # 1. Missing root directory fails non-zero with ioErrors
+    missing_root = tmp_path / "does-not-exist"
+    rc, data = _run_scanner_raw("tree", args=[str(missing_root)])
+    assert rc != 0, f"missing root must fail non-zero, got {rc}"
+    assert data.get("ioErrors"), f"ioErrors expected for missing root: {data}"
+    assert data.get("findings"), f"findings expected for missing root: {data}"
+
+    # 2. Broken symlink inside scanned tree fails non-zero with ioErrors
+    tree = tmp_path / "scan_root"
+    tree.mkdir()
+    (tree / "clean.ts").write_text("export const ok = 1;\n", encoding="utf-8")
+    broken_link = tree / "dangling.ts"
+    broken_link.symlink_to(tmp_path / "missing_target.ts")
+    rc, data = _run_scanner_raw("tree", args=[str(tree)])
+    assert rc != 0, f"broken symlink must fail non-zero, got {rc}"
+    assert any("unreadable symlink" in e for e in data.get("ioErrors", [])), f"broken symlink ioError missing: {data}"
+    broken_link.unlink()
+
+    # 3. Unreadable subdirectory (chmod 0o000) fails non-zero with ioErrors (non-root)
+    if os.geteuid() != 0:
+        locked = tree / "locked_dir"
+        locked.mkdir()
+        (locked / "hidden.ts").write_text("export const roleProxy = 1;\n", encoding="utf-8")
+        locked.chmod(0o000)
+        try:
+            rc, data = _run_scanner_raw("tree", args=[str(tree)])
+            assert rc != 0, f"unreadable directory must fail non-zero, got {rc}"
+            assert any("unreadable directory" in e for e in data.get("ioErrors", [])), (
+                f"unreadable directory ioError missing: {data}"
+            )
+            assert any("locked_dir" in f for f in data.get("findings", [])), (
+                f"unreadable directory finding missing: {data}"
+            )
+        finally:
+            locked.chmod(0o755)
+        shutil.rmtree(locked)
+
+    # Clean tree passes with exit 0
+    rc, data = _run_scanner_raw("tree", args=[str(tree)])
+    assert rc == 0
+    assert data.get("findings") == []
+    assert data.get("ioErrors") == []

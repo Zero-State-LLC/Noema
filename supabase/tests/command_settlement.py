@@ -309,12 +309,50 @@ class CommandSettlement(unittest.TestCase):
                 rpc(conn, "noema_get_checkpoint_and_deltas", (world,))
 
     def test_checkpoint_gate_migration_is_idempotent(self):
-        migration = next((Path(__file__).resolve().parents[1] / "migrations").glob("*_noema_checkpoint_gate_retention.sql"))
-        with self.connect() as conn:
-            with conn.transaction():
-                conn.execute(migration.read_text())
+        for suffix in ("*_noema_checkpoint_gate_retention.sql", "*_noema_wave3_hygiene_and_peer_binding.sql"):
+            migration = next((Path(__file__).resolve().parents[1] / "migrations").glob(suffix))
+            with self.connect() as conn:
+                with conn.transaction():
+                    conn.execute(migration.read_text())
         with self.connect(service=True) as conn:
             self.assertEqual(rpc(conn, "noema_get_checkpoint_and_deltas", ("no-such-world",)), None)
+
+    def test_peer_receipts_binding_rejects_mismatched_peer_set_and_drops_duplicate_indexes(self):
+        world = "peer-binding"
+        legacy = commit_args(world, 0, 0)
+        cmd = command_args(legacy, "primary-key", actor="player.primary")
+        peer_a = {
+            "actor_id": "player.alpha",
+            "idempotency_key": "k.alpha",
+            "intent_digest": digest("MOVE:east"),
+            "outcome": {"ok": True, "request_id": "req.alpha"},
+        }
+        peer_b = {
+            "actor_id": "player.beta",
+            "idempotency_key": "k.beta",
+            "intent_digest": digest("MOVE:west"),
+            "outcome": {"ok": True, "request_id": "req.beta"},
+        }
+        peer_c = {
+            "actor_id": "player.gamma",
+            "idempotency_key": "k.gamma",
+            "intent_digest": digest("WAIT"),
+            "outcome": {"ok": True, "request_id": "req.gamma"},
+        }
+        with self.connect(service=True) as conn:
+            first = rpc(conn, COMMAND_COMMIT, (*cmd, False, None, None, Jsonb([peer_b, peer_a])))
+            self.assertEqual(first, {"ok": True, "idempotent": False, "revision": 1, "sequence": 0})
+            # Same peer set in permuted order replays cleanly with exact stored outcome.
+            replayed = rpc(conn, COMMAND_COMMIT, (*cmd, False, None, None, Jsonb([peer_a, peer_b])))
+            self.assertEqual(replayed, {**first, "idempotent": True, "outcome": cmd[-2].obj})
+            # Retrying the same settlement with a mutated or empty peer set is rejected.
+            with self.assertRaisesRegex(psycopg.Error, "IDEMPOTENCY_CONFLICT"):
+                rpc(conn, COMMAND_COMMIT, (*cmd, False, None, None, Jsonb([peer_a, peer_c])))
+            with self.assertRaisesRegex(psycopg.Error, "IDEMPOTENCY_CONFLICT"):
+                rpc(conn, COMMAND_COMMIT, (*cmd, False, None, None, Jsonb([])))
+        with self.connect() as conn:
+            self.assertIsNone(conn.execute("SELECT to_regclass('public.noema_canonical_settlements_world_rev_idx')").fetchone()[0])
+            self.assertIsNone(conn.execute("SELECT to_regclass('public.noema_world_checkpoints_world_rev_desc_idx')").fetchone()[0])
 
     def test_migration_gives_up_quickly_behind_a_held_lock_and_retries_cleanly(self):
         name = f"noema_receipts_lock_{uuid4().hex}"

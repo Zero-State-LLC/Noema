@@ -1392,6 +1392,7 @@ export function buildObservation(
       emergency_scope_id: a.emergency_scope_id,
       successors: a.successors,
       rule_id: a.rule_id,
+      ...(a.governance_rule !== undefined ? { governance_rule: a.governance_rule } : {}),
       recipe_id: a.recipe_id,
       item_id: a.item_id,
       slot: a.slot,

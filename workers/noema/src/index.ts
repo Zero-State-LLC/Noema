@@ -256,14 +256,25 @@ export default {
       if (path === "/admin/studies" || path.startsWith("/study-admin/invites/")) {
         const uiRes = handleStudyAdminUiRequest(request, env.STUDY_ADMIN_UI_ENABLED);
         if (uiRes) {
-          if (
-            path === "/admin/studies" &&
-            uiRes.status === 200 &&
-            env.CF_ACCESS_TEAM_DOMAIN &&
-            env.CF_ACCESS_AUD
-          ) {
-            const verified = await buildVerifiedAdminRequest(request, env);
-            if (!verified.ok) return cors(verified.response);
+          if (uiRes.status === 200) {
+            // Fail closed (#1032 / Q8): whenever STUDY_ADMIN_UI_ENABLED is enabled,
+            // Cloudflare Access (CF_ACCESS_TEAM_DOMAIN + CF_ACCESS_AUD) MUST be configured.
+            if (!env.CF_ACCESS_TEAM_DOMAIN?.trim() || !env.CF_ACCESS_AUD?.trim()) {
+              return cors(
+                new Response(
+                  JSON.stringify({
+                    ok: false,
+                    code: "CF_ACCESS_NOT_CONFIGURED",
+                    message: "Study Admin UI requires Cloudflare Access (CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD).",
+                  }),
+                  { status: 503, headers: { "Content-Type": "application/json; charset=utf-8" } },
+                ),
+              );
+            }
+            if (path === "/admin/studies") {
+              const verified = await buildVerifiedAdminRequest(request, env);
+              if (!verified.ok) return cors(verified.response);
+            }
           }
           return cors(uiRes);
         }
@@ -271,6 +282,9 @@ export default {
 
       if (
         path.startsWith("/api/admin/studies/") ||
+        path.startsWith("/api/admin/worlds/") ||
+        path === "/api/admin/consent-receipts" ||
+        path === "/study-admin/consent-receipts" ||
         path.startsWith("/api/study-admin/invites/") ||
         path.startsWith("/api/study-admin/studies/")
       ) {
@@ -286,8 +300,27 @@ export default {
             ),
           );
         }
+        // Fail closed (#1032 / Q8): whenever STUDY_ADMIN_UI_ENABLED is enabled,
+        // Cloudflare Access MUST be fully configured before admitting any Study Admin route.
+        if (!env.CF_ACCESS_TEAM_DOMAIN?.trim() || !env.CF_ACCESS_AUD?.trim()) {
+          return cors(
+            new Response(
+              JSON.stringify({
+                ok: false,
+                code: "CF_ACCESS_NOT_CONFIGURED",
+                message: "Study Admin UI requires Cloudflare Access (CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD).",
+              }),
+              { status: 503, headers: { "Content-Type": "application/json; charset=utf-8" } },
+            ),
+          );
+        }
         let forwardReq = request;
-        if (path.startsWith("/api/admin/studies/") && env.CF_ACCESS_TEAM_DOMAIN && env.CF_ACCESS_AUD) {
+        if (
+          path.startsWith("/api/admin/studies/") ||
+          path.startsWith("/api/admin/worlds/") ||
+          path === "/api/admin/consent-receipts" ||
+          path === "/study-admin/consent-receipts"
+        ) {
           const verified = await buildVerifiedAdminRequest(request, env);
           if (!verified.ok) return cors(verified.response);
           forwardReq = verified.request;

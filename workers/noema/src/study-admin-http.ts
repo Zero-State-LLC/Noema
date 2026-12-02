@@ -6,7 +6,7 @@
  * and fail-closed redacted STUDY bundle verification (`ADR-014` / `#362`).
  */
 
-import { isStudyAdminEnabled, StudyAdminStore } from "./study-admin";
+import { isStudyAdminEnabled, StudyAdminStore, type StudyWorldType } from "./study-admin";
 import {
   buildRedactedStudyBundle,
   loadStudyWorldEvidence,
@@ -18,6 +18,10 @@ import {
   type StudyWorldEvidenceProvider,
 } from "./study-export";
 
+export type StudyWorldMetadataProvider = (
+  worldId: string,
+) => Promise<{ world_type: StudyWorldType | null; exists?: boolean } | null>;
+
 export interface StudyAdminHttpContext {
   store: StudyAdminStore;
   envFlag: string | undefined;
@@ -27,6 +31,8 @@ export interface StudyAdminHttpContext {
   env?: StudyExportEnv;
   /** Optional injectable canonical world evidence loader for deterministic tests. */
   worldEvidenceProvider?: StudyWorldEvidenceProvider;
+  /** Optional authoritative world metadata resolver (WORLD_DO / test stub) for PLAY vs STUDY lookup. */
+  worldMetadataProvider?: StudyWorldMetadataProvider;
 }
 
 const MAX_ACCEPT_ATTEMPTS_PER_INVITE = 10;
@@ -262,6 +268,9 @@ export async function handleStudyAdminRequest(req: Request, ctx: StudyAdminHttpC
   const path = url.pathname;
   const isStudyAdminPath =
     path.startsWith("/api/admin/studies/") ||
+    path.startsWith("/api/admin/worlds/") ||
+    path === "/api/admin/consent-receipts" ||
+    path === "/study-admin/consent-receipts" ||
     path.startsWith("/api/study-admin/invites/") ||
     path.startsWith("/api/study-admin/studies/");
   if (!isStudyAdminPath) return null;
@@ -422,6 +431,21 @@ export async function handleStudyAdminRequest(req: Request, ctx: StudyAdminHttpC
     if (!parsed.ok) {
       return jsonResponse(400, { ok: false, code: "INVALID_REQUEST", message: "Invalid JSON or form body." });
     }
+    const worldId = typeof parsed.data.world_id === "string" ? parsed.data.world_id.trim() : "";
+    let authoritativeWorldType: StudyWorldType | null = null;
+    if (worldId && ctx.worldMetadataProvider) {
+      try {
+        const meta = await ctx.worldMetadataProvider(worldId);
+        if (meta && (meta.world_type === "PLAY" || meta.world_type === "STUDY")) {
+          authoritativeWorldType = meta.world_type;
+        }
+      } catch {
+        // Fail closed on metadata lookup errors -> falls back to stored metadata or PLAY.
+      }
+    }
+    if (!authoritativeWorldType && worldId) {
+      authoritativeWorldType = ctx.store.getWorldMetadata(worldId)?.world_type ?? null;
+    }
     const rawConsent = parsed.data.allow_play_world_consent;
     const allowPlayWorldConsent =
       rawConsent === true || (parsed.isForm && rawConsent === "true");
@@ -432,7 +456,8 @@ export async function handleStudyAdminRequest(req: Request, ctx: StudyAdminHttpC
       actorId,
       authEventId,
       studyId,
-      worldId: typeof parsed.data.world_id === "string" ? parsed.data.world_id : "",
+      worldId,
+      worldType: authoritativeWorldType,
       allowPlayWorldConsent,
       consentReceiptId,
       nowMs,
@@ -442,6 +467,61 @@ export async function handleStudyAdminRequest(req: Request, ctx: StudyAdminHttpC
 
   if (req.method !== "POST") {
     return jsonResponse(405, { ok: false, code: "METHOD_NOT_ALLOWED", message: "POST required." });
+  }
+
+  // POST /api/admin/studies/:studyId/consent-receipts
+  // POST /api/admin/consent-receipts
+  // POST /study-admin/consent-receipts
+  // Steward-authenticated durable consent receipt registration (#1032 / Q14).
+  const studyConsentMatch = path.match(/^\/api\/admin\/studies\/([^/]+)\/consent-receipts$/);
+  if (studyConsentMatch || path === "/api/admin/consent-receipts" || path === "/study-admin/consent-receipts") {
+    const actorId = req.headers.get("X-Noema-Admin-Actor") || "";
+    const authEventId = req.headers.get("X-Noema-Admin-Auth-Event") || "";
+    if (!actorId || !authEventId) {
+      return jsonResponse(401, { ok: false, code: "UNAUTHORIZED", message: "Fresh Steward/Admin auth event required." });
+    }
+    const parsed = await parseRequestBody(req);
+    if (!parsed.ok) {
+      return jsonResponse(400, { ok: false, code: "INVALID_REQUEST", message: "Invalid JSON or form body." });
+    }
+    const studyId = studyConsentMatch
+      ? decodeURIComponent(studyConsentMatch[1])
+      : typeof parsed.data.study_id === "string"
+        ? parsed.data.study_id
+        : "";
+    const res = ctx.store.registerConsentReceipt({
+      enabled,
+      actorId,
+      authEventId,
+      consentReceiptId: typeof parsed.data.consent_receipt_id === "string" ? parsed.data.consent_receipt_id : "",
+      studyId,
+      worldId: typeof parsed.data.world_id === "string" ? parsed.data.world_id : "",
+      nowMs,
+    });
+    return jsonResponse(res.status, res);
+  }
+
+  // POST /api/admin/worlds/:worldId/metadata (authoritative PLAY vs STUDY registration)
+  const worldMetaMatch = path.match(/^\/api\/admin\/worlds\/([^/]+)\/metadata$/);
+  if (worldMetaMatch) {
+    const actorId = req.headers.get("X-Noema-Admin-Actor") || "";
+    const authEventId = req.headers.get("X-Noema-Admin-Auth-Event") || "";
+    if (!actorId || !authEventId) {
+      return jsonResponse(401, { ok: false, code: "UNAUTHORIZED", message: "Fresh Admin auth event required." });
+    }
+    const parsed = await parseRequestBody(req);
+    if (!parsed.ok) {
+      return jsonResponse(400, { ok: false, code: "INVALID_REQUEST", message: "Invalid JSON or form body." });
+    }
+    const res = ctx.store.registerWorldMetadata({
+      enabled,
+      actorId,
+      authEventId,
+      worldId: decodeURIComponent(worldMetaMatch[1]),
+      worldType: typeof parsed.data.world_type === "string" ? parsed.data.world_type : "",
+      nowMs,
+    });
+    return jsonResponse(res.status, res);
   }
 
   // POST /api/admin/studies/:studyId/invites

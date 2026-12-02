@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import worker, { NoemaWorldDO } from "./index";
 import { StudyAdminStore } from "./study-admin";
 import { StudyAdminDO, type StudyAdminDOState } from "./study-admin-do";
 import { handleStudyAdminRequest } from "./study-admin-http";
@@ -82,6 +83,7 @@ describe("Study Admin hardening (Wave 3: expiry sweep, rate limit, study-scoped 
       authEventId: "evt-bind",
       studyId: "study-1",
       worldId: "study.world-1",
+      worldType: "STUDY",
       nowMs: t0 + 500,
     });
 
@@ -263,9 +265,21 @@ describe("StudyAdminDO study-to-world bind hardening (#1028)", () => {
     };
   }
 
-  it("accepts study.* and test.* worlds by default and refuses live PLAY worlds with 400 INVALID_WORLD_SCOPE without consent receipt", async () => {
+  it("derives PLAY vs STUDY from authoritative world metadata (never world_id prefix) and requires a Steward-registered durable consent record for PLAY worlds", async () => {
     const store = new StudyAdminStore();
-    const ctx = { store, envFlag: "true", nowMs: () => t0 };
+    const worldMetaById = new Map<string, "PLAY" | "STUDY">([
+      ["study.cohort-a", "STUDY"],
+      ["world.dedicated-study-9", "STUDY"], // non-study.* prefix but authoritative STUDY metadata!
+      ["study.spoofed-play", "PLAY"],       // study.* prefix but authoritative PLAY metadata!
+      ["world.perihelion-reach-3", "PLAY"],
+    ]);
+    const ctx = {
+      store,
+      envFlag: "true",
+      nowMs: () => t0,
+      worldMetadataProvider: async (worldId: string) =>
+        worldMetaById.has(worldId) ? { world_type: worldMetaById.get(worldId)! } : null,
+    };
 
     const bind = (studyId: string, body: Record<string, unknown>, headers: Record<string, string> = adminHeaders) =>
       handleStudyAdminRequest(
@@ -289,14 +303,15 @@ describe("StudyAdminDO study-to-world bind hardening (#1028)", () => {
     });
     expect(bindBadCsrf!.status).toBe(403);
 
-    // Default allowed: study.* and test.*
+    // Authoritative STUDY metadata allows bind regardless of world_id prefix
     const studyOk = await bind("study-1", { world_id: "study.cohort-a" });
     expect(studyOk!.status).toBe(201);
-    const testOk = await bind("study-2", { world_id: "test.hosted-canonical.iso-1" });
-    expect(testOk!.status).toBe(201);
+    const nonPrefixStudyOk = await bind("study-2", { world_id: "world.dedicated-study-9" });
+    expect(nonPrefixStudyOk!.status).toBe(201);
 
-    // Refused: live PLAY worlds without explicit consent + receipt
-    for (const playWorld of ["world.perihelion-reach-3", "world-01", "prod.live-1"]) {
+    // Authoritative PLAY metadata refuses bind even when world_id starts with "study."!
+    // Unregistered/unknown worlds also fail closed as PLAY!
+    for (const playWorld of ["study.spoofed-play", "world.perihelion-reach-3", "study.unregistered-unknown"]) {
       const refused = await bind("study-play-1", { world_id: playWorld });
       expect(refused!.status).toBe(400);
       expect(((await refused!.json()) as { code: string }).code).toBe("INVALID_WORLD_SCOPE");
@@ -314,9 +329,64 @@ describe("StudyAdminDO study-to-world bind hardening (#1028)", () => {
       expect(refused!.status).toBe(400);
       expect(((await refused!.json()) as { code: string }).code).toBe("INVALID_WORLD_SCOPE");
     }
+
+    // Refused (403 CONSENT_RECEIPT_INVALID): self-asserted / unregistered consent_receipt_id!
+    const selfAsserted = await bind("study-play-1", {
+      world_id: "world.perihelion-reach-3",
+      allow_play_world_consent: true,
+      consent_receipt_id: "consent.self-asserted.fake",
+    });
+    expect(selfAsserted!.status).toBe(403);
+    expect(((await selfAsserted!.json()) as { code: string }).code).toBe("CONSENT_RECEIPT_INVALID");
     expect(store.getStudyWorld("study-play-1")).toBeUndefined();
 
-    // Accepted: PLAY world with explicit allow_play_world_consent: true AND non-empty consent_receipt_id (audited)
+    // Steward registers a durable consent record for (study-play-1, world.perihelion-reach-3)
+    const regRes = await handleStudyAdminRequest(
+      new Request("https://noema.guru/study-admin/consent-receipts", {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({
+          consent_receipt_id: "consent.rcpt.2026-12-01.001",
+          study_id: "study-play-1",
+          world_id: "world.perihelion-reach-3",
+        }),
+      }),
+      ctx,
+    );
+    expect(regRes!.status).toBe(201);
+
+    // Mismatched study_id or world_id against that registered receipt is rejected (403)!
+    const wrongStudy = await bind("study-play-other", {
+      world_id: "world.perihelion-reach-3",
+      allow_play_world_consent: true,
+      consent_receipt_id: "consent.rcpt.2026-12-01.001",
+    });
+    expect(wrongStudy!.status).toBe(403);
+    expect(((await wrongStudy!.json()) as { code: string }).code).toBe("CONSENT_RECEIPT_INVALID");
+
+    const wrongWorld = await bind("study-play-1", {
+      world_id: "study.spoofed-play",
+      allow_play_world_consent: true,
+      consent_receipt_id: "consent.rcpt.2026-12-01.001",
+    });
+    expect(wrongWorld!.status).toBe(403);
+    expect(((await wrongWorld!.json()) as { code: string }).code).toBe("CONSENT_RECEIPT_INVALID");
+
+    // Re-registering same consent_receipt_id for a different study/world returns 409 CONFLICT
+    const repurpose = await handleStudyAdminRequest(
+      new Request("https://noema.guru/api/admin/studies/study-play-other/consent-receipts", {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({
+          consent_receipt_id: "consent.rcpt.2026-12-01.001",
+          world_id: "world.perihelion-reach-3",
+        }),
+      }),
+      ctx,
+    );
+    expect(repurpose!.status).toBe(409);
+
+    // Accepted: PLAY world bind succeeds once matching Steward consent record exists!
     const consented = await bind("study-play-1", {
       world_id: "world.perihelion-reach-3",
       allow_play_world_consent: true,
@@ -328,11 +398,15 @@ describe("StudyAdminDO study-to-world bind hardening (#1028)", () => {
       code: "BOUND",
       study_id: "study-play-1",
       world_id: "world.perihelion-reach-3",
+      world_type: "PLAY",
       consent_receipt_id: "consent.rcpt.2026-12-01.001",
     });
     const auditEvents = store.getAuditLog().filter((e) => e.study_id === "study-play-1");
-    expect(auditEvents).toHaveLength(1);
-    expect(auditEvents[0]).toMatchObject({
+    expect(auditEvents.map((e) => e.event_type)).toEqual([
+      "consent_receipt_registered",
+      "study_world_bound",
+    ]);
+    expect(auditEvents[1]).toMatchObject({
       event_type: "study_world_bound",
       world_id: "world.perihelion-reach-3",
       consent_receipt_id: "consent.rcpt.2026-12-01.001",
@@ -341,6 +415,14 @@ describe("StudyAdminDO study-to-world bind hardening (#1028)", () => {
 
   it("enforces 1:1 active world-to-study uniqueness with 409 WORLD_ALREADY_BOUND", async () => {
     const store = new StudyAdminStore();
+    store.registerWorldMetadata({
+      enabled: true,
+      actorId: "admin-root",
+      authEventId: "auth-meta-shared",
+      worldId: "study.shared-world",
+      worldType: "STUDY",
+      nowMs: t0,
+    });
     const ctx = { store, envFlag: "true", nowMs: () => t0 };
 
     const first = await handleStudyAdminRequest(
@@ -373,6 +455,18 @@ describe("StudyAdminDO study-to-world bind hardening (#1028)", () => {
   it("supports audited DELETE /api/admin/studies/:id/world with auth, CSRF, reason, audit event, persistence, and clean rebind", async () => {
     const doState = makeMemoryStudyDoState();
     const studyDo = new StudyAdminDO(doState, { STUDY_ADMIN_UI_ENABLED: "true" });
+
+    // Register authoritative STUDY metadata for study.rebind-1 and study.rebind-2
+    for (const wid of ["study.rebind-1", "study.rebind-2"]) {
+      const m = await studyDo.fetch(
+        new Request(`https://noema.guru/api/admin/worlds/${wid}/metadata`, {
+          method: "POST",
+          headers: adminHeaders,
+          body: JSON.stringify({ world_type: "STUDY" }),
+        }),
+      );
+      expect(m.status).toBe(201);
+    }
 
     // Bind study-a -> study.rebind-1
     const bound = await studyDo.fetch(
@@ -506,5 +600,193 @@ describe("StudyAdminDO study-to-world bind hardening (#1028)", () => {
       .map((line) => line.trim())
       .filter((line) => line.length > 0 && !line.startsWith("#"));
     expect(activeLines.some((line) => /^STUDY_ADMIN_UI_ENABLED\s*=/.test(line))).toBe(false);
+  });
+
+  it("fails closed with 503 CF_ACCESS_NOT_CONFIGURED on all Study Admin routes when STUDY_ADMIN_UI_ENABLED=true without Cloudflare Access config (#1032 Q8)", async () => {
+    const studyDo = new StudyAdminDO(makeMemoryStudyDoState(), { STUDY_ADMIN_UI_ENABLED: "true" });
+    const studyNs = {
+      idFromName: (name: string) => ({ name, toString: () => name }) as unknown as DurableObjectId,
+      get: () =>
+        ({
+          fetch: (input: RequestInfo | URL, init?: RequestInit) => studyDo.fetch(new Request(input, init)),
+        }) as unknown as DurableObjectStub,
+    } as unknown as DurableObjectNamespace;
+
+    const envNoAccess = {
+      STUDY_ADMIN_UI_ENABLED: "true",
+      STUDY_ADMIN_DO: studyNs,
+      NOEMA_ENV: "production",
+      NOEMA_PROTOCOL_VERSION: "1",
+      ASSETS: { fetch: async () => new Response("ok") } as unknown as Fetcher,
+    };
+
+    const routes: Array<{ method: string; path: string; body?: string }> = [
+      { method: "GET", path: "/admin/studies" },
+      { method: "GET", path: "/study-admin/invites/inv_1" },
+      { method: "POST", path: "/api/admin/studies/study-1/world", body: JSON.stringify({ world_id: "study.a" }) },
+      {
+        method: "POST",
+        path: "/study-admin/consent-receipts",
+        body: JSON.stringify({ consent_receipt_id: "c1", study_id: "s1", world_id: "w1" }),
+      },
+      { method: "GET", path: "/api/study-admin/studies/study-1/export-ready" },
+    ];
+
+    for (const r of routes) {
+      const res = await worker.fetch(
+        new Request(`https://noema.guru${r.path}`, {
+          method: r.method,
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "https://noema.guru",
+            "X-Noema-Admin-Actor": "spoofed@evil.example",
+            "X-Noema-Admin-Auth-Event": "spoofed-evt",
+          },
+          ...(r.body ? { body: r.body } : {}),
+        }),
+        envNoAccess as never,
+      );
+      expect(res.status, `${r.method} ${r.path} must fail closed without Access`).toBe(503);
+      expect(((await res.json()) as { code: string }).code).toBe("CF_ACCESS_NOT_CONFIGURED");
+    }
+
+    // Partial Access config (missing CF_ACCESS_AUD) also fails closed with 503
+    const partialRes = await worker.fetch(
+      new Request("https://noema.guru/api/admin/studies/study-1/invites", {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({ human_principal_id: "hp_1" }),
+      }),
+      { ...envNoAccess, CF_ACCESS_TEAM_DOMAIN: "noema.cloudflareaccess.com" } as never,
+    );
+    expect(partialRes.status).toBe(503);
+    expect(((await partialRes.json()) as { code: string }).code).toBe("CF_ACCESS_NOT_CONFIGURED");
+  });
+
+  it("queries authoritative NoemaWorldDO metadata and persists Steward consent receipts across StudyAdminDO cold restarts (#1032 Q8+Q14)", async () => {
+    const makeWorldDoWithType = (worldId: string, worldType: "PLAY" | "STUDY") => {
+      const wMap = new Map<string, unknown>([
+        [
+          "world",
+          {
+            world_id: worldId,
+            world_name: worldId,
+            cycle: 0,
+            sequence: 0,
+            entry_room_id: "room.a",
+            rooms: {},
+            players: {},
+            trades: {},
+            messages: [],
+            organizations: {},
+            seen_idempotency: {},
+            unsettled: [],
+          },
+        ],
+        ["world_meta", { status: "ACTIVE", config_frozen: true, world_type: worldType }],
+      ]);
+      const storage = {
+        async get(key: string) {
+          return wMap.has(key) ? structuredClone(wMap.get(key)) : undefined;
+        },
+        async put(key: string | Record<string, unknown>, value?: unknown) {
+          if (typeof key === "string") wMap.set(key, structuredClone(value));
+          else for (const [k, v] of Object.entries(key)) wMap.set(k, structuredClone(v));
+        },
+        async delete(key: string) {
+          return wMap.delete(key);
+        },
+        async setAlarm() {},
+        async deleteAlarm() {},
+        async getAlarm() {
+          return null;
+        },
+      } as unknown as DurableObjectState["storage"];
+      return new NoemaWorldDO({ storage } as unknown as DurableObjectState, {
+        NOEMA_ENV: "test",
+        NOEMA_PROTOCOL_VERSION: "1",
+        DEFAULT_WORLD_ID: worldId,
+      } as never);
+    };
+
+    const worlds = new Map<string, NoemaWorldDO>([
+      ["study.actually-play", makeWorldDoWithType("study.actually-play", "PLAY")],
+      ["world.actually-study", makeWorldDoWithType("world.actually-study", "STUDY")],
+    ]);
+    const worldNs = {
+      idFromName: (name: string) => ({ name, toString: () => name }) as unknown as DurableObjectId,
+      get: (id: { name?: string; toString: () => string }) => {
+        const w = worlds.get(id.name || id.toString());
+        return {
+          fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+            w ? w.fetch(new Request(input, init)) : Promise.resolve(new Response("not found", { status: 404 })),
+        } as unknown as DurableObjectStub;
+      },
+    } as unknown as DurableObjectNamespace;
+
+    const doState = makeMemoryStudyDoState();
+    const do1 = new StudyAdminDO(doState, { STUDY_ADMIN_UI_ENABLED: "true", WORLD_DO: worldNs });
+
+    // world.actually-study (non-study.* prefix) succeeds via authoritative DO world_type="STUDY"
+    const bindStudy = await do1.fetch(
+      new Request("https://noema.guru/api/admin/studies/s-meta-1/world", {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({ world_id: "world.actually-study" }),
+      }),
+    );
+    expect(bindStudy.status).toBe(201);
+
+    // study.actually-play (study.* prefix!) is REJECTED because DO metadata says world_type="PLAY"!
+    const bindSpoofedPlay = await do1.fetch(
+      new Request("https://noema.guru/api/admin/studies/s-meta-2/world", {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({
+          world_id: "study.actually-play",
+          allow_play_world_consent: true,
+          consent_receipt_id: "forged-receipt",
+        }),
+      }),
+    );
+    expect(bindSpoofedPlay.status).toBe(403);
+    expect(((await bindSpoofedPlay.json()) as { code: string }).code).toBe("CONSENT_RECEIPT_INVALID");
+
+    // Steward registers durable consent receipt in DO1
+    const reg = await do1.fetch(
+      new Request("https://noema.guru/study-admin/consent-receipts", {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({
+          consent_receipt_id: "rcpt.steward.durable.1",
+          study_id: "s-meta-2",
+          world_id: "study.actually-play",
+        }),
+      }),
+    );
+    expect(reg.status).toBe(201);
+
+    // Cold-restart StudyAdminDO -> durable consent receipt survives and authorizes bind!
+    const do2 = new StudyAdminDO(doState, { STUDY_ADMIN_UI_ENABLED: "true", WORLD_DO: worldNs });
+    const bindAfterRestart = await do2.fetch(
+      new Request("https://noema.guru/api/admin/studies/s-meta-2/world", {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({
+          world_id: "study.actually-play",
+          allow_play_world_consent: true,
+          consent_receipt_id: "rcpt.steward.durable.1",
+        }),
+      }),
+    );
+    expect(bindAfterRestart.status).toBe(201);
+    expect(await bindAfterRestart.json()).toMatchObject({
+      ok: true,
+      code: "BOUND",
+      study_id: "s-meta-2",
+      world_id: "study.actually-play",
+      world_type: "PLAY",
+      consent_receipt_id: "rcpt.steward.durable.1",
+    });
   });
 });

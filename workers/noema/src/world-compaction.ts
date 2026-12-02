@@ -1,5 +1,12 @@
 /**
- * Wave 3 (S13): Non-destructive bounded archival compaction for durable world snapshots.
+ * Wave 3 (S13): Bounded archival compaction for durable world snapshots.
+ *
+ * Archival compaction trims historical append-only collections (scars,
+ * institution_pulses, public_social_events, clearing_tape, delivered messages,
+ * and evidence_fragments) to keep durable snapshots within storage bounds, and
+ * pairs with a durable operator compaction receipt (`compaction_receipts` in DO
+ * storage + checkpoint metadata) and forced checkpoint to keep `state_digest`
+ * consistent without adding a 33rd event type to `event-catalog/0.2`.
  *
  * Strictly invariant (NEVER mutated or deleted):
  *   - Players (`world.players`)
@@ -9,7 +16,7 @@
  *   - Fossilized landmarks (`world.scars` with `fossilized === true`)
  *   - Open trades, civic contracts, barter stalls, rooms, pending messages, and replay receipts
  *
- * Only high-churn append-only archival collections are bounded:
+ * Historical append-only archival collections trimmed by compaction:
  *   - Non-fossilized decayed/excess `scars` (and `co_evolution.deep_time.scars` mirror)
  *   - `institution_pulses` (and orphaned `institution_pulse_sites` keys)
  *   - `public_social_events`
@@ -70,6 +77,63 @@ export type CompactionResult = {
   world: WorldRuntime;
   stats: CompactionStats;
 };
+
+/** Durable DO storage key for bounded operator archival compaction receipts. */
+export const COMPACTION_RECEIPTS_STORAGE_KEY = "compaction_receipts";
+export const MAX_COMPACTION_RECEIPTS = 50;
+
+/**
+ * Durable operator compaction receipt recorded in DO storage and attached to
+ * checkpoint metadata whenever archival compaction trims historical fields.
+ * Keeps `event-catalog/0.2` closed at 32 event types (OD-07).
+ */
+export type CompactionReceipt = {
+  receipt_id: string;
+  world_id: string;
+  cycle: number;
+  sequence: number;
+  revision: number | null;
+  compacted_at: string;
+  mode: "standard" | "emergency";
+  before_state_digest: string;
+  after_state_digest: string;
+  before_bytes: number;
+  after_bytes: number;
+  total_trimmed: number;
+  trimmed_counts: CompactionTrimmedCounts;
+  preserved_counts: CompactionPreservedCounts;
+};
+
+export function buildCompactionReceipt(input: {
+  worldId: string;
+  cycle: number;
+  sequence: number;
+  revision: number | null;
+  mode: "standard" | "emergency";
+  beforeStateDigest: string;
+  afterStateDigest: string;
+  stats: CompactionStats;
+  nowMs?: number;
+}): CompactionReceipt {
+  const ts = typeof input.nowMs === "number" ? input.nowMs : Date.now();
+  const shortAfter = input.afterStateDigest.replace(/^sha256:/, "").slice(0, 12);
+  return {
+    receipt_id: `compact.${input.worldId}.${input.sequence}.${shortAfter}`,
+    world_id: input.worldId,
+    cycle: input.cycle,
+    sequence: input.sequence,
+    revision: input.revision,
+    compacted_at: new Date(ts).toISOString(),
+    mode: input.mode,
+    before_state_digest: input.beforeStateDigest,
+    after_state_digest: input.afterStateDigest,
+    before_bytes: input.stats.beforeBytes,
+    after_bytes: input.stats.afterBytes,
+    total_trimmed: input.stats.totalTrimmed,
+    trimmed_counts: { ...input.stats.trimmedCounts },
+    preserved_counts: { ...input.stats.preservedCounts },
+  };
+}
 
 const encoder = new TextEncoder();
 
@@ -145,9 +209,9 @@ function compactEvidenceFragments(
 }
 
 /**
- * Pure non-destructive archival compaction. Does NOT mutate the caller's `world`
- * reference; returns a compacted clone and structured stats with strict invariant
- * verification on all protected entities.
+ * Pure bounded archival compaction. Does NOT mutate the caller's `world`
+ * reference; trims historical append-only collections on a clone and returns
+ * structured stats with strict invariant verification on all protected entities.
  */
 export function compactWorldForDurability(
   world: WorldRuntime,

@@ -116,6 +116,7 @@ function bindStudyWorldInStore(store: StudyAdminStore, studyId: string, worldId:
     authEventId: "auth-bind",
     studyId,
     worldId,
+    worldType: "STUDY",
     nowMs: 1_700_000_000_000,
   });
   if (!res.ok) throw new Error("failed to bind study world");
@@ -126,6 +127,20 @@ async function bindStudyWorldViaDo(
   studyId: string,
   worldId: string,
 ): Promise<void> {
+  const metaRes = await studyDo.fetch(
+    new Request(`https://noema.guru/api/admin/worlds/${encodeURIComponent(worldId)}/metadata`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Noema-Admin-Actor": "admin-root",
+        "X-Noema-Admin-Auth-Event": "auth-meta-world",
+      },
+      body: JSON.stringify({ world_type: "STUDY" }),
+    }),
+  );
+  if (metaRes.status !== 201 && metaRes.status !== 200) {
+    throw new Error(`failed to register study world metadata: ${metaRes.status}`);
+  }
   const res = await studyDo.fetch(
     new Request(`https://noema.guru/api/admin/studies/${studyId}/world`, {
       method: "POST",
@@ -723,6 +738,9 @@ describe("STUDY Export Redaction & Fail-Closed Gate (ADR-014 / #362)", () => {
       WORLD_DO: worldNs,
       STUDY_ADMIN_DO: studyNs,
       STUDY_ADMIN_UI_ENABLED: "true",
+      CF_ACCESS_TEAM_DOMAIN: "noema.cloudflareaccess.com",
+      CF_ACCESS_AUD: "aud-study-export-test",
+      ADMIN_ALLOWLIST_EMAILS: "admin@noema.test",
       TOKEN_SIGNING_SECRET: signingSecret,
       NOEMA_ENV: "production",
       NOEMA_PROTOCOL_VERSION: "1",
@@ -1157,6 +1175,16 @@ describe("STUDY export world scope (#1021 F2)", () => {
 
   it("bind route: requires fresh admin auth, validates ids, is idempotent, refuses rebinding, audits, and persists", async () => {
     const store = new StudyAdminStore();
+    for (const wid of ["study.one", "study.two"]) {
+      store.registerWorldMetadata({
+        enabled: true,
+        actorId: "admin-root",
+        authEventId: `auth-meta-${wid}`,
+        worldId: wid,
+        worldType: "STUDY",
+        nowMs: T,
+      });
+    }
     const ctx = { store, envFlag: "true", nowMs: () => T };
     const bind = (body: unknown, headers: Record<string, string> = adminHeaders) =>
       handleStudyAdminRequest(

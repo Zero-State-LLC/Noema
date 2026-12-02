@@ -2,11 +2,18 @@
 /**
  * Wave 3 (S14): Reproducible CLI settlement & compaction benchmark receipt generator.
  *
+ * Qualification:
+ *   - Measures **outbound HTTP JSON request payload bytes** sent to a stubbed `fetch`
+ *     transport (NOT PostgreSQL disk storage, WAL size, or TOAST compression).
+ *   - Peer-receipt checks in this script execute against the in-memory mock transport;
+ *     real PostgreSQL verification runs in CI's `Command receipts on PostgreSQL and workerd`
+ *     job (`supabase/tests/command_settlement.py`).
+ *
  * Runs the real TypeScript Worker engine (`NoemaWorldDO`, `settle.ts`,
  * `settlement-delta.ts`, `canonical-state.ts`, `world-compaction.ts`) over 500
  * mixed commands across 6 concurrent Controllers on a large world fixture and
- * emits a deterministic JSON receipt with exact wire byte reduction, digest
- * equivalence, resync count, peer-receipt count, and compaction stats.
+ * emits a deterministic JSON receipt with outbound HTTP byte reduction, digest
+ * equivalence, resync count, mock-transport peer-receipt count, and compaction stats.
  *
  * Usage:
  *   node scripts/benchmark_settlement_wave3.mjs [--commands 500] [--controllers 6] [--interval 25] [--out receipt.json]
@@ -433,6 +440,8 @@ async function main() {
     const payloadReductionPct = Number(((1 - deltaModeTotalBytes / fullModeTotalBytes) * 100).toFixed(2));
     const receipt = {
       benchmark: "wave3-settlement-s14",
+      measurement_scope: "outbound_http_request_payload_bytes_stubbed_fetch_not_postgres_disk",
+      peer_receipt_transport: "in_memory_mock_fetch_ci_postgres_verified_separately",
       commands_executed: executed,
       controllers: opts.controllers,
       checkpoint_interval: opts.interval,
