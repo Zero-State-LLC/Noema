@@ -363,10 +363,7 @@ BEGIN
     END IF;
   END LOOP;
 
-  RETURN v_ack || jsonb_build_object(
-    'is_checkpoint', v_is_checkpoint,
-    'checkpoint_revision', v_checkpoint_revision
-  );
+  RETURN v_ack;
 END;
 $$;
 
