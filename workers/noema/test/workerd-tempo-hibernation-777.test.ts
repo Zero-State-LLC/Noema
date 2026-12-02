@@ -422,7 +422,7 @@ describe("Noema#777 (Q16): workerd tempo alarms, eviction preservation, and WebS
     expect(h.getHead()).toMatchObject({ revision: 1, cycle: seeded.world.cycle + 1 });
   }, 15_000);
 
-  it("2b. documents retryAlarm:false dropped-alarm eviction behavior on cold rehydration (load() vs active command recovery)", async () => {
+  it("2b. re-arms retryAlarm:false dropped tempo alarms on passive cold rehydration while keeping PAUSED/INCIDENT worlds fail-closed", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
     vi.stubGlobal("fetch", vi.fn(() => {
@@ -454,62 +454,163 @@ describe("Noema#777 (Q16): workerd tempo alarms, eviction preservation, and WebS
     const persistedWorld = await h.persistedWorld(target);
     const persistedMeta = await h.persistedMeta(target);
     expect(persistedWorld?.player_tempo?.accepted).toHaveLength(1);
+    const deadlineMs = persistedWorld!.player_tempo!.collect_deadline_ms!;
 
-    const bag = new Map<string, unknown>([
-      ["world", structuredClone(persistedWorld)],
-      ["world_meta", structuredClone(persistedMeta)],
-    ]);
-    let alarmAt: number | null = persistedWorld!.player_tempo!.collect_deadline_ms!;
-    const storage = {
-      async get(key: string) { return structuredClone(bag.get(key)); },
-      async put(key: string | Record<string, unknown>, val?: unknown) {
-        if (typeof key === "string") bag.set(key, structuredClone(val));
-        else for (const [k, v] of Object.entries(key)) bag.set(k, structuredClone(v));
-      },
-      async getAlarm() { return alarmAt; },
-      async setAlarm(at: number) { alarmAt = at; },
-      async deleteAlarm() { alarmAt = null; },
+    const makeColdHarness = (metaOverride?: Record<string, unknown>) => {
+      const bag = new Map<string, unknown>([
+        ["world", structuredClone(persistedWorld)],
+        ["world_meta", { ...structuredClone(persistedMeta), ...(metaOverride || {}) }],
+      ]);
+      let alarmAt: number | null = null; // Simulated retryAlarm: false eviction drop
+      const storage = {
+        async get(key: string) { return structuredClone(bag.get(key)); },
+        async put(key: string | Record<string, unknown>, val?: unknown) {
+          if (typeof key === "string") bag.set(key, structuredClone(val));
+          else for (const [k, v] of Object.entries(key)) bag.set(k, structuredClone(v));
+        },
+        async getAlarm() { return alarmAt; },
+        async setAlarm(at: number) { alarmAt = at; },
+        async deleteAlarm() { alarmAt = null; },
+      };
+      const coldDo = new NoemaWorldDO({ storage } as unknown as DurableObjectState, h.env);
+      return {
+        bag,
+        coldDo,
+        getAlarm: () => alarmAt,
+        getWorld: () => bag.get("world") as typeof persistedWorld,
+      };
     };
 
-    // Simulate eviction with `retryAlarm: false` dropping the scheduled alarm before deadline.
-    alarmAt = null;
-    const coldRehydrated = new NoemaWorldDO({ storage } as unknown as DurableObjectState, h.env);
+    // Case A (pre-deadline ACTIVE drop): passive cold rehydration (GET /health) automatically re-arms
+    // the dropped tempo alarm without resolving, and subsequent alarm() resolves Agent A's MOVE cleanly.
+    {
+      const c = makeColdHarness();
+      const health = await c.coldDo.fetch(new Request("https://do/health", { headers: { "x-noema-world-id": target } }));
+      expect(health.status).toBe(200);
+      expect(c.getAlarm()).toBe(deadlineMs);
+      expect(c.getWorld()?.cycle).toBe(0);
+      expect(c.getWorld()?.players["player.boundary"]?.room_id).toBe("room.a");
+      expect(c.getWorld()?.player_tempo?.accepted).toHaveLength(1);
 
-    // Passive rehydration (GET /health) loads persisted world state, and does NOT currently re-arm a dropped alarm.
-    const health = await coldRehydrated.fetch(new Request("https://do/health", { headers: { "x-noema-world-id": target } }));
-    expect(health.status).toBe(200);
-    expect(alarmAt).toBeNull();
+      vi.setSystemTime(new Date(deadlineMs + 50));
+      await c.coldDo.alarm();
+      const resolved = c.getWorld();
+      expect(resolved?.cycle).toBe(1);
+      expect(resolved?.players["player.boundary"]?.room_id).toBe("room.b");
+      expect(resolved?.player_tempo?.phase).toBe("PRESENT");
+      expect(resolved?.player_tempo?.accepted).toEqual([]);
+      expect(c.getAlarm()).not.toBeNull();
+    }
 
-    // Advance past collect_deadline_ms: an incoming command on the rehydrated DO advances the overdue clock,
-    // resolves Agent A's admitted MOVE, and re-arms the next presentation alarm.
-    vi.setSystemTime(new Date(persistedWorld!.player_tempo!.collect_deadline_ms! + 50));
-    const observeRes = await coldRehydrated.fetch(
-      new Request("https://do/command", {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-noema-world-id": target },
-        body: JSON.stringify({
-          world_id: target,
-          principal: {
-            player_id: "player.777.other",
-            agent_id: "agent.777.other",
-            session_id: "sess.777.other",
-            controller_id: "ctrl.777.other",
-            controller_type: "agent",
-            scopes: ["noema.player.read", "noema.world.observe", "noema.action.submit"],
-            protocol_version: "1",
-            authentication_context: "test",
-          },
-          envelope: { request_id: "777.drop.observe", command: "OBSERVE", arguments: {} },
+    // Case B (already-overdue ACTIVE drop): passive GET /health re-arms now + 1 (never deleteAlarm),
+    // and subsequent alarm() resolves cleanly without needing an incoming command.
+    {
+      const overdueNow = deadlineMs + 50;
+      vi.setSystemTime(new Date(overdueNow));
+      const c = makeColdHarness();
+      const health = await c.coldDo.fetch(new Request("https://do/health", { headers: { "x-noema-world-id": target } }));
+      expect(health.status).toBe(200);
+      expect(c.getAlarm()).toBe(overdueNow + 1);
+      expect(c.getWorld()?.cycle).toBe(0);
+
+      await c.coldDo.alarm();
+      expect(c.getWorld()?.cycle).toBe(1);
+      expect(c.getWorld()?.players["player.boundary"]?.room_id).toBe("room.b");
+      expect(c.getWorld()?.player_tempo?.phase).toBe("PRESENT");
+      expect(c.getAlarm()).not.toBeNull();
+    }
+
+    // Case C (INCIDENT fail-closed): passive GET /health must NEVER arm an alarm in INCIDENT,
+    // and neither OBSERVE nor alarm() may spontaneously resolve even past collect_deadline_ms.
+    const peerPrincipal = {
+      player_id: "player.777.other",
+      agent_id: "agent.777.other",
+      session_id: "sess.777.other",
+      controller_id: "ctrl.777.other",
+      controller_type: "agent",
+      scopes: ["noema.player.read", "noema.world.observe", "noema.action.submit"],
+      protocol_version: "1",
+      authentication_context: "test",
+    };
+    {
+      vi.setSystemTime(new Date(deadlineMs + 50));
+      const c = makeColdHarness({ status: "INCIDENT" });
+      const health = await c.coldDo.fetch(new Request("https://do/health", { headers: { "x-noema-world-id": target } }));
+      expect(health.status).toBe(200);
+      expect(c.getAlarm()).toBeNull();
+      const incObserve = await c.coldDo.fetch(
+        new Request("https://do/command", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-noema-world-id": target },
+          body: JSON.stringify({
+            world_id: target,
+            principal: peerPrincipal,
+            envelope: { request_id: "777.incident.observe", command: "OBSERVE", arguments: {} },
+          }),
         }),
-      }),
-    );
-    expect(observeRes.status).toBe(200);
-    expect(await observeRes.json()).toMatchObject({ ok: true });
-    const resolvedWorld = bag.get("world") as typeof persistedWorld;
-    expect(resolvedWorld?.cycle).toBe(1);
-    expect(resolvedWorld?.players["player.boundary"]?.room_id).toBe("room.b");
-    expect(resolvedWorld?.player_tempo?.phase).toBe("PRESENT");
-    expect(alarmAt).not.toBeNull();
+      );
+      expect(incObserve.status).toBe(200);
+      expect(c.getAlarm()).toBeNull();
+      await c.coldDo.alarm();
+      expect(c.getAlarm()).toBeNull();
+      expect(c.getWorld()?.cycle).toBe(0);
+      expect(c.getWorld()?.players["player.boundary"]?.room_id).toBe("room.a");
+      expect(c.getWorld()?.player_tempo?.accepted).toHaveLength(1);
+    }
+
+    // Case D (PAUSED guard): passive GET /health (pre- or post-deadline), pre-deadline OBSERVE/alarm(),
+    // and mutating MOVE (WORLD_PAUSED) must NOT spontaneously resolve while PAUSED.
+    {
+      vi.setSystemTime(new Date(deadlineMs - 50));
+      const c = makeColdHarness({ status: "PAUSED" });
+      const healthPre = await c.coldDo.fetch(new Request("https://do/health", { headers: { "x-noema-world-id": target } }));
+      expect(healthPre.status).toBe(200);
+      expect(c.getWorld()?.cycle).toBe(0);
+      expect(c.getWorld()?.players["player.boundary"]?.room_id).toBe("room.a");
+
+      // Pre-deadline OBSERVE and alarm() do not spontaneously resolve while PAUSED.
+      const observePre = await c.coldDo.fetch(
+        new Request("https://do/command", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-noema-world-id": target },
+          body: JSON.stringify({
+            world_id: target,
+            principal: peerPrincipal,
+            envelope: { request_id: "777.paused.observe.pre", command: "OBSERVE", arguments: {} },
+          }),
+        }),
+      );
+      expect(observePre.status).toBe(200);
+      await c.coldDo.alarm();
+      expect(c.getWorld()?.cycle).toBe(0);
+      expect(c.getWorld()?.players["player.boundary"]?.room_id).toBe("room.a");
+      expect(c.getWorld()?.player_tempo?.accepted).toHaveLength(1);
+
+      // Even past deadline on a fresh cold PAUSED DO, passive GET /health and mutating MOVE do not resolve.
+      vi.setSystemTime(new Date(deadlineMs + 50));
+      const cOverdue = makeColdHarness({ status: "PAUSED" });
+      const healthPost = await cOverdue.coldDo.fetch(new Request("https://do/health", { headers: { "x-noema-world-id": target } }));
+      expect(healthPost.status).toBe(200);
+      expect(cOverdue.getWorld()?.cycle).toBe(0);
+      expect(cOverdue.getWorld()?.players["player.boundary"]?.room_id).toBe("room.a");
+      expect(cOverdue.getWorld()?.player_tempo?.accepted).toHaveLength(1);
+
+      const moveRes = await cOverdue.coldDo.fetch(
+        new Request("https://do/command", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-noema-world-id": target },
+          body: JSON.stringify({
+            world_id: target,
+            principal: peerPrincipal,
+            envelope: { request_id: "777.paused.move", command: "MOVE", arguments: { direction: "east" } },
+          }),
+        }),
+      );
+      expect(await moveRes.json()).toMatchObject({ ok: false, error: { code: "WORLD_PAUSED" } });
+      expect(cOverdue.getWorld()?.cycle).toBe(0);
+      expect(cOverdue.getWorld()?.players["player.boundary"]?.room_id).toBe("room.a");
+      expect(cOverdue.getWorld()?.player_tempo?.accepted).toHaveLength(1);
+    }
   });
 
   it("3a. verifies WebSocket hibernation acceptWebSocket, cold eviction while attached, webSocketMessage wake, and reply delivery", async () => {

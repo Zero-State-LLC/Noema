@@ -9588,6 +9588,12 @@ async function applyOfficeCommand(
       if (!isOrgOfficer(org, principal.player_id)) {
         return fail(request_id, "FORBIDDEN", "Only a founder or officer may publish a rule.");
       }
+      if (office_id) {
+        const refOffice = org.offices?.[office_id];
+        if (!refOffice || refOffice.status === "RETIRED") {
+          return fail(request_id, "INVALID_REQUEST", "That office does not belong to this organization.");
+        }
+      }
       const parsed = parseGovernanceRule(args.governance_rule, org.org_id, org.offices);
       if (!parsed.ok) return fail(request_id, "INVALID_REQUEST", parsed.message);
       if (!canPay(pl.budgets, COSTS.ORG_OFFICE_ACT)) {
@@ -9698,6 +9704,9 @@ async function applyOfficeCommand(
     if (office_id) {
       const found = findOffice(w.organizations, office_id);
       if (found) {
+        if (org_id && found.org_id !== org_id) {
+          return fail(request_id, "INVALID_REQUEST", "That office does not belong to this organization.");
+        }
         org = w.organizations[found.org_id];
         office = found.office;
       }

@@ -2,7 +2,7 @@
 
 ## Governance affordance compatibility repair (2026-12-02)
 
-[Noema #1040](https://github.com/Zero-State-LLC/Noema/issues/1040) remains deferred. This source repair removes only #1042's unnegotiated governance publication affordance and its generated payload. Existing structured publication, notice posting and other #1042 changes remain. The actual `OBSERVE` regression reproduced before the fix; 31 focused governance/observation tests and Worker type-check passed afterwards. Deploy only with separate explicit approval. Do not roll back the entire Worker version: it combines unrelated settlement/Study changes and a forward database migration.
+[Noema #1040](https://github.com/Zero-State-LLC/Noema/issues/1040) was closed by #1045; the separate negotiated-design proposal remains deferred. #1044 removes only #1042's unnegotiated governance publication affordance and its generated payload. Existing structured publication, notice posting, and #1045's organization/office enforcement stay intact. The actual `OBSERVE` regression reproduced before the fix; 34 focused governance/observation tests and Worker type-check passed on the reconciled tree. Deploy only with separate explicit approval. Do not roll back the entire Worker version: it combines unrelated settlement/Study changes and a forward database migration.
 
 ## Source merged: Noema PR1008 (2026-11-30 19:20Z)
 

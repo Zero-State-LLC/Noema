@@ -21,7 +21,7 @@ import urllib.request
 import pytest
 
 
-CLIENT_PIN = "d64f7cdf5bbbc413b0f17e7873dd441df07513e1"
+CLIENT_PIN = "207d21149c6406024b2b7d3fafe0bbd666f18ae1"
 
 # Executed by the installed client's interpreter, not an in-repo consumer copy.
 CLIENT_CHECK = r"""
@@ -38,7 +38,7 @@ from noema_client.types import ActionProposal
 
 cfg = json.load(sys.stdin)
 assert Path(cfg["checkout"]) in Path(noema_client.__file__).resolve().parents
-assert importlib.metadata.version("noema-client") == "0.3.2"
+assert importlib.metadata.version("noema-client") == "0.3.3"
 secrets = [cfg["admin_secret"], cfg["signing"]]
 def post(path, body, token=None):
     headers = {"content-type": "application/json"}
