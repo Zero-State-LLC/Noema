@@ -97,7 +97,8 @@ describe("O2 — Admin-session Approve on /connect", () => {
     expect(script).toContain('sessionStorage.getItem("noema.admin.token")');
     expect(script).toContain("return playToken() || adminSessionToken();");
     expect(script.indexOf("function playToken()")).toBeLessThan(script.indexOf("function adminSessionToken()"));
-    expect(script).toContain('if (approveButton) approveButton.textContent = tok ? "Approve" : "Sign in to approve"');
+    expect(script).toContain("function syncApproveEnabled()");
+    expect(script).toContain('approveButton.textContent = tok ? (pending ? "Approve" : "Cannot approve") : "Sign in to approve"');
     expect(connectHtml()).toContain('href="/admin/login"');
     expect(connectHtml()).toContain("Opening this page does not approve");
   });
@@ -119,5 +120,20 @@ describe("O2 — Admin-session Approve on /connect", () => {
     expect(served).toContain("Opening this page does not approve");
     expect(served).not.toContain("/v1/admin/agent/enroll");
     expect(scriptOf(served)).not.toMatch(/decide\([^)]*\)\s*;\s*lookup\(/);
+  });
+});
+
+describe("Noema#1055 — Approve only while preview status is pending", () => {
+  it("disables Approve unless the last lookup was pending, and URL code beats a restored magic-link code", () => {
+    const script = scriptOf(connectHtml());
+    expect(script).toContain('let lastPreviewStatus = ""');
+    expect(script).toContain('lastPreviewStatus = j.status || ""');
+    expect(script).toContain("approveButton.disabled = deciding || !(tok && pending)");
+    expect(script).toContain('if (lastPreviewStatus !== "pending")');
+    expect(script).toContain("Look up a pending code before approving.");
+    expect(script).toContain("Approve is disabled until a pending code is looked up.");
+    expect(script).toContain("incomingCode !== urlCode");
+    expect(script).toContain('params.get("connect_code") || params.get("code")');
+    expect(script).not.toMatch(/if \(approveButton\) approveButton\.textContent = tok \? "Approve" : "Sign in to approve"/);
   });
 });

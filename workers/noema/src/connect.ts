@@ -307,9 +307,19 @@ export function connectHtml(
     const adminLogin = document.getElementById("c-admin-login");
     const cEmail = document.getElementById("c-email");
     const approveButton = document.getElementById("d-approve");
+    let lastPreviewStatus = "";
+    let deciding = false;
+    function syncApproveEnabled(){
+      const tok = sessionToken();
+      const pending = lastPreviewStatus === "pending";
+      if (approveButton) {
+        approveButton.disabled = deciding || !(tok && pending);
+        approveButton.textContent = tok ? (pending ? "Approve" : "Cannot approve") : "Sign in to approve";
+      }
+    }
     function syncPlaySession(){
       const tok = sessionToken();
-      if (approveButton) approveButton.textContent = tok ? "Approve" : "Sign in to approve";
+      syncApproveEnabled();
       if (tok) {
         if (login) login.hidden = true;
         if (signedIn) signedIn.hidden = false;
@@ -407,8 +417,12 @@ export function connectHtml(
         syncPlaySession();
         const incomingCode = canonicalCode(data.connect_code);
         const codeInput = document.getElementById("d-code");
-        if (incomingCode && codeInput && !currentCode()) {
-          codeInput.value = incomingCode;
+        const urlCode = canonicalCode(new URLSearchParams(location.search).get("connect_code") || new URLSearchParams(location.search).get("code"));
+        if (urlCode && incomingCode && incomingCode !== urlCode) {
+          if (codeInput) codeInput.value = displayCode(urlCode);
+          lookup();
+        } else if (incomingCode && codeInput && !currentCode()) {
+          codeInput.value = displayCode(incomingCode);
           lookup();
         } else if (dNotice) {
           dNotice.className = "notice ok";
@@ -436,6 +450,7 @@ export function connectHtml(
         if (!r.ok) throw new Error((j.error && j.error.message) || r.statusText);
         dNotice.className = "notice";
         const tok = sessionToken();
+        lastPreviewStatus = j.status || "";
         if (j.status === "pending") saveCode(code);
         else clearCode();
         hideSavedPrompt();
@@ -443,7 +458,7 @@ export function connectHtml(
           ? (tok
             ? "This code is waiting. Approve to bind the agent."
             : "Sign in is required before approval. Use the email field below, then return here to Approve.")
-          : ("Status: "+j.status+".");
+          : ("Status: "+j.status+". Approve is disabled until a pending code is looked up.");
         preview.hidden = false;
         row("Code", j.user_code || displayCode(code));
         if (j.runtime) row("Runtime", j.runtime);
@@ -452,12 +467,14 @@ export function connectHtml(
         row("Scopes", (j.scopes||[]).join(", "));
         row("Expires", j.expires_at || "");
         document.getElementById("d-deny").hidden = !(tok && j.status === "pending");
-        if (approveButton) approveButton.textContent = tok ? "Approve" : "Sign in to approve";
+        syncApproveEnabled();
         if (j.status === "pending" && !tok && need) need.hidden = false;
       } catch(e) {
+        lastPreviewStatus = "";
         hideDecide();
         clearCode();
         hideSavedPrompt();
+        syncApproveEnabled();
         dNotice.className = "notice bad";
         dNotice.textContent = /expir/i.test(e.message || "")
           ? "Code expired. Request a new code from the agent."
@@ -510,13 +527,20 @@ export function connectHtml(
     } else if (saved) {
       showSavedPrompt(saved);
     }
-    let deciding = false;
     async function decide(path){
       if (deciding) return;
       const code = currentCode();
       if (!code) {
         dNotice.className = "notice";
         dNotice.textContent = "Enter the short code from the agent terminal.";
+        return;
+      }
+      if (lastPreviewStatus !== "pending") {
+        dNotice.className = "notice bad";
+        dNotice.textContent = lastPreviewStatus
+          ? ("This code is "+lastPreviewStatus+". Look up a pending code before approving.")
+          : "Look up a pending code before approving.";
+        lookup();
         return;
       }
       saveCode(code);
@@ -531,6 +555,7 @@ export function connectHtml(
       }
       dNotice.className = "notice"; dNotice.textContent = "Sending…";
       deciding = true;
+      syncApproveEnabled();
       const decideButtons = [approveButton, document.getElementById("d-deny")];
       decideButtons.forEach((b) => { if (b) b.disabled = true; });
       try {
@@ -541,6 +566,7 @@ export function connectHtml(
         });
         const j = await r.json();
         if (!r.ok) throw new Error((j.error && j.error.message) || r.statusText);
+        lastPreviewStatus = j.status || lastPreviewStatus;
         dNotice.className = "notice ok";
         dNotice.textContent = j.status === "approved"
           ? "Approved controller " + (j.controller_id || "") + ". The agent polls every 5 seconds or less and picks up its token. The token is not shown here."
@@ -553,7 +579,7 @@ export function connectHtml(
         dNotice.className = "notice bad"; dNotice.textContent = e.message || "failed";
       } finally {
         deciding = false;
-        decideButtons.forEach((b) => { if (b) b.disabled = false; });
+        syncApproveEnabled();
       }
     }
     document.getElementById("d-approve").addEventListener("click", () => decide("/v1/auth/device/approve"));
