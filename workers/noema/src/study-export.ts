@@ -15,14 +15,17 @@ import type { WorldRuntime } from "./world-actions";
 import {
   FORBIDDEN_STUDY_KEYS,
   PROCESS_LOCAL_STUDY_KEYS,
+  STUDY_EXPORT_FREE_TEXT_FIELDS,
   STUDY_EXPORT_ID_KEYED_FIELDS,
   classifyStudyFieldKey,
   isForbiddenStudyKey,
 } from "./study-export-policy";
 
-export { FORBIDDEN_STUDY_KEYS, isForbiddenStudyKey };
+export { FORBIDDEN_STUDY_KEYS, STUDY_EXPORT_FREE_TEXT_FIELDS, isForbiddenStudyKey };
 
 export const STUDY_EXPORT_SCHEMA_VERSION = "noema.study_export.v1" as const;
+
+const MAX_DROPPED_UNKNOWN_KEYS = 100;
 
 const ALLOWED_EMAIL_DOMAINS = new Set<string>([
   "example.com",
@@ -30,10 +33,35 @@ const ALLOWED_EMAIL_DOMAINS = new Set<string>([
 ]);
 
 const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/g;
-const TOKEN_RE =
-  /(?:token_hash=|connect_code=|Authorization:\s*Bearer\s+\S+|noema\.play\.token|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b)/i;
+const PEM_PRIVATE_KEY_RE =
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----)?/g;
+const BEARER_TOKEN_RE =
+  /\b(?:Authorization\s*:\s*)?Bearer\s+(?!\[REDACTED\])[A-Za-z0-9._~+/=-]{6,}/gi;
+const SECRET_ASSIGNMENT_RE =
+  /\b(?:token_hash|connect_code|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|admin[_-]?token|resume[_-]?token|service[_-]?role[_-]?key|supabase_service_role_key|password|passwd|secret)\s*[:=]\s*(?!\[REDACTED\])(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"',;}\]]+)/gi;
+const JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
+const API_TOKEN_RE =
+  /\b(?:nma_[A-Za-z0-9._-]{6,}|sk-(?:live-|test-|proj-|ant-)?[A-Za-z0-9._-]{6,}|gh[pousr]_[A-Za-z0-9_]{8,}|sbp_[A-Za-z0-9_]{8,})\b/g;
+const NOEMA_PLAY_TOKEN_RE = /\bnoema\.play\.token(?:[=:]\S+)?/gi;
 const PRIVATE_INBOX_RE =
   /"(?:private_inbox|inbox_messages)"\s*:\s*(?!null\b|"\[REDACTED\]"|\[\])/;
+
+const VALUE_SECRET_PATTERNS: readonly RegExp[] = [
+  PEM_PRIVATE_KEY_RE,
+  BEARER_TOKEN_RE,
+  SECRET_ASSIGNMENT_RE,
+  JWT_RE,
+  API_TOKEN_RE,
+  NOEMA_PLAY_TOKEN_RE,
+];
+
+function hasSensitiveSecretPattern(value: string): boolean {
+  for (const pattern of VALUE_SECRET_PATTERNS) {
+    pattern.lastIndex = 0;
+    if (pattern.test(value)) return true;
+  }
+  return false;
+}
 
 export type StudyExportBlocker =
   | "NO_CANONICAL_EVIDENCE"
@@ -79,8 +107,12 @@ export type StudyWorldEvidenceResult =
 export interface RedactionSummary {
   stripped_key_count: number;
   stripped_keys: string[];
-  /** Keys dropped because they are not on the export allowlist (names are not reported). */
+  /** Count of keys dropped because they are not on the export allowlist. */
   dropped_unknown_key_count: number;
+  /** Sorted unique unknown key names dropped during assembly (capped at 100; forbidden keys/values are never echoed). */
+  dropped_unknown_keys: string[];
+  /** Count of PII/credential substrings replaced with `[REDACTED]` inside allowlisted string values. */
+  redacted_value_count: number;
 }
 
 export interface RedactedStudyBundle {
@@ -123,6 +155,8 @@ interface ScrubState {
   strippedCount: number;
   strippedKeys: Set<string>;
   unknownCount: number;
+  droppedUnknownKeys: Set<string>;
+  redactedValueCount: number;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -131,7 +165,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 /** True when an entity-id key (inside an id-keyed container) is itself safe to export. */
 function isSafeIdKey(key: string): boolean {
-  if (!key || isForbiddenStudyKey(key) || TOKEN_RE.test(key)) return false;
+  if (!key || isForbiddenStudyKey(key) || hasSensitiveSecretPattern(key)) return false;
   EMAIL_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = EMAIL_RE.exec(key)) !== null) {
@@ -140,11 +174,34 @@ function isSafeIdKey(key: string): boolean {
   return true;
 }
 
+/** Scrub PII/credential substrings inside an allowlisted string value, replacing matches with `[REDACTED]`. */
+function scrubSensitiveString(value: string, stats: ScrubState): string {
+  let out = value;
+  for (const pattern of VALUE_SECRET_PATTERNS) {
+    pattern.lastIndex = 0;
+    out = out.replace(pattern, () => {
+      stats.redactedValueCount += 1;
+      return "[REDACTED]";
+    });
+  }
+  EMAIL_RE.lastIndex = 0;
+  out = out.replace(EMAIL_RE, (fullMatch, domain: string) => {
+    if (ALLOWED_EMAIL_DOMAINS.has(domain.toLowerCase())) return fullMatch;
+    stats.redactedValueCount += 1;
+    return "[REDACTED]";
+  });
+  return out;
+}
+
 /**
  * Allowlist scrubber: a key survives only when it is an allowlisted field name (or an
  * entity id inside an id-keyed container) and is not forbidden. Everything else is dropped.
+ * Allowlisted string values are scrubbed at the value level for PII/credential substrings.
  */
 function scrubPrivateValue(value: unknown, stats: ScrubState, idKeyed = false): unknown {
+  if (typeof value === "string") {
+    return scrubSensitiveString(value, stats);
+  }
   if (Array.isArray(value)) {
     return value.map((item) => scrubPrivateValue(item, stats));
   }
@@ -181,6 +238,8 @@ function scrubPrivateValue(value: unknown, stats: ScrubState, idKeyed = false): 
     if (decision === "unknown") {
       stats.strippedCount += 1;
       stats.unknownCount += 1;
+      // Report safe unknown key names for schema-drift auditing (never echo forbidden or PII-bearing keys).
+      if (isSafeIdKey(key)) stats.droppedUnknownKeys.add(key);
       continue;
     }
     if (rawVal === undefined) continue;
@@ -202,12 +261,17 @@ function isPrivateMessageEvent(ev: Record<string, unknown>): boolean {
 }
 
 function scrubEvent(ev: StudySettledEvent, stats: ScrubState): Record<string, unknown> {
-  const scrubbed = scrubPrivateValue(ev, stats) as Record<string, unknown>;
-  if (isPrivateMessageEvent(scrubbed) && isPlainObject(scrubbed.payload) && "text" in scrubbed.payload) {
-    const nextPayload = { ...scrubbed.payload };
+  let target: StudySettledEvent = ev;
+  let redactedPrivateText = false;
+  if (isPrivateMessageEvent(ev) && isPlainObject(ev.payload) && "text" in ev.payload) {
+    const nextPayload = { ...ev.payload };
     delete nextPayload.text;
     nextPayload.text_redacted = true;
-    scrubbed.payload = nextPayload;
+    target = { ...ev, payload: nextPayload };
+    redactedPrivateText = true;
+  }
+  const scrubbed = scrubPrivateValue(target, stats) as Record<string, unknown>;
+  if (redactedPrivateText) {
     stats.strippedCount += 1;
     stats.strippedKeys.add("private_message_text");
   }
@@ -227,7 +291,13 @@ export async function buildRedactedStudyBundle(
   studyId: string,
   source: StudyWorldSource,
 ): Promise<RedactedStudyBundle> {
-  const stats: ScrubState = { strippedCount: 0, strippedKeys: new Set<string>(), unknownCount: 0 };
+  const stats: ScrubState = {
+    strippedCount: 0,
+    strippedKeys: new Set<string>(),
+    unknownCount: 0,
+    droppedUnknownKeys: new Set<string>(),
+    redactedValueCount: 0,
+  };
 
   const baseWorld =
     isPlainObject(source.world_state) && "rooms" in source.world_state
@@ -270,6 +340,8 @@ export async function buildRedactedStudyBundle(
       stripped_key_count: stats.strippedCount,
       stripped_keys: Array.from(stats.strippedKeys).sort(),
       dropped_unknown_key_count: stats.unknownCount,
+      dropped_unknown_keys: Array.from(stats.droppedUnknownKeys).sort().slice(0, MAX_DROPPED_UNKNOWN_KEYS),
+      redacted_value_count: stats.redactedValueCount,
     },
   };
 }
@@ -290,7 +362,7 @@ function scanValueForPrivacyViolations(
         break;
       }
     }
-    if (TOKEN_RE.test(value)) {
+    if (hasSensitiveSecretPattern(value)) {
       violations.push({ rule: "session_or_callback_token", path });
     }
     return;

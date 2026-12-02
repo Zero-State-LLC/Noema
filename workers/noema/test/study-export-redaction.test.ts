@@ -12,6 +12,7 @@ import {
 } from "../src/study-export";
 import {
   STUDY_EXPORT_ALLOWED_FIELDS,
+  STUDY_EXPORT_FREE_TEXT_FIELDS,
   STUDY_EXPORT_ID_KEYED_FIELDS,
   isForbiddenStudyKey,
 } from "../src/study-export-policy";
@@ -374,9 +375,10 @@ describe("STUDY Export Redaction & Fail-Closed Gate (ADR-014 / #362)", () => {
     );
     expect(missingExport!.status).toBe(409);
 
-    // Case 2: Raw email leaked inside a public board notice -> REDACTION_VIOLATION
-    const leakySource = richPrivateSource();
-    leakySource.events.push({
+    // Case 2: Raw email inside a public board notice is scrubbed at the value level (#1027),
+    // while an unredacted envelope violation (e.g. raw email in study_id) still fails closed with REDACTION_VIOLATION.
+    const boardEmailSource = richPrivateSource();
+    boardEmailSource.events.push({
       event_id: "evt.000004",
       event_type: "MESSAGE",
       sequence: 4,
@@ -386,10 +388,42 @@ describe("STUDY Export Redaction & Fail-Closed Gate (ADR-014 / #362)", () => {
         text: "Contact operator@secret-org.org directly!",
       },
     });
-    const leakProvider = async () => ({ ok: true as const, source: leakySource });
+    const boardEmailProvider = async () => ({ ok: true as const, source: boardEmailSource });
+
+    const scrubbedReady = await handleStudyAdminRequest(
+      new Request("https://noema.guru/api/study-admin/studies/study-alpha/export-ready", {
+        headers: { "X-Noema-Human-Principal": "human-alice" },
+      }),
+      { store, envFlag: "true", worldEvidenceProvider: boardEmailProvider },
+    );
+    expect(scrubbedReady!.status).toBe(200);
+    const scrubbedReadyBody = (await scrubbedReady!.json()) as { export_ready: boolean; blockers: string[] };
+    expect(scrubbedReadyBody.export_ready).toBe(true);
+    expect(scrubbedReadyBody.blockers).toEqual([]);
+
+    const scrubbedExport = await handleStudyAdminRequest(
+      new Request("https://noema.guru/api/study-admin/studies/study-alpha/export", {
+        headers: { "X-Noema-Human-Principal": "human-alice" },
+      }),
+      { store, envFlag: "true", worldEvidenceProvider: boardEmailProvider },
+    );
+    expect(scrubbedExport!.status).toBe(200);
+    const scrubbedBundle = (await scrubbedExport!.json()) as {
+      events: Array<{ payload?: { text?: string } }>;
+      redaction_summary: { redacted_value_count: number };
+    };
+    expect(scrubbedBundle.events[3].payload?.text).toBe("Contact [REDACTED] directly!");
+    expect(scrubbedBundle.redaction_summary.redacted_value_count).toBe(1);
+    expect(JSON.stringify(scrubbedBundle)).not.toContain("operator@secret-org.org");
+
+    // Envelope-level raw email (not free-text scrubbed) must still fail closed with REDACTION_VIOLATION
+    const leakyStudyId = "study-operator@secret-org.org";
+    grantStudyAdmin(store, leakyStudyId, "human-alice");
+    bindStudyWorldInStore(store, leakyStudyId, "world.study-test");
+    const leakProvider = async () => ({ ok: true as const, source: richPrivateSource() });
 
     const leakReady = await handleStudyAdminRequest(
-      new Request("https://noema.guru/api/study-admin/studies/study-alpha/export-ready", {
+      new Request(`https://noema.guru/api/study-admin/studies/${encodeURIComponent(leakyStudyId)}/export-ready`, {
         headers: { "X-Noema-Human-Principal": "human-alice" },
       }),
       { store, envFlag: "true", worldEvidenceProvider: leakProvider },
@@ -400,7 +434,7 @@ describe("STUDY Export Redaction & Fail-Closed Gate (ADR-014 / #362)", () => {
     expect(leakBody.blockers).toEqual(["REDACTION_VIOLATION"]);
 
     const leakExport = await handleStudyAdminRequest(
-      new Request("https://noema.guru/api/study-admin/studies/study-alpha/export", {
+      new Request(`https://noema.guru/api/study-admin/studies/${encodeURIComponent(leakyStudyId)}/export`, {
         headers: { "X-Noema-Human-Principal": "human-alice" },
       }),
       { store, envFlag: "true", worldEvidenceProvider: leakProvider },
@@ -771,7 +805,7 @@ describe("STUDY Export Redaction & Fail-Closed Gate (ADR-014 / #362)", () => {
 });
 
 describe("STUDY export allowlist redaction (#1021 F1)", () => {
-  it("drops unknown keys everywhere (world_state, nested, events, payload, meta) and counts them", async () => {
+  it("drops unknown keys everywhere (world_state, nested, events, payload, meta), counts them, and reports sorted unique key names", async () => {
     const src = richPrivateSource();
     const world = src.world_state as Record<string, unknown>;
     world.zz_unreviewed_top = "UNREVIEWED_TOP_VALUE";
@@ -779,21 +813,150 @@ describe("STUDY export allowlist redaction (#1021 F1)", () => {
     (src.meta as Record<string, unknown>).zz_unreviewed_meta = "UNREVIEWED_META";
     (src.events[0].payload as Record<string, unknown>).zz_unreviewed_payload = "UNREVIEWED_PAYLOAD";
     src.events[1].zz_unreviewed_event = "UNREVIEWED_EVENT";
+    // Duplicate unknown key name should be deduplicated in dropped_unknown_keys
+    (src.events[2].payload as Record<string, unknown>).zz_unreviewed_payload = "UNREVIEWED_PAYLOAD_DUP";
 
     const bundle = await buildRedactedStudyBundle("study-alpha", src);
     const raw = JSON.stringify(bundle);
-    for (const v of ["UNREVIEWED_TOP_VALUE", "UNREVIEWED_NESTED", "UNREVIEWED_META", "UNREVIEWED_PAYLOAD", "UNREVIEWED_EVENT"]) {
+    for (const v of [
+      "UNREVIEWED_TOP_VALUE",
+      "UNREVIEWED_NESTED",
+      "UNREVIEWED_META",
+      "UNREVIEWED_PAYLOAD",
+      "UNREVIEWED_PAYLOAD_DUP",
+      "UNREVIEWED_EVENT",
+    ]) {
       expect(raw).not.toContain(v);
     }
-    expect(raw).not.toContain("zz_unreviewed");
-    expect(bundle.redaction_summary.dropped_unknown_key_count).toBeGreaterThanOrEqual(5);
-    // Names of unknown keys are not echoed into the summary.
+    const payloadTree = JSON.stringify({
+      meta: bundle.meta,
+      world_state: bundle.world_state,
+      events: bundle.events,
+    });
+    expect(payloadTree).not.toContain("zz_unreviewed");
+    expect(bundle.redaction_summary.dropped_unknown_key_count).toBeGreaterThanOrEqual(6);
+    expect(bundle.redaction_summary.dropped_unknown_keys).toEqual([
+      "zz_unreviewed_event",
+      "zz_unreviewed_meta",
+      "zz_unreviewed_nested",
+      "zz_unreviewed_payload",
+      "zz_unreviewed_top",
+    ]);
+    // Unknown key names are kept separate from forbidden stripped_keys.
     expect(bundle.redaction_summary.stripped_keys.join(",")).not.toContain("zz_unreviewed");
     expect(validateStudyRedaction(bundle).ok).toBe(true);
     // Allowlisted public data is preserved.
     expect(raw).toContain("Relay repaired at Anchor.");
     expect(raw).toContain("room.anchor");
     expect(raw).toContain("player.alpha");
+  });
+
+  it("caps dropped_unknown_keys at 100 and never echoes forbidden aliases or PII-bearing keys", async () => {
+    const src = richPrivateSource();
+    const world = src.world_state as Record<string, unknown>;
+    for (let i = 0; i < 125; i += 1) {
+      world[`zz_drift_${String(i).padStart(3, "0")}`] = `VAL_${i}`;
+    }
+    world["alice@private-domain.org"] = "SHOULD_NOT_ECHO_KEY_OR_VAL";
+    world["bearerToken"] = "SHOULD_NOT_ECHO_FORBIDDEN_ALIAS";
+
+    const bundle = await buildRedactedStudyBundle("study-alpha", src);
+    expect(bundle.redaction_summary.dropped_unknown_keys).toHaveLength(100);
+    expect(bundle.redaction_summary.dropped_unknown_keys[0]).toBe("zz_drift_000");
+    expect(bundle.redaction_summary.dropped_unknown_keys[99]).toBe("zz_drift_099");
+    expect(bundle.redaction_summary.dropped_unknown_key_count).toBeGreaterThanOrEqual(126);
+    const raw = JSON.stringify(bundle);
+    expect(raw).not.toContain("alice@private-domain.org");
+    expect(raw).not.toContain("bearerToken");
+    expect(raw).not.toContain("SHOULD_NOT_ECHO");
+    expect(validateStudyRedaction(bundle).ok).toBe(true);
+  });
+
+  it("scrubs PII and credentials inside allowlisted free-text fields (text, reason, description) and rejects unredacted leaks (#1027)", async () => {
+    const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMTIzIn0.signaturevalue123";
+    const pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAtestkeydata\n-----END RSA PRIVATE KEY-----";
+    const src = richPrivateSource();
+    ((src.world_state.rooms as Record<string, Record<string, unknown>>)["room.anchor"]).description =
+      `Anchor hall maintained by ops@corp-secret.io using nma_livekey12345 and ${pem}`;
+    src.events.push(
+      {
+        event_id: "evt.000004",
+        event_type: "MESSAGE",
+        sequence: 4,
+        cycle: 2,
+        world_id: "world.study-test",
+        player_id: "player.alpha",
+        payload: {
+          surface: "BOARD",
+          text: `Use Authorization: Bearer tok_supersecret99, sk-live-987654321, ghp_abcdefghij1234, sbp_1234567890ab, or ${jwt}. Allowed: doc@example.com`,
+        },
+      },
+      {
+        event_id: "evt.000005",
+        event_type: "GOVERNANCE_DECISION",
+        sequence: 5,
+        cycle: 2,
+        world_id: "world.study-test",
+        player_id: "player.alpha",
+        payload: {
+          reason: "Escalated with api_key=sk-proj-secret77 and password=\"hunter2\" by lead@private-org.net",
+        },
+      },
+    );
+
+    const bundle = await buildRedactedStudyBundle("study-alpha", src);
+    expect(validateStudyRedaction(bundle).ok).toBe(true);
+    expect(bundle.redaction_summary.redacted_value_count).toBeGreaterThanOrEqual(11);
+
+    const serialized = JSON.stringify({
+      meta: bundle.meta,
+      world_state: bundle.world_state,
+      events: bundle.events,
+    });
+    for (const secret of [
+      "ops@corp-secret.io",
+      "nma_livekey12345",
+      "BEGIN RSA PRIVATE KEY",
+      "MIIEowIBAAKCAQEAtestkeydata",
+      "tok_supersecret99",
+      "sk-live-987654321",
+      "ghp_abcdefghij1234",
+      "sbp_1234567890ab",
+      jwt,
+      "sk-proj-secret77",
+      "hunter2",
+      "lead@private-org.net",
+    ]) {
+      expect(serialized).not.toContain(secret);
+    }
+    // Allowed non-PII domain and surrounding public text stay intact
+    expect(serialized).toContain("doc@example.com");
+    expect(serialized).toContain("[REDACTED]");
+
+    // Independent verifier must reject every injected pattern if assembly is bypassed
+    const clean = await buildRedactedStudyBundle("study-alpha", richPrivateSource());
+    const leakSamples: Array<{ field: "text" | "reason" | "description"; value: string; rule: string }> = [
+      { field: "text", value: "email me at leak@private-org.io", rule: "raw_email" },
+      { field: "text", value: "Bearer supersecret_bearer_token", rule: "session_or_callback_token" },
+      { field: "text", value: "key nma_abcdef123456", rule: "session_or_callback_token" },
+      { field: "reason", value: "token sk-live-abcdef123456", rule: "session_or_callback_token" },
+      { field: "reason", value: "pat ghp_1234567890abcdef", rule: "session_or_callback_token" },
+      { field: "reason", value: "supa sbp_1234567890abcdef", rule: "session_or_callback_token" },
+      { field: "description", value: jwt, rule: "session_or_callback_token" },
+      { field: "description", value: pem, rule: "session_or_callback_token" },
+      { field: "description", value: "secret=topsecretvalue123", rule: "session_or_callback_token" },
+    ];
+    for (const sample of leakSamples) {
+      const mutated = structuredClone(clean) as any;
+      if (sample.field === "description") {
+        mutated.world_state.rooms["room.anchor"].description = sample.value;
+      } else {
+        mutated.events[2].payload[sample.field] = sample.value;
+      }
+      const res = validateStudyRedaction(mutated);
+      expect(res.ok, `expected rejection for ${sample.field}: ${sample.value}`).toBe(false);
+      expect(res.violations.some((v) => v.rule === sample.rule)).toBe(true);
+    }
   });
 
   it("drops private-cognition and credential aliases (prompt, plan, thought, inner_monologue, token, ...)", async () => {
@@ -874,12 +1037,17 @@ describe("STUDY export allowlist redaction (#1021 F1)", () => {
     expect(JSON.stringify(res.violations)).not.toContain("private-domain.org");
   });
 
-  it("policy invariants: allowlist and forbidden sets are disjoint; id-keyed fields are allowlisted", () => {
+  it("policy invariants: allowlist and forbidden sets are disjoint; id-keyed and free-text fields are allowlisted", () => {
     for (const field of STUDY_EXPORT_ALLOWED_FIELDS) {
       expect(isForbiddenStudyKey(field), `allowlisted field ${field} must not be forbidden`).toBe(false);
     }
     for (const field of STUDY_EXPORT_ID_KEYED_FIELDS) {
       expect(STUDY_EXPORT_ALLOWED_FIELDS.has(field), `id-keyed ${field} must be allowlisted`).toBe(true);
+    }
+    expect(Array.from(STUDY_EXPORT_FREE_TEXT_FIELDS).sort()).toEqual(["description", "reason", "text"]);
+    for (const field of STUDY_EXPORT_FREE_TEXT_FIELDS) {
+      expect(STUDY_EXPORT_ALLOWED_FIELDS.has(field), `free-text ${field} must be allowlisted`).toBe(true);
+      expect(isForbiddenStudyKey(field), `free-text ${field} must not be forbidden`).toBe(false);
     }
     for (const forbidden of ["identity_id", "jti", "session_id", "idempotency_key", "last_seen_ms", "seen_idempotency"]) {
       expect(STUDY_EXPORT_ALLOWED_FIELDS.has(forbidden)).toBe(false);
