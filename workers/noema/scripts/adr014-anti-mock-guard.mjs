@@ -8,15 +8,15 @@
  * tests/test_adr014_anti_mock_guard.py (blocking in the offline pytest job).
  */
 import { createRequire } from "node:module";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, join, relative } from "node:path";
 
 const ts = createRequire(import.meta.url)("typescript");
 
 const GATE_COMPACT = new Set(["exportready", "redactionverified"]);
-const SCAN_EXTS = new Set([".ts", ".tsx", ".mts", ".cts", ".mjs", ".js"]);
+const SCAN_EXTS = new Set([".ts", ".tsx", ".mts", ".cts", ".mjs", ".cjs", ".js"]);
 const TEST_DIRS = new Set(["test", "tests", "__tests__"]);
-const TEST_FILE = /\.(test|spec)\.(ts|tsx|mts|cts|js|mjs)$/;
+const TEST_FILE = /\.(test|spec)\.(ts|tsx|mts|cts|js|mjs|cjs)$/;
 
 function compact(name) {
   return String(name).toLowerCase().replace(/[^a-z0-9]+/g, "");
@@ -32,6 +32,15 @@ function markerKind(name) {
   if (c.includes("proxymillipoints")) return "proxy_millipoints";
   if (c.includes("staticsubset") || c === "issubset" || c === "issubsetof") {
     return "static_subset_oracle";
+  }
+  if (c.includes("mockrole") || c.includes("fakerole") || c.includes("stubrole")) {
+    return "mock_role_metrics";
+  }
+  if (c.includes("fakelab") || c.includes("mocklab") || c.includes("stublab")) {
+    return "fake_lab_result";
+  }
+  if (c.includes("syntheticproxy") || c.includes("fakeoracle") || c.includes("mockoracle")) {
+    return "synthetic_oracle";
   }
   return null;
 }
@@ -86,12 +95,33 @@ function isConstantFalsy(node, env) {
   if (node.kind === ts.SyntaxKind.FalseKeyword || node.kind === ts.SyntaxKind.NullKeyword) return true;
   if (node.kind === ts.SyntaxKind.UndefinedKeyword) return true;
   if (ts.isIdentifier(node) && node.text === "undefined") return true;
+  if (ts.isIdentifier(node) && env && env.get(node.text) === false) return true;
   if (ts.isNumericLiteral(node) && Number(node.text) === 0) return true;
   if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && node.text === "") {
     return true;
   }
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
     return isConstantTrue(node.operand, env);
+  }
+  if (
+    ts.isCallExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    node.expression.text === "Boolean" &&
+    node.arguments.length === 1
+  ) {
+    return isConstantFalsy(node.arguments[0], env);
+  }
+  if (ts.isBinaryExpression(node)) {
+    const op = node.operatorToken.kind;
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken) {
+      return isConstantFalsy(node.left, env) || isConstantFalsy(node.right, env);
+    }
+    if (op === ts.SyntaxKind.BarBarToken) {
+      return isConstantFalsy(node.left, env) && isConstantFalsy(node.right, env);
+    }
+  }
+  if (ts.isConditionalExpression(node)) {
+    return isConstantFalsy(node.whenTrue, env) && isConstantFalsy(node.whenFalse, env);
   }
   return false;
 }
@@ -125,7 +155,7 @@ function isBooleanCallTrue(node, env) {
     ts.isIdentifier(node.expression) &&
     node.expression.text === "Boolean" &&
     node.arguments.length === 1 &&
-    isAlwaysTruthy(node.arguments[0], env)
+    isConstantTrue(node.arguments[0], env)
   );
 }
 
@@ -182,6 +212,12 @@ function opensScope(node) {
 
 function analyze(text, fileName = "snippet.ts") {
   const sf = parse(text, fileName);
+  const parseErrors = (sf.parseDiagnostics || []).map((diag) => {
+    const pos = typeof diag.start === "number" ? diag.start : 0;
+    const line = sf.getLineAndCharacterOfPosition(pos).line + 1;
+    const message = ts.flattenDiagnosticMessageText(diag.messageText, " ");
+    return { line, message };
+  });
   const markers = [];
   const gates = [];
   const seenMarker = new Set();
@@ -241,8 +277,13 @@ function analyze(text, fileName = "snippet.ts") {
 
     if (ts.isFunctionLike(node)) {
       for (const param of node.parameters) {
-        if (ts.isIdentifier(param.name) && !isGateName(param.name.text) && param.initializer) {
-          childEnv.set(param.name.text, isConstantTrue(param.initializer, env));
+        if (ts.isIdentifier(param.name)) {
+          // Parameters are runtime inputs and shadow outer const bindings unless defaulted to constant true.
+          if (!isGateName(param.name.text) && param.initializer && isConstantTrue(param.initializer, env)) {
+            childEnv.set(param.name.text, true);
+          } else {
+            childEnv.delete(param.name.text);
+          }
         }
       }
     }
@@ -258,30 +299,35 @@ function analyze(text, fileName = "snippet.ts") {
           ? child.declarationList
           : child;
         const isConst = (decls.flags & ts.NodeFlags.Const) !== 0;
-        if (isConst) {
-          for (const decl of decls.declarations) {
-            if (ts.isIdentifier(decl.name) && !isGateName(decl.name.text)) {
-              childEnv.set(decl.name.text, Boolean(decl.initializer && isConstantTrue(decl.initializer, childEnv)));
+        for (const decl of decls.declarations) {
+          if (!ts.isIdentifier(decl.name)) continue;
+          if (!isConst) {
+            childEnv.delete(decl.name.text);
+            continue;
+          }
+          if (!isGateName(decl.name.text)) {
+            if (decl.initializer && isConstantTrue(decl.initializer, childEnv)) {
+              childEnv.set(decl.name.text, true);
+            } else if (decl.initializer && isConstantFalsy(decl.initializer, childEnv)) {
+              childEnv.set(decl.name.text, false);
+            } else {
+              childEnv.delete(decl.name.text);
             }
           }
         }
-      }
-      if (ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.Const) !== 0) {
-        // Declarations themselves are visited below; binding already recorded
-        // when the parent list/statement was seen.
       }
       visit(child, childEnv);
     });
   }
 
   visit(sf, new Map());
-  return { markers, gates };
+  return { markers, gates, parseErrors };
 }
 
 function shouldScan(root, absPath) {
   const rel = relative(root, absPath);
   const parts = rel.split(/[\\/]/);
-  if (parts.includes("node_modules")) return false;
+  // Do NOT skip nested node_modules inside Worker src/ (#1029).
   if (rel.endsWith(".d.ts") || rel.endsWith(".d.mts") || rel.endsWith(".d.cts")) return false;
   const ext = extname(rel);
   if (!SCAN_EXTS.has(ext)) return false;
@@ -292,6 +338,12 @@ function shouldScan(root, absPath) {
 
 function listFiles(root) {
   const out = [];
+  const visitedDirs = new Set();
+  try {
+    visitedDirs.add(realpathSync(root));
+  } catch {
+    visitedDirs.add(root);
+  }
   function walk(dir) {
     let entries;
     try {
@@ -301,10 +353,28 @@ function listFiles(root) {
     }
     for (const entry of entries) {
       const abs = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (entry.name === "node_modules") continue;
+      let isDir = entry.isDirectory();
+      let isFile = entry.isFile();
+      if (entry.isSymbolicLink()) {
+        try {
+          const st = statSync(abs);
+          isDir = st.isDirectory();
+          isFile = st.isFile();
+        } catch {
+          continue;
+        }
+      }
+      if (isDir) {
+        let real;
+        try {
+          real = realpathSync(abs);
+        } catch {
+          continue;
+        }
+        if (visitedDirs.has(real)) continue;
+        visitedDirs.add(real);
         walk(abs);
-      } else if (entry.isFile() && shouldScan(root, abs)) {
+      } else if (isFile && shouldScan(root, abs)) {
         out.push(abs);
       }
     }
@@ -317,16 +387,23 @@ function listFiles(root) {
 function scanTree(root) {
   const files = listFiles(root);
   const findings = [];
+  const parseErrors = [];
   for (const abs of files) {
     const rel = relative(root, abs).replaceAll("\\", "/");
     const text = readFileSync(abs, "utf8");
-    const { markers, gates } = analyze(text, abs);
-    for (const hit of markers) findings.push(`${rel}:${hit.line}: mock marker ${hit.kind}`);
-    for (const hit of gates) findings.push(`${rel}:${hit.line}: constant-true export gate flag`);
+    const analysis = analyze(text, abs);
+    for (const err of analysis.parseErrors) {
+      const finding = `${rel}:${err.line}: syntax diagnostic: ${err.message}`;
+      findings.push(finding);
+      parseErrors.push(finding);
+    }
+    for (const hit of analysis.markers) findings.push(`${rel}:${hit.line}: mock marker ${hit.kind}`);
+    for (const hit of analysis.gates) findings.push(`${rel}:${hit.line}: constant-true export gate flag`);
   }
   return {
     files: files.map((abs) => relative(root, abs).replaceAll("\\", "/")),
     findings,
+    parseErrors,
   };
 }
 
@@ -351,7 +428,11 @@ function main() {
       process.stderr.write("usage: adr014-anti-mock-guard.mjs tree <dir>\n");
       process.exit(2);
     }
-    process.stdout.write(`${JSON.stringify(scanTree(root))}\n`);
+    const result = scanTree(root);
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    if (result.parseErrors.length > 0) {
+      process.exit(1);
+    }
     return;
   }
   if (mode === "batch") {
