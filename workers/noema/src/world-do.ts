@@ -84,7 +84,15 @@ import {
   worldAfterHeadRead,
   worldFromHead,
 } from "./settle";
-import { compactWorldForDurability } from "./world-compaction";
+import { canonicalStateDigestView } from "./canonical-state";
+import {
+  buildCompactionReceipt,
+  COMPACTION_RECEIPTS_STORAGE_KEY,
+  compactWorldForDurability,
+  MAX_COMPACTION_RECEIPTS,
+  type CompactionReceipt,
+  type CompactionStats,
+} from "./world-compaction";
 import { checkExpectedHead, isContentionSettlementFail, isTransientStoreSettlementFail, SETTLEMENT_RETRY, planTempoCommitFailure } from "./settle-fence";
 import { buildRollbackEvidence } from "./rollback-evidence";
 import { buildCompatibilityEvidence } from "./compatibility-evidence";
@@ -142,6 +150,8 @@ type Room = RoomState;
 
 interface WorldMeta {
   status: WorldOpStatus;
+  /** Authoritative world class (`PLAY` vs `STUDY`) used by StudyAdminDO bind gates (never prefix heuristics). */
+  world_type?: "PLAY" | "STUDY";
   genesis_id?: string;
   cycle0_digest?: string;
   profile_id?: string;
@@ -156,6 +166,10 @@ interface WorldMeta {
   settlement_health?: SettlementHealth;
   do_digest?: string;
   ledger_head_digest?: string | null;
+  /** Latest durable archival compaction receipt attached to checkpoint/snapshot metadata. */
+  last_compaction_receipt?: CompactionReceipt | null;
+  /** Persisted latch forcing the next canonical settlement to emit a full checkpoint. */
+  force_next_checkpoint?: boolean;
 }
 
 const DEMO_ROOMS: Record<string, Room> = {
@@ -1199,6 +1213,8 @@ export class NoemaWorldDO {
       await this.load();
       const roomList = Object.values(this.world!.rooms);
       const digestEvents = (await this.state.storage.get<DigestEvent[]>("digest_events")) || [];
+      const compactionReceipts =
+        (await this.state.storage.get<CompactionReceipt[]>(COMPACTION_RECEIPTS_STORAGE_KEY)) || [];
       const rollbackEvidence = await buildRollbackEvidence(this.world!, digestEvents);
       return Response.json({
         world_id: this.world!.world_id,
@@ -1223,6 +1239,7 @@ export class NoemaWorldDO {
         settlement_health: this.meta!.settlement_health || "HEALTHY",
         rollback_evidence: rollbackEvidence,
         compatibility_evidence: compatibilityEvidence,
+        compaction_receipts: compactionReceipts,
         meta: this.publicMeta(),
         preview_count: Object.keys(this.previews).length,
         player_tempo: publicTempoProjection(this.world!, Date.now()),
@@ -1443,6 +1460,41 @@ export class NoemaWorldDO {
       const cfg = await this.loadDigestConfig();
       const history = (await this.state.storage.get<OperatorDigest[]>("digest_history")) || [];
       return Response.json({ ok: true, config: cfg, digests: history.slice(-24).reverse() });
+    }
+
+    if (request.method === "GET" && path.endsWith("/world-metadata")) {
+      // Read-only authoritative world metadata lookup for StudyAdminDO (never seeds an empty DO).
+      const requestedWorld = (request.headers.get("x-noema-world-id") || "").trim();
+      if (!requestedWorld) {
+        return Response.json({ ok: false, code: "WORLD_FORBIDDEN" }, { status: 403 });
+      }
+      const storedIdentity = await this.snapshotStorage.identity();
+      if (
+        (storedIdentity && storedIdentity.world_id !== requestedWorld) ||
+        (this.world && this.world.world_id !== requestedWorld)
+      ) {
+        return Response.json({ ok: false, code: "WORLD_FORBIDDEN" }, { status: 403 });
+      }
+      const storedMeta = this.meta ?? (await this.state.storage.get<WorldMeta>("world_meta"));
+      if (!storedIdentity && !this.world && !storedMeta) {
+        return Response.json({
+          ok: true,
+          world_id: requestedWorld,
+          exists: false,
+          world_type: null,
+        });
+      }
+      const explicitType =
+        storedMeta?.world_type === "STUDY" || storedMeta?.world_type === "PLAY"
+          ? storedMeta.world_type
+          : null;
+      return Response.json({
+        ok: true,
+        world_id: requestedWorld,
+        exists: true,
+        world_type: explicitType,
+        classification_source: explicitType ? "explicit" : "unset",
+      });
     }
 
     if (request.method === "GET" && path.endsWith("/study-export-source")) {
@@ -1835,6 +1887,7 @@ export class NoemaWorldDO {
     const m = this.meta!;
     return {
       status: m.status,
+      world_type: m.world_type ?? null,
       genesis_id: m.genesis_id || null,
       cycle0_digest: m.cycle0_digest || null,
       profile_id: m.profile_id || null,
@@ -1848,6 +1901,8 @@ export class NoemaWorldDO {
       settlement_health: m.settlement_health || "HEALTHY",
       do_digest: m.do_digest || null,
       revision: m.revision ?? null,
+      last_compaction_receipt: m.last_compaction_receipt ?? null,
+      force_next_checkpoint: m.force_next_checkpoint === true,
     };
   }
 
@@ -1855,6 +1910,12 @@ export class NoemaWorldDO {
     if (this.meta) return;
     const stored = await this.state.storage.get<WorldMeta>("world_meta");
     this.meta = stored || { status: "DEMO_SEED", config_frozen: false };
+    if (this.meta.force_next_checkpoint === true) {
+      this.forceNextCheckpoint = true;
+    }
+    if (!this.localStateDigest && this.meta.do_digest) {
+      this.localStateDigest = this.meta.do_digest;
+    }
   }
 
   private async load(): Promise<void> {
@@ -1908,6 +1969,60 @@ export class NoemaWorldDO {
     }
   }
 
+  private async persistCompactedWorld(
+    compacted: WorldState,
+    stats: CompactionStats,
+    mode: "standard" | "emergency",
+    meta?: WorldMeta,
+  ): Promise<boolean> {
+    const beforeDigest =
+      this.localStateDigest ?? (await canonicalStateDigestView(this.world!)).state_digest;
+    const afterMaterial = await canonicalStateDigestView(compacted);
+    const receipt = buildCompactionReceipt({
+      worldId: compacted.world_id,
+      cycle: compacted.cycle,
+      sequence: compacted.sequence,
+      revision: (meta ?? this.meta)?.revision ?? null,
+      mode,
+      beforeStateDigest: beforeDigest,
+      afterStateDigest: afterMaterial.state_digest,
+      stats,
+    });
+    const nextMeta: WorldMeta = {
+      ...(meta ?? this.meta ?? { status: "ACTIVE", config_frozen: false }),
+      do_digest: afterMaterial.state_digest,
+      last_compaction_receipt: receipt,
+      force_next_checkpoint: true,
+    };
+    const existingReceipts =
+      (await this.state.storage.get<CompactionReceipt[]>(COMPACTION_RECEIPTS_STORAGE_KEY)) || [];
+    const nextReceipts = [...existingReceipts, receipt].slice(-MAX_COMPACTION_RECEIPTS);
+    // Persist compacted snapshot, updated world_meta (do_digest + force_next_checkpoint +
+    // last_compaction_receipt), and compaction_receipts atomically in one storage transaction.
+    await this.snapshotStorage.save(compacted, nextMeta, false, {
+      [COMPACTION_RECEIPTS_STORAGE_KEY]: nextReceipts,
+    });
+    // Publish compacted world + recomputed digest + forced checkpoint latch only after
+    // persistence succeeds so failed retries never mutate live world state.
+    this.world = compacted;
+    this.meta = nextMeta;
+    this.localStateDigest = afterMaterial.state_digest;
+    this.forceNextCheckpoint = true;
+    console.warn("archival_compaction_applied", {
+      world_id: compacted.world_id,
+      receipt_id: receipt.receipt_id,
+      mode,
+      total_trimmed: stats.totalTrimmed,
+      before_bytes: stats.beforeBytes,
+      after_bytes: stats.afterBytes,
+      before_state_digest: beforeDigest,
+      after_state_digest: afterMaterial.state_digest,
+      forced_checkpoint: true,
+      note: "Archival compaction trimmed historical fields and recorded a durable compaction receipt + forced checkpoint.",
+    });
+    return true;
+  }
+
   private async save(meta?: WorldMeta): Promise<boolean> {
     if (!this.world) return true;
     this.invalidateWatchCache();
@@ -1919,47 +2034,72 @@ export class NoemaWorldDO {
       if (!msg.includes("TOOBIG")) throw e;
       // Actor classification is not a disposal policy. Even non-entered
       // system Players may own budgets, lots, memory or economic references.
-      // Run non-destructive bounded archival compaction (S13) before giving up
-      // on TOOBIG: Players, items, organizations, active agreements, trades,
-      // replay receipts, and fossilized landmarks are strictly invariant.
+      // Archival compaction (S13) trims historical append-only collections
+      // while keeping Players, items, organizations, active agreements, trades,
+      // replay receipts, and fossilized landmarks invariant, then records a
+      // durable compaction receipt, updates state_digest, and forces a checkpoint.
       const archival = compactWorldForDurability(this.world);
-      let candidate = archival.stats.totalTrimmed > 0 ? archival.world : null;
+      let candidate = archival.stats.totalTrimmed > 0 ? archival : null;
+      let candidateMode: "standard" | "emergency" = "standard";
       if (!candidate && Array.isArray(this.world.messages) && this.world.messages.length > 20) {
-        candidate = compactWorldForDurability(this.world, {
+        const fallback = compactWorldForDurability(this.world, {
           maxMessages: 20,
           messageRetentionCycles: Number.MAX_SAFE_INTEGER,
-        }).world;
+        });
+        if (fallback.stats.totalTrimmed > 0) {
+          candidate = fallback;
+          candidateMode = "emergency";
+        }
       }
       if (!candidate) {
-        console.error("save TOOBIG; no safe compaction available");
+        console.error("save TOOBIG; no safe archival compaction available");
         return false;
       }
       try {
-        await this.snapshotStorage.save(candidate, meta);
-        // Publish compacted world only after persistence succeeds. Failed
-        // retries (including non-TOOBIG errors) must not mutate the live world.
-        this.world = candidate;
-        return true;
+        return await this.persistCompactedWorld(candidate.world, candidate.stats, candidateMode, meta);
       } catch (e2) {
         const msg2 = e2 instanceof Error ? e2.message : String(e2);
         if (!msg2.includes("TOOBIG")) throw e2;
-        if (Array.isArray(candidate.messages) && candidate.messages.length > 20) {
-          const emergency = compactWorldForDurability(candidate, {
+        if (Array.isArray(candidate.world.messages) && candidate.world.messages.length > 20) {
+          const emergency = compactWorldForDurability(candidate.world, {
             maxMessages: 20,
             messageRetentionCycles: Number.MAX_SAFE_INTEGER,
           });
           if (emergency.stats.totalTrimmed > 0) {
+            const combinedStats: CompactionStats = {
+              beforeBytes: candidate.stats.beforeBytes,
+              afterBytes: emergency.stats.afterBytes,
+              trimmedCounts: {
+                scars: candidate.stats.trimmedCounts.scars + emergency.stats.trimmedCounts.scars,
+                institution_pulses:
+                  candidate.stats.trimmedCounts.institution_pulses +
+                  emergency.stats.trimmedCounts.institution_pulses,
+                institution_pulse_sites:
+                  candidate.stats.trimmedCounts.institution_pulse_sites +
+                  emergency.stats.trimmedCounts.institution_pulse_sites,
+                public_social_events:
+                  candidate.stats.trimmedCounts.public_social_events +
+                  emergency.stats.trimmedCounts.public_social_events,
+                clearing_tape:
+                  candidate.stats.trimmedCounts.clearing_tape +
+                  emergency.stats.trimmedCounts.clearing_tape,
+                messages: candidate.stats.trimmedCounts.messages + emergency.stats.trimmedCounts.messages,
+                evidence_fragments:
+                  candidate.stats.trimmedCounts.evidence_fragments +
+                  emergency.stats.trimmedCounts.evidence_fragments,
+              },
+              preservedCounts: emergency.stats.preservedCounts,
+              totalTrimmed: candidate.stats.totalTrimmed + emergency.stats.totalTrimmed,
+            };
             try {
-              await this.snapshotStorage.save(emergency.world, meta);
-              this.world = emergency.world;
-              return true;
+              return await this.persistCompactedWorld(emergency.world, combinedStats, "emergency", meta);
             } catch (e3) {
               const msg3 = e3 instanceof Error ? e3.message : String(e3);
               if (!msg3.includes("TOOBIG")) throw e3;
             }
           }
         }
-        console.error("save still TOOBIG after non-destructive archival compaction");
+        console.error("save still TOOBIG after archival compaction trimmed historical fields");
         return false;
       }
     }
@@ -2233,6 +2373,8 @@ export class NoemaWorldDO {
     this.localLedgerHeadDigest = nextLedgerDigest;
     this.localStateDigest = nextStateDigest;
     this.forceNextCheckpoint = false;
+    meta.force_next_checkpoint = false;
+    if (nextStateDigest) meta.do_digest = nextStateDigest;
     meta.ledger_head_digest = nextLedgerDigest;
     // Retain co-resolved tempo outcomes in DO-local memory alongside the durable
     // SQL peer receipts persisted atomically in noema_command_settlements (S12).
@@ -2608,8 +2750,11 @@ export class NoemaWorldDO {
         events: toCommit,
         previous_digest: durable?.ledger_head_digest ?? null,
         allow_bootstrap: bootstrapEmpty,
-        force_checkpoint: bootstrapEmpty || w.cycle > beforeCycle,
-        on_committed_head: ({ ledger_head_digest }) => { nextLegacyDigest = ledger_head_digest; },
+        force_checkpoint: bootstrapEmpty || w.cycle > beforeCycle || this.forceNextCheckpoint,
+        on_committed_head: ({ ledger_head_digest, state_digest }) => {
+          nextLegacyDigest = ledger_head_digest;
+          if (state_digest) this.localStateDigest = state_digest;
+        },
       });
       if (!committed.ok) {
         // Soft-restore sequence drift (PR #363). Contention races stay ACTIVE with resync.
@@ -2708,6 +2853,9 @@ export class NoemaWorldDO {
       this.meta!.settlement_ok = true;
       this.meta!.settlement_health = "HEALTHY";
       this.localLedgerHeadDigest = nextLegacyDigest;
+      this.forceNextCheckpoint = false;
+      this.meta!.force_next_checkpoint = false;
+      if (this.localStateDigest) this.meta!.do_digest = this.localStateDigest;
       this.meta!.ledger_head_digest = nextLegacyDigest;
       this.invalidateWatchCache();
       await this.state.storage.put("world_meta", this.meta);

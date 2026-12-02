@@ -734,6 +734,8 @@ export type Affordance = {
   emergency_scope_id?: string;
   successors?: string[];
   rule_id?: string;
+  /** GC4-S8: canonical governance_rule publication payload for ORG_OFFICE_ACT. */
+  governance_rule?: Record<string, unknown>;
   /** RFC-0139: portable item crafting, refining, equipment, use, and scrap fields. */
   recipe_id?: string;
   item_id?: string;
@@ -4303,6 +4305,41 @@ export function deriveAffordances(input: {
         available: createOk,
         kind: "org",
       });
+      // GC4-S8 / Q4: advertise canonical governance_rule publication to founders/officers
+      // while the org has no published governance rule yet and at least one live office.
+      // Advisory-only rule_decision affordances remain pruned (OD-03).
+      const liveOffices = Object.values(org.offices || {}).filter((o) => o.status !== "RETIRED");
+      if (org.governance_rule?.published !== true && liveOffices.length > 0) {
+        const decidingOffice =
+          liveOffices.find((o) => o.status === "OCCUPIED" && o.holder_player_id === selfId) ||
+          liveOffices.find((o) => o.status === "OCCUPIED") ||
+          liveOffices[0];
+        const pubRuleOk = canPay(budgets, COSTS.ORG_OFFICE_ACT);
+        const memberIds = (org.members || []).map((m) => m.agent_id).filter(Boolean);
+        out.push({
+          action: "ORG_OFFICE_ACT",
+          verb: "COMMIT",
+          operation: "ORG_OFFICE_ACT",
+          label: `Publish governance rule for ${org.name}`,
+          cmd: `publish governance ${org.org_id}`,
+          org_id: org.org_id,
+          office_id: decidingOffice.office_id,
+          target_id: decidingOffice.office_id,
+          rule_id: `rule.${org.org_id.replace(/^org\./, "")}`,
+          governance_rule: {
+            decision: { offices: [decidingOffice.office_id], quorum: 1 },
+            appointment: { mechanism: "DESIGNATED" },
+            jurisdiction: { members: memberIds.length ? memberIds : [selfId] },
+            enforcement: { operation: "ORG_OFFICE_ACT" },
+            failure: { on_vacancy: "REFUSE", on_deadlock: "REFUSE" },
+            evidence: { record: "ORG_RECORD" },
+          },
+          requires: COSTS.ORG_OFFICE_ACT,
+          available: pubRuleOk,
+          reason: pubRuleOk ? undefined : "You need compute 1.",
+          kind: "org",
+        });
+      }
     }
     for (const office of Object.values(org.offices || {})) {
       if (office.status === "RETIRED") continue;

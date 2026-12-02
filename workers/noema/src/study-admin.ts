@@ -10,6 +10,7 @@
  */
 
 export type StudyAdminRole = "study-admin";
+export type StudyWorldType = "PLAY" | "STUDY";
 export type InviteStatus = "pending" | "accepted" | "revoked" | "superseded" | "expired";
 export type GrantStatus = "active" | "revoked";
 export type AuditEventType =
@@ -19,7 +20,25 @@ export type AuditEventType =
   | "invite_revoked"
   | "grant_revoked"
   | "study_world_bound"
-  | "study.world_unbound";
+  | "study.world_unbound"
+  | "consent_receipt_registered"
+  | "world_metadata_registered";
+
+export interface StudyConsentReceipt {
+  consent_receipt_id: string;
+  study_id: string;
+  world_id: string;
+  steward_id: string;
+  issued_at: string;
+  auth_event_id: string;
+}
+
+export interface StudyWorldMetadata {
+  world_id: string;
+  world_type: StudyWorldType;
+  registered_by: string;
+  registered_at: string;
+}
 
 export interface StudyAdminInvite {
   invite_id: string;
@@ -65,6 +84,7 @@ export interface StudyAdminError {
     | "FEATURE_DISABLED"
     | "INVALID_REQUEST"
     | "INVALID_WORLD_SCOPE"
+    | "CONSENT_RECEIPT_INVALID"
     | "WORLD_ALREADY_BOUND"
     | "FORBIDDEN"
     | "NOT_FOUND"
@@ -101,6 +121,10 @@ export interface StudyAdminSnapshot {
   accept_attempts?: [string, number][];
   /** study_id -> bound world_id (STUDY export scope). */
   study_worlds?: [string, string][];
+  /** consent_receipt_id -> Steward-registered durable PLAY-world consent record. */
+  consent_receipts?: [string, StudyConsentReceipt][];
+  /** world_id -> authoritative registered world metadata (`PLAY` vs `STUDY`). */
+  world_metadata?: [string, StudyWorldMetadata][];
 }
 
 export class StudyAdminStore {
@@ -108,6 +132,8 @@ export class StudyAdminStore {
   private grants = new Map<string, StudyAdminGrant>();
   private audit: StudyAdminAuditEvent[] = [];
   private studyWorlds = new Map<string, string>();
+  private consentReceipts = new Map<string, StudyConsentReceipt>();
+  private worldMetadata = new Map<string, StudyWorldMetadata>();
   private seq = 0;
   readonly acceptAttempts = new Map<string, number>();
 
@@ -119,6 +145,8 @@ export class StudyAdminStore {
       seq: this.seq,
       accept_attempts: Array.from(this.acceptAttempts.entries()),
       study_worlds: Array.from(this.studyWorlds.entries()),
+      consent_receipts: Array.from(this.consentReceipts.entries()),
+      world_metadata: Array.from(this.worldMetadata.entries()),
     };
   }
 
@@ -131,6 +159,20 @@ export class StudyAdminStore {
     this.studyWorlds = new Map(
       (snapshot.study_worlds ?? []).filter(
         (entry): entry is [string, string] => typeof entry[0] === "string" && typeof entry[1] === "string",
+      ),
+    );
+    this.consentReceipts = new Map(
+      (snapshot.consent_receipts ?? []).filter(
+        (entry): entry is [string, StudyConsentReceipt] =>
+          typeof entry[0] === "string" && Boolean(entry[1]) && typeof entry[1].consent_receipt_id === "string",
+      ),
+    );
+    this.worldMetadata = new Map(
+      (snapshot.world_metadata ?? []).filter(
+        (entry): entry is [string, StudyWorldMetadata] =>
+          typeof entry[0] === "string" &&
+          Boolean(entry[1]) &&
+          (entry[1].world_type === "PLAY" || entry[1].world_type === "STUDY"),
       ),
     );
     this.acceptAttempts.clear();
@@ -357,11 +399,124 @@ export class StudyAdminStore {
     return this.studyWorlds.get(studyId);
   }
 
+  getWorldMetadata(worldId: string): StudyWorldMetadata | undefined {
+    return this.worldMetadata.get(worldId);
+  }
+
+  getConsentReceipt(consentReceiptId: string): StudyConsentReceipt | undefined {
+    return this.consentReceipts.get(consentReceiptId);
+  }
+
   /**
-   * Bind a study to exactly one world for STUDY export (#1028).
-   * - Accepts study/isolated worlds (`study.*` or `test.*`) by default.
-   * - Refuses live PLAY worlds (`400 INVALID_WORLD_SCOPE`) unless `allowPlayWorldConsent: true`
-   *   AND a non-empty `consentReceiptId` are explicitly provided (audited).
+   * Register authoritative world metadata (`PLAY` vs `STUDY`) in StudyAdminDO.
+   * World classification is NEVER inferred from `world_id` string prefixes.
+   */
+  registerWorldMetadata(params: {
+    enabled: boolean;
+    actorId: string;
+    authEventId: string;
+    worldId: string;
+    worldType: string;
+    nowMs: number;
+  }): StudyAdminResult<{ code: "REGISTERED" | "UPDATED"; metadata: StudyWorldMetadata }> {
+    if (!params.enabled) {
+      return { ok: false, status: 404, code: "FEATURE_DISABLED", message: "Study admin UI is disabled." };
+    }
+    const worldId = params.worldId.trim();
+    const rawType = params.worldType.trim().toUpperCase();
+    if (!params.actorId || !params.authEventId || !STUDY_WORLD_ID_RE.test(worldId)) {
+      return { ok: false, status: 400, code: "INVALID_REQUEST", message: "Valid world_id and admin auth required." };
+    }
+    if (rawType !== "PLAY" && rawType !== "STUDY") {
+      return { ok: false, status: 400, code: "INVALID_REQUEST", message: 'world_type must be "PLAY" or "STUDY".' };
+    }
+    const existed = this.worldMetadata.has(worldId);
+    const metadata: StudyWorldMetadata = {
+      world_id: worldId,
+      world_type: rawType,
+      registered_by: params.actorId,
+      registered_at: new Date(params.nowMs).toISOString(),
+    };
+    this.worldMetadata.set(worldId, metadata);
+    this.recordAudit("world_metadata_registered", params.actorId, "", "", params.authEventId, params.nowMs, {
+      worldId,
+      reason: `world_type=${rawType}`,
+    });
+    return { ok: true, status: existed ? 200 : 201, code: existed ? "UPDATED" : "REGISTERED", metadata };
+  }
+
+  /**
+   * Register a Steward-issued durable consent record authorizing a specific study
+   * to bind a specific PLAY world (#1032 / Q14). Arbitrary self-asserted strings
+   * are rejected at bind time.
+   */
+  registerConsentReceipt(params: {
+    enabled: boolean;
+    actorId: string;
+    authEventId: string;
+    consentReceiptId: string;
+    studyId: string;
+    worldId: string;
+    nowMs: number;
+  }): StudyAdminResult<{ code: "REGISTERED" | "ALREADY_REGISTERED"; receipt: StudyConsentReceipt }> {
+    if (!params.enabled) {
+      return { ok: false, status: 404, code: "FEATURE_DISABLED", message: "Study admin UI is disabled." };
+    }
+    const consentReceiptId = params.consentReceiptId.trim();
+    const studyId = params.studyId.trim();
+    const worldId = params.worldId.trim();
+    if (
+      !params.actorId ||
+      !params.authEventId ||
+      !consentReceiptId ||
+      consentReceiptId.length > 256 ||
+      !studyId ||
+      !STUDY_WORLD_ID_RE.test(worldId)
+    ) {
+      return {
+        ok: false,
+        status: 400,
+        code: "INVALID_REQUEST",
+        message: "Valid consent_receipt_id, study_id, world_id, and Steward auth are required.",
+      };
+    }
+    const existing = this.consentReceipts.get(consentReceiptId);
+    if (existing) {
+      if (existing.study_id === studyId && existing.world_id === worldId) {
+        return { ok: true, status: 200, code: "ALREADY_REGISTERED", receipt: existing };
+      }
+      return {
+        ok: false,
+        status: 409,
+        code: "CONFLICT",
+        message: "consent_receipt_id is already registered for a different study or world.",
+      };
+    }
+    const receipt: StudyConsentReceipt = {
+      consent_receipt_id: consentReceiptId,
+      study_id: studyId,
+      world_id: worldId,
+      steward_id: params.actorId,
+      issued_at: new Date(params.nowMs).toISOString(),
+      auth_event_id: params.authEventId,
+    };
+    this.consentReceipts.set(consentReceiptId, receipt);
+    this.recordAudit("consent_receipt_registered", params.actorId, studyId, "", params.authEventId, params.nowMs, {
+      worldId,
+      consentReceiptId,
+    });
+    return { ok: true, status: 201, code: "REGISTERED", receipt };
+  }
+
+  /**
+   * Bind a study to exactly one world for STUDY export (#1028, #1032).
+   * - Derives world type (`PLAY` vs `STUDY`) strictly from authoritative world metadata
+   *   (caller-resolved DO metadata or registered metadata; defaults fail-closed to `PLAY`,
+   *   NEVER inferred from `world_id` string prefixes).
+   * - Accepts `STUDY` worlds by default.
+   * - Refuses `PLAY` worlds unless `allowPlayWorldConsent: true` AND a matching
+   *   Steward-registered durable consent record (`consent_receipt_id`, `study_id`, `world_id`)
+   *   exists in StudyAdminDO storage.
    * - Enforces 1:1 active world-to-study uniqueness (`409 WORLD_ALREADY_BOUND`).
    * - Idempotent for the same study + world; a different world for an already-bound study
    *   is rejected (`409 CONFLICT`, no silent rebind).
@@ -372,6 +527,7 @@ export class StudyAdminStore {
     authEventId: string;
     studyId: string;
     worldId: string;
+    worldType?: StudyWorldType | null;
     allowPlayWorldConsent?: boolean;
     consentReceiptId?: string;
     nowMs: number;
@@ -379,6 +535,7 @@ export class StudyAdminStore {
     code: "BOUND" | "ALREADY_BOUND";
     study_id: string;
     world_id: string;
+    world_type: StudyWorldType;
     consent_receipt_id?: string;
   }> {
     if (!params.enabled) {
@@ -388,7 +545,11 @@ export class StudyAdminStore {
     if (!params.authEventId || !params.studyId || !STUDY_WORLD_ID_RE.test(worldId)) {
       return { ok: false, status: 400, code: "INVALID_REQUEST", message: "Valid study_id and world_id required." };
     }
-    const isPlayWorld = !isStudyEligibleWorldId(worldId);
+    const resolvedWorldType: StudyWorldType =
+      params.worldType === "STUDY" || params.worldType === "PLAY"
+        ? params.worldType
+        : (this.worldMetadata.get(worldId)?.world_type ?? "PLAY");
+    const isPlayWorld = resolvedWorldType !== "STUDY";
     const consentReceiptId = typeof params.consentReceiptId === "string" ? params.consentReceiptId.trim() : "";
     if (isPlayWorld) {
       if (params.allowPlayWorldConsent !== true || !consentReceiptId || consentReceiptId.length > 256) {
@@ -397,7 +558,21 @@ export class StudyAdminStore {
           status: 400,
           code: "INVALID_WORLD_SCOPE",
           message:
-            "Only study.* or test.* worlds may be bound by default. Binding a live PLAY world requires allow_play_world_consent: true and a non-empty consent_receipt_id.",
+            "Binding a PLAY world (or world without authoritative STUDY metadata) requires allow_play_world_consent: true and a Steward-registered consent_receipt_id.",
+        };
+      }
+      const storedConsent = this.consentReceipts.get(consentReceiptId);
+      if (
+        !storedConsent ||
+        storedConsent.study_id !== params.studyId ||
+        storedConsent.world_id !== worldId
+      ) {
+        return {
+          ok: false,
+          status: 403,
+          code: "CONSENT_RECEIPT_INVALID",
+          message:
+            "Consent receipt is missing or does not match a Steward-registered record for this study_id and world_id.",
         };
       }
     }
@@ -410,6 +585,7 @@ export class StudyAdminStore {
           code: "ALREADY_BOUND",
           study_id: params.studyId,
           world_id: existing,
+          world_type: resolvedWorldType,
           ...(isPlayWorld ? { consent_receipt_id: consentReceiptId } : {}),
         };
       }
@@ -436,6 +612,7 @@ export class StudyAdminStore {
       code: "BOUND",
       study_id: params.studyId,
       world_id: worldId,
+      world_type: resolvedWorldType,
       ...(isPlayWorld ? { consent_receipt_id: consentReceiptId } : {}),
     };
   }

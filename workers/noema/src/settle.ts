@@ -784,10 +784,92 @@ export type PeerCommandReceipt = {
 };
 
 const INTENT_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
+const UTF8_ENCODER = new TextEncoder();
+
+function utf8Hex(value: string): string {
+  return Array.from(UTF8_ENCODER.encode(value), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function peerCanonicalSortKey(peer: Pick<PeerCommandReceipt, "actor_id" | "idempotency_key" | "intent_digest">): string {
+  return `${utf8Hex(peer.actor_id)}:${utf8Hex(peer.idempotency_key)}:${peer.intent_digest}`;
+}
+
+/**
+ * Deterministically sort co-resolved peer receipts by canonical UTF-8 hex identity
+ * `(actor_id, idempotency_key, intent_digest)` so both Worker and PostgreSQL
+ * (`COLLATE "C"`) produce identical ordering and binding digests.
+ */
+export function canonicalizePeerReceipts(
+  peers: readonly PeerCommandReceipt[] | undefined | null,
+): PeerCommandReceipt[] {
+  if (!peers?.length) return [];
+  return [...peers].sort((a, b) => {
+    const ka = peerCanonicalSortKey(a);
+    const kb = peerCanonicalSortKey(b);
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  });
+}
+
+/**
+ * Canonical SHA-256 digest of co-resolved peer receipts. Bit-for-bit identical to
+ * PostgreSQL `public.noema_peer_receipts_binding_digest(p_peer_receipts)`.
+ *
+ * Trust assumption: the authenticated Cloudflare Worker Durable Object
+ * (`NoemaWorldDO`) is the sole authority computing co-resolved peer receipts and
+ * invoking `noema_commit_command_settlement` under the PostgreSQL `service_role`
+ * credential. SQL verifies structural validity, atomic `command_identity`
+ * uniqueness, and canonical `peer_receipts_digest` / `request_binding_digest`
+ * equality on replay so retrying the same settlement with a mutated peer set is
+ * rejected as `IDEMPOTENCY_CONFLICT`.
+ */
+export async function peerReceiptsBindingDigest(
+  peers: readonly PeerCommandReceipt[] | undefined | null,
+): Promise<string> {
+  const canonical = canonicalizePeerReceipts(peers);
+  const joined = canonical.map(peerCanonicalSortKey).join(",");
+  return `sha256:${await sha256Hex(joined)}`;
+}
+
+/**
+ * Canonical Worker-side settlement request binding digest covering the commit
+ * envelope and canonicalized co-resolved `peer_receipts`.
+ */
+export async function settlementRequestBindingDigest(input: {
+  world_id: string;
+  expected_revision: number;
+  writer_generation: string;
+  genesis_id?: string | null;
+  status: string;
+  settlement_health: string;
+  state_digest: string;
+  events: ReadonlyArray<{ event_id: string; sequence: number; digest: string }>;
+  peer_receipts?: readonly PeerCommandReceipt[] | null;
+}): Promise<string> {
+  const peerDigest = await peerReceiptsBindingDigest(input.peer_receipts);
+  const material = stableStringify({
+    world_id: input.world_id,
+    expected_revision: input.expected_revision,
+    writer_generation: input.writer_generation,
+    genesis_id: input.genesis_id ?? null,
+    status: input.status,
+    settlement_health: input.settlement_health,
+    state_digest: input.state_digest,
+    events: input.events.map((e) => ({
+      event_id: e.event_id,
+      sequence: e.sequence,
+      digest: e.digest,
+    })),
+    peer_receipts_digest: peerDigest,
+  });
+  return `sha256:${await sha256Hex(material)}`;
+}
 
 /**
  * Build durable SQL peer receipt entries for all successful co-resolved tempo
- * actors other than the primary command actor.
+ * actors other than the primary command actor, in canonical deterministic order.
+ *
+ * Trust assumption: computed solely inside the authenticated `NoemaWorldDO`
+ * before committing under PostgreSQL `service_role`.
  */
 export async function buildPeerCommandReceipts(
   worldId: string,
@@ -819,7 +901,7 @@ export async function buildPeerCommandReceipts(
       outcome: withoutReceiptBinding(structuredClone(entry.result)),
     });
   }
-  return peers;
+  return canonicalizePeerReceipts(peers);
 }
 
 type CanonicalCommitInput = {
@@ -847,6 +929,8 @@ type CanonicalCommitInput = {
     state_digest?: string;
     is_checkpoint?: boolean;
     payload_bytes?: number;
+    request_binding_digest?: string;
+    peer_receipts_digest?: string;
   }) => void;
 };
 
@@ -917,6 +1001,19 @@ export async function commitCanonicalSettlement(
               })
             : null))
         : null;
+    const canonicalPeers = command ? canonicalizePeerReceipts(command.peer_receipts) : [];
+    const peerReceiptsDigest = command ? await peerReceiptsBindingDigest(canonicalPeers) : undefined;
+    const requestBindingDigest = await settlementRequestBindingDigest({
+      world_id: input.world.world_id,
+      expected_revision: input.expected_revision,
+      writer_generation: input.writer_generation,
+      genesis_id: input.genesis_id ?? null,
+      status: input.status,
+      settlement_health: input.settlement_health,
+      state_digest: material.state_digest,
+      events,
+      peer_receipts: canonicalPeers,
+    });
     const rpc = command ? "noema_commit_command_settlement" : "noema_commit_canonical_settlement";
     const requestPayload = JSON.stringify({
       p_settlement_id: input.settlement_id,
@@ -943,8 +1040,8 @@ export async function commitCanonicalSettlement(
               ...(deltaPatch ? { p_delta_patch: deltaPatch } : {}),
             }
           : {}),
-        ...(command.peer_receipts?.length
-          ? { p_peer_receipts: command.peer_receipts }
+        ...(canonicalPeers.length
+          ? { p_peer_receipts: canonicalPeers }
           : {}),
       }),
     });
@@ -971,6 +1068,8 @@ export async function commitCanonicalSettlement(
         state_digest: material.state_digest,
         is_checkpoint: persistStateCheckpoint,
         payload_bytes: payloadBytes,
+        request_binding_digest: requestBindingDigest,
+        peer_receipts_digest: peerReceiptsDigest,
       });
       // JSONB stores the supplied outcome. Normalize the original to its wire
       // representation, the same form returned by a later receipt lookup.
@@ -983,6 +1082,7 @@ export async function commitCanonicalSettlement(
         state_digest: material.state_digest,
         is_checkpoint: persistStateCheckpoint,
         payload_bytes: payloadBytes,
+        request_binding_digest: requestBindingDigest,
       });
     }
     return { ok: true, revision: Number(body.revision), sequence: Number(body.sequence), idempotent: body.idempotent === true };
