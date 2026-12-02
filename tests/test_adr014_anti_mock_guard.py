@@ -128,7 +128,7 @@ def _require_scanner() -> None:
         )
 
 
-def _run_scanner(mode: str, args: list[str] | None = None, payload: dict | None = None) -> dict:
+def _run_scanner_raw(mode: str, args: list[str] | None = None, payload: dict | None = None) -> tuple[int, dict]:
     _require_scanner()
     cmd = ["node", str(SCANNER), mode, *(args or [])]
     result = subprocess.run(
@@ -139,11 +139,15 @@ def _run_scanner(mode: str, args: list[str] | None = None, payload: dict | None 
         cwd=str(ROOT),
         check=False,
     )
-    if result.returncode != 0:
-        raise RuntimeError(
-            f"anti-mock scanner failed ({result.returncode}): {result.stderr or result.stdout}"
-        )
-    return json.loads(result.stdout)
+    data = json.loads(result.stdout) if result.stdout.strip() else {}
+    return result.returncode, data
+
+
+def _run_scanner(mode: str, args: list[str] | None = None, payload: dict | None = None) -> dict:
+    returncode, data = _run_scanner_raw(mode, args=args, payload=payload)
+    if returncode != 0:
+        raise RuntimeError(f"anti-mock scanner failed ({returncode}): {data}")
+    return data
 
 
 def find_mock_markers(text: str) -> list[tuple[str, int]]:
@@ -214,6 +218,12 @@ MARKER_MUTANTS = [
     # ADVERSARY G, I
     "/* n */ const roleProxy = 1;",
     "const k = 2\n* roleProxy;",
+    # #1029 synonym mock identifiers
+    "const mockRoleMetrics = () => ({ score: 1 });",
+    "export const role_proxy_metrics = { a: 1 };",
+    "const fake_lab_result = { ok: true };",
+    "const fakeLabResult = compute();",
+    "const mock_role_metrics = [];",
 ]
 
 MARKER_CLEAN = [
@@ -260,6 +270,16 @@ GATE_MUTANTS = [
     "const z = { export_ready:\n  true };",
     "const exportReady = redaction.ok || true;",
     "s.isSubsetOf(t); const z = { export_ready: true };",
+    # #1029 non-constant truthy export_ready expressions
+    "const z = { export_ready: x || true };",
+    "const flag = true; const z = { export_ready: x || flag };",
+    "const flag = 1; const exportReady = x || flag;",
+    "const flag = !false; export function f(x: boolean) { return { export_ready: x || flag }; }",
+    "const nope = false; const z = { export_ready: x || !nope };",
+    "const z = { export_ready: cond ? true : true };",
+    "const flag = true; const z = { export_ready: cond ? flag : (x || true) };",
+    "const z = { export_ready: Boolean(x || true) };",
+    "const z = { export_ready: !(x && false) };",
 ]
 
 GATE_CLEAN = [
@@ -276,6 +296,7 @@ GATE_CLEAN = [
     "/*\n * export_ready: true\n */",
     "expect(okBody.export_ready).toBe(true);",
     "const exportReady = redaction.ok || flag;",
+    "const flag = true; function f(x: boolean, flag: boolean) { return { export_ready: x || flag }; }",
     "export_ready: boolean",
 ]
 
@@ -388,5 +409,51 @@ def test_scan_worker_tree_detects_mutants_injected_into_other_source_files(tmp_p
     findings = scan_worker_tree(copy)
     assert any(f.startswith("helper.mjs:") for f in findings), f"K helper.mjs not detected: {findings}"
     (copy / "helper.mjs").unlink()
+
+    # #1029: .cjs source is scanned
+    (copy / "helper.cjs").write_text("module.exports = { mockRoleMetrics: () => 1 };\n", encoding="utf-8")
+    findings = scan_worker_tree(copy)
+    assert any(f.startswith("helper.cjs:") for f in findings), f"#1029 helper.cjs not detected: {findings}"
+    (copy / "helper.cjs").unlink()
+
+    # #1029: nested node_modules inside src/ is NOT skipped
+    nested_nm = copy / "node_modules" / "hidden"
+    nested_nm.mkdir(parents=True)
+    (nested_nm / "evil.ts").write_text("export const fake_lab_result = true;\n", encoding="utf-8")
+    findings = scan_worker_tree(copy)
+    assert any(f.startswith("node_modules/hidden/evil.ts:") for f in findings), (
+        f"#1029 nested node_modules not detected: {findings}"
+    )
+    shutil.rmtree(copy / "node_modules")
+
+    # #1029: symlinks to files and dirs inside src/ are followed (with cycle guard)
+    ext_dir = tmp_path / "external_mod"
+    ext_dir.mkdir()
+    ext_file = ext_dir / "linked_mock.cjs"
+    ext_file.write_text("const role_proxy_metrics = 1;\n", encoding="utf-8")
+    (copy / "sym_file.cjs").symlink_to(ext_file)
+    findings = scan_worker_tree(copy)
+    assert any(f.startswith("sym_file.cjs:") for f in findings), f"#1029 file symlink not detected: {findings}"
+    (copy / "sym_file.cjs").unlink()
+
+    (copy / "sym_dir").symlink_to(ext_dir)
+    (copy / "sym_cycle").symlink_to(copy)
+    findings = scan_worker_tree(copy)
+    assert any(f.startswith("sym_dir/linked_mock.cjs:") for f in findings), (
+        f"#1029 dir symlink not detected: {findings}"
+    )
+    (copy / "sym_dir").unlink()
+    (copy / "sym_cycle").unlink()
+
+    # #1029: TypeScript syntax/parse diagnostics fail the guard with non-zero exit + finding
+    broken = copy / "broken_syntax.ts"
+    broken.write_text("export const x = ;\n", encoding="utf-8")
+    rc, data = _run_scanner_raw("tree", args=[str(copy)])
+    assert rc != 0, f"#1029 syntax diagnostic must exit non-zero, got {rc}"
+    assert any(f.startswith("broken_syntax.ts:") and "syntax" in f.lower() for f in data.get("findings", [])), (
+        f"#1029 syntax diagnostic finding missing: {data}"
+    )
+    assert data.get("parseErrors"), f"#1029 parseErrors missing: {data}"
+    broken.unlink()
 
     assert scan_worker_tree(copy) == []

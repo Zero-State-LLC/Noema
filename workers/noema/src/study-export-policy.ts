@@ -218,6 +218,21 @@ export const STUDY_EXPORT_ALLOWED_FIELDS: ReadonlySet<string> = new Set<string>(
 ]);
 
 /**
+ * Contractual allowlist of public free-text event and state fields (#1027).
+ *
+ * These fields carry public human/agent-authored free text (public BOARD/SHOUT/NOTICE
+ * messages, governance/agreement reasons, room/entity descriptions) and are explicitly
+ * permitted in STUDY exports. Value-level PII/credential scrubbing (emails, Bearer/API
+ * tokens, JWTs, PEM private keys, raw secret assignments) runs across every allowlisted
+ * string value — including these fields — replacing matched substrings with `[REDACTED]`.
+ */
+export const STUDY_EXPORT_FREE_TEXT_FIELDS: ReadonlySet<string> = new Set<string>([
+  "text",
+  "reason",
+  "description",
+]);
+
+/**
  * Fields whose object value is keyed by entity id (room id, player id, resource name, ...).
  * The child keys are data, not field names; the child values are still policy-checked.
  */
