@@ -55,7 +55,7 @@ function checkSameOriginCsrf(req: Request, url: URL): Response | null {
 
 async function parseRequestBody(
   req: Request,
-): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false }> {
+): Promise<{ ok: true; data: Record<string, unknown>; isForm: boolean } | { ok: false }> {
   const ct = (req.headers.get("Content-Type") || "").toLowerCase();
   if (ct.includes("application/x-www-form-urlencoded")) {
     try {
@@ -65,13 +65,45 @@ async function parseRequestBody(
       for (const [k, v] of params.entries()) {
         data[k] = v;
       }
-      return { ok: true, data };
+      return { ok: true, data, isForm: true };
     } catch {
       return { ok: false };
     }
   }
   try {
     const parsed = (await req.json()) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { ok: false };
+    }
+    return { ok: true, data: parsed as Record<string, unknown>, isForm: false };
+  } catch {
+    return { ok: false };
+  }
+}
+
+async function parseOptionalRequestBody(
+  req: Request,
+): Promise<{ ok: true; data: Record<string, unknown> | null } | { ok: false }> {
+  let text: string;
+  try {
+    text = await req.text();
+  } catch {
+    return { ok: false };
+  }
+  if (!text.trim()) {
+    return { ok: true, data: null };
+  }
+  const ct = (req.headers.get("Content-Type") || "").toLowerCase();
+  if (ct.includes("application/x-www-form-urlencoded")) {
+    const params = new URLSearchParams(text);
+    const data: Record<string, unknown> = {};
+    for (const [k, v] of params.entries()) {
+      data[k] = v;
+    }
+    return { ok: true, data };
+  }
+  try {
+    const parsed = JSON.parse(text) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return { ok: false };
     }
@@ -351,14 +383,15 @@ export async function handleStudyAdminRequest(req: Request, ctx: StudyAdminHttpC
     });
   }
 
-  if (req.method !== "POST") {
-    return jsonResponse(405, { ok: false, code: "METHOD_NOT_ALLOWED", message: "POST required." });
+  if (req.method !== "POST" && req.method !== "DELETE") {
+    return jsonResponse(405, { ok: false, code: "METHOD_NOT_ALLOWED", message: "POST or DELETE required." });
   }
 
   const csrfErr = checkSameOriginCsrf(req, url);
   if (csrfErr) return csrfErr;
 
-  // POST /api/admin/studies/:studyId/world  { "world_id": "..." }  (binds the study's export scope)
+  // POST /api/admin/studies/:studyId/world   (binds the study's export scope; #1028)
+  // DELETE /api/admin/studies/:studyId/world (audited operator unbind; #1028)
   const bindWorldMatch = path.match(/^\/api\/admin\/studies\/([^/]+)\/world$/);
   if (bindWorldMatch) {
     const actorId = req.headers.get("X-Noema-Admin-Actor") || "";
@@ -366,19 +399,49 @@ export async function handleStudyAdminRequest(req: Request, ctx: StudyAdminHttpC
     if (!actorId || !authEventId) {
       return jsonResponse(401, { ok: false, code: "UNAUTHORIZED", message: "Fresh Admin auth event required." });
     }
+    const studyId = decodeURIComponent(bindWorldMatch[1]);
+    if (req.method === "DELETE") {
+      const parsed = await parseOptionalRequestBody(req);
+      if (!parsed.ok) {
+        return jsonResponse(400, { ok: false, code: "INVALID_REQUEST", message: "Invalid JSON or form body." });
+      }
+      const bodyReason = parsed.data && typeof parsed.data.reason === "string" ? parsed.data.reason : "";
+      const queryReason = url.searchParams.get("reason") || "";
+      const reason = bodyReason.trim() ? bodyReason : queryReason;
+      const res = ctx.store.unbindStudyWorld({
+        enabled,
+        actorId,
+        authEventId,
+        studyId,
+        reason,
+        nowMs,
+      });
+      return jsonResponse(res.status, res);
+    }
     const parsed = await parseRequestBody(req);
     if (!parsed.ok) {
       return jsonResponse(400, { ok: false, code: "INVALID_REQUEST", message: "Invalid JSON or form body." });
     }
+    const rawConsent = parsed.data.allow_play_world_consent;
+    const allowPlayWorldConsent =
+      rawConsent === true || (parsed.isForm && rawConsent === "true");
+    const consentReceiptId =
+      typeof parsed.data.consent_receipt_id === "string" ? parsed.data.consent_receipt_id : undefined;
     const res = ctx.store.bindStudyWorld({
       enabled,
       actorId,
       authEventId,
-      studyId: decodeURIComponent(bindWorldMatch[1]),
+      studyId,
       worldId: typeof parsed.data.world_id === "string" ? parsed.data.world_id : "",
+      allowPlayWorldConsent,
+      consentReceiptId,
       nowMs,
     });
     return jsonResponse(res.status, res);
+  }
+
+  if (req.method !== "POST") {
+    return jsonResponse(405, { ok: false, code: "METHOD_NOT_ALLOWED", message: "POST required." });
   }
 
   // POST /api/admin/studies/:studyId/invites

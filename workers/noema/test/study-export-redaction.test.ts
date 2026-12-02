@@ -140,9 +140,9 @@ async function bindStudyWorldViaDo(
   if (res.status !== 201 && res.status !== 200) throw new Error(`failed to bind study world: ${res.status}`);
 }
 
-function richPrivateSource(): StudyWorldSource {
+function richPrivateSource(worldId = "study.test-alpha"): StudyWorldSource {
   return {
-    world_id: "world.study-test",
+    world_id: worldId,
     sequence: 4,
     cycle: 2,
     meta: {
@@ -152,7 +152,7 @@ function richPrivateSource(): StudyWorldSource {
       story_seed_ids: ["HIDDEN_SEED"],
     },
     world_state: {
-      world_id: "world.study-test",
+      world_id: worldId,
       world_name: "Study Reach",
       world_seed: "secret-seed-do-not-leak",
       cycle: 2,
@@ -348,7 +348,7 @@ describe("STUDY Export Redaction & Fail-Closed Gate (ADR-014 / #362)", () => {
   it("fails closed on /export-ready and /export when canonical evidence is absent or redaction fails", async () => {
     const store = new StudyAdminStore();
     grantStudyAdmin(store, "study-alpha", "human-alice");
-    bindStudyWorldInStore(store, "study-alpha", "world.study-test");
+    bindStudyWorldInStore(store, "study-alpha", "study.test-alpha");
 
     // Case 1: Missing canonical evidence
     const missingReady = await handleStudyAdminRequest(
@@ -419,8 +419,8 @@ describe("STUDY Export Redaction & Fail-Closed Gate (ADR-014 / #362)", () => {
     // Envelope-level raw email (not free-text scrubbed) must still fail closed with REDACTION_VIOLATION
     const leakyStudyId = "study-operator@secret-org.org";
     grantStudyAdmin(store, leakyStudyId, "human-alice");
-    bindStudyWorldInStore(store, leakyStudyId, "world.study-test");
-    const leakProvider = async () => ({ ok: true as const, source: richPrivateSource() });
+    bindStudyWorldInStore(store, leakyStudyId, "study.test-leaky");
+    const leakProvider = async () => ({ ok: true as const, source: richPrivateSource("study.test-leaky") });
 
     const leakReady = await handleStudyAdminRequest(
       new Request(`https://noema.guru/api/study-admin/studies/${encodeURIComponent(leakyStudyId)}/export-ready`, {
@@ -629,22 +629,22 @@ describe("STUDY Export Redaction & Fail-Closed Gate (ADR-014 / #362)", () => {
       }),
     );
 
-    await bindStudyWorldViaDo(studyDo, "study-pg", "world.pg-canon");
+    await bindStudyWorldViaDo(studyDo, "study-pg", "study.pg-canon");
 
-    const src = richPrivateSource();
+    const src = richPrivateSource("study.pg-canon");
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (url.includes("noema_world_heads")) {
         return new Response(
           JSON.stringify([
             {
-              world_id: "world.pg-canon",
+              world_id: "study.pg-canon",
               sequence: 4,
               cycle: 2,
               status: "ACTIVE",
               settlement_health: "HEALTHY",
               revision: 7,
-              state_json: { ...src.world_state, world_id: "world.pg-canon" },
+              state_json: { ...src.world_state, world_id: "study.pg-canon" },
             },
           ]),
           { status: 200, headers: { "Content-Type": "application/json" } },
@@ -673,7 +673,7 @@ describe("STUDY Export Redaction & Fail-Closed Gate (ADR-014 / #362)", () => {
         event_count: number;
       };
       expect(readyJson.export_ready).toBe(true);
-      expect(readyJson.world_id).toBe("world.pg-canon");
+      expect(readyJson.world_id).toBe("study.pg-canon");
       expect(readyJson.sequence).toBe(4);
       expect(readyJson.event_count).toBe(3);
 
@@ -1090,10 +1090,10 @@ describe("STUDY export world scope (#1021 F2)", () => {
   it("rejects a world_id that differs from the bound world with 403 and never loads evidence", async () => {
     const store = new StudyAdminStore();
     grantStudyAdmin(store, "study-w", "human-alice");
-    bindStudyWorldInStore(store, "study-w", "world.bound");
+    bindStudyWorldInStore(store, "study-w", "study.bound");
     const provider = vi.fn(async (_study: string, world: string) => ({ ok: true as const, source: evidenceFor(world) }));
     for (const route of ["export-ready", "export"]) {
-      for (const q of ["?world_id=world.other", "?world_id=world-01", "?world_id="]) {
+      for (const q of ["?world_id=study.other", "?world_id=world-01", "?world_id="]) {
         const res = await handleStudyAdminRequest(
           new Request(`https://noema.guru/api/study-admin/studies/study-w/${route}${q}`, { headers: human }),
           { store, envFlag: "true", worldEvidenceProvider: provider },
@@ -1101,7 +1101,7 @@ describe("STUDY export world scope (#1021 F2)", () => {
         expect(res!.status).toBe(403);
         const body = (await res!.json()) as { code: string };
         expect(body.code).toBe("WORLD_MISMATCH");
-        expect(JSON.stringify(body)).not.toContain("world.bound");
+        expect(JSON.stringify(body)).not.toContain("study.bound");
       }
     }
     expect(provider).not.toHaveBeenCalled();
@@ -1110,23 +1110,23 @@ describe("STUDY export world scope (#1021 F2)", () => {
   it("serves the bound world when world_id is omitted or equal, and always loads the bound world", async () => {
     const store = new StudyAdminStore();
     grantStudyAdmin(store, "study-w", "human-alice");
-    bindStudyWorldInStore(store, "study-w", "world.bound");
+    bindStudyWorldInStore(store, "study-w", "study.bound");
     const provider = vi.fn(async (_study: string, world: string) => ({ ok: true as const, source: evidenceFor(world) }));
-    for (const q of ["", "?world_id=world.bound", "?world_id=%20world.bound%20"]) {
+    for (const q of ["", "?world_id=study.bound", "?world_id=%20study.bound%20"]) {
       const res = await handleStudyAdminRequest(
         new Request(`https://noema.guru/api/study-admin/studies/study-w/export${q}`, { headers: human }),
         { store, envFlag: "true", worldEvidenceProvider: provider },
       );
       expect(res!.status).toBe(200);
-      expect(((await res!.json()) as { world_id: string }).world_id).toBe("world.bound");
+      expect(((await res!.json()) as { world_id: string }).world_id).toBe("study.bound");
     }
-    expect(provider.mock.calls.every((c) => c[1] === "world.bound")).toBe(true);
+    expect(provider.mock.calls.every((c) => c[1] === "study.bound")).toBe(true);
   });
 
   it("fails closed with WORLD_MISMATCH when a source returns a different world than the bound one", async () => {
     const store = new StudyAdminStore();
     grantStudyAdmin(store, "study-w", "human-alice");
-    bindStudyWorldInStore(store, "study-w", "world.bound");
+    bindStudyWorldInStore(store, "study-w", "study.bound");
     const wrongWorld = async () => ({ ok: true as const, source: evidenceFor("world.live-other") });
     const ready = await handleStudyAdminRequest(
       new Request("https://noema.guru/api/study-admin/studies/study-w/export-ready", { headers: human }),
@@ -1168,31 +1168,31 @@ describe("STUDY export world scope (#1021 F2)", () => {
         ctx,
       );
 
-    expect((await bind({ world_id: "world.one" }, { "Content-Type": "application/json" }))!.status).toBe(401);
+    expect((await bind({ world_id: "study.one" }, { "Content-Type": "application/json" }))!.status).toBe(401);
     for (const bad of ["", "has space", "../x", "a".repeat(200), 5]) {
       expect((await bind({ world_id: bad }))!.status).toBe(400);
     }
     expect(store.getStudyWorld("study-b")).toBeUndefined();
 
-    const first = await bind({ world_id: "world.one" });
+    const first = await bind({ world_id: "study.one" });
     expect(first!.status).toBe(201);
-    const again = await bind({ world_id: "world.one" });
+    const again = await bind({ world_id: "study.one" });
     expect(again!.status).toBe(200);
     expect(((await again!.json()) as { code: string }).code).toBe("ALREADY_BOUND");
-    const conflict = await bind({ world_id: "world.two" });
+    const conflict = await bind({ world_id: "study.two" });
     expect(conflict!.status).toBe(409);
-    expect(store.getStudyWorld("study-b")).toBe("world.one");
+    expect(store.getStudyWorld("study-b")).toBe("study.one");
     expect(store.getAuditLog().filter((e) => e.event_type === "study_world_bound")).toHaveLength(1);
 
     const restored = new StudyAdminStore();
     restored.hydrate(JSON.parse(JSON.stringify(store.serialize())));
-    expect(restored.getStudyWorld("study-b")).toBe("world.one");
+    expect(restored.getStudyWorld("study-b")).toBe("study.one");
 
     const disabled = await handleStudyAdminRequest(
       new Request("https://noema.guru/api/admin/studies/study-b/world", {
         method: "POST",
         headers: { Origin: "https://noema.guru", ...adminHeaders },
-        body: JSON.stringify({ world_id: "world.one" }),
+        body: JSON.stringify({ world_id: "study.one" }),
       }),
       { store, envFlag: undefined },
     );

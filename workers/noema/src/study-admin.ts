@@ -18,7 +18,8 @@ export type AuditEventType =
   | "invite_accepted"
   | "invite_revoked"
   | "grant_revoked"
-  | "study_world_bound";
+  | "study_world_bound"
+  | "study.world_unbound";
 
 export interface StudyAdminInvite {
   invite_id: string;
@@ -49,14 +50,27 @@ export interface StudyAdminAuditEvent {
   target_human_principal_id: string;
   auth_event_id: string;
   occurred_at_ms: number;
-  /** Set on `study_world_bound` events: the world the study was bound to. */
+  /** Set on `study_world_bound` / `study.world_unbound` events: the world bound or unbound. */
   world_id?: string;
+  /** Set on `study_world_bound` events when binding a live PLAY world with explicit consent. */
+  consent_receipt_id?: string;
+  /** Set on `study.world_unbound` events: audited operator reason for unbinding. */
+  reason?: string;
 }
 
 export interface StudyAdminError {
   ok: false;
   status: number;
-  code: "FEATURE_DISABLED" | "INVALID_REQUEST" | "FORBIDDEN" | "NOT_FOUND" | "CONFLICT" | "INVITE_EXPIRED" | "INVITE_REVOKED";
+  code:
+    | "FEATURE_DISABLED"
+    | "INVALID_REQUEST"
+    | "INVALID_WORLD_SCOPE"
+    | "WORLD_ALREADY_BOUND"
+    | "FORBIDDEN"
+    | "NOT_FOUND"
+    | "CONFLICT"
+    | "INVITE_EXPIRED"
+    | "INVITE_REVOKED";
   message: string;
 }
 
@@ -66,6 +80,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** World ids are short identifiers; reject anything else before it can scope an export. */
 export const STUDY_WORLD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+
+/** Default study-eligible world prefixes (study or isolated test worlds). */
+export const STUDY_ISOLATED_WORLD_PREFIXES = ["study.", "test."] as const;
+
+/** True when a world_id belongs to a study or isolated test namespace eligible for default binding. */
+export function isStudyEligibleWorldId(worldId: string): boolean {
+  return STUDY_ISOLATED_WORLD_PREFIXES.some((prefix) => worldId.startsWith(prefix));
+}
 
 export function isStudyAdminEnabled(envFlag: string | undefined): boolean {
   return envFlag === "true";
@@ -135,7 +157,7 @@ export class StudyAdminStore {
     targetPrincipalId: string,
     authEventId: string,
     nowMs: number,
-    worldId?: string,
+    extra?: { worldId?: string; consentReceiptId?: string; reason?: string },
   ): void {
     this.audit.push({
       event_id: this.nextId("evt"),
@@ -145,7 +167,9 @@ export class StudyAdminStore {
       target_human_principal_id: targetPrincipalId,
       auth_event_id: authEventId,
       occurred_at_ms: nowMs,
-      ...(worldId ? { world_id: worldId } : {}),
+      ...(extra?.worldId ? { world_id: extra.worldId } : {}),
+      ...(extra?.consentReceiptId ? { consent_receipt_id: extra.consentReceiptId } : {}),
+      ...(extra?.reason ? { reason: extra.reason } : {}),
     });
   }
 
@@ -334,8 +358,13 @@ export class StudyAdminStore {
   }
 
   /**
-   * Bind a study to exactly one world for STUDY export. Idempotent for the same world;
-   * a different world for an already-bound study is rejected (no silent rebind).
+   * Bind a study to exactly one world for STUDY export (#1028).
+   * - Accepts study/isolated worlds (`study.*` or `test.*`) by default.
+   * - Refuses live PLAY worlds (`400 INVALID_WORLD_SCOPE`) unless `allowPlayWorldConsent: true`
+   *   AND a non-empty `consentReceiptId` are explicitly provided (audited).
+   * - Enforces 1:1 active world-to-study uniqueness (`409 WORLD_ALREADY_BOUND`).
+   * - Idempotent for the same study + world; a different world for an already-bound study
+   *   is rejected (`409 CONFLICT`, no silent rebind).
    */
   bindStudyWorld(params: {
     enabled: boolean;
@@ -343,8 +372,15 @@ export class StudyAdminStore {
     authEventId: string;
     studyId: string;
     worldId: string;
+    allowPlayWorldConsent?: boolean;
+    consentReceiptId?: string;
     nowMs: number;
-  }): StudyAdminResult<{ code: "BOUND" | "ALREADY_BOUND"; study_id: string; world_id: string }> {
+  }): StudyAdminResult<{
+    code: "BOUND" | "ALREADY_BOUND";
+    study_id: string;
+    world_id: string;
+    consent_receipt_id?: string;
+  }> {
     if (!params.enabled) {
       return { ok: false, status: 404, code: "FEATURE_DISABLED", message: "Study admin UI is disabled." };
     }
@@ -352,16 +388,93 @@ export class StudyAdminStore {
     if (!params.authEventId || !params.studyId || !STUDY_WORLD_ID_RE.test(worldId)) {
       return { ok: false, status: 400, code: "INVALID_REQUEST", message: "Valid study_id and world_id required." };
     }
+    const isPlayWorld = !isStudyEligibleWorldId(worldId);
+    const consentReceiptId = typeof params.consentReceiptId === "string" ? params.consentReceiptId.trim() : "";
+    if (isPlayWorld) {
+      if (params.allowPlayWorldConsent !== true || !consentReceiptId || consentReceiptId.length > 256) {
+        return {
+          ok: false,
+          status: 400,
+          code: "INVALID_WORLD_SCOPE",
+          message:
+            "Only study.* or test.* worlds may be bound by default. Binding a live PLAY world requires allow_play_world_consent: true and a non-empty consent_receipt_id.",
+        };
+      }
+    }
     const existing = this.studyWorlds.get(params.studyId);
     if (existing !== undefined) {
       if (existing === worldId) {
-        return { ok: true, status: 200, code: "ALREADY_BOUND", study_id: params.studyId, world_id: existing };
+        return {
+          ok: true,
+          status: 200,
+          code: "ALREADY_BOUND",
+          study_id: params.studyId,
+          world_id: existing,
+          ...(isPlayWorld ? { consent_receipt_id: consentReceiptId } : {}),
+        };
       }
       return { ok: false, status: 409, code: "CONFLICT", message: "Study is already bound to a different world." };
     }
+    for (const [otherStudyId, boundWorld] of this.studyWorlds.entries()) {
+      if (boundWorld === worldId && otherStudyId !== params.studyId) {
+        return {
+          ok: false,
+          status: 409,
+          code: "WORLD_ALREADY_BOUND",
+          message: "World is already bound to another active study.",
+        };
+      }
+    }
     this.studyWorlds.set(params.studyId, worldId);
-    this.recordAudit("study_world_bound", params.actorId, params.studyId, "", params.authEventId, params.nowMs, worldId);
-    return { ok: true, status: 201, code: "BOUND", study_id: params.studyId, world_id: worldId };
+    this.recordAudit("study_world_bound", params.actorId, params.studyId, "", params.authEventId, params.nowMs, {
+      worldId,
+      ...(isPlayWorld ? { consentReceiptId } : {}),
+    });
+    return {
+      ok: true,
+      status: 201,
+      code: "BOUND",
+      study_id: params.studyId,
+      world_id: worldId,
+      ...(isPlayWorld ? { consent_receipt_id: consentReceiptId } : {}),
+    };
+  }
+
+  /**
+   * Audited operator unbind of a study's bound world (#1028).
+   * Emits an immutable `study.world_unbound` audit event and releases the 1:1 binding
+   * so the study or world may be cleanly rebound afterward.
+   */
+  unbindStudyWorld(params: {
+    enabled: boolean;
+    actorId: string;
+    authEventId: string;
+    studyId: string;
+    reason: string;
+    nowMs: number;
+  }): StudyAdminResult<{ code: "UNBOUND"; study_id: string; world_id: string; reason: string }> {
+    if (!params.enabled) {
+      return { ok: false, status: 404, code: "FEATURE_DISABLED", message: "Study admin UI is disabled." };
+    }
+    const reason = params.reason.trim();
+    if (!params.authEventId || !params.studyId || !reason || reason.length > 512) {
+      return {
+        ok: false,
+        status: 400,
+        code: "INVALID_REQUEST",
+        message: "Valid study_id and non-empty reason are required to unbind a study world.",
+      };
+    }
+    const existing = this.studyWorlds.get(params.studyId);
+    if (existing === undefined) {
+      return { ok: false, status: 404, code: "NOT_FOUND", message: "No world is bound to this study." };
+    }
+    this.studyWorlds.delete(params.studyId);
+    this.recordAudit("study.world_unbound", params.actorId, params.studyId, "", params.authEventId, params.nowMs, {
+      worldId: existing,
+      reason,
+    });
+    return { ok: true, status: 200, code: "UNBOUND", study_id: params.studyId, world_id: existing, reason };
   }
 
   /** Sweep pending invites whose TTL has elapsed, marking them expired cleanly. */
