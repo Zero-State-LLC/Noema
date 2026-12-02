@@ -134,6 +134,7 @@ const ABSENT_CONTROL_STATES = new Set(["MISSING", "PENDING", "NOT_RUN", "ABSENT"
 const CAUSAL_EFFECT_STATES = new Set([
   "DEGRADED",
   "DIVERGED",
+  "PRESENT_DIVERGED",
   "CHANGED",
   "SHIFTED",
   "ENHANCED",
@@ -143,7 +144,56 @@ const CAUSAL_EFFECT_STATES = new Set([
   "SUPPORTED",
   "PASS",
 ]);
-const FAILED_INTERVENTION_STATES = new Set(["FAIL", "FAILED", "NO_EFFECT", "NULL_EFFECT", "INVALID", "REJECTED"]);
+const FAILED_INTERVENTION_STATES = new Set([
+  "FAIL",
+  "FAILED",
+  "NO_EFFECT",
+  "PRESENT_NO_EFFECT",
+  "NULL_EFFECT",
+  "INVALID",
+  "REJECTED",
+]);
+
+const CONTROL_OUTCOME_METADATA_KEYS = new Set([
+  "all_controls_passed",
+  "absent_controls",
+  "failed_controls",
+]);
+
+const INTERVENTION_OUTCOME_METADATA_KEYS = new Set([
+  "execution_mode",
+  "production_mutated",
+  "source_world_id",
+  "source_cycle",
+  "source_sequence",
+  "source_state_digest",
+  "steps",
+  "fork_digests",
+]);
+
+const REPLICATION_OUTCOME_METADATA_KEYS = new Set([
+  "deterministic_replay_verified",
+  "seed",
+  "primary_digests",
+  "replay_digests",
+  "digests_match",
+]);
+
+function isStructuredOutcomeValue(value) {
+  return typeof value === "string" || (isPlainObject(value) && ("status" in value || "outcome" in value));
+}
+
+function isControlOutcomeEntry(key, value) {
+  return !CONTROL_OUTCOME_METADATA_KEYS.has(key.toLowerCase()) && isStructuredOutcomeValue(value);
+}
+
+function isInterventionOutcomeEntry(key, value) {
+  return !INTERVENTION_OUTCOME_METADATA_KEYS.has(key.toLowerCase()) && isStructuredOutcomeValue(value);
+}
+
+function isReplicationOutcomeEntry(key, value) {
+  return !REPLICATION_OUTCOME_METADATA_KEYS.has(key.toLowerCase()) && isStructuredOutcomeValue(value);
+}
 
 // Fail-closed recursive secret & private-field detection.
 const ALLOWED_EMAIL_DOMAINS = new Set(["example.com", "users.noreply.github.com"]);
@@ -206,6 +256,11 @@ export function normalizeAuditRecords(raw) {
 /**
  * Canonical SHA-256 binding over the exact upstream compiler source inputs
  * (`lab_result`, normalized `lab_audit` array, and `observatory_run`).
+ *
+ * @param {unknown} labResult
+ * @param {unknown} [labAudit]
+ * @param {unknown} [observatoryRun]
+ * @returns {string}
  */
 export function computeCompilerSourceDigest(labResult, labAudit = null, observatoryRun = null) {
   return sha256Digest({
@@ -465,6 +520,7 @@ function evaluateAdmissionAndControls(labResult, exportClass) {
   }
 
   for (const [k, v] of controlEntries) {
+    if (!isControlOutcomeEntry(k, v)) continue;
     const statusStr = isPlainObject(v)
       ? String(v.status || v.outcome || "").toUpperCase()
       : String(v ?? "").toUpperCase();
@@ -478,7 +534,9 @@ function evaluateAdmissionAndControls(labResult, exportClass) {
   const interventionOutcomes = isPlainObject(labResult.intervention_outcomes)
     ? labResult.intervention_outcomes
     : {};
-  const interventionEntries = Object.entries(interventionOutcomes);
+  const interventionEntries = Object.entries(interventionOutcomes).filter(([k, v]) =>
+    isInterventionOutcomeEntry(k, v),
+  );
   const failedInterventions = [];
   const absentInterventions = [];
   let hasCausalEffect = false;
@@ -588,6 +646,7 @@ export function extractCausalUnits({ labResult, labAudit = null, observatoryRun 
   const controlUnitIds = [];
   for (const key of Object.keys(controlOutcomes).sort()) {
     const val = controlOutcomes[key];
+    if (!isControlOutcomeEntry(key, val)) continue;
     const outcome = isPlainObject(val) ? String(val.status || val.outcome || "UNKNOWN").toUpperCase() : String(val ?? "UNKNOWN").toUpperCase();
     const uid = `unit.control.${sanitizeIdToken(key.toLowerCase())}`;
     controlUnitIds.push(uid);
@@ -612,6 +671,7 @@ export function extractCausalUnits({ labResult, labAudit = null, observatoryRun 
   const interventionUnitIds = [];
   for (const key of Object.keys(interventionOutcomes).sort()) {
     const val = interventionOutcomes[key];
+    if (!isInterventionOutcomeEntry(key, val)) continue;
     const outcome = isPlainObject(val) ? String(val.status || val.outcome || "UNKNOWN").toUpperCase() : String(val ?? "UNKNOWN").toUpperCase();
     const uid = `unit.intervention.${sanitizeIdToken(key.toLowerCase())}`;
     interventionUnitIds.push(uid);
@@ -633,7 +693,11 @@ export function extractCausalUnits({ labResult, labAudit = null, observatoryRun 
 
   // 3. Replication units: EXACT_REPLAY is required for determinism; secondary replications are removable if redundant.
   for (const key of Object.keys(replicationOutcomes).sort()) {
-    const outcome = String(replicationOutcomes[key] ?? "UNKNOWN").toUpperCase();
+    const val = replicationOutcomes[key];
+    if (!isReplicationOutcomeEntry(key, val)) continue;
+    const outcome = isPlainObject(val)
+      ? String(val.status || val.outcome || "UNKNOWN").toUpperCase()
+      : String(val ?? "UNKNOWN").toUpperCase();
     const isExactReplay = key.toUpperCase() === "EXACT_REPLAY";
     const uid = `unit.replication.${sanitizeIdToken(key.toLowerCase())}`;
     units.push({
