@@ -614,7 +614,9 @@ export function assembleReproducibilityBundle(input) {
     generalization_boundary: capturedTest?.generalization_boundary ?? "EXACT_SCENARIO",
     allowed_variation: capturedTest?.allowed_variation ?? { deterministic_state_digest_delta: 0 },
     claim_label: compilerResult.claim_label,
-    required_controls: Object.keys(labResult.control_outcomes || {}).sort(),
+    required_controls: Object.keys(labResult.control_outcomes || {})
+      .filter((k) => !["all_controls_passed", "absent_controls", "failed_controls"].includes(k.toLowerCase()))
+      .sort(),
     failed_experiments_retained: labResult.failed_experiments_retained,
   };
 
