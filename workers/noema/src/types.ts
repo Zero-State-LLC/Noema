@@ -227,8 +227,6 @@ export interface ObservationAffordance {
   emergency_scope_id?: string;
   successors?: string[];
   rule_id?: string;
-  /** GC4-S8: canonical governance_rule publication payload for ORG_OFFICE_ACT. */
-  governance_rule?: Record<string, unknown>;
   /** RFC-0139: portable items, crafting, refining, equipment. */
   recipe_id?: string;
   item_id?: string;

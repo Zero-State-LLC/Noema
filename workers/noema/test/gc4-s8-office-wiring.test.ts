@@ -121,6 +121,19 @@ const decide = (w: WorldRuntime, over: Record<string, unknown> = {}) =>
   });
 
 describe("publish is configuration on an existing organization", () => {
+  it("does not advertise an unversioned governance publication on OBSERVE", async () => {
+    const w = fixture();
+    const observation = (await run(w, A, "OBSERVE")).observation!;
+    expect(observation.affordances?.some((aff) => "governance_rule" in aff)).toBe(false);
+    expect(observation.available_actions).not.toContain("ORG_OFFICE_ACT");
+
+    // Existing notice offer and structured publication remain independent.
+    w.organizations["org.compact"].offices!["office.warden"].authority_profile = "PUBLISH_NOTICE";
+    const notice = buildObservation(w, A).affordances?.filter((aff) => aff.action === "ORG_OFFICE_ACT");
+    expect(notice).toEqual([expect.objectContaining({ cmd: expect.stringMatching(/^notice /) })]);
+    expect((await publish(w)).ok).toBe(true);
+  });
+
   it("stores a well-formed rule and charges the existing office-act cost", async () => {
     const w = fixture();
     const before = w.players["player.a"].budgets.compute;
@@ -235,156 +248,8 @@ describe("visibility stays member-scoped", () => {
   });
 });
 
-describe("Q4 — founder/officer ORG_OFFICE_ACT governance-publish affordance", () => {
-  it("advertises ORG_OFFICE_ACT governance publish in OBSERVE to founders/officers, executes cleanly, stops once published, excludes non-officers, and keeps OD-03 advisory pruning intact", async () => {
-    const w = fixture();
-    const officer = principal("player.officer");
-    const member = principal("player.member");
-    const outsider = principal("player.outsider");
-    for (const p of [officer, member, outsider]) {
-      w.players[p.player_id] = {
-        ...w.players["player.a"],
-        player_id: p.player_id,
-        handle: p.player_id.replace(/^player\./, ""),
-        budgets: cloneBudgets({ ...DEFAULT_BUDGETS, compute: 20, influence: 20 }),
-      } as never;
-    }
-    w.organizations["org.compact"].members.push(
-      { agent_id: officer.player_id, role: "officer" },
-      { agent_id: member.player_id, role: "member" },
-    );
-
-    const findGovPublish = (p: PlayerPrincipal) => {
-      const obs = buildObservation(w, p);
-      return {
-        obs,
-        pubAff: (obs.affordances || []).find(
-          (af) => af.operation === "ORG_OFFICE_ACT" && af.org_id === "org.compact" && af.governance_rule != null,
-        ),
-      };
-    };
-
-    // 1. Founder & officer receive advertised ORG_OFFICE_ACT governance-publish affordance via OBSERVE.
-    const founderObserve = await run(w, A, "OBSERVE");
-    expect(founderObserve.ok).toBe(true);
-    const founderGovAff = (founderObserve.observation?.affordances || []).find(
-      (af) => af.operation === "ORG_OFFICE_ACT" && af.org_id === "org.compact" && af.governance_rule != null,
-    );
-    expect(founderGovAff).toBeDefined();
-    expect(founderGovAff!.available).toBe(true);
-    expect(founderGovAff!.verb).toBe("COMMIT");
-    expect(founderObserve.observation?.available_actions).toContain("ORG_OFFICE_ACT");
-    expect((founderGovAff!.governance_rule as { appointment?: { mechanism?: string } }).appointment?.mechanism).toBe("DESIGNATED");
-    expect(findGovPublish(officer).pubAff).toBeDefined();
-
-    // 2. Non-officer member and non-member do NOT receive the governance-publish affordance.
-    expect(findGovPublish(member).pubAff).toBeUndefined();
-    expect(findGovPublish(outsider).pubAff).toBeUndefined();
-
-    // 3. Submitting the exact advertised ORG_OFFICE_ACT governance-publish affordance succeeds and flips published=true.
-    const submitted = await run(w, A, founderGovAff!.verb, {
-      operation: founderGovAff!.operation,
-      org_id: founderGovAff!.org_id,
-      governance_rule: founderGovAff!.governance_rule,
-    });
-    expect(submitted.ok).toBe(true);
-    expect(w.organizations["org.compact"].governance_rule?.published).toBe(true);
-    expect(w.organizations["org.compact"].governance_rule?.published_by).toBe(A.player_id);
-
-    // 4. Once published, the governance-publish affordance is NOT redundantly advertised.
-    const afterFounder = findGovPublish(A);
-    expect(afterFounder.pubAff).toBeUndefined();
-    expect(findGovPublish(officer).pubAff).toBeUndefined();
-
-    // 5. OD-03 advisory-only rule_decision pruning remains intact after publication.
-    expect((afterFounder.obs.affordances || []).some((af) => isAdvisoryRuleDecisionAffordance(af as never))).toBe(false);
-    expect(JSON.stringify(afterFounder.obs.affordances)).not.toContain("rule_decision");
-  });
-
-  it("Noema#1040 criterion 1 & 2: founder/officer without PUBLISH_NOTICE get governance publish only; officer with PUBLISH_NOTICE gets distinct notice + governance; ordinary member with PUBLISH_NOTICE gets notice only", () => {
-    const w = fixture();
-    const officerNoNotice = principal("player.officer");
-    const officerWithNotice = principal("player.herald-officer");
-    const memberWithNotice = principal("player.herald-member");
-    for (const p of [officerNoNotice, officerWithNotice, memberWithNotice]) {
-      w.players[p.player_id] = {
-        ...w.players["player.a"],
-        player_id: p.player_id,
-        handle: p.player_id.replace(/^player\./, ""),
-        budgets: cloneBudgets({ ...DEFAULT_BUDGETS, compute: 20, influence: 20 }),
-      } as never;
-    }
-    w.organizations["org.compact"].members.push(
-      { agent_id: officerNoNotice.player_id, role: "officer" },
-      { agent_id: officerWithNotice.player_id, role: "officer" },
-      { agent_id: memberWithNotice.player_id, role: "member" },
-    );
-    w.organizations["org.compact"].offices!["office.notice-officer"] = {
-      office_id: "office.notice-officer",
-      display_name: "Officer Herald",
-      status: "OCCUPIED",
-      holder_player_id: officerWithNotice.player_id,
-      authority_profile: "PUBLISH_NOTICE",
-    } as never;
-    w.organizations["org.compact"].offices!["office.notice-member"] = {
-      office_id: "office.notice-member",
-      display_name: "Member Herald",
-      status: "OCCUPIED",
-      holder_player_id: memberWithNotice.player_id,
-      authority_profile: "PUBLISH_NOTICE",
-    } as never;
-
-    const officeActs = (p: PlayerPrincipal) =>
-      (buildObservation(w, p).affordances || []).filter((af) => af.operation === "ORG_OFFICE_ACT");
-
-    // Founder (holds OPERATE_NAMED_ASSET only) and officer (holds no office) receive ONLY governance publish.
-    for (const p of [A, officerNoNotice]) {
-      const acts = officeActs(p);
-      expect(acts).toHaveLength(1);
-      expect(acts[0]).toMatchObject({
-        action: "ORG_OFFICE_ACT",
-        verb: "COMMIT",
-        operation: "ORG_OFFICE_ACT",
-        org_id: "org.compact",
-        requires: COSTS.ORG_OFFICE_ACT,
-        available: true,
-      });
-      expect(acts[0].governance_rule).toBeDefined();
-      expect(acts[0].office_id).toBeTruthy();
-      expect(acts[0].target_id).toBe(acts[0].office_id);
-      expect(acts.some((af) => isAdvisoryRuleDecisionAffordance(af as never))).toBe(false);
-    }
-
-    // Officer WITH PUBLISH_NOTICE receives TWO distinct ORG_OFFICE_ACT affordances: governance publish + notice.
-    const both = officeActs(officerWithNotice);
-    const govOffers = both.filter((af) => af.governance_rule != null);
-    const noticeOffers = both.filter((af) => af.governance_rule == null);
-    expect(govOffers).toHaveLength(1);
-    expect(noticeOffers).toHaveLength(1);
-    expect(govOffers[0].target_id).toBe(govOffers[0].office_id);
-    expect(noticeOffers[0]).toMatchObject({
-      org_id: "org.compact",
-      office_id: "office.notice-officer",
-      target_id: "org.compact",
-      requires: COSTS.ORG_OFFICE_ACT,
-      available: true,
-    });
-    expect(govOffers[0].label).not.toBe(noticeOffers[0].label);
-
-    // Ordinary member WITH PUBLISH_NOTICE receives ONLY the notice affordance, NEVER governance publication.
-    const memberActs = officeActs(memberWithNotice);
-    expect(memberActs).toHaveLength(1);
-    expect(memberActs[0].governance_rule).toBeUndefined();
-    expect(memberActs[0]).toMatchObject({
-      operation: "ORG_OFFICE_ACT",
-      org_id: "org.compact",
-      office_id: "office.notice-member",
-      target_id: "org.compact",
-      available: true,
-    });
-  });
-
-  it("Noema#1040 criterion 3: different-org isolation keeps org.a offers scoped strictly to org.a and rejects cross-org governance publish", async () => {
+describe("structured publication and stable observation wire", () => {
+  it("rejects cross-organization structured publication without changing either rule", async () => {
     const w = fixture();
     const founderB = principal("player.b");
     const dualOfficer = principal("player.dual");
@@ -437,19 +302,6 @@ describe("Q4 — founder/officer ORG_OFFICE_ACT governance-publish affordance", 
       },
     } as never;
 
-    // Actor A (founder of org.a, ordinary member of org.b) gets an offer ONLY for org.a with exact org_id/office_id/target_id.
-    const aObs = buildObservation(w, A);
-    const aGovOffers = (aObs.affordances || []).filter(
-      (af) => af.operation === "ORG_OFFICE_ACT" && af.governance_rule != null,
-    );
-    expect(aGovOffers).toHaveLength(1);
-    expect(aGovOffers[0]).toMatchObject({
-      org_id: "org.a",
-      office_id: "office.a-warden",
-      target_id: "office.a-warden",
-      rule_id: "rule.a",
-    });
-
     // Submitting org.b governance publication using actor A fails FORBIDDEN and never mutates org.b.
     const crossOrgNonOfficer = await run(w, A, "ORG_OFFICE_ACT", {
       org_id: "org.b",
@@ -473,25 +325,16 @@ describe("Q4 — founder/officer ORG_OFFICE_ACT governance-publish affordance", 
     // Nor can they submit org.a's governance_rule payload (naming office.a-warden) against org.b.
     const crossOrgRuleMix = await run(w, dualOfficer, "ORG_OFFICE_ACT", {
       org_id: "org.b",
-      governance_rule: aGovOffers[0].governance_rule,
+      governance_rule: { ...goodRule, decision: { offices: ["office.a-warden"], quorum: 1 } },
     });
     expect(crossOrgRuleMix.ok).toBe(false);
     expect(crossOrgRuleMix.error?.code).toBe("INVALID_REQUEST");
     expect(w.organizations["org.b"].governance_rule).toBeUndefined();
   });
 
-  it("Noema#1040 criterion 4: insufficient compute marks offer unavailable with compute reason and engine rejects execution", async () => {
+  it("rejects structured publication without compute or settlement", async () => {
     const w = fixture();
     w.players[A.player_id].budgets.compute = 0;
-
-    const obs = buildObservation(w, A);
-    const offer = (obs.affordances || []).find(
-      (af) => af.operation === "ORG_OFFICE_ACT" && af.org_id === "org.compact" && af.governance_rule != null,
-    );
-    expect(offer).toBeDefined();
-    expect(offer!.available).toBe(false);
-    expect(offer!.requires).toEqual(COSTS.ORG_OFFICE_ACT);
-    expect(offer!.reason).toMatch(/compute\s+1/i);
 
     const settled: SettledEvent[] = [];
     const res = await applyWorldCommand(
@@ -501,9 +344,9 @@ describe("Q4 — founder/officer ORG_OFFICE_ACT governance-publish affordance", 
         request_id: "r.insufficient.compute",
         command: "ORG_OFFICE_ACT",
         arguments: {
-          org_id: offer!.org_id,
-          office_id: offer!.office_id,
-          governance_rule: offer!.governance_rule,
+          org_id: "org.compact",
+          office_id: "office.warden",
+          governance_rule: goodRule,
         },
       },
       async (ev) => {
@@ -519,7 +362,7 @@ describe("Q4 — founder/officer ORG_OFFICE_ACT governance-publish affordance", 
     expect(w.players[A.player_id].budgets.compute).toBe(0);
   });
 
-  it("Noema#1040 criterion 5 & 6: wire JSON observation conforms to wire-contract, direct ORG_OFFICE_ACT round-trip settles receipt and flips published=true", async () => {
+  it("keeps existing observation keys and settles explicit publication", async () => {
     const w = fixture();
     const computeBefore = w.players[A.player_id].budgets.compute;
 
@@ -535,30 +378,13 @@ describe("Q4 — founder/officer ORG_OFFICE_ACT governance-publish affordance", 
     }
 
     const wireAffs = (wireObs.affordances || []) as Array<Record<string, unknown>>;
-    const wireOffer = wireAffs.find(
-      (af) => af.operation === "ORG_OFFICE_ACT" && af.org_id === "org.compact" && af.governance_rule != null,
-    );
-    expect(wireOffer).toBeDefined();
-
-    // Every wire affordance key is contracted (+ governance_rule payload).
-    const allowedAffKeys = new Set([...WIRE_CONTRACT.affordance_keys, "governance_rule"]);
-    for (const key of Object.keys(wireOffer!)) {
-      expect(allowedAffKeys.has(key)).toBe(true);
+    const allowedAffKeys = new Set(WIRE_CONTRACT.affordance_keys);
+    for (const row of wireAffs) {
+      expect(Object.keys(row).filter((key) => !allowedAffKeys.has(key))).toEqual([]);
+      expect(row).not.toHaveProperty("governance_rule");
+      expect(isAdvisoryRuleDecisionAffordance(row as never)).toBe(false);
     }
-    expect(wireOffer).toMatchObject({
-      action: "ORG_OFFICE_ACT",
-      verb: "COMMIT",
-      operation: "ORG_OFFICE_ACT",
-      org_id: "org.compact",
-      office_id: "office.warden",
-      target_id: "office.warden",
-      rule_id: "rule.compact",
-      requires: COSTS.ORG_OFFICE_ACT,
-      available: true,
-      kind: "org",
-    });
 
-    // 2. Round-trip advertised offer via direct ORG_OFFICE_ACT command with real settle capture.
     const settledEvents: SettledEvent[] = [];
     const execRes = await applyWorldCommand(
       w,
@@ -566,11 +392,11 @@ describe("Q4 — founder/officer ORG_OFFICE_ACT governance-publish affordance", 
       {
         request_id: "r.1040.roundtrip",
         idempotency_key: "idem.1040.roundtrip",
-        command: String(wireOffer!.action),
+        command: "ORG_OFFICE_ACT",
         arguments: {
-          org_id: wireOffer!.org_id,
-          office_id: wireOffer!.office_id,
-          governance_rule: wireOffer!.governance_rule,
+          org_id: "org.compact",
+          office_id: "office.warden",
+          governance_rule: goodRule,
         },
       },
       async (ev) => {
