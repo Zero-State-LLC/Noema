@@ -4,7 +4,7 @@
  */
 
 import { isHiddenRoom } from "./construction";
-import { MAX_LEAK_CHECK_LENGTH, hasSecretOrEmail, normalizeForLeakCheck } from "./leak-patterns";
+import { hasSecretOrEmail, leakCheckViews } from "./leak-patterns";
 import { ensureCulture, siteMarks, traditionStatus, type CultureState, type TraditionStatus } from "./culture";
 import { isPresentNow, isPublicActivityPlayer, type PresencePlayer } from "./ops";
 import { publicTitleLine, type PracticeState } from "./practice";
@@ -819,10 +819,10 @@ const RESERVED_SYSTEM_PLAYER_RE = /^player\.(?:reach-maint|tester|system-)/i;
 
 export function containsInternalId(text: string | undefined | null): boolean {
   if (!text) return false;
-  if (text.length > MAX_LEAK_CHECK_LENGTH) return true;
-  const normalized = normalizeForLeakCheck(text);
-  if (normalized.length > MAX_LEAK_CHECK_LENGTH) return true;
-  return INTERNAL_ID_RE.test(normalized);
+  const views = leakCheckViews(text);
+  if (views === null) return false;
+  if (views === "OVERSIZED") return true;
+  return views.some((view) => INTERNAL_ID_RE.test(view));
 }
 
 export function containsPublicLeak(text: string | undefined | null): boolean {
@@ -1037,13 +1037,12 @@ function sourceToWatchEvent(
   // RFC-0132 pins RESTORE/VEST/PROMOTE recent_events items free of entity labels/class names.
   const targetLabel = rfc0132Act ? undefined : resolvePublicTargetLabel(located, publicRooms, publicRoomId);
   const rawCause = explicitWatchCause(ev.payload);
-  const normalizedCause =
-    rawCause && rawCause.length <= MAX_LEAK_CHECK_LENGTH ? normalizeForLeakCheck(rawCause) : null;
+  const causeViews = rawCause ? leakCheckViews(rawCause) : null;
   const candidateCause =
     rawCause &&
-    normalizedCause !== null &&
-    normalizedCause.length <= MAX_LEAK_CHECK_LENGTH &&
-    !/\b(?:player|ctrl|controller|device|sess)\./i.test(normalizedCause) &&
+    causeViews !== null &&
+    causeViews !== "OVERSIZED" &&
+    !causeViews.some((view) => /\b(?:player|ctrl|controller|device|sess)\./i.test(view)) &&
     !hasSecretOrEmail(rawCause)
       ? rawCause.slice(0, 80)
       : undefined;

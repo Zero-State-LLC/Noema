@@ -1,6 +1,6 @@
 /** Read-only PLAY traces from existing world residue. No new events. */
 
-import { MAX_LEAK_CHECK_LENGTH, hasSecretOrEmail, normalizeForLeakCheck } from "./leak-patterns";
+import { hasSecretOrEmail, leakCheckViews } from "./leak-patterns";
 import type { ObservationTrace } from "./types";
 
 export type PlayTraceKind = "scar" | "construction" | "notice";
@@ -154,11 +154,11 @@ const PUBLIC_TRACE_INTERNAL_ID_RE =
 
 export function containsSensitiveTraceLeak(raw: string | undefined | null): boolean {
   if (!raw) return false;
-  if (raw.length > MAX_LEAK_CHECK_LENGTH) return true;
   if (hasSecretOrEmail(raw)) return true;
-  const normalized = normalizeForLeakCheck(raw);
-  if (normalized.length > MAX_LEAK_CHECK_LENGTH) return true;
-  return PUBLIC_TRACE_INTERNAL_ID_RE.test(normalized);
+  const views = leakCheckViews(raw);
+  if (views === null) return false;
+  if (views === "OVERSIZED") return true;
+  return views.some((view) => PUBLIC_TRACE_INTERNAL_ID_RE.test(view));
 }
 
 function publicText(raw: string): string {

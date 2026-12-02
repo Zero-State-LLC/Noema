@@ -1735,16 +1735,21 @@ export function watchHtml(opts?: { mode?: string }): string {
       const rawStr = String(raw || "");
       if (!rawStr.trim()) return "";
       if (noemaHasSecretOrEmail(rawStr)) return "";
-      const normRaw = noemaNormalizeForLeakCheck(rawStr);
       const idRe = allowEventRef
         ? /\\b(?:player|room|entity|ctrl|device|sess)\\.[a-z0-9._-]+/i
         : /\\b(?:player|room|entity|ctrl|device|sess|event|org)\\.[a-z0-9._-]+/i;
-      if (idRe.test(normRaw)) return "";
+      const hasId = (text) => {
+        const views = noemaLeakCheckViews(text);
+        if (views === null) return true;
+        for (let i = 0; i < views.length; i++) if (idRe.test(views[i])) return true;
+        return false;
+      };
+      if (hasId(rawStr)) return "";
       const cleaned = rawStr.replace(/[\\u0000-\\u001f\\u007f]/g, " ").replace(/\\s+/g, " ").trim();
       if (!cleaned) return "";
-      if (idRe.test(noemaNormalizeForLeakCheck(cleaned)) || noemaHasSecretOrEmail(cleaned)) return "";
+      if (hasId(cleaned) || noemaHasSecretOrEmail(cleaned)) return "";
       const cut = cleaned.slice(0, maxLen);
-      return (idRe.test(noemaNormalizeForLeakCheck(cut)) || noemaHasSecretOrEmail(cut)) ? "" : cut;
+      return (hasId(cut) || noemaHasSecretOrEmail(cut)) ? "" : cut;
     }
     function eventCauseText(ev) {
       if (!ev || typeof ev !== "object") return "";

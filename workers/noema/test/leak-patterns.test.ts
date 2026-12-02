@@ -87,6 +87,9 @@ const LEAKS: Record<string, string[]> = {
     j("client", "_secret = 'x1y2'"),
     j("signing", "_secret=deadbeef1234"),
     j("device", "_code=ABCD-EFGH"),
+    j("SUPABASE_JWT_", "SECRET=deadbeef1234567890"),
+    j("DB_", "PASSWORD=hunter2"),
+    j("MY_APP_API_", 'KEY="tok_abc123"'),
   ],
   bearer_token: [
     j("Auth Bearer ", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sigvalue"),
@@ -125,6 +128,7 @@ const REDACTED_BYPASSES: string[] = [
   j("Authorization: Basic [REDACTED]", "dXNlcjpwYXNz"),
   j("X-API-Key: [REDACTED]", "secret123"),
   j("password=[REDACTED]", "hunter2"),
+  j("DB_PASSWORD=[REDACTED]", "hunter2"),
   j('password="[REDACTED]', 'hunter2"'),
   j("client_secret='[REDACTED]", "x1y2'"),
   j("https://x.test/cb?token=[REDACTED]", "real1234"),
@@ -140,6 +144,14 @@ const UNICODE_OBFUSCATIONS: string[] = [
   j("\uFF4F\uFF50\uFF45\uFF52\uFF41\uFF54\uFF4F\uFF52\uFF20\uFF53\uFF45\uFF43\uFF52\uFF45\uFF54\uFF0D\uFF4F\uFF52\uFF47\uFF0E\uFF4F\uFF52\uFF47"),
   // Zero-width space + ZWJ + word joiner split GitHub token
   j("g\u200Bh\u200Dp\u2060_", "abcdefghij1234567890"),
+  // Zero-width space splitting a token (`g\u200bhp_...`)
+  j("g\u200Bhp", "_", "abcdefghij1234567890"),
+  // Zero-width space separating ordinary prose from a token (`note\u200bghp_...`)
+  j("note\u200Bghp", "_", "abcdefghij1234567890"),
+  // Zero-width separator + fullwidth NFKC homoglyph token
+  j("note\u200B\uFF47\uFF48\uFF50\uFF3F", "abcdefghij1234567890"),
+  // Zero-width separator before email
+  j("note\u200Boperator", "@secret-org.org"),
   // Zero-width split password assignment
   j("p\u200Bassword\u200C=\u200Dhunter2"),
   // Bidi override split Noema token
@@ -172,6 +184,7 @@ const CLEAN = [
   "Review pat_inspector and pat_schedule notes",
   "A secret garden behind the old gate",
   "Passwordless entry through the north door",
+  "Set nonsecret=public and ask secretary: Ada",
   "See https://example.com/path/to/page for details",
   "Meet at the quay: 10:30 sharp, bring the re_open list",
   "Pat down the crates and tally the pat count",
@@ -182,6 +195,8 @@ const CLEAN = [
   "Authorization: Bearer [REDACTED]",
   "password=[REDACTED]",
   'password="[REDACTED]"',
+  "DB_PASSWORD=[REDACTED]",
+  'SUPABASE_JWT_SECRET="[REDACTED]"',
   "client_secret='[REDACTED]'",
   "https://x.test/cb?token=[REDACTED]&page=2",
   "Notice: [REDACTED] by steward.",
@@ -258,8 +273,10 @@ async function studyScrubbed(text: string): Promise<boolean> {
   const bundle = await buildRedactedStudyBundle("study-leak", src);
   const events = bundle.events as unknown as Array<{ payload?: { text?: string } }>;
   const out = String(events[0]?.payload?.text ?? "");
+  const formatCharRe = new RegExp(FORMAT_CHAR_SOURCE, "u");
   return (
     out.includes("[REDACTED]") &&
+    !formatCharRe.test(out) &&
     !hasSecretOrEmail(out) &&
     bundle.redaction_summary.redacted_value_count > 0 &&
     validateStudyRedaction(bundle).ok === true
@@ -373,7 +390,11 @@ describe("shared leak patterns: every pattern on every surface", () => {
       expect(await studyScrubbed(text), `study scrub: ${text}`).toBe(true);
     }
     // Obfuscated internal IDs are also caught on trace, watch-live, and client
-    for (const obfId of ["\uFF50\uFF4C\uFF41\uFF59\uFF45\uFF52\uFF0Ealpha", "p\u200Blayer.alpha"]) {
+    for (const obfId of [
+      "\uFF50\uFF4C\uFF41\uFF59\uFF45\uFF52\uFF0Ealpha",
+      "p\u200Blayer.alpha",
+      "note\u200Bplayer.alpha",
+    ]) {
       expect(containsSensitiveTraceLeak(obfId), obfId).toBe(true);
       expect(containsPublicLeak(obfId), obfId).toBe(true);
       expect(await clientBlocked(obfId), obfId).toBe(true);
@@ -611,10 +632,10 @@ describe("leak pattern parity: copies cannot diverge", () => {
     const srcDir = join(here, "..", "src");
 
     const requiredSurfaceImports: Record<string, string[]> = {
-      "play-traces.ts": ["hasSecretOrEmail", "normalizeForLeakCheck"],
-      "watch-live.ts": ["hasSecretOrEmail", "normalizeForLeakCheck"],
+      "play-traces.ts": ["hasSecretOrEmail", "leakCheckViews"],
+      "watch-live.ts": ["hasSecretOrEmail", "leakCheckViews"],
       "watch.ts": ["leakGuardInlineSource"],
-      "study-export.ts": ["EMAIL_SOURCE", "compileSecretPatterns", "hasSecretPattern", "normalizeForLeakCheck"],
+      "study-export.ts": ["EMAIL_SOURCE", "compileSecretPatterns", "hasSecretPattern", "leakCheckViews", "normalizeForLeakCheck"],
     };
 
     const forbiddenExports = new Set([

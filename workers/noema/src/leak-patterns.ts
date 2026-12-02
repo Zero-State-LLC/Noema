@@ -68,7 +68,7 @@ export const SECRET_PATTERN_DEFS: readonly LeakPatternDef[] = [
   },
   {
     id: "secret_assignment",
-    source: String.raw`\b(?:token_hash|connect_code|api[_-]?key|apikey|auth[_-]?token|access[_-]?token|refresh[_-]?token|session[_-]?token|client[_-]?secret|admin[_-]?token|resume[_-]?token|bearer[_-]?token|signing[_-]?secret|token[_-]?signing[_-]?secret|webhook[_-]?secret|private[_-]?key|service[_-]?role[_-]?key|supabase_service_role_key|device[_-]?code|password|passwd|secret)\s*[:=]\s*(?:(?!"\[REDACTED\]")"[^"\r\n]+"|(?!'\[REDACTED\]')'[^'\r\n]+'|${REDACTED_ASSIGN_UNQUOTED_GUARD}(?:[^\s"',;}\[\]]+|\[REDACTED\]|\[(?!REDACTED\]))+)`,
+    source: String.raw`\b(?:[A-Za-z0-9_]*_)?(?:token_hash|connect_code|api[_-]?key|apikey|auth[_-]?token|access[_-]?token|refresh[_-]?token|session[_-]?token|client[_-]?secret|admin[_-]?token|resume[_-]?token|bearer[_-]?token|signing[_-]?secret|token[_-]?signing[_-]?secret|webhook[_-]?secret|private[_-]?key|service[_-]?role[_-]?key|supabase_service_role_key|device[_-]?code|password|passwd|secret)\s*[:=]\s*(?:(?!"\[REDACTED\]")"[^"\r\n]+"|(?!'\[REDACTED\]')'[^'\r\n]+'|${REDACTED_ASSIGN_UNQUOTED_GUARD}(?:[^\s"',;}\[\]]+|\[REDACTED\]|\[(?!REDACTED\]))+)`,
     flags: "i",
   },
   {
@@ -157,37 +157,52 @@ export function normalizeForLeakCheck(text: string): string {
   return text.normalize("NFKC").replace(FORMAT_CHAR_RE, "");
 }
 
-function prepareLeakCheckInput(text: string | undefined | null): string | null | "OVERSIZED" {
+/**
+ * Return bounded inspection views for leak checks:
+ *  1. raw input (preserves boundaries at invisible separators like `note\u200bghp_...`),
+ *  2. NFKC-normalized with format chars intact (normalizes homoglyphs while keeping those boundaries),
+ *  3. NFKC-normalized with format chars stripped (rejoins split tokens like `g\u200bhp_...`).
+ * Returns `null` for empty input or `"OVERSIZED"` when raw or NFKC exceeds `MAX_LEAK_CHECK_LENGTH`.
+ */
+export function leakCheckViews(text: string | undefined | null): string[] | null | "OVERSIZED" {
   if (!text) return null;
   if (text.length > MAX_LEAK_CHECK_LENGTH) return "OVERSIZED";
-  const normalized = normalizeForLeakCheck(text);
-  if (normalized.length > MAX_LEAK_CHECK_LENGTH) return "OVERSIZED";
-  return normalized;
+  const nfkc = text.normalize("NFKC");
+  if (nfkc.length > MAX_LEAK_CHECK_LENGTH) return "OVERSIZED";
+  const stripped = nfkc.replace(FORMAT_CHAR_RE, "");
+  const views: string[] = [text];
+  if (nfkc !== text) views.push(nfkc);
+  if (stripped !== nfkc) views.push(stripped);
+  return views;
 }
 
 /** True when the text holds a credential-shaped string (or exceeds the safe scan length). */
 export function hasSecretPattern(text: string | undefined | null): boolean {
-  const prepared = prepareLeakCheckInput(text);
-  if (prepared === null) return false;
-  if (prepared === "OVERSIZED") return true;
-  for (const re of SECRET_RES) if (re.test(prepared)) return true;
+  const views = leakCheckViews(text);
+  if (views === null) return false;
+  if (views === "OVERSIZED") return true;
+  for (const view of views) {
+    for (const re of SECRET_RES) if (re.test(view)) return true;
+  }
   return false;
 }
 
 /** True when the text holds a credential-shaped string, an email address, or exceeds the safe scan length. */
 export function hasSecretOrEmail(text: string | undefined | null): boolean {
-  const prepared = prepareLeakCheckInput(text);
-  if (prepared === null) return false;
-  if (prepared === "OVERSIZED") return true;
-  if (EMAIL_RE.test(prepared)) return true;
-  for (const re of SECRET_RES) if (re.test(prepared)) return true;
+  const views = leakCheckViews(text);
+  if (views === null) return false;
+  if (views === "OVERSIZED") return true;
+  for (const view of views) {
+    if (EMAIL_RE.test(view)) return true;
+    for (const re of SECRET_RES) if (re.test(view)) return true;
+  }
   return false;
 }
 
 /**
  * Browser-side copy of the same guard, generated from the definitions above
- * (never hand-written). Defines `noemaNormalizeForLeakCheck(text)` and
- * `noemaHasSecretOrEmail(text)` inside the /watch IIFE.
+ * (never hand-written). Defines `noemaNormalizeForLeakCheck(text)`,
+ * `noemaLeakCheckViews(text)`, and `noemaHasSecretOrEmail(text)` inside the /watch IIFE.
  */
 export function leakGuardInlineSource(): string {
   const defs = SECRET_PATTERN_DEFS.map((d) => ({ s: d.source, f: d.flags }));
@@ -201,14 +216,27 @@ export function leakGuardInlineSource(): string {
     `function noemaNormalizeForLeakCheck(text) {`,
     `  return String(text || "").normalize("NFKC").replace(NOEMA_LEAK_FORMAT_RE, "");`,
     `}`,
+    `function noemaLeakCheckViews(text) {`,
+    `  var raw = String(text || "");`,
+    `  if (!raw) return [];`,
+    `  if (raw.length > NOEMA_LEAK_MAX_LEN) return null;`,
+    `  var nfkc = raw.normalize("NFKC");`,
+    `  if (nfkc.length > NOEMA_LEAK_MAX_LEN) return null;`,
+    `  var stripped = nfkc.replace(NOEMA_LEAK_FORMAT_RE, "");`,
+    `  var views = [raw];`,
+    `  if (nfkc !== raw) views.push(nfkc);`,
+    `  if (stripped !== nfkc) views.push(stripped);`,
+    `  return views;`,
+    `}`,
     `function noemaHasSecretOrEmail(text) {`,
     `  if (!text) return false;`,
-    `  var raw = String(text);`,
-    `  if (raw.length > NOEMA_LEAK_MAX_LEN) return true;`,
-    `  var norm = noemaNormalizeForLeakCheck(raw);`,
-    `  if (norm.length > NOEMA_LEAK_MAX_LEN) return true;`,
-    `  if (NOEMA_LEAK_EMAIL_RE.test(norm)) return true;`,
-    `  for (var i = 0; i < NOEMA_LEAK_RES.length; i++) if (NOEMA_LEAK_RES[i].test(norm)) return true;`,
+    `  var views = noemaLeakCheckViews(text);`,
+    `  if (views === null) return true;`,
+    `  for (var v = 0; v < views.length; v++) {`,
+    `    var s = views[v];`,
+    `    if (NOEMA_LEAK_EMAIL_RE.test(s)) return true;`,
+    `    for (var i = 0; i < NOEMA_LEAK_RES.length; i++) if (NOEMA_LEAK_RES[i].test(s)) return true;`,
+    `  }`,
     `  return false;`,
     `}`,
   ].join("\n");
