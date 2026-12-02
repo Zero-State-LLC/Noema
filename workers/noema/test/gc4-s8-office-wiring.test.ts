@@ -4,12 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { applyWorldCommand, buildObservation, type WorldRuntime } from "../src/world-actions";
-import {
-  DEFAULT_BUDGETS,
-  cloneBudgets,
-  enrichEntity,
-  isAdvisoryRuleDecisionAffordance,
-} from "../src/actions";
+import { DEFAULT_BUDGETS, cloneBudgets, enrichEntity } from "../src/actions";
 import type { CommandEnvelope, PlayerPrincipal } from "../src/types";
 
 function principal(id: string): PlayerPrincipal {
@@ -105,6 +100,19 @@ const decide = (w: WorldRuntime, over: Record<string, unknown> = {}) =>
   });
 
 describe("publish is configuration on an existing organization", () => {
+  it("does not advertise an unversioned governance publication on OBSERVE", async () => {
+    const w = fixture();
+    const observation = (await run(w, A, "OBSERVE")).observation!;
+    expect(observation.affordances?.some((aff) => "governance_rule" in aff)).toBe(false);
+    expect(observation.available_actions).not.toContain("ORG_OFFICE_ACT");
+
+    // Existing notice offer and structured publication remain independent.
+    w.organizations["org.compact"].offices!["office.warden"].authority_profile = "PUBLISH_NOTICE";
+    const notice = buildObservation(w, A).affordances?.filter((aff) => aff.action === "ORG_OFFICE_ACT");
+    expect(notice).toEqual([expect.objectContaining({ cmd: expect.stringMatching(/^notice /) })]);
+    expect((await publish(w)).ok).toBe(true);
+  });
+
   it("stores a well-formed rule and charges the existing office-act cost", async () => {
     const w = fixture();
     const before = w.players["player.a"].budgets.compute;
@@ -216,72 +224,5 @@ describe("visibility stays member-scoped", () => {
     });
     const wire = JSON.stringify(snap);
     expect(wire).not.toMatch(/governance|rule_id|decision|quorum/i);
-  });
-});
-
-describe("Q4 — founder/officer ORG_OFFICE_ACT governance-publish affordance", () => {
-  it("advertises ORG_OFFICE_ACT governance publish in OBSERVE to founders/officers, executes cleanly, stops once published, excludes non-officers, and keeps OD-03 advisory pruning intact", async () => {
-    const w = fixture();
-    const officer = principal("player.officer");
-    const member = principal("player.member");
-    const outsider = principal("player.outsider");
-    for (const p of [officer, member, outsider]) {
-      w.players[p.player_id] = {
-        ...w.players["player.a"],
-        player_id: p.player_id,
-        handle: p.player_id.replace(/^player\./, ""),
-        budgets: cloneBudgets({ ...DEFAULT_BUDGETS, compute: 20, influence: 20 }),
-      } as never;
-    }
-    w.organizations["org.compact"].members.push(
-      { agent_id: officer.player_id, role: "officer" },
-      { agent_id: member.player_id, role: "member" },
-    );
-
-    const findGovPublish = (p: PlayerPrincipal) => {
-      const obs = buildObservation(w, p);
-      return {
-        obs,
-        pubAff: (obs.affordances || []).find(
-          (af) => af.operation === "ORG_OFFICE_ACT" && af.org_id === "org.compact" && af.governance_rule != null,
-        ),
-      };
-    };
-
-    // 1. Founder & officer receive advertised ORG_OFFICE_ACT governance-publish affordance via OBSERVE.
-    const founderObserve = await run(w, A, "OBSERVE");
-    expect(founderObserve.ok).toBe(true);
-    const founderGovAff = (founderObserve.observation?.affordances || []).find(
-      (af) => af.operation === "ORG_OFFICE_ACT" && af.org_id === "org.compact" && af.governance_rule != null,
-    );
-    expect(founderGovAff).toBeDefined();
-    expect(founderGovAff!.available).toBe(true);
-    expect(founderGovAff!.verb).toBe("COMMIT");
-    expect(founderObserve.observation?.available_actions).toContain("ORG_OFFICE_ACT");
-    expect((founderGovAff!.governance_rule as { appointment?: { mechanism?: string } }).appointment?.mechanism).toBe("DESIGNATED");
-    expect(findGovPublish(officer).pubAff).toBeDefined();
-
-    // 2. Non-officer member and non-member do NOT receive the governance-publish affordance.
-    expect(findGovPublish(member).pubAff).toBeUndefined();
-    expect(findGovPublish(outsider).pubAff).toBeUndefined();
-
-    // 3. Submitting the exact advertised ORG_OFFICE_ACT governance-publish affordance succeeds and flips published=true.
-    const submitted = await run(w, A, founderGovAff!.verb, {
-      operation: founderGovAff!.operation,
-      org_id: founderGovAff!.org_id,
-      governance_rule: founderGovAff!.governance_rule,
-    });
-    expect(submitted.ok).toBe(true);
-    expect(w.organizations["org.compact"].governance_rule?.published).toBe(true);
-    expect(w.organizations["org.compact"].governance_rule?.published_by).toBe(A.player_id);
-
-    // 4. Once published, the governance-publish affordance is NOT redundantly advertised.
-    const afterFounder = findGovPublish(A);
-    expect(afterFounder.pubAff).toBeUndefined();
-    expect(findGovPublish(officer).pubAff).toBeUndefined();
-
-    // 5. OD-03 advisory-only rule_decision pruning remains intact after publication.
-    expect((afterFounder.obs.affordances || []).some((af) => isAdvisoryRuleDecisionAffordance(af as never))).toBe(false);
-    expect(JSON.stringify(afterFounder.obs.affordances)).not.toContain("rule_decision");
   });
 });
