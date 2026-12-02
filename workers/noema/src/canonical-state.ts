@@ -4,28 +4,30 @@ import type { WorldRuntime } from "./world-actions";
 export const CANONICAL_STATE_VERSION = "noema-jcs/1";
 
 /**
+ * Zero-clone canonical view excluding process-local delivery/retry caches and
+ * player presence metadata. Read-only: callers must not mutate nested fields.
+ * Produces the exact same canonical JSON and SHA-256 digest as `canonicalWorldState`.
+ */
+export function canonicalWorldView(world: WorldRuntime): Record<string, unknown> {
+  const { seen_idempotency: _seen, unsettled: _unsettled, players, ...semantic } = world;
+  const canonicalPlayers: Record<string, Record<string, unknown>> = {};
+  for (const [id, player] of Object.entries(players || {})) {
+    const {
+      last_seen_ms: _lastSeen,
+      controlling_session_id: _ctrlSess,
+      ...semanticPlayer
+    } = player as Record<string, unknown>;
+    canonicalPlayers[id] = semanticPlayer;
+  }
+  return { ...semantic, players: canonicalPlayers };
+}
+
+/**
  * Excludes process-local delivery and retry caches.  These values do not alter
  * world meaning and must never change the durable state digest.
  */
 export function canonicalWorldState(world: WorldRuntime): Record<string, unknown> {
-  const { seen_idempotency: _seen, unsettled: _unsettled, ...semantic } = world;
-  // Presence timestamps and controller-session binding are process/transport
-  // facts. They must not make otherwise identical world truth hash differently.
-  // Every remaining field is semantic world state. This includes Deep Time
-  // reconstruction fidelity and controller-attributed observation evidence;
-  // only the two explicit process-local caches above are excluded.
-  const state = structuredClone(semantic) as Record<string, unknown> & {
-    players?: Record<string, Record<string, unknown>>;
-  };
-  for (const player of Object.values(state.players || {})) {
-    delete player.last_seen_ms;
-    delete player.controlling_session_id;
-  }
-  // Gate B deepen (Prabu task / architecture): fidelity and multi-controller (3+) data
-  // from reduce (observation_digests, reconstructionFidelity, weakenScars) are semantic
-  // and preserved here for canonical reconstruction tracking / LCA-2.
-  // observation_digests/fidelity fields (if present in world) must remain for digest stability.
-  return state;
+  return structuredClone(canonicalWorldView(world));
 }
 
 /**
@@ -45,18 +47,19 @@ export class CanonicalStateSerializationError extends Error {
   }
 }
 
-export async function canonicalStateMaterial(world: WorldRuntime): Promise<{
-  state_json: Record<string, unknown>;
+/**
+ * Zero-clone digest helper for O(delta) commits that do not serialize or return
+ * a mutated copy of `state_json`. Preserves the exact noema-jcs/1 I-JSON validation
+ * backstop and produces the bit-for-bit identical `state_digest`.
+ */
+export async function canonicalStateDigestView(world: WorldRuntime): Promise<{
+  state_view: Record<string, unknown>;
   canonical_json: string;
   state_digest: string;
 }> {
-  const state_json = canonicalWorldState(world);
-  const canonical_json = stableStringify(state_json);
+  const state_view = canonicalWorldView(world);
+  const canonical_json = stableStringify(state_view);
   try {
-    // stableStringify skips `undefined` object values but cannot repair an
-    // `undefined` array element or other non-JSON-representable value
-    // (NaN, Infinity, bigint, etc). Validate the produced text is real JSON
-    // before it is ever hashed or handed to a settlement/rollback caller.
     JSON.parse(canonical_json);
   } catch (cause) {
     throw new CanonicalStateSerializationError(
@@ -65,7 +68,16 @@ export async function canonicalStateMaterial(world: WorldRuntime): Promise<{
       { cause },
     );
   }
-  return { state_json, canonical_json, state_digest: `sha256:${await sha256Hex(canonical_json)}` };
+  return { state_view, canonical_json, state_digest: `sha256:${await sha256Hex(canonical_json)}` };
+}
+
+export async function canonicalStateMaterial(world: WorldRuntime): Promise<{
+  state_json: Record<string, unknown>;
+  canonical_json: string;
+  state_digest: string;
+}> {
+  const { state_view, canonical_json, state_digest } = await canonicalStateDigestView(world);
+  return { state_json: structuredClone(state_view), canonical_json, state_digest };
 }
 
 export async function canonicalEventDigest(input: {
