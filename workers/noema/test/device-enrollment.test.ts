@@ -13,6 +13,7 @@ import {
   DEVICE_TTL_MS,
   DEVICE_TTL_SECONDS,
   DEVICE_POLL_INTERVAL_SECONDS,
+  DeviceStateConflictError,
   durableDeviceStore,
   GAME_SCOPES,
   hashDeviceSecret,
@@ -1269,6 +1270,132 @@ describe("#1056 hash-only device_code storage, dual-read migration, atomic redem
     expect(await memStore.getByDeviceCode(memOldCode)).toBeNull();
   });
 
+  it("enforces monotonic state transitions in PUT /device and memoryDeviceStore.put (409 on overwrite of redeemed/approved/denied)", async () => {
+    const h = createDeviceDoHarness();
+    const doStore = durableDeviceStore(h.env);
+    const stub = h.env.WORLD_DO.get(h.env.WORLD_DO.idFromName("__noema_enrollments__"));
+
+    // Start, approve, and redeem a record in real NoemaWorldDO.
+    const started = await startDeviceEnrollment(
+      h.env,
+      new Request("https://noema.guru/v1/auth/device", { method: "POST" }),
+      { metadata: { runtime: "openclaw" } },
+      { store: doStore },
+    );
+    const { device_code, user_code } = (await started.json()) as { device_code: string; user_code: string };
+    const hash = await hashDeviceSecret(device_code);
+    const stalePending = (await doStore.getByUserCode(user_code))!;
+    expect(stalePending.status).toBe("pending");
+
+    const approved = await approveDevice(
+      h.env,
+      new Request("https://noema.guru/v1/auth/device/approve", {
+        method: "POST",
+        headers: { authorization: `Bearer ${await humanBearer(h.env)}` },
+      }),
+      { user_code },
+      { store: doStore },
+    );
+    expect(approved.status).toBe(200);
+
+    // Direct PUT trying to overwrite an "approved" record -> 409 INVALID_STATE, untouched state.
+    const overwriteApproved = await stub.fetch("https://do/device", {
+      method: "PUT",
+      body: JSON.stringify({ ...stalePending, status: "denied" }),
+    });
+    expect(overwriteApproved.status).toBe(409);
+    expect(await overwriteApproved.json()).toMatchObject({
+      error: { code: "INVALID_STATE", message: "device enrollment is approved" },
+      status: "approved",
+    });
+    expect(h.getDevicesBag()[hash].status).toBe("approved");
+
+    // Redeem the approved record.
+    const polled = await pollDeviceToken(
+      h.env,
+      new Request("https://noema.guru/v1/auth/device/token", { method: "POST" }),
+      { device_code },
+      { store: doStore },
+    );
+    expect(polled.status).toBe(200);
+    expect(h.getDevicesBag()[hash].status).toBe("redeemed");
+
+    // Direct PUT trying to revert "redeemed" back to "approved" -> 409 INVALID_STATE, state untouched!
+    const revertRedeemed = await stub.fetch("https://do/device", {
+      method: "PUT",
+      body: JSON.stringify({ ...stalePending, status: "approved" }),
+    });
+    expect(revertRedeemed.status).toBe(409);
+    expect(await revertRedeemed.json()).toMatchObject({
+      error: { code: "INVALID_STATE", message: "device enrollment is redeemed" },
+      status: "redeemed",
+    });
+    expect(h.getDevicesBag()[hash].status).toBe("redeemed");
+
+    // Simulate a racing approveDevice / approveTestWorldDevice / denyDevice that read a stale "pending" snapshot
+    // before the record transitioned to "redeemed": store returns 409 conflict and handlers return HTTP 409 (never 500).
+    const racingStore = {
+      ...doStore,
+      getByUserCode: async () => ({ ...stalePending }),
+    };
+    const racingApprove = await approveDevice(
+      h.env,
+      new Request("https://noema.guru/v1/auth/device/approve", {
+        method: "POST",
+        headers: { authorization: `Bearer ${await humanBearer(h.env)}` },
+      }),
+      { user_code },
+      { store: racingStore },
+    );
+    expect(racingApprove.status).toBe(409);
+    expect(await racingApprove.json()).toMatchObject({
+      error: { code: "NOT_AUTHORIZED", message: "device enrollment is redeemed" },
+    });
+    expect(h.getDevicesBag()[hash].status).toBe("redeemed");
+
+    const racingTestApprove = await approveTestWorldDevice(
+      env({
+        NOEMA_ENV: "test",
+        NOEMA_TEST_WORLD_AUTO_APPROVE: "1",
+        NOEMA_TEST_WORLD_APPROVER_SECRET: "test-world-secret-12345",
+      }),
+      new Request("https://noema.guru/v1/test/device/approve", {
+        method: "POST",
+        headers: { [TEST_APPROVER_SECRET_HEADER]: "test-world-secret-12345" },
+      }),
+      { user_code, world_id: "test.hosted-canonical.race" },
+      { store: racingStore },
+    );
+    expect(racingTestApprove.status).toBe(409);
+    expect(h.getDevicesBag()[hash].status).toBe("redeemed");
+
+    const racingDeny = await denyDevice(
+      h.env,
+      new Request("https://noema.guru/v1/auth/device/deny", {
+        method: "POST",
+        headers: { authorization: `Bearer ${await humanBearer(h.env)}` },
+      }),
+      { user_code },
+      { store: racingStore },
+    );
+    expect(racingDeny.status).toBe(409);
+    expect(h.getDevicesBag()[hash].status).toBe("redeemed");
+
+    // memoryDeviceStore.put also rejects overwriting denied/approved/redeemed with DeviceStateConflictError.
+    const memStore = memoryDeviceStore();
+    const memStart = await startDeviceEnrollment(
+      h.env,
+      new Request("https://noema.guru/v1/auth/device", { method: "POST" }),
+      {},
+      { store: memStore },
+    );
+    const { user_code: memUser } = (await memStart.json()) as { user_code: string };
+    const memPending = (await memStore.getByUserCode(memUser))!;
+    await memStore.put({ ...memPending, status: "denied" });
+    await expect(memStore.put({ ...memPending, status: "approved" })).rejects.toThrow(DeviceStateConflictError);
+    expect((await memStore.getByUserCode(memUser))?.status).toBe("denied");
+  });
+
   it("enforces IP rate limits on device preview, approve, deny, token, and review endpoints", async () => {
     const h = createDeviceDoHarness();
 
@@ -1369,6 +1496,79 @@ describe("ADR-015 isolated test-world automated device enrollment", () => {
       { store: memoryDeviceStore() },
     );
     expect(noSecretRes.status).toBe(404);
+  });
+
+  it("hard-blocks NOEMA_ENV=production with 404 even when flag and secret are valid, with zero 429 oracle", async () => {
+    const prodHarness = createDeviceDoHarness({
+      envOverrides: {
+        NOEMA_ENV: "production",
+        DEFAULT_WORLD_ID: "world.perihelion-reach-3",
+        NOEMA_TEST_WORLD_AUTO_APPROVE: "1",
+        NOEMA_TEST_WORLD_APPROVER_SECRET: TEST_SECRET,
+      },
+    });
+    const start = await worker.fetch(
+      new Request("https://noema.guru/v1/auth/device", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ metadata: { runtime: "m2-agent" } }),
+      }),
+      prodHarness.env,
+    );
+    const { user_code } = (await start.json()) as { user_code: string };
+
+    // Direct helper hard-rejects production with 404.
+    const directRes = await approveTestWorldDevice(
+      prodHarness.env,
+      new Request("https://noema.guru/v1/test/device/approve", {
+        method: "POST",
+        headers: { [TEST_APPROVER_SECRET_HEADER]: TEST_SECRET },
+      }),
+      { user_code, world_id: "test.hosted-canonical.m2-1" },
+      { store: durableDeviceStore(prodHarness.env) },
+    );
+    expect(directRes.status).toBe(404);
+
+    // Worker route hard-rejects production with 404 BEFORE throttle — even beyond DEVICE_DECISION_LIMIT, never 429.
+    for (let i = 0; i < DEVICE_DECISION_LIMIT + 5; i += 1) {
+      const res = await worker.fetch(
+        new Request("https://noema.guru/v1/test/device/approve", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "cf-connecting-ip": "198.51.100.77",
+            [TEST_APPROVER_SECRET_HEADER]: TEST_SECRET,
+          },
+          body: JSON.stringify({ user_code, world_id: "test.hosted-canonical.m2-1" }),
+        }),
+        prodHarness.env,
+      );
+      expect(res.status).toBe(404);
+    }
+
+    // Misconfigured (flag "1" in non-prod, but secret absent/short) also returns 404 BEFORE throttle (zero 429 oracle).
+    const misconfigHarness = createDeviceDoHarness({
+      envOverrides: {
+        NOEMA_ENV: "test",
+        NOEMA_TEST_WORLD_AUTO_APPROVE: "1",
+        NOEMA_TEST_WORLD_APPROVER_SECRET: "short",
+      },
+    });
+    for (let i = 0; i < DEVICE_DECISION_LIMIT + 5; i += 1) {
+      const res = await worker.fetch(
+        new Request("https://noema.guru/v1/test/device/approve", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "cf-connecting-ip": "198.51.100.78",
+            [TEST_APPROVER_SECRET_HEADER]: "short",
+          },
+          body: JSON.stringify({ user_code, world_id: "test.hosted-canonical.m2-1" }),
+        }),
+        misconfigHarness.env,
+      );
+      expect(res.status).toBe(404);
+    }
   });
 
   it("rejects invalid secret and refuses world.perihelion-reach-3 or any non-test.* world even when enabled", async () => {

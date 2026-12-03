@@ -122,8 +122,23 @@ export function mockWorldDo(calls: DoCall[], watchBody?: Record<string, unknown>
           if (path.includes("/device")) {
             const parsed = new URL(path, "https://do.local");
             if (method === "PUT" && init?.body) {
-              const rec = JSON.parse(String(init.body)) as { device_code_hash?: string };
-              if (rec.device_code_hash) devices.set(rec.device_code_hash, rec as Record<string, unknown>);
+              const rec = JSON.parse(String(init.body)) as { device_code_hash?: string; status?: string };
+              if (rec.device_code_hash) {
+                const existing = devices.get(rec.device_code_hash);
+                if (existing && existing.status !== "pending") {
+                  return new Response(
+                    JSON.stringify({
+                      error: { code: "INVALID_STATE", message: `device enrollment is ${existing.status}` },
+                      status: existing.status,
+                    }),
+                    {
+                      status: 409,
+                      headers: { "content-type": "application/json" },
+                    },
+                  );
+                }
+                devices.set(rec.device_code_hash, rec as Record<string, unknown>);
+              }
               return new Response(JSON.stringify({ ok: true }), {
                 status: 200,
                 headers: { "content-type": "application/json" },

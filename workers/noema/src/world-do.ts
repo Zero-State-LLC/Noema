@@ -1202,7 +1202,9 @@ export class NoemaWorldDO {
         const now = Number.isFinite(nowParam) && nowParam > 0 ? nowParam : Date.now();
         return this.serializeDeviceOp(async () => {
           const bag = (await this.state.storage.get<Record<string, StoredDevice>>("devices")) || {};
-          // Remove any legacy raw-device-code keyed entry representing this record.
+          // Locate any existing hash-keyed or legacy raw-keyed entry for this device_code_hash.
+          let existing: StoredDevice | null = bag[hash] || null;
+          const legacyKeys: string[] = [];
           for (const [key, entry] of Object.entries(bag)) {
             if (key === hash || !entry || typeof entry !== "object") continue;
             const sameHash = entry.device_code_hash === hash;
@@ -1211,9 +1213,21 @@ export class NoemaWorldDO {
               ((typeof entry.device_code === "string" && (await hashDeviceSecret(entry.device_code)) === hash) ||
                 (await hashDeviceSecret(key)) === hash);
             if (sameHash || sameRaw) {
-              delete bag[key];
+              if (!existing) existing = entry;
+              legacyKeys.push(key);
             }
           }
+          // Monotonic state guard: once a record leaves "pending", PUT must never overwrite it.
+          if (existing && existing.status !== "pending") {
+            return Response.json(
+              {
+                error: { code: "INVALID_STATE", message: `device enrollment is ${existing.status}` },
+                status: existing.status,
+              },
+              { status: 409 },
+            );
+          }
+          for (const key of legacyKeys) delete bag[key];
           const clean = sanitizeDeviceRecord({ ...incoming, device_code_hash: hash });
           bag[hash] = clean;
           pruneExpiredDeviceRecords(bag, now, DEVICE_PRUNE_GRACE_MS, hash);

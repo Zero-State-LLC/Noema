@@ -42,6 +42,7 @@ import {
   denyDeviceReview,
   deviceReviewEmailReady,
   durableDeviceStore,
+  isTestWorldAutoApproveEnabled,
   pollDeviceToken,
   previewDevice,
   startDeviceEnrollment,
@@ -722,7 +723,7 @@ export default {
         return cors(await pollDeviceToken(env, request, body, { store: durableDeviceStore(env) }));
       }
       if (request.method === "POST" && path === "/v1/test/device/approve") {
-        if (env.NOEMA_TEST_WORLD_AUTO_APPROVE !== "1") {
+        if (!isTestWorldAutoApproveEnabled(env)) {
           return cors(err("NOT_FOUND", "not found", 404));
         }
         if (

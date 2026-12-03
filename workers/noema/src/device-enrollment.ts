@@ -84,6 +84,34 @@ export interface DeviceStore {
   redeemByDeviceCode?(deviceCode: string, now?: number): Promise<DeviceRedeemResult>;
 }
 
+/** Raised when a write attempts to overwrite a non-pending (approved/denied/expired/redeemed) device record. */
+export class DeviceStateConflictError extends Error {
+  readonly code = "INVALID_STATE";
+  readonly status = 409;
+  readonly existingStatus: DeviceStatus;
+  constructor(existingStatus: DeviceStatus) {
+    super(`device enrollment is ${existingStatus}`);
+    this.name = "DeviceStateConflictError";
+    this.existingStatus = existingStatus;
+  }
+}
+
+async function putDeviceOrConflict(
+  store: DeviceStore,
+  rec: DeviceRecord,
+  opts?: { now?: number },
+): Promise<Response | null> {
+  try {
+    await store.put(rec, opts);
+    return null;
+  } catch (e) {
+    if (e instanceof DeviceStateConflictError) {
+      return err("NOT_AUTHORIZED", e.message, 409);
+    }
+    throw e;
+  }
+}
+
 /** Strip raw secrets (`device_code`, `access_token`) so they are never persisted or echoed from storage. */
 export function sanitizeDeviceRecord(rec: DeviceRecord): DeviceRecord {
   const copy = { ...rec } as DeviceRecord & { device_code?: unknown; access_token?: unknown };
@@ -125,6 +153,10 @@ export function memoryDeviceStore(seed: DeviceRecord[] = []): DeviceStore {
   return {
     async put(rec, opts) {
       const clean = sanitizeDeviceRecord(rec);
+      const existing = byHash.get(clean.device_code_hash);
+      if (existing && existing.status !== "pending") {
+        throw new DeviceStateConflictError(existing.status);
+      }
       const now = opts?.now ?? Date.now();
       pruneMap(now, clean.device_code_hash);
       byHash.set(clean.device_code_hash, clean);
@@ -212,6 +244,10 @@ export function durableDeviceStore(env: Env): DeviceStore {
       const query =
         typeof opts?.now === "number" && Number.isFinite(opts.now) ? `?now=${encodeURIComponent(String(opts.now))}` : "";
       const res = await stub.fetch(`https://do/device${query}`, { method: "PUT", body: JSON.stringify(clean) });
+      if (res.status === 409) {
+        const body = (await res.json().catch(() => ({}))) as { status?: DeviceStatus };
+        throw new DeviceStateConflictError(body.status || "redeemed");
+      }
       if (!res.ok) throw new Error("device persist failed");
     },
     async getByDeviceCode(deviceCode) {
@@ -696,7 +732,7 @@ export async function approveDeviceReview(env: Env, req: Request, opts?: { store
   const approved_at = new Date(now).toISOString();
   const receipt = approvalReceiptFor(rec, controller_id, player_id);
   receipt.controller_binding_digest = await sha256Hex(controller_id);
-  await store.put({
+  const conflict = await putDeviceOrConflict(store, {
     ...rec,
     status: "approved",
     player_id,
@@ -704,6 +740,7 @@ export async function approveDeviceReview(env: Env, req: Request, opts?: { store
     ...approvalFields(receipt, approved_at),
     review_token_hash: undefined,
   }, { now });
+  if (conflict) return conflict;
   console.info("device_enrollment_review_approved", { world: rec.review_world_id, runtime: rec.runtime, scopes: rec.scopes });
   return json({ status: "approved", user_code: rec.user_code, scopes: rec.scopes, runtime: rec.runtime, ...receipt });
 }
@@ -716,7 +753,8 @@ export async function denyDeviceReview(env: Env, req: Request, opts?: { store?: 
   const now = opts?.now ?? Date.now();
   const status = await effectiveDeviceStatus(rec, now);
   if (status !== "pending") return err("NOT_AUTHORIZED", `device enrollment is ${status}`, 409);
-  await store.put({ ...rec, status: "denied", review_token_hash: undefined }, { now });
+  const conflict = await putDeviceOrConflict(store, { ...rec, status: "denied", review_token_hash: undefined }, { now });
+  if (conflict) return conflict;
   console.info("device_enrollment_review_denied", { world: rec.review_world_id, runtime: rec.runtime, scopes: rec.scopes });
   return json({ status: "denied", user_code: rec.user_code });
 }
@@ -817,7 +855,8 @@ export async function approveDevice(
     ...actor,
     ...approvalFields(receipt, approved_at),
   };
-  await store.put(next, { now });
+  const conflict = await putDeviceOrConflict(store, next, { now });
+  if (conflict) return conflict;
   return json({
     status: "approved",
     user_code: rec.user_code,
@@ -826,6 +865,13 @@ export async function approveDevice(
     ...receipt,
     ...actor,
   });
+}
+
+/** True only when isolated test-world device auto-approval is explicitly enabled and configured outside production. */
+export function isTestWorldAutoApproveEnabled(env: Env): boolean {
+  if ((env.NOEMA_ENV || "").trim().toLowerCase() === "production") return false;
+  if (env.NOEMA_TEST_WORLD_AUTO_APPROVE !== "1") return false;
+  return String(env.NOEMA_TEST_WORLD_APPROVER_SECRET || "").trim().length >= 8;
 }
 
 /** Validate a test-world scope (`test.<suffix>`). Never admits `world.perihelion-reach-3` or any `world.*`. */
@@ -858,8 +904,8 @@ async function constantTimeSecretEqual(presented: string, expected: string): Pro
 
 /**
  * Isolated test-world automated device approval (ADR-015).
- * Fail-closed: only active when `NOEMA_TEST_WORLD_AUTO_APPROVE === "1"`, a dedicated
- * `NOEMA_TEST_WORLD_APPROVER_SECRET` is configured and matched via constant-time compare
+ * Fail-closed: only active when `NOEMA_ENV !== "production"`, `NOEMA_TEST_WORLD_AUTO_APPROVE === "1"`,
+ * a dedicated `NOEMA_TEST_WORLD_APPROVER_SECRET` is configured and matched via constant-time compare
  * on `X-Noema-Test-Approver-Secret`, and `world_id` strictly starts with `test.`.
  */
 export async function approveTestWorldDevice(
@@ -868,10 +914,10 @@ export async function approveTestWorldDevice(
   body: { user_code?: string; world_id?: string },
   opts?: { store?: DeviceStore; now?: number },
 ): Promise<Response> {
-  const expectedSecret = String(env.NOEMA_TEST_WORLD_APPROVER_SECRET || "").trim();
-  if (env.NOEMA_TEST_WORLD_AUTO_APPROVE !== "1" || expectedSecret.length < 8) {
+  if (!isTestWorldAutoApproveEnabled(env)) {
     return err("NOT_FOUND", "not found", 404);
   }
+  const expectedSecret = String(env.NOEMA_TEST_WORLD_APPROVER_SECRET || "").trim();
   const presentedSecret = (req.headers.get(TEST_APPROVER_SECRET_HEADER) || "").trim();
   if (!presentedSecret || !(await constantTimeSecretEqual(presentedSecret, expectedSecret))) {
     return err("NOT_AUTHORIZED", "invalid test approver secret", 403);
@@ -903,7 +949,8 @@ export async function approveTestWorldDevice(
     provenance: INTERNAL_TEST_WORLD_PROVENANCE,
     ...approvalFields(receipt, approved_at),
   };
-  await store.put(next, { now });
+  const conflict = await putDeviceOrConflict(store, next, { now });
+  if (conflict) return conflict;
   return json({
     status: "approved",
     user_code: rec.user_code,
@@ -935,7 +982,8 @@ export async function denyDevice(
   const now = opts?.now ?? Date.now();
   const status = await effectiveDeviceStatus(rec, now);
   if (status !== "pending") return json({ status, user_code: rec.user_code });
-  await store.put({ ...rec, status: "denied" }, { now });
+  const conflict = await putDeviceOrConflict(store, { ...rec, status: "denied" }, { now });
+  if (conflict) return conflict;
   return json({ status: "denied", user_code: rec.user_code });
 }
 
