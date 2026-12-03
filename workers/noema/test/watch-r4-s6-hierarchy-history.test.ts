@@ -385,3 +385,30 @@ it("passes deeds through the page inspector without letting a pulse or conflicti
     expect(received).toEqual([deed]);
   } finally { dom.window.close(); }
 });
+
+it("withholds a disputed replay record after a filtered page overlaps live history", async () => {
+  const live = { projection: "public", world_id: "world.test", sequence: 12, cycle: 3, freshness: "live",
+    rooms: [], players_present: 0, agents: [], organizations: [],
+    recent_events: [{ sequence: 12, cycle: 3, tier: "NORMAL", line: "Crew arrived" }] };
+  const { dom, w } = await bootWatch(async (url: string) => ({
+    ok: true, json: async () => String(url).includes("before_sequence=13")
+      ? { ...live, before_sequence: 13, has_more: false, recent_events: [{ ...live.recent_events[0], line: "Crew departed" }] }
+      : live,
+  }));
+  try {
+    const drawer = w.document.getElementById("watch-timeline-drawer");
+    drawer.open = true;
+    drawer.dispatchEvent(new w.Event("toggle"));
+    let received: unknown;
+    let load!: (key: string) => void;
+    w.NoemaWatchObservatory = { renderTimeline: (_host: unknown, opts: { events: unknown }, callbacks: { onLoadFiltered: typeof load }) => {
+      received = opts.events;
+      load = callbacks.onLoadFiltered;
+    } };
+    w.document.querySelector('script[src*="watch-observatory.js"]').dispatchEvent(new w.Event("load"));
+    expect(received).toEqual(live.recent_events);
+    load("all");
+    await new Promise(done => setTimeout(done, 0));
+    expect(received).toEqual([]);
+  } finally { dom.window.close(); }
+});
