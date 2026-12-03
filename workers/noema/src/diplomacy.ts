@@ -218,12 +218,39 @@ export function forbiddenByNonAggression(
   agreements: Record<string, FormalAgreement> | undefined,
   playerId: string,
   form: string,
+  counterparty?: string | readonly string[],
 ): FormalAgreement[] {
+  let counterparties: string[] | null = null;
+  if (counterparty !== undefined) {
+    counterparties = Array.isArray(counterparty)
+      ? counterparty.filter((id): id is string => Boolean(id) && id !== playerId)
+      : typeof counterparty === "string" && counterparty && counterparty !== playerId
+        ? [counterparty]
+        : [];
+    if (counterparties.length === 0) return [];
+  }
   return Object.values(agreements || {}).filter((a) => {
     if (a.status !== "ACTIVE" || a.agreement_type !== "NON_AGGRESSION") return false;
     if (!a.party_ids.includes(playerId)) return false;
+    if (counterparties !== null) {
+      if (!counterparties.some((cp) => a.party_ids.includes(cp))) return false;
+    }
     return (a.terms?.machine.forbidden_contest_forms || []).includes(form);
   });
+}
+
+export function hasPreferentialTrade(
+  agreements: Record<string, FormalAgreement> | undefined,
+  partyA: string,
+  partyB: string,
+): boolean {
+  if (!partyA || !partyB || partyA === partyB) return false;
+  for (const a of Object.values(agreements || {})) {
+    if (a.status !== "ACTIVE" || a.agreement_type !== "TRADE") continue;
+    if (!samePair(a.party_ids, partyA, partyB)) continue;
+    if (a.terms?.machine?.preferential_trade === true) return true;
+  }
+  return false;
 }
 
 export function defenseSupportFor(
@@ -271,12 +298,12 @@ export function normalizeAgreementTermsAndExpiry(
     if (
       typeof expCandidate !== "number" ||
       !Number.isInteger(expCandidate) ||
-      expCandidate < ctx.cycle
+      expCandidate <= ctx.cycle
     ) {
       return {
         ok: false,
         code: "INVALID_REQUEST",
-        message: "expires_cycle must be an integer >= current cycle.",
+        message: "expires_cycle must be an integer > current cycle.",
       };
     }
     if (
@@ -291,6 +318,81 @@ export function normalizeAgreementTermsAndExpiry(
 
   if (type !== "RESOURCE_COMMITMENT") {
     const terms = defaultTerms(type, ctx);
+    if (machineRaw) {
+      if (type === "TRADE") {
+        if (machineRaw.preferential_trade !== undefined) {
+          if (typeof machineRaw.preferential_trade !== "boolean") {
+            return { ok: false, code: "INVALID_REQUEST", message: "preferential_trade must be a boolean." };
+          }
+          terms.machine.preferential_trade = machineRaw.preferential_trade;
+        }
+      } else if (type === "NON_AGGRESSION") {
+        if (machineRaw.forbidden_contest_forms !== undefined) {
+          if (!Array.isArray(machineRaw.forbidden_contest_forms) || machineRaw.forbidden_contest_forms.length === 0) {
+            return {
+              ok: false,
+              code: "INVALID_REQUEST",
+              message: "forbidden_contest_forms must be a non-empty array of contest forms.",
+            };
+          }
+          const allowed = new Set<string>(NA_FORBIDDEN_FORMS);
+          const cleaned: string[] = [];
+          for (const rawForm of machineRaw.forbidden_contest_forms) {
+            const norm = String(rawForm || "").trim().toUpperCase().replace(/[-\s]+/g, "_");
+            if (!allowed.has(norm)) {
+              return {
+                ok: false,
+                code: "INVALID_REQUEST",
+                message: `Unsupported forbidden_contest_form "${String(rawForm)}".`,
+              };
+            }
+            if (!cleaned.includes(norm)) cleaned.push(norm);
+          }
+          terms.machine.forbidden_contest_forms = cleaned.sort();
+        }
+      } else if (type === "ACCESS") {
+        const hasRooms = machineRaw.access_room_ids !== undefined;
+        const hasExits = machineRaw.access_exit_ids !== undefined;
+        if (hasRooms || hasExits) {
+          const cleanList = (raw: unknown, label: string): string[] | null => {
+            if (raw === undefined) return [];
+            if (!Array.isArray(raw)) return null;
+            const out: string[] = [];
+            for (const entry of raw) {
+              const s = String(entry || "").trim();
+              if (!s) return null;
+              if (!out.includes(s)) out.push(s);
+            }
+            return out;
+          };
+          const rooms = cleanList(machineRaw.access_room_ids, "access_room_ids");
+          const exits = cleanList(machineRaw.access_exit_ids, "access_exit_ids");
+          if (rooms === null || exits === null || (rooms.length === 0 && exits.length === 0)) {
+            return {
+              ok: false,
+              code: "INVALID_REQUEST",
+              message: "ACCESS agreements require non-empty access_room_ids or access_exit_ids.",
+            };
+          }
+          terms.machine = {
+            ...(rooms.length ? { access_room_ids: rooms.sort() } : {}),
+            ...(exits.length ? { access_exit_ids: exits.sort() } : {}),
+          };
+        }
+      } else if (type === "MUTUAL_DEFENSE") {
+        if (machineRaw.defense_support_millipoints !== undefined) {
+          const mp = machineRaw.defense_support_millipoints;
+          if (typeof mp !== "number" || !Number.isInteger(mp) || mp <= 0 || mp > 200) {
+            return {
+              ok: false,
+              code: "INVALID_REQUEST",
+              message: "defense_support_millipoints must be an integer between 1 and 200.",
+            };
+          }
+          terms.machine.defense_support_millipoints = mp;
+        }
+      }
+    }
     if (expires_cycle !== undefined) terms.machine.expires_cycle = expires_cycle;
     return { ok: true, terms, expires_cycle };
   }
@@ -379,6 +481,12 @@ export function normalizeAgreementTermsAndExpiry(
   return { ok: true, terms, expires_cycle };
 }
 
+function sameSortedStringSet(a?: string[], b?: string[]): boolean {
+  const sa = [...new Set((a || []).map((x) => String(x)))].sort();
+  const sb = [...new Set((b || []).map((x) => String(x)))].sort();
+  return sa.length === sb.length && sa.every((v, i) => v === sb[i]);
+}
+
 export function agreementTermsEqual(
   offered: FormalAgreement,
   proposedTerms: AgreementTerms | undefined,
@@ -386,9 +494,28 @@ export function agreementTermsEqual(
 ): boolean {
   const offeredExp = agreementExpiresCycle(offered);
   if (offeredExp !== proposedExpires) return false;
-  if (offered.agreement_type !== "RESOURCE_COMMITMENT") return true;
-  const a = offered.terms?.machine?.resource_commitments || [];
-  const b = proposedTerms?.machine?.resource_commitments || [];
+  const am = offered.terms?.machine;
+  const bm = proposedTerms?.machine;
+  if (offered.agreement_type === "TRADE") {
+    return Boolean(am?.preferential_trade) === Boolean(bm?.preferential_trade);
+  }
+  if (offered.agreement_type === "NON_AGGRESSION") {
+    return sameSortedStringSet(am?.forbidden_contest_forms, bm?.forbidden_contest_forms);
+  }
+  if (offered.agreement_type === "ACCESS") {
+    return (
+      sameSortedStringSet(am?.access_room_ids, bm?.access_room_ids) &&
+      sameSortedStringSet(am?.access_exit_ids, bm?.access_exit_ids)
+    );
+  }
+  if (offered.agreement_type === "MUTUAL_DEFENSE") {
+    return (
+      (am?.defense_support_millipoints ?? DEFAULT_DEFENSE_MILLIPOINTS) ===
+      (bm?.defense_support_millipoints ?? DEFAULT_DEFENSE_MILLIPOINTS)
+    );
+  }
+  const a = am?.resource_commitments || [];
+  const b = bm?.resource_commitments || [];
   if (a.length !== b.length) return false;
   return a.every((c, i) => {
     const o = b[i];
@@ -551,9 +678,10 @@ export function expiredAgreements(
   cycle: number,
 ): FormalAgreement[] {
   return Object.values(agreements || {}).filter((a) => {
-    if (a.status !== "ACTIVE") return false;
+    if (a.status !== "ACTIVE" && a.status !== "OFFERED") return false;
     const exp = agreementExpiresCycle(a);
-    return exp !== undefined && cycle > exp;
+    if (exp === undefined) return false;
+    return a.status === "OFFERED" ? exp <= cycle : cycle > exp;
   });
 }
 

@@ -5,12 +5,15 @@
 
 import type { OfficeProfile, OfficeRecord, Treasury } from "./offices";
 import { occupiedOfficesFor } from "./offices";
+import { deterministicId } from "./ids";
 
 export const EMERGENCY_DURATION = 3;
 export const REPAIR_CONDITION_THRESHOLD = 25;
 export const TRADE_TREASURY_THRESHOLD = 5;
 export const TRADE_MAX_ENERGY = 10;
+export const MAX_EMERGENCY_TEMPLATES_PER_ORG = 6;
 export const WATCH_EMERGENCY_PULSE = "An institution declared a temporary repair authority.";
+export const WATCH_EMERGENCY_TRADE_PULSE = "An institution declared a temporary trade authority.";
 
 export type EmergencyCapability = "REPAIR" | "TRADE";
 export type EmergencyStatus = "ACTIVE" | "EXPIRED" | "REVOKED";
@@ -66,8 +69,15 @@ export function defaultEmergencyTemplates(): EmergencyTemplate[] {
   ];
 }
 
-export function allocateScopeId(): string {
-  return `emscope.${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+export function allocateScopeId(
+  orgId?: string,
+  templateId?: string,
+  targetRef?: string,
+  cycle?: number,
+  seq?: number,
+): string {
+  // ADR-008: derived from committed world facts, not an implicit random stream.
+  return deterministicId("emscope", orgId, templateId, targetRef, cycle, seq);
 }
 
 export function isScopeEffective(scope: EmergencyScope, cycle: number): boolean {
@@ -237,12 +247,19 @@ export function emergencyLines(scopes: EmergencyScope[] | undefined, playerId: s
 }
 
 export function publicEmergencyPulses(orgs: Record<string, { emergency_scopes?: EmergencyScope[] }> | undefined, cycle: number): string[] {
+  let hasRepair = false;
+  let hasTrade = false;
   for (const org of Object.values(orgs || {})) {
-    if ((org.emergency_scopes || []).some((s) => isScopeEffective(s, cycle))) {
-      return [WATCH_EMERGENCY_PULSE];
+    for (const s of org.emergency_scopes || []) {
+      if (!isScopeEffective(s, cycle)) continue;
+      if (s.capability === "TRADE") hasTrade = true;
+      else hasRepair = true;
     }
   }
-  return [];
+  const out: string[] = [];
+  if (hasRepair) out.push(WATCH_EMERGENCY_PULSE);
+  if (hasTrade) out.push(WATCH_EMERGENCY_TRADE_PULSE);
+  return out;
 }
 
 type PulseRoomIn = {

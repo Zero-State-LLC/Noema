@@ -42,6 +42,7 @@ import {
   stageLitRoutes,
   stagePlaybackOffset,
   stagePlaybackSchedule,
+  stagePulseKind,
   stageTravels,
 } from "./watch-stage-model";
 
@@ -73,6 +74,8 @@ function palette() {
     ink: new Color(token("--color-text-primary", "#F0EAE0")),
     active: new Color(token("--color-state-active", "#3DDCFF")),
     warning: new Color(token("--color-state-warning", "#FFB020")),
+    economic: new Color("#C6FF3D"),
+    danger: new Color("#FF4D2E"),
     social: new Color(token("--color-state-social", "#D4B68A")),
     unknown: new Color(token("--color-state-unknown", "#9B6DFF")),
     machine: new Color(token("--color-text-machine", "#8CB8C8")),
@@ -618,6 +621,7 @@ function mount(frame, opts) {
   let ctx = {};
   let lastSeq = null;
   let pulses = [];
+  const layers = { activity: true, flows: true, bands: true, labels: true };
   let tween = null;
   let pendingDive = null;
   let spectatorMoved = false;
@@ -1340,27 +1344,36 @@ function mount(frame, opts) {
         busy = true;
       }
     }
-    // §18.6 exit lighting: idle conduits stay muted slate-steel; while an agent-move
-    // pulse or active travel flight lives, touching/traversed routes surge to electric cyan.
-    const lit = stageLitRoutes(pulses.filter((p) => p.projectionId === "agent_move"), model.routes);
-    for (const tr of travels) {
-      if (tr.fromId && tr.toId) {
-        lit.add(tr.fromId + "|" + tr.toId);
-        lit.add(tr.toId + "|" + tr.fromId);
-      }
-    }
-    for (const entry of routeEntries) {
-      const on = lit.has(entry.from + "|" + entry.to);
-      for (const m of entry.mats) {
-        m.color.copy(on ? C.active : C.route);
-        if (m.emissive) {
-          m.emissive.setHex(on ? C.active.getHex() : 0x26384a);
-          m.emissiveIntensity = on ? 2.2 : 0.14;
+    // §18.6 exit lighting: idle conduits stay muted slate-steel; while an agent-move,
+    // economic/resource flow, or disruption pulse lives (and Flows layer is on), touching routes surge.
+    const litMove = layers.flows ? stageLitRoutes(pulses.filter((p) => stagePulseKind(p.projectionId) === "move"), model.routes) : new Set();
+    const litEcon = layers.flows ? stageLitRoutes(pulses.filter((p) => stagePulseKind(p.projectionId) === "economic"), model.routes) : new Set();
+    const litDisrupt = layers.flows ? stageLitRoutes(pulses.filter((p) => stagePulseKind(p.projectionId) === "disruption"), model.routes) : new Set();
+    if (layers.flows) {
+      for (const tr of travels) {
+        if (tr.fromId && tr.toId) {
+          litMove.add(tr.fromId + "|" + tr.toId);
+          litMove.add(tr.toId + "|" + tr.fromId);
         }
       }
     }
-    // Ambient miniature diorama motion (disabled under reduced motion and when tab is hidden)
-    if (!reduce) {
+    for (const entry of routeEntries) {
+      const k = entry.from + "|" + entry.to;
+      const onDisrupt = litDisrupt.has(k);
+      const onMove = litMove.has(k);
+      const onEcon = litEcon.has(k);
+      const col = onDisrupt ? C.danger : onMove ? C.active : onEcon ? C.economic : C.route;
+      const litAny = onDisrupt || onMove || onEcon;
+      for (const m of entry.mats) {
+        m.color.copy(col);
+        if (m.emissive) {
+          m.emissive.setHex(litAny ? col.getHex() : 0x26384a);
+          m.emissiveIntensity = litAny ? 2.1 : 0.14;
+        }
+      }
+    }
+    // Ambient miniature diorama motion (disabled under reduced motion, pause, and hidden tab)
+    if (!reduce && !playbackPaused) {
       const sec = now * 0.001;
       for (const prop of animatedProps) {
         prop.rotation.y = sec * (prop.userData.spin || 0.7);
@@ -1552,7 +1565,15 @@ function mount(frame, opts) {
       l.textContent = t.line;
       el.append(l);
     }
-    const bandLine = stageBandLine(site.bands);
+    const bandParts = [];
+    const baseBandLine = stageBandLine(site.bands);
+    if (baseBandLine) bandParts.push(baseBandLine);
+    if (site.marketBand) bandParts.push("market " + site.marketBand);
+    if (site.crimeBand) bandParts.push("crime " + site.crimeBand);
+    if (site.traditionStatus) bandParts.push(site.traditionStatus.toLowerCase());
+    if (site.loreState) bandParts.push("lore " + site.loreState);
+    if (site.infraAlert) bandParts.push("infra " + site.infraAlert);
+    const bandLine = bandParts.join(" · ");
     if (bandLine) {
       const b = document.createElement("span");
       b.className = "stage3d-bands";
@@ -1872,14 +1893,16 @@ function mount(frame, opts) {
 
     const glow = stageGlowLevel(site);
     const glowColor = site.major ? C.warning : (site.followed || site.active ? C.active : C.social);
+    refs.haloWant = glow > 0;
     if (refs.haloMesh) {
-      refs.haloMesh.visible = glow > 0;
+      refs.haloMesh.visible = layers.activity && refs.haloWant;
       refs.haloMesh.material.color.copy(glowColor);
       refs.haloMesh.material.opacity = Math.min(0.62, glow * 1.08);
     }
+    const showBeacon = glow > 0 && !!(site.major || site.followed || site.active);
+    refs.beaconWant = showBeacon;
     if (refs.beaconMesh) {
-      const showBeacon = glow > 0 && !!(site.major || site.followed || site.active);
-      refs.beaconMesh.visible = showBeacon;
+      refs.beaconMesh.visible = layers.activity && refs.beaconWant;
       refs.beaconMesh.material.color.copy(glowColor);
       refs.beaconMesh.material.opacity = site.major ? 0.30 : site.followed ? 0.22 : 0.12;
     }
@@ -2090,10 +2113,11 @@ function mount(frame, opts) {
       haloMesh.scale.set(STAGE_GLOW.SIZE * 1.18, STAGE_GLOW.SIZE * 1.18, 1);
       haloMesh.userData.glow = true;
       haloMesh.renderOrder = -1;
-      haloMesh.visible = glow > 0;
+      haloMesh.visible = layers.activity && glow > 0;
       haloMesh.raycast = () => {};
       g.add(haloMesh);
     }
+    const showBeaconInit = glow > 0 && !!(site.major || site.followed || site.active);
     if (beaconTexture) {
       beaconMesh = new Mesh(shared.beacon, new MeshBasicMaterial({
         map: beaconTexture,
@@ -2105,10 +2129,15 @@ function mount(frame, opts) {
         side: DoubleSide,
       }));
       beaconMesh.position.y = 0.21 + 0.72;
-      beaconMesh.visible = glow > 0 && !!(site.major || site.followed || site.active);
+      beaconMesh.visible = layers.activity && showBeaconInit;
       beaconMesh.raycast = () => {};
       deckGroup.add(beaconMesh);
     }
+
+    // Band overlay layer (toggled by Bands layer button)
+    const bandLayer = new Group();
+    bandLayer.visible = layers.bands;
+    deckGroup.add(bandLayer);
 
     // Scar residue craft: dashed violet outline + subtle violet crystalline fracture shards on plinth corner
     if (site.bands.scar) {
@@ -2122,7 +2151,7 @@ function mount(frame, opts) {
       );
       scar.position.y = 0.21 + 0.13;
       scar.computeLineDistances();
-      deckGroup.add(scar);
+      bandLayer.add(scar);
 
       const shardMat = new MeshStandardMaterial({
         color: 0xc9aeff,
@@ -2141,8 +2170,25 @@ function mount(frame, opts) {
         shard.position.set(sx, 0.21 + sy, sz);
         shard.scale.set(scx, scy * (0.75 + scarOp * 0.35), scz);
         shard.rotation.set(rx, ry, rz);
-        deckGroup.add(shard);
+        bandLayer.add(shard);
       }
+    }
+    if (site.infraAlert) {
+      const alertCol = site.infraAlert === "failed" ? C.danger : C.warning;
+      const alertPip = new Mesh(shared.trace, new MeshStandardMaterial({
+        color: alertCol, emissive: alertCol, emissiveIntensity: site.infraAlert === "failed" ? 1.5 : 1.0, roughness: 0.25,
+      }));
+      alertPip.position.set(-halfP + 0.28, 0.36, halfP - 0.28);
+      alertPip.scale.set(0.65, 1.2, 0.65);
+      bandLayer.add(alertPip);
+    }
+    if (site.marketBand === "stocked" || site.marketBand === "sparse") {
+      const mPip = new Mesh(shared.trace, new MeshStandardMaterial({
+        color: C.economic, emissive: C.economic, emissiveIntensity: site.marketBand === "stocked" ? 1.1 : 0.55, roughness: 0.28,
+      }));
+      mPip.position.set(halfP - 0.28, 0.34, -halfP + 0.28);
+      mPip.scale.set(0.55, 0.9, 0.55);
+      bandLayer.add(mPip);
     }
 
     // Room-specific miniature architectural landmark
@@ -2158,6 +2204,7 @@ function mount(frame, opts) {
     }
 
     const tokenLayer = new Group();
+    tokenLayer.visible = layers.activity;
     deckGroup.add(tokenLayer);
 
     const speaking = !!(activity && activity.speakingSites && activity.speakingSites.has(site.id));
@@ -2169,10 +2216,13 @@ function mount(frame, opts) {
       subBase,
       collar,
       deckGroup,
+      bandLayer,
       plateMat,
       trimMat,
       outlineRing,
       haloMesh,
+      haloWant: glow > 0,
+      beaconWant: showBeaconInit,
       beaconMesh,
       labelEl: lbl.el,
       labelObj: lbl.obj,
@@ -2514,17 +2564,18 @@ function mount(frame, opts) {
     easeTo(v.target, v.position);
   }
 
-  function buildDualRing(roomId, outerOp, innerOp, scaleInit) {
+  function buildDualRing(roomId, outerOp, innerOp, scaleInit, colorOverride) {
     const g = groups.get(roomId);
     if (!g) return null;
+    const col = colorOverride || C.warning;
     const holder = new Group();
     const outer = new Mesh(shared.pulse, new MeshBasicMaterial({
-      color: C.warning, transparent: true, opacity: outerOp, blending: AdditiveBlending, depthWrite: false,
+      color: col, transparent: true, opacity: outerOp, blending: AdditiveBlending, depthWrite: false,
     }));
     outer.rotation.x = -Math.PI / 2;
     outer.scale.setScalar(scaleInit);
     const inner = new Mesh(shared.pulseInner, new MeshBasicMaterial({
-      color: C.warning, transparent: true, opacity: innerOp, blending: AdditiveBlending, depthWrite: false,
+      color: col, transparent: true, opacity: innerOp, blending: AdditiveBlending, depthWrite: false,
     }));
     inner.rotation.x = -Math.PI / 2;
     inner.scale.setScalar(scaleInit);
@@ -2535,8 +2586,19 @@ function mount(frame, opts) {
     return holder;
   }
 
-  function majorRing(roomId) {
-    return buildDualRing(roomId, 0.92, 0.66, 1);
+  function pulseRingFor(pulse) {
+    const kind = stagePulseKind(pulse && pulse.projectionId);
+    if (pulse && pulse.tier === "MAJOR") {
+      const col = kind === "disruption" ? C.danger : kind === "economic" ? C.economic : C.warning;
+      return buildDualRing(pulse.roomId, 0.92, 0.66, 1, col);
+    }
+    if (kind === "economic") return buildDualRing(pulse.roomId, 0.72, 0.48, 0.96, C.economic);
+    if (kind === "disruption") return buildDualRing(pulse.roomId, 0.78, 0.52, 0.96, C.warning);
+    return null;
+  }
+
+  function majorRing(roomId, colorOverride) {
+    return buildDualRing(roomId, 0.92, 0.66, 1, colorOverride || C.warning);
   }
 
   /** The DOM label of a drawn site, if it has one. */
@@ -2731,7 +2793,15 @@ function mount(frame, opts) {
     for (const p of slot.pulses) {
       // A rebuild can drop a site; a pulse with nowhere to land is skipped.
       if (!groups.has(p.roomId)) continue;
-      if (p.tier === "MAJOR") p.ring = majorRing(p.roomId);
+      if (layers.flows) {
+        const kind = stagePulseKind(p.projectionId);
+        if (p.tier === "MAJOR") {
+          p.ring = majorRing(p.roomId, kind === "disruption" ? C.danger : kind === "economic" ? C.economic : C.warning);
+        } else {
+          const ring = pulseRingFor(p);
+          if (ring) p.ring = ring;
+        }
+      }
       pulses.push(p);
     }
     // D6 MAJOR moments come from the fresh captions, not from the animation
@@ -2740,7 +2810,9 @@ function mount(frame, opts) {
     // asks for a frame, so this reads the same in both modes.
     for (const roomId of slot.moments || []) startMoment(roomId);
     for (const c of slot.captions) addCaption(c);
-    for (const t of slot.travels) startTravel(t);
+    if (layers.flows) {
+      for (const t of slot.travels) startTravel(t);
+    }
     // D6 tier director: with no spectator camera movement and no Follow in
     // force, the camera may cut to a NOTABLE or MAJOR site. Selection and
     // Follow keep priority (they moved the camera in update()).
@@ -2793,6 +2865,39 @@ function mount(frame, opts) {
       entry.startedAt = performance.now();
       entry.timer = setTimeout(() => firePlayback(entry), delay);
     }
+    request();
+  }
+
+  function applyLayers() {
+    for (const g of groups.values()) {
+      const refs = g.userData.shellRefs;
+      if (!refs) continue;
+      if (refs.bandLayer) refs.bandLayer.visible = layers.bands;
+      if (refs.tokenLayer) refs.tokenLayer.visible = layers.activity;
+      if (refs.haloMesh) refs.haloMesh.visible = layers.activity && !!refs.haloWant;
+      if (refs.beaconMesh) refs.beaconMesh.visible = layers.activity && !!refs.beaconWant;
+    }
+    for (const p of pulses) {
+      if (p.ring) p.ring.visible = layers.flows;
+    }
+    for (const tr of travels) {
+      if (tr.mesh) tr.mesh.visible = layers.flows;
+      if (tr.trail) {
+        for (const t of tr.trail) if (t.mesh) t.mesh.visible = layers.flows;
+      }
+    }
+    if (labelRoot) labelRoot.style.visibility = layers.labels ? "" : "hidden";
+    declutterDirty = true;
+    request();
+  }
+
+  function setLayers(next) {
+    if (!next || typeof next !== "object") return;
+    if (typeof next.activity === "boolean") layers.activity = next.activity;
+    if (typeof next.flows === "boolean") layers.flows = next.flows;
+    if (typeof next.bands === "boolean") layers.bands = next.bands;
+    if (typeof next.labels === "boolean") layers.labels = next.labels;
+    applyLayers();
   }
 
   function applyHighlight() {
@@ -2864,7 +2969,7 @@ function mount(frame, opts) {
     const activity = extractMacroActivity(live);
     const topoSig = JSON.stringify({
       sites: model.sites.map((s) => [
-        s.id, s.x, s.z, s.certainty, s.bands.scar, s.bands.pressure, s.traces > 0, sunkenSites.has(s.id),
+        s.id, s.x, s.z, s.certainty, s.bands.scar, s.bands.pressure, s.marketBand, s.infraAlert, s.traces > 0, sunkenSites.has(s.id),
       ]),
       routes: model.routes.map((r) => [r.from, r.to, r.direction, r.dashed, r.oneWay]),
     });
@@ -2874,6 +2979,7 @@ function mount(frame, opts) {
       sites: model.sites.map((s) => [
         s.id, s.name, s.active, s.players, s.unnamed, s.more,
         s.selected, s.followed, s.major, s.bands.protocol,
+        s.crimeBand, s.traditionStatus, s.loreState,
         s.handles, s.tokens.map((t) => t.handle + ":" + t.line),
       ]),
     });
@@ -3132,7 +3238,7 @@ function mount(frame, opts) {
     renderer.dispose();
   }
 
-  return { update, focus, diveTo, reset, dispose, pause: pausePlayback, setHighlight };
+  return { update, focus, diveTo, reset, dispose, pause: pausePlayback, setHighlight, setLayers };
 }
 
 window.NoemaWatchStage = { mount };

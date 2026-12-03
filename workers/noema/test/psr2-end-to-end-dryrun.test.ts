@@ -14,8 +14,8 @@ import {
   runPsr2TsLabAblation,
   validateLabAuditRecord,
   validateLabResultRecord,
-  type TsLabAblationBundle,
 } from "../src/psr2-ts-lab-runner";
+import * as tsCompilerBridge from "../src/psr2-ts-compiler-bridge";
 import {
   createResearchCheckpoint,
   createScriptedController,
@@ -47,6 +47,7 @@ import {
 import {
   COMPILER_REASON_CODES,
   computeCompilerSourceDigest,
+  runCanonicalTsCompilerOracle,
   runPsr2CompilerOracle,
   sha256Digest,
   verifyCompiledOracle,
@@ -226,7 +227,10 @@ function buildPsr2DryRunWorld(): WorldRuntime {
         room_id: "room.hub",
         name: "Arrival Hub",
         description: "Central staging hub for PSR-2 end-to-end dry-run.",
-        exits: [{ direction: "east", to_room_id: "room.relay" }],
+        exits: [
+          { direction: "east", to_room_id: "room.relay" },
+          { direction: "north", to_room_id: "room.relay-quarter" },
+        ],
         entities: [
           enrichEntity({
             entity_id: "entity.salvage-cache",
@@ -247,6 +251,23 @@ function buildPsr2DryRunWorld(): WorldRuntime {
             entity_id: "entity.way-lamp",
             label: "way lamp",
             entity_type: "PROP",
+          }),
+        ],
+      },
+      "room.relay-quarter": {
+        room_id: "room.relay-quarter",
+        name: "Relay Quarter",
+        description: "Northern silica-bearing wing supporting crafting and construction.",
+        exits: [{ direction: "south", to_room_id: "room.hub" }],
+        entities: [
+          enrichEntity({
+            entity_id: "entity.silica-cache",
+            label: "silica cache",
+            entity_type: "RESOURCE_NODE",
+            stock_resource: "materials",
+            stock_amount: 100,
+            max_stock: 100,
+            regen_rate: 3,
           }),
         ],
       },
@@ -422,21 +443,33 @@ function createIsolatedWorldHarness(initialWorld: WorldRuntime) {
                     ]
                   : [],
               );
+              const cloneVal = (v: unknown) => {
+                if (v && typeof v === "object" && "seen_idempotency" in v && "rooms" in v) {
+                  const { seen_idempotency, ...rest } = v as Record<string, unknown>;
+                  const cloned = structuredClone(rest);
+                  cloned.seen_idempotency =
+                    seen_idempotency && typeof seen_idempotency === "object"
+                      ? { ...(seen_idempotency as Record<string, unknown>) }
+                      : {};
+                  return cloned;
+                }
+                return structuredClone(v);
+              };
               const storage: Record<string, unknown> = {
                 async get(key: string | string[]) {
                   if (Array.isArray(key)) {
                     const out = new Map<string, unknown>();
                     for (const k of key) {
-                      if (bag.has(k)) out.set(k, structuredClone(bag.get(k)));
+                      if (bag.has(k)) out.set(k, cloneVal(bag.get(k)));
                     }
                     return out;
                   }
-                  return bag.has(key) ? structuredClone(bag.get(key)) : undefined;
+                  return bag.has(key) ? cloneVal(bag.get(key)) : undefined;
                 },
                 async put(key: string | Record<string, unknown>, value?: unknown) {
                   const entries = typeof key === "string" ? [[key, value] as const] : Object.entries(key);
                   for (const [k, v] of entries) {
-                    bag.set(k, structuredClone(v));
+                    bag.set(k, cloneVal(v));
                   }
                 },
                 async delete(keyOrKeys: string | string[]) {
@@ -561,117 +594,6 @@ function runPrivacyValidator(targetPath: string) {
   };
 }
 
-/**
- * Deterministic replay-backed behavioral oracle predicate for N08.
- * Inspects the actual retained causal unit graph AND cross-checks every retained
- * control, ablation, and exact-replay invariant against the canonical TS Lab replay
- * evidence from N07 (never a blind always-true callback).
- */
-function buildReplayBackedOraclePredicate(labBundle: TsLabAblationBundle) {
-  const labResult = labBundle.lab_result;
-  const baseline = labResult.control_outcomes.baseline as {
-    status?: string;
-    metrics?: { state_digest?: string; resource_transfers?: number; repairs?: number };
-  };
-  const sham = labResult.control_outcomes.sham_control as {
-    status?: string;
-    digests_equal?: boolean;
-    metrics_equal?: boolean;
-    metrics?: { state_digest?: string };
-  };
-  const ablation = labResult.intervention_outcomes.ablation as {
-    status?: string;
-    state_diverged?: boolean;
-    causal_delta?: { state_diverged?: boolean; resource_transfers?: number; event_count?: number };
-    metrics?: { state_digest?: string };
-  };
-  const replication = labResult.replication_outcomes as {
-    EXACT_REPLAY?: string;
-    deterministic_replay_verified?: boolean;
-    digests_match?: boolean;
-  };
-
-  const replayControlsValid =
-    labBundle.execution_mode === "CANONICAL_TS_REPLAY" &&
-    labBundle.production_mutated === false &&
-    baseline?.status === "PASSED" &&
-    sham?.status === "PASSED" &&
-    sham?.digests_equal === true &&
-    sham?.metrics_equal === true &&
-    Boolean(baseline?.metrics?.state_digest) &&
-    baseline?.metrics?.state_digest === sham?.metrics?.state_digest;
-
-  const replayAblationValid =
-    ablation?.status === "PRESENT_DIVERGED" &&
-    ablation?.state_diverged === true &&
-    ablation?.causal_delta?.state_diverged === true &&
-    Boolean(ablation?.metrics?.state_digest) &&
-    ablation?.metrics?.state_digest !== baseline?.metrics?.state_digest &&
-    ((ablation?.causal_delta?.resource_transfers ?? 0) !== 0 ||
-      (ablation?.causal_delta?.event_count ?? 0) !== 0);
-
-  const replayReplicationValid =
-    replication?.EXACT_REPLAY === "REPRODUCED" &&
-    replication?.deterministic_replay_verified === true &&
-    replication?.digests_match === true;
-
-  return function replayBackedOraclePredicate(retainedUnits: readonly Record<string, unknown>[]) {
-    if (!replayControlsValid || !replayAblationValid || !replayReplicationValid) {
-      return "NOT_PRESERVED";
-    }
-
-    const retainedIds = new Set(retainedUnits.map((u) => String(u.unit_id || "")));
-    // 1. Dependency closure across retained causal units.
-    for (const u of retainedUnits) {
-      const deps = Array.isArray(u.depends_on) ? (u.depends_on as string[]) : [];
-      for (const dep of deps) {
-        if (!retainedIds.has(dep)) return "NOT_PRESERVED";
-      }
-    }
-
-    // 2. Baseline & Sham Control causal anchors must remain retained and passing.
-    const hasBaselineUnit = retainedUnits.some((u) => {
-      const role = u.causal_role as Record<string, unknown> | undefined;
-      return u.unit_kind === "CONTROL" && role?.role === "BASELINE" && role?.outcome === "PASSED";
-    });
-    const hasShamUnit = retainedUnits.some((u) => {
-      const role = u.causal_role as Record<string, unknown> | undefined;
-      return u.unit_kind === "CONTROL" && role?.role === "SHAM_CONTROL" && role?.outcome === "PASSED";
-    });
-
-    // 3. Causal ablation unit must remain retained with observed causal divergence.
-    const hasAblationUnit = retainedUnits.some((u) => {
-      const role = u.causal_role as Record<string, unknown> | undefined;
-      return u.unit_kind === "INTERVENTION" && role?.outcome === "PRESENT_DIVERGED";
-    });
-
-    // 4. Exact deterministic replay replication anchor must remain retained.
-    const hasExactReplayUnit = retainedUnits.some((u) => {
-      const role = u.causal_role as Record<string, unknown> | undefined;
-      return u.unit_kind === "REPLICATION" && role?.replication_kind === "EXACT_REPLAY" && role?.outcome === "REPRODUCED";
-    });
-
-    // 5. Core audit transitions (CONTROL_EXECUTION & INTERVENTION_APPLY) must remain intact.
-    const hasControlAudit = retainedUnits.some((u) => {
-      const role = u.causal_role as Record<string, unknown> | undefined;
-      return u.unit_kind === "AUDIT_TRANSITION" && role?.event_kind === "CONTROL_EXECUTION";
-    });
-    const hasInterventionAudit = retainedUnits.some((u) => {
-      const role = u.causal_role as Record<string, unknown> | undefined;
-      return u.unit_kind === "AUDIT_TRANSITION" && role?.event_kind === "INTERVENTION_APPLY";
-    });
-
-    return hasBaselineUnit &&
-      hasShamUnit &&
-      hasAblationUnit &&
-      hasExactReplayUnit &&
-      hasControlAudit &&
-      hasInterventionAudit
-      ? "PRESERVED"
-      : "NOT_PRESERVED";
-  };
-}
-
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -782,17 +704,13 @@ describe("PSR-2 Full Offline End-to-End Dry-Run Rehearsal (Slice N10 / ADR-014)"
 
         let labCheckpoint: ResearchCheckpoint | null = null;
         let orgCreatedId: string | null = null;
+        let workshopEntityId: string | null = null;
 
         // Drive 24 full Deep Time cycles (Δcycle = 24 >= 24), with each Player performing
-        // real consequential world acts across HARVEST, REPAIR, MOVE, ORG_CREATE, ORG_MEMBER_ADD, AGREEMENT_FORM.
+        // real consequential world acts across HARVEST, REPAIR, MOVE, BUILD CONSTRUCT, CRAFT,
+        // BUILD VEST, ORG_CREATE, ORG_MEMBER_ADD, AGREEMENT_FORM.
         for (let cycle = 0; cycle < 24; cycle += 1) {
           nowMs += 1_000;
-
-          if (cycle === 2) {
-            // Capture real immutable ResearchCheckpoint directly from live NoemaWorldDO state
-            // while all 3 Players are in room.hub with active salvage cache & repairable relay core.
-            labCheckpoint = await createResearchCheckpoint(h.liveWorld(), "psr2-e2e-live-do-checkpoint");
-          }
 
           if (cycle === 6 || cycle === 12 || cycle === 18) {
             const present = presentPlayerIds(h.liveWorld().players, nowMs);
@@ -821,6 +739,44 @@ describe("PSR-2 Full Offline End-to-End Dry-Run Rehearsal (Slice N10 / ADR-014)"
             for (const p of players) {
               await execPlayer(p.player_id, "MOVE", { target_id: "west" }, true);
             }
+          } else if (cycle === 7) {
+            // Alpha harvests 5 cargo and constructs a workshop in room.hub (owner_id: "player.psr2.alpha").
+            for (let i = 0; i < 5; i += 1) {
+              await execPlayer("player.psr2.alpha", "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
+            }
+            await execPlayer("player.psr2.alpha", "BUILD", { operation: "CONSTRUCT", class: "workshop" }, true);
+            const builtWorkshop = h.liveWorld().rooms["room.hub"].entities.find(
+              (e) => e.infra_type === "workshop" && e.owner_id === "player.psr2.alpha",
+            );
+            expect(builtWorkshop).toBeDefined();
+            workshopEntityId = builtWorkshop!.entity_id;
+            await execPlayer("player.psr2.beta", "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
+            await execPlayer("player.psr2.gamma", "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
+          } else if (cycle === 8) {
+            // Wait one cycle for the multi-cycle workshop to finish while players harvest in room.hub.
+            for (const p of players) {
+              await execPlayer(p.player_id, "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
+            }
+          } else if (cycle === 9) {
+            // Alpha gathers SILICA_CELL + SALVAGE_COMPOSITE in-cycle and crafts a portable stabilizer_kit
+            // at the operational workshop (item owner_id: "player.psr2.alpha").
+            await execPlayer("player.psr2.alpha", "MOVE", { target_id: "north" }, true);
+            await execPlayer("player.psr2.alpha", "HARVEST", { entity_id: "entity.silica-cache", amount: 1 }, true);
+            await execPlayer("player.psr2.alpha", "MOVE", { target_id: "south" }, true);
+            await execPlayer("player.psr2.alpha", "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
+            await execPlayer("player.psr2.alpha", "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
+            await execPlayer(
+              "player.psr2.alpha",
+              "COMMIT",
+              { operation: "CRAFT", recipe_id: "stabilizer_kit" },
+              true,
+            );
+            const craftedItems = Object.values(h.liveWorld().items || {}).filter(
+              (it) => it.owner_id === "player.psr2.alpha",
+            );
+            expect(craftedItems.length).toBeGreaterThanOrEqual(1);
+            await execPlayer("player.psr2.beta", "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
+            await execPlayer("player.psr2.gamma", "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
           } else if (cycle === 10) {
             // Institutional & coordination acts: ORG_CREATE + AGREEMENT_FORM + HARVEST/REPAIR.
             const orgRes = await execPlayer(
@@ -848,23 +804,54 @@ describe("PSR-2 Full Offline End-to-End Dry-Run Rehearsal (Slice N10 / ADR-014)"
             );
             await execPlayer("player.psr2.gamma", "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
           } else if (cycle === 11 && orgCreatedId) {
-            // Invite beta into the organization & continue shared resource maintenance.
+            // Invite beta into the organization, VEST workshop to org (owner_id: org.*), & continue maintenance.
             await execPlayer(
               "player.psr2.alpha",
               "ORG_MEMBER_ADD",
               { org_id: orgCreatedId, agent_id: "player.psr2.beta" },
               true,
             );
+            if (workshopEntityId) {
+              await execPlayer(
+                "player.psr2.alpha",
+                "ORG_OFFICE_CREATE",
+                { org_id: orgCreatedId, display_name: "Relay Works", authority_profile: "OPERATE_NAMED_ASSET" },
+                true,
+              );
+              const officeId = Object.keys(h.liveWorld().organizations[orgCreatedId]?.offices || {})[0];
+              expect(officeId).toBeDefined();
+              await execPlayer(
+                "player.psr2.alpha",
+                "ORG_OFFICE_ASSIGN",
+                { office_id: officeId, agent_id: "player.psr2.alpha" },
+                true,
+              );
+              await execPlayer(
+                "player.psr2.alpha",
+                "BUILD",
+                { operation: "VEST", entity_id: workshopEntityId, org_id: orgCreatedId },
+                true,
+              );
+              const vested = h.liveWorld().rooms["room.hub"].entities.find(
+                (e) => e.entity_id === workshopEntityId,
+              );
+              expect(vested?.owner_id).toBe(orgCreatedId);
+            }
             await execPlayer("player.psr2.beta", "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
-            await execPlayer("player.psr2.beta", "REPAIR", { entity_id: "entity.relay-core" }, true);
             await execPlayer("player.psr2.gamma", "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
           } else {
+            if (cycle === 12) {
+              // Capture real immutable ResearchCheckpoint directly from live NoemaWorldDO state
+              // AFTER BUILD CONSTRUCT, CRAFT, and VEST so `owner_id: "player.*"` and `owner_id: "org.*"`
+              // flow through TS Lab and TS Compiler Replay!
+              labCheckpoint = await createResearchCheckpoint(h.liveWorld(), "psr2-e2e-live-do-checkpoint");
+            }
             // Shared multi-player HARVEST & periodic REPAIR in room.hub to generate strong
             // coordination + resource flux + per-player consequential acts (K >= 20/player).
             for (const p of players) {
               await execPlayer(p.player_id, "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
             }
-            if (cycle % 4 === 1) {
+            if (cycle >= 14 && cycle % 4 === 2) {
               const relayCore = h.liveWorld().rooms["room.hub"].entities.find((e) => e.entity_id === "entity.relay-core");
               if (relayCore && (relayCore.condition ?? 100) < 100) {
                 await execPlayer("player.psr2.alpha", "REPAIR", { entity_id: "entity.relay-core" }, true);
@@ -1118,16 +1105,41 @@ describe("PSR-2 Full Offline End-to-End Dry-Run Rehearsal (Slice N10 / ADR-014)"
           expect(checkpointDigestAfter).toBe(checkpointDigestBefore);
 
           // =======================================================================
-          // STAGE 6: N08 Phenomenon Compiler Oracle (with replay-backed predicate)
+          // STAGE 6: N08 Phenomenon Compiler Oracle (real canonical TS replay via minimizeBehavioralWitness)
           // =======================================================================
-          const replayPredicate = buildReplayBackedOraclePredicate(labBundle);
-          const compiled = runPsr2CompilerOracle({
+          const compilerWitnessCandidates: LabIntervention[] = [
+            ...ablationInterventions,
+            {
+              intervention_id: "ablate.remove-way-lamp",
+              kind: "ABLATION",
+              op: "REMOVE_ENTITY",
+              entity_id: "entity.way-lamp",
+              room_id: "room.hub",
+              description: "Non-causal distractor prop removal to prove minimizeBehavioralWitness isolates minimal witness",
+            },
+          ];
+          const compiled = await runCanonicalTsCompilerOracle({
             lab_result: labBundle.lab_result,
             lab_audit: labBundle.lab_audit_records,
             observatory_run: dossier.observatory_analysis_run,
-            oracle_predicate: replayPredicate,
+            replay_spec: {
+              checkpoint: labCheckpoint!,
+              controllers: labControllers,
+              interventions: compilerWitnessCandidates,
+              steps: 4,
+              base_now_ms: 1_800_000_100_000,
+              behavior_predicate: {
+                require_state_divergence_from_baseline: true,
+                diverged_metrics: ["resource_transfers"],
+              },
+            },
+            ts_compiler_bridge: tsCompilerBridge,
             recorded_at: FIXED_RECORDED_AT,
           });
+          const replayPredicate = tsCompilerBridge.createCanonicalTsReplayOraclePredicate(
+            compiled.ts_replay_witness,
+            labBundle.lab_result as unknown as Record<string, unknown>,
+          );
 
           // =======================================================================
           // STAGE 7: N09 Reproducibility Bundle Assembly
@@ -1225,7 +1237,7 @@ describe("PSR-2 Full Offline End-to-End Dry-Run Rehearsal (Slice N10 / ADR-014)"
           );
         }
 
-        // --- Stage 6 Assertions (N08 Phenomenon Compiler Oracle) ---
+        // --- Stage 6 Assertions (N08 Phenomenon Compiler Oracle via real canonical TS replay) ---
         expect(runA.compiled.ok, JSON.stringify(runA.compiled.compiler_result)).toBe(true);
         expect(runA.compiled.status).toBe("COMPILED");
         expect(runA.compiled.compiler_result.promotion_status).toBe("PROMOTABLE");
@@ -1233,6 +1245,14 @@ describe("PSR-2 Full Offline End-to-End Dry-Run Rehearsal (Slice N10 / ADR-014)"
         expect(runA.compiled.compiler_result.reason_codes).toEqual(["COMPILED_OK"]);
         expect(runA.compiled.compiler_result.unit_counts.removed).toBeGreaterThan(0);
         expect(runA.compiled.captured_test).not.toBeNull();
+        expect(runA.compiled.ts_replay_witness).toBeDefined();
+        expect(runA.compiled.ts_replay_witness.execution_mode).toBe("CANONICAL_TS_REPLAY");
+        expect(runA.compiled.ts_replay_witness.production_mutated).toBe(false);
+        expect(runA.compiled.ts_replay_witness.sham_equivalent).toBe(true);
+        expect(runA.compiled.ts_replay_witness.determinism_reverified).toBe(true);
+        expect(runA.compiled.ts_replay_witness.oracle_calls).toBeGreaterThan(1);
+        expect(runA.compiled.ts_replay_witness.retained_witness_units).toEqual(["ablate.remove-salvage-cache"]);
+        expect(runA.compiled.ts_replay_witness.removed_witness_units).toEqual(["ablate.remove-way-lamp"]);
         expect(runA.compiled.compiler_result.source_digest).toBe(
           computeCompilerSourceDigest(
             runA.labBundle.lab_result,
@@ -1250,12 +1270,16 @@ describe("PSR-2 Full Offline End-to-End Dry-Run Rehearsal (Slice N10 / ADR-014)"
         expect(oracleVerify.errors).toEqual([]);
         expect(oracleVerify.ok).toBe(true);
 
-        // Confirm replay-backed predicate genuinely rejects missing required causal units (not a blind stub).
-        expect(runA.replayPredicate([])).toBe("NOT_PRESERVED");
+        // Confirm real TS replay-backed predicate genuinely rejects missing required causal units.
+        expect(runA.replayPredicate([], { has_witness_units: true })).toBe("NOT_PRESERVED");
         const withoutAblation = runA.compiled.oracle_spec.retained_units.filter(
           (u: { unit_kind: string }) => u.unit_kind !== "INTERVENTION",
         );
-        expect(runA.replayPredicate(withoutAblation)).toBe("NOT_PRESERVED");
+        expect(runA.replayPredicate(withoutAblation, { has_witness_units: true })).toBe("NOT_PRESERVED");
+        const withoutWitnessUnit = runA.compiled.oracle_spec.retained_units.filter(
+          (u: { unit_kind: string }) => u.unit_kind !== "WITNESS_UNIT",
+        );
+        expect(runA.replayPredicate(withoutWitnessUnit, { has_witness_units: true })).toBe("NOT_PRESERVED");
 
         // --- Stage 7 Assertions (N09 Reproducibility Bundle Cold Verification, Schema & Privacy Gates) ---
         expect(runA.assembled.ok).toBe(true);
@@ -1342,7 +1366,7 @@ describe("PSR-2 Full Offline End-to-End Dry-Run Rehearsal (Slice N10 / ADR-014)"
         rmSync(tmpDir, { recursive: true, force: true });
       }
     },
-    60_000,
+    120_000,
   );
 
   it("fail-closed N07 -> N08 seam: real TS Lab contaminated sham and null-effect ablation are honestly preserved and blocked from promotion", async () => {
@@ -1395,10 +1419,25 @@ describe("PSR-2 Full Offline End-to-End Dry-Run Rehearsal (Slice N10 / ADR-014)"
     });
     expect(failingShamLab.lab_result.compiler_readiness).toBe("REJECTED");
 
-    const compiledFailingSham = runPsr2CompilerOracle({
+    const compiledFailingSham = await runCanonicalTsCompilerOracle({
       lab_result: failingShamLab.lab_result,
       lab_audit: failingShamLab.lab_audit_records,
-      oracle_predicate: buildReplayBackedOraclePredicate(failingShamLab),
+      replay_spec: {
+        checkpoint,
+        controllers: [controller],
+        interventions: [
+          {
+            intervention_id: "ablate.remove-salvage-cache",
+            kind: "ABLATION",
+            op: "REMOVE_ENTITY",
+            entity_id: "entity.salvage-cache",
+            room_id: "room.hub",
+          },
+        ],
+        steps: 4,
+        base_now_ms: 1_800_000_200_000,
+      },
+      ts_compiler_bridge: tsCompilerBridge,
       recorded_at: FIXED_RECORDED_AT,
     });
     expect(compiledFailingSham.ok).toBe(false);
@@ -1431,10 +1470,25 @@ describe("PSR-2 Full Offline End-to-End Dry-Run Rehearsal (Slice N10 / ADR-014)"
       "PRESENT_NO_EFFECT",
     );
 
-    const compiledNullAblation = runPsr2CompilerOracle({
+    const compiledNullAblation = await runCanonicalTsCompilerOracle({
       lab_result: nullAblationLab.lab_result,
       lab_audit: nullAblationLab.lab_audit_records,
-      oracle_predicate: buildReplayBackedOraclePredicate(nullAblationLab),
+      replay_spec: {
+        checkpoint,
+        controllers: [controller],
+        interventions: [
+          {
+            intervention_id: "ablate.noop-stock-120",
+            kind: "ABLATION",
+            op: "SET_ENTITY_STOCK",
+            entity_id: "entity.salvage-cache",
+            stock_amount: 120,
+          },
+        ],
+        steps: 4,
+        base_now_ms: 1_800_000_200_000,
+      },
+      ts_compiler_bridge: tsCompilerBridge,
       recorded_at: FIXED_RECORDED_AT,
     });
     expect(compiledNullAblation.ok).toBe(false);

@@ -80,7 +80,9 @@ const FORMAT_CHAR_RE =
 
 const FORBIDDEN_SECRET_KEYS = new Set([
   "owner_id",
+  "operator_owner_id",
   "raw_owner_id",
+  "supabase_owner_id",
   "owner_email",
   "raw_email",
   "operator_email",
@@ -132,7 +134,29 @@ const NMA_TOKEN_RE = /\bnma_[A-Za-z0-9._-]{4,}\b/i;
 const BEARER_RE = /\bbearer\s+(?!\[REDACTED\](?=$|[\s,;}\]"'&]))[A-Za-z0-9._~+/=-]{4,}/i;
 const AUTH_HEADER_RE = /\bauthorization\s*:\s*(?!\[REDACTED\](?=$|[\s,;}\]"']))\S+/i;
 const INLINE_SECRET_RE =
-  /\b(?:token_hash|connect_code|access_token|refresh_token|session_token|api[_-]?key|apikey|secret|password|passwd|credential|owner_id|noema\.play\.token)\s*[:=]\s*(?!["']?\[REDACTED\]["']?(?=$|[\s,;}\]]))[^\s,;}\]]+/i;
+  /\b(?:token_hash|connect_code|access_token|refresh_token|session_token|api[_-]?key|apikey|secret|password|passwd|credential|operator_owner_id|raw_owner_id|supabase_owner_id|account_owner_id|noema\.play\.token)\s*[:=]\s*(?!["']?\[REDACTED\]["']?(?=$|[\s,;}\]]))[^\s,;}\]]+/i;
+const INLINE_OWNER_ID_ASSIGN_RE = /\bowner_id\s*[:=]\s*["']?([^\s"',;}\]]+)/gi;
+const SAFE_IN_WORLD_OWNER_ID_RE = /^(?:player|org)\.[a-z0-9._-]+$/i;
+const UUID_SUBSTRING_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+export function isSafeInWorldOwnerId(value) {
+  return (
+    typeof value === "string" &&
+    SAFE_IN_WORLD_OWNER_ID_RE.test(value) &&
+    !UUID_SUBSTRING_RE.test(value)
+  );
+}
+
+function hasUnsafeInlineOwnerId(view) {
+  INLINE_OWNER_ID_ASSIGN_RE.lastIndex = 0;
+  let m;
+  while ((m = INLINE_OWNER_ID_ASSIGN_RE.exec(view)) !== null) {
+    const val = m[1];
+    if (val === "[REDACTED]") continue;
+    if (!isSafeInWorldOwnerId(val)) return true;
+  }
+  return false;
+}
 const PROVIDER_TOKEN_RE =
   /(?:^|[^A-Za-z0-9])(?:sk-(?:(?:proj|live|test|ant|svcacct|admin|org)[-_][A-Za-z0-9._-]{3,}|[A-Za-z0-9._-]{8,})|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|sb_[A-Za-z0-9._-]{8,}|re_[A-Za-z0-9_]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[A-Za-z0-9-]{8,})(?:$|[^A-Za-z0-9])/;
 const PEM_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
@@ -206,6 +230,7 @@ export function containsSensitivePattern(text, options = {}) {
       BEARER_RE.test(view) ||
       AUTH_HEADER_RE.test(view) ||
       INLINE_SECRET_RE.test(view) ||
+      hasUnsafeInlineOwnerId(view) ||
       PROVIDER_TOKEN_RE.test(view) ||
       PEM_KEY_RE.test(view) ||
       (!allowHostPath && HOST_PATH_RE.test(view))
@@ -259,7 +284,8 @@ export function assertZeroSecrets(value, contextLabel = "payload") {
             `PSR-2 Observatory zero-secret guard failed (${contextLabel}): sensitive key pattern detected at ${path}.[redacted_key]`,
           );
         }
-        if (isForbiddenSecretKeyName(k) && !isRedactedPlaceholder(v)) {
+        const safeInWorldOwner = k === "owner_id" && isSafeInWorldOwnerId(v);
+        if (isForbiddenSecretKeyName(k) && !isRedactedPlaceholder(v) && !safeInWorldOwner) {
           throw new Error(
             `PSR-2 Observatory zero-secret guard failed (${contextLabel}): forbidden field "${k}" detected at ${childPath}`,
           );

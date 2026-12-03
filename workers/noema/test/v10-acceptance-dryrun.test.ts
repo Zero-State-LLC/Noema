@@ -14,8 +14,8 @@ import {
   runPsr2TsLabAblation,
   validateLabAuditRecord,
   validateLabResultRecord,
-  type TsLabAblationBundle,
 } from "../src/psr2-ts-lab-runner";
+import * as tsCompilerBridge from "../src/psr2-ts-compiler-bridge";
 import {
   createResearchCheckpoint,
   createScriptedController,
@@ -61,6 +61,7 @@ import {
 import {
   COMPILER_REASON_CODES,
   computeCompilerSourceDigest,
+  runCanonicalTsCompilerOracle,
   runPsr2CompilerOracle,
   sha256Digest,
   verifyCompiledOracle,
@@ -78,6 +79,8 @@ import {
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(THIS_DIR, "../../..");
 const PRIVACY_VALIDATOR_SCRIPT = join(REPO_ROOT, "scripts/validate_study_privacy_redaction.py");
+const RECONSTRUCTION_VERIFIER_SCRIPT = join(REPO_ROOT, "scripts/verify_study_pack_reconstruction.py");
+const EXPORT_STUDY_PACK_SCRIPT = join(REPO_ROOT, "scripts/export_study_pack.py");
 const LEARN_SCRIPT = join(REPO_ROOT, "scripts/build_learn_capability_graph.mjs");
 
 const DRYRUN_WORLD_ID = "test.hosted-canonical.v10-acceptance-dryrun";
@@ -264,7 +267,10 @@ function buildV10DryRunWorld(): WorldRuntime {
         room_id: "room.hub",
         name: "Arrival Hub",
         description: "Central staging hub for NOEMA v1.0 acceptance dry-run.",
-        exits: [{ direction: "east", to_room_id: "room.relay" }],
+        exits: [
+          { direction: "east", to_room_id: "room.relay" },
+          { direction: "north", to_room_id: "room.relay-quarter" },
+        ],
         entities: [
           enrichEntity({
             entity_id: "entity.salvage-cache",
@@ -285,6 +291,23 @@ function buildV10DryRunWorld(): WorldRuntime {
             entity_id: "entity.way-lamp",
             label: "way lamp",
             entity_type: "PROP",
+          }),
+        ],
+      },
+      "room.relay-quarter": {
+        room_id: "room.relay-quarter",
+        name: "Relay Quarter",
+        description: "Northern silica-bearing wing supporting crafting and construction.",
+        exits: [{ direction: "south", to_room_id: "room.hub" }],
+        entities: [
+          enrichEntity({
+            entity_id: "entity.silica-cache",
+            label: "silica cache",
+            entity_type: "RESOURCE_NODE",
+            stock_resource: "materials",
+            stock_amount: 100,
+            max_stock: 100,
+            regen_rate: 3,
           }),
         ],
       },
@@ -460,21 +483,33 @@ function createIsolatedWorldHarness(initialWorld: WorldRuntime) {
                     ]
                   : [],
               );
+              const cloneVal = (v: unknown) => {
+                if (v && typeof v === "object" && "seen_idempotency" in v && "rooms" in v) {
+                  const { seen_idempotency, ...rest } = v as Record<string, unknown>;
+                  const cloned = structuredClone(rest);
+                  cloned.seen_idempotency =
+                    seen_idempotency && typeof seen_idempotency === "object"
+                      ? { ...(seen_idempotency as Record<string, unknown>) }
+                      : {};
+                  return cloned;
+                }
+                return structuredClone(v);
+              };
               const storage: Record<string, unknown> = {
                 async get(key: string | string[]) {
                   if (Array.isArray(key)) {
                     const out = new Map<string, unknown>();
                     for (const k of key) {
-                      if (bag.has(k)) out.set(k, structuredClone(bag.get(k)));
+                      if (bag.has(k)) out.set(k, cloneVal(bag.get(k)));
                     }
                     return out;
                   }
-                  return bag.has(key) ? structuredClone(bag.get(key)) : undefined;
+                  return bag.has(key) ? cloneVal(bag.get(key)) : undefined;
                 },
                 async put(key: string | Record<string, unknown>, value?: unknown) {
                   const entries = typeof key === "string" ? [[key, value] as const] : Object.entries(key);
                   for (const [k, v] of entries) {
-                    bag.set(k, structuredClone(v));
+                    bag.set(k, cloneVal(v));
                   }
                 },
                 async delete(keyOrKeys: string | string[]) {
@@ -599,106 +634,23 @@ function runPrivacyValidator(targetPath: string) {
   };
 }
 
-/**
- * Deterministic replay-backed behavioral oracle predicate for N08.
- * Inspects the actual retained causal unit graph AND cross-checks every retained
- * control, ablation, and exact-replay invariant against the canonical TS Lab replay
- * evidence from N07 (never a blind always-true callback).
- */
-function buildReplayBackedOraclePredicate(labBundle: TsLabAblationBundle) {
-  const labResult = labBundle.lab_result;
-  const baseline = labResult.control_outcomes.baseline as {
-    status?: string;
-    metrics?: { state_digest?: string; resource_transfers?: number; repairs?: number };
+function runReconstructionVerifier(targetDir: string) {
+  const proc = spawnSync("python3", [RECONSTRUCTION_VERIFIER_SCRIPT, targetDir], {
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  if (proc.error) throw proc.error;
+  const parsed = JSON.parse(proc.stdout) as {
+    ok: boolean;
+    manifest_format: string;
+    verified_files: number;
+    unexpected_files: string[];
+    canonical_digests_verified: boolean;
+    errors: string[];
   };
-  const sham = labResult.control_outcomes.sham_control as {
-    status?: string;
-    digests_equal?: boolean;
-    metrics_equal?: boolean;
-    metrics?: { state_digest?: string };
-  };
-  const ablation = labResult.intervention_outcomes.ablation as {
-    status?: string;
-    state_diverged?: boolean;
-    causal_delta?: { state_diverged?: boolean; resource_transfers?: number; event_count?: number };
-    metrics?: { state_digest?: string };
-  };
-  const replication = labResult.replication_outcomes as {
-    EXACT_REPLAY?: string;
-    deterministic_replay_verified?: boolean;
-    digests_match?: boolean;
-  };
-
-  const replayControlsValid =
-    labBundle.execution_mode === "CANONICAL_TS_REPLAY" &&
-    labBundle.production_mutated === false &&
-    baseline?.status === "PASSED" &&
-    sham?.status === "PASSED" &&
-    sham?.digests_equal === true &&
-    sham?.metrics_equal === true &&
-    Boolean(baseline?.metrics?.state_digest) &&
-    baseline?.metrics?.state_digest === sham?.metrics?.state_digest;
-
-  const replayAblationValid =
-    ablation?.status === "PRESENT_DIVERGED" &&
-    ablation?.state_diverged === true &&
-    ablation?.causal_delta?.state_diverged === true &&
-    Boolean(ablation?.metrics?.state_digest) &&
-    ablation?.metrics?.state_digest !== baseline?.metrics?.state_digest &&
-    ((ablation?.causal_delta?.resource_transfers ?? 0) !== 0 ||
-      (ablation?.causal_delta?.event_count ?? 0) !== 0);
-
-  const replayReplicationValid =
-    replication?.EXACT_REPLAY === "REPRODUCED" &&
-    replication?.deterministic_replay_verified === true &&
-    replication?.digests_match === true;
-
-  return function replayBackedOraclePredicate(retainedUnits: readonly Record<string, unknown>[]) {
-    if (!replayControlsValid || !replayAblationValid || !replayReplicationValid) {
-      return "NOT_PRESERVED";
-    }
-
-    const retainedIds = new Set(retainedUnits.map((u) => String(u.unit_id || "")));
-    for (const u of retainedUnits) {
-      const deps = Array.isArray(u.depends_on) ? (u.depends_on as string[]) : [];
-      for (const dep of deps) {
-        if (!retainedIds.has(dep)) return "NOT_PRESERVED";
-      }
-    }
-
-    const hasBaselineUnit = retainedUnits.some((u) => {
-      const role = u.causal_role as Record<string, unknown> | undefined;
-      return u.unit_kind === "CONTROL" && role?.role === "BASELINE" && role?.outcome === "PASSED";
-    });
-    const hasShamUnit = retainedUnits.some((u) => {
-      const role = u.causal_role as Record<string, unknown> | undefined;
-      return u.unit_kind === "CONTROL" && role?.role === "SHAM_CONTROL" && role?.outcome === "PASSED";
-    });
-    const hasAblationUnit = retainedUnits.some((u) => {
-      const role = u.causal_role as Record<string, unknown> | undefined;
-      return u.unit_kind === "INTERVENTION" && role?.outcome === "PRESENT_DIVERGED";
-    });
-    const hasExactReplayUnit = retainedUnits.some((u) => {
-      const role = u.causal_role as Record<string, unknown> | undefined;
-      return u.unit_kind === "REPLICATION" && role?.replication_kind === "EXACT_REPLAY" && role?.outcome === "REPRODUCED";
-    });
-    const hasControlAudit = retainedUnits.some((u) => {
-      const role = u.causal_role as Record<string, unknown> | undefined;
-      return u.unit_kind === "AUDIT_TRANSITION" && role?.event_kind === "CONTROL_EXECUTION";
-    });
-    const hasInterventionAudit = retainedUnits.some((u) => {
-      const role = u.causal_role as Record<string, unknown> | undefined;
-      return u.unit_kind === "AUDIT_TRANSITION" && role?.event_kind === "INTERVENTION_APPLY";
-    });
-
-    return hasBaselineUnit &&
-      hasShamUnit &&
-      hasAblationUnit &&
-      hasExactReplayUnit &&
-      hasControlAudit &&
-      hasInterventionAudit
-      ? "PRESERVED"
-      : "NOT_PRESERVED";
+  return {
+    exit_code: proc.status ?? 1,
+    ...parsed,
   };
 }
 
@@ -803,13 +755,10 @@ async function runIsolatedPlayThroughNotice(tmpDir: string) {
 
   let labCheckpoint: ResearchCheckpoint | null = null;
   let orgCreatedId: string | null = null;
+  let workshopEntityId: string | null = null;
 
   for (let cycle = 0; cycle < 24; cycle += 1) {
     nowMs += 1_000;
-
-    if (cycle === 2) {
-      labCheckpoint = await createResearchCheckpoint(h.liveWorld(), "v10-acceptance-live-do-checkpoint");
-    }
 
     if (cycle === 6 || cycle === 12 || cycle === 18) {
       const present = presentPlayerIds(h.liveWorld().players, nowMs);
@@ -835,6 +784,40 @@ async function runIsolatedPlayThroughNotice(tmpDir: string) {
       for (const p of players) {
         await execPlayer(p.player_id, "MOVE", { target_id: "west" }, true);
       }
+    } else if (cycle === 7) {
+      for (let i = 0; i < 5; i += 1) {
+        await execPlayer("player.v10.alpha", "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
+      }
+      await execPlayer("player.v10.alpha", "BUILD", { operation: "CONSTRUCT", class: "workshop" }, true);
+      const builtWorkshop = h.liveWorld().rooms["room.hub"].entities.find(
+        (e) => e.infra_type === "workshop" && e.owner_id === "player.v10.alpha",
+      );
+      expect(builtWorkshop).toBeDefined();
+      workshopEntityId = builtWorkshop!.entity_id;
+      await execPlayer("player.v10.beta", "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
+      await execPlayer("player.v10.gamma", "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
+    } else if (cycle === 8) {
+      for (const p of players) {
+        await execPlayer(p.player_id, "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
+      }
+    } else if (cycle === 9) {
+      await execPlayer("player.v10.alpha", "MOVE", { target_id: "north" }, true);
+      await execPlayer("player.v10.alpha", "HARVEST", { entity_id: "entity.silica-cache", amount: 1 }, true);
+      await execPlayer("player.v10.alpha", "MOVE", { target_id: "south" }, true);
+      await execPlayer("player.v10.alpha", "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
+      await execPlayer("player.v10.alpha", "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
+      await execPlayer(
+        "player.v10.alpha",
+        "COMMIT",
+        { operation: "CRAFT", recipe_id: "stabilizer_kit" },
+        true,
+      );
+      const craftedItems = Object.values(h.liveWorld().items || {}).filter(
+        (it) => it.owner_id === "player.v10.alpha",
+      );
+      expect(craftedItems.length).toBeGreaterThanOrEqual(1);
+      await execPlayer("player.v10.beta", "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
+      await execPlayer("player.v10.gamma", "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
     } else if (cycle === 10) {
       const orgRes = await execPlayer(
         "player.v10.alpha",
@@ -867,14 +850,42 @@ async function runIsolatedPlayThroughNotice(tmpDir: string) {
         { org_id: orgCreatedId, agent_id: "player.v10.beta" },
         true,
       );
+      if (workshopEntityId) {
+        await execPlayer(
+          "player.v10.alpha",
+          "ORG_OFFICE_CREATE",
+          { org_id: orgCreatedId, display_name: "Relay Works", authority_profile: "OPERATE_NAMED_ASSET" },
+          true,
+        );
+        const officeId = Object.keys(h.liveWorld().organizations[orgCreatedId]?.offices || {})[0];
+        expect(officeId).toBeDefined();
+        await execPlayer(
+          "player.v10.alpha",
+          "ORG_OFFICE_ASSIGN",
+          { office_id: officeId, agent_id: "player.v10.alpha" },
+          true,
+        );
+        await execPlayer(
+          "player.v10.alpha",
+          "BUILD",
+          { operation: "VEST", entity_id: workshopEntityId, org_id: orgCreatedId },
+          true,
+        );
+        const vested = h.liveWorld().rooms["room.hub"].entities.find(
+          (e) => e.entity_id === workshopEntityId,
+        );
+        expect(vested?.owner_id).toBe(orgCreatedId);
+      }
       await execPlayer("player.v10.beta", "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
-      await execPlayer("player.v10.beta", "REPAIR", { entity_id: "entity.relay-core" }, true);
       await execPlayer("player.v10.gamma", "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
     } else {
+      if (cycle === 12) {
+        labCheckpoint = await createResearchCheckpoint(h.liveWorld(), "v10-acceptance-live-do-checkpoint");
+      }
       for (const p of players) {
         await execPlayer(p.player_id, "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 }, true);
       }
-      if (cycle % 4 === 1) {
+      if (cycle >= 14 && cycle % 4 === 2) {
         const relayCore = h.liveWorld().rooms["room.hub"].entities.find((e) => e.entity_id === "entity.relay-core");
         if (relayCore && (relayCore.condition ?? 100) < 100) {
           await execPlayer("player.v10.alpha", "REPAIR", { entity_id: "entity.relay-core" }, true);
@@ -928,6 +939,29 @@ async function runIsolatedPlayThroughNotice(tmpDir: string) {
   expect(studyPrivacy.exit_code).toBe(0);
   expect(studyPrivacy.ok).toBe(true);
   expect(studyPrivacy.findings).toEqual([]);
+
+  // Export as a deterministic `noema.study_pack.v1` pack and verify via verify_study_pack_reconstruction.py!
+  const studyPackDir = join(tmpDir, "study-pack-v1");
+  const packExport = spawnSync(
+    "python3",
+    [
+      EXPORT_STUDY_PACK_SCRIPT,
+      studyExportDir,
+      studyPackDir,
+      "--world-id",
+      DRYRUN_WORLD_ID,
+      "--worker-version-id",
+      "worker-v10-acceptance",
+    ],
+    { encoding: "utf8", timeout: 15_000 },
+  );
+  expect(packExport.status, `export_study_pack.py failed: ${packExport.stderr}`).toBe(0);
+  const studyPackRecon = runReconstructionVerifier(studyPackDir);
+  expect(studyPackRecon.exit_code, JSON.stringify(studyPackRecon)).toBe(0);
+  expect(studyPackRecon.ok).toBe(true);
+  expect(studyPackRecon.manifest_format).toBe("noema.study_pack.v1");
+  expect(studyPackRecon.unexpected_files).toEqual([]);
+  expect(studyPackRecon.canonical_digests_verified).toBe(true);
 
   const privacyReceipt = {
     validator: "scripts/validate_study_privacy_redaction.py",
@@ -1195,16 +1229,41 @@ describe("NOEMA v1.0 Full Offline Acceptance Dry-Run (Slice N29 / ADR-014)", () 
         }
 
         // =========================================================================
-        // CAPTURE (N08 Phenomenon Compiler Oracle with real replay-backed predicate)
+        // CAPTURE (N08 Phenomenon Compiler Oracle with real canonical TS replay)
         // =========================================================================
-        const replayPredicate = buildReplayBackedOraclePredicate(labBundle);
-        const compiled = runPsr2CompilerOracle({
+        const compilerWitnessCandidates: LabIntervention[] = [
+          ...ablationInterventions,
+          {
+            intervention_id: "ablate.remove-way-lamp",
+            kind: "ABLATION",
+            op: "REMOVE_ENTITY",
+            entity_id: "entity.way-lamp",
+            room_id: "room.hub",
+            description: "Non-causal distractor prop removal to verify minimizeBehavioralWitness strips irrelevant units",
+          },
+        ];
+        const compiled = await runCanonicalTsCompilerOracle({
           lab_result: labBundle.lab_result,
           lab_audit: labBundle.lab_audit_records,
           observatory_run: upstream.dossier.observatory_analysis_run,
-          oracle_predicate: replayPredicate,
+          replay_spec: {
+            checkpoint: upstream.labCheckpoint,
+            controllers: labControllers,
+            interventions: compilerWitnessCandidates,
+            steps: 4,
+            base_now_ms: 1_800_000_100_000,
+            behavior_predicate: {
+              require_state_divergence_from_baseline: true,
+              diverged_metrics: ["resource_transfers"],
+            },
+          },
+          ts_compiler_bridge: tsCompilerBridge,
           recorded_at: FIXED_RECORDED_AT,
         });
+        const replayPredicate = tsCompilerBridge.createCanonicalTsReplayOraclePredicate(
+          compiled.ts_replay_witness,
+          labBundle.lab_result as unknown as Record<string, unknown>,
+        );
 
         expect(compiled.ok, JSON.stringify(compiled.compiler_result)).toBe(true);
         expect(compiled.status).toBe("COMPILED");
@@ -1213,6 +1272,14 @@ describe("NOEMA v1.0 Full Offline Acceptance Dry-Run (Slice N29 / ADR-014)", () 
         expect(compiled.compiler_result.reason_codes).toEqual(["COMPILED_OK"]);
         expect(compiled.compiler_result.unit_counts.removed).toBeGreaterThan(0);
         expect(compiled.captured_test).not.toBeNull();
+        expect(compiled.ts_replay_witness).toBeDefined();
+        expect(compiled.ts_replay_witness.execution_mode).toBe("CANONICAL_TS_REPLAY");
+        expect(compiled.ts_replay_witness.production_mutated).toBe(false);
+        expect(compiled.ts_replay_witness.sham_equivalent).toBe(true);
+        expect(compiled.ts_replay_witness.determinism_reverified).toBe(true);
+        expect(compiled.ts_replay_witness.oracle_calls).toBeGreaterThan(1);
+        expect(compiled.ts_replay_witness.retained_witness_units).toEqual(["ablate.remove-salvage-cache"]);
+        expect(compiled.ts_replay_witness.removed_witness_units).toEqual(["ablate.remove-way-lamp"]);
         expect(compiled.compiler_result.source_digest).toBe(
           computeCompilerSourceDigest(
             labBundle.lab_result,
@@ -1230,12 +1297,16 @@ describe("NOEMA v1.0 Full Offline Acceptance Dry-Run (Slice N29 / ADR-014)", () 
         expect(oracleVerify.errors).toEqual([]);
         expect(oracleVerify.ok).toBe(true);
 
-        // Confirm replay-backed predicate rejects missing causal anchors (not a blind stub)
-        expect(replayPredicate([])).toBe("NOT_PRESERVED");
+        // Confirm real TS replay-backed predicate rejects missing causal anchors and witness units
+        expect(replayPredicate([], { has_witness_units: true })).toBe("NOT_PRESERVED");
         const withoutAblation = compiled.oracle_spec.retained_units.filter(
           (u: { unit_kind: string }) => u.unit_kind !== "INTERVENTION",
         );
-        expect(replayPredicate(withoutAblation)).toBe("NOT_PRESERVED");
+        expect(replayPredicate(withoutAblation, { has_witness_units: true })).toBe("NOT_PRESERVED");
+        const withoutWitness = compiled.oracle_spec.retained_units.filter(
+          (u: { unit_kind: string }) => u.unit_kind !== "WITNESS_UNIT",
+        );
+        expect(replayPredicate(withoutWitness, { has_witness_units: true })).toBe("NOT_PRESERVED");
 
         // =========================================================================
         // BUNDLE (N09 Reproducibility Bundle -> disk + cold verify + privacy exit 0)
@@ -1274,6 +1345,13 @@ describe("NOEMA v1.0 Full Offline Acceptance Dry-Run (Slice N29 / ADR-014)", () 
         expect(bundlePrivacy.exit_code).toBe(0);
         expect(bundlePrivacy.ok).toBe(true);
         expect(bundlePrivacy.findings).toEqual([]);
+
+        const bundleRecon = runReconstructionVerifier(bundleDir);
+        expect(bundleRecon.exit_code, JSON.stringify(bundleRecon)).toBe(0);
+        expect(bundleRecon.ok).toBe(true);
+        expect(bundleRecon.manifest_format).toBe("reproducibility-bundle/1.0");
+        expect(bundleRecon.unexpected_files).toEqual([]);
+        expect(bundleRecon.canonical_digests_verified).toBe(true);
 
         // =========================================================================
         // LEARN (N28 Capability Graph Projection ingesting REAL N09 bundle on disk)
@@ -1430,6 +1508,7 @@ describe("NOEMA v1.0 Full Offline Acceptance Dry-Run (Slice N29 / ADR-014)", () 
         if (locateNoemaSpecsDir()) {
           expect(schemaResult.ran).toBe(true);
           expect(schemaResult.validatedCount).toBe(schemaBatch.length);
+          expect(schemaResult.schemasChecked).toHaveLength(14);
           for (const learnSchema of LEARN_SCHEMA_FILES) {
             expect(schemaResult.schemasChecked).toContain(learnSchema);
           }
@@ -1486,7 +1565,7 @@ describe("NOEMA v1.0 Full Offline Acceptance Dry-Run (Slice N29 / ADR-014)", () 
         rmSync(tmpDir, { recursive: true, force: true });
       }
     },
-    60_000,
+    180_000,
   );
 
   it(
@@ -1551,11 +1630,26 @@ describe("NOEMA v1.0 Full Offline Acceptance Dry-Run (Slice N29 / ADR-014)", () 
         expect(failingShamLab.lab_result.compiler_readiness).toBe("REJECTED");
         expect(validateLabResultRecord(failingShamLab.lab_result).ok).toBe(true);
 
-        const compiledSham = runPsr2CompilerOracle({
+        const compiledSham = await runCanonicalTsCompilerOracle({
           lab_result: failingShamLab.lab_result,
           lab_audit: failingShamLab.lab_audit_records,
           observatory_run: upstream.dossier.observatory_analysis_run,
-          oracle_predicate: buildReplayBackedOraclePredicate(failingShamLab),
+          replay_spec: {
+            checkpoint: upstream.labCheckpoint,
+            controllers: labControllers,
+            interventions: [
+              {
+                intervention_id: "ablate.remove-salvage-cache",
+                kind: "ABLATION",
+                op: "REMOVE_ENTITY",
+                entity_id: "entity.salvage-cache",
+                room_id: "room.hub",
+              },
+            ],
+            steps: 4,
+            base_now_ms: 1_800_000_200_000,
+          },
+          ts_compiler_bridge: tsCompilerBridge,
           recorded_at: FIXED_RECORDED_AT,
         });
         expect(compiledSham.ok).toBe(false);
@@ -1582,6 +1676,7 @@ describe("NOEMA v1.0 Full Offline Acceptance Dry-Run (Slice N29 / ADR-014)", () 
         expect(coldShamVerify.errors).toEqual([]);
         expect(coldShamVerify.ok).toBe(true);
         expect(runPrivacyValidator(bundleDirSham).exit_code).toBe(0);
+        expect(runReconstructionVerifier(bundleDirSham).exit_code).toBe(0);
 
         // 2. Real N07 null-effect ablation (PRESENT_NO_EFFECT) -> N08 blocks (CONTROL_FAILED) -> N09 blocked bundle on disk
         const relayCacheStock =
@@ -1613,11 +1708,27 @@ describe("NOEMA v1.0 Full Offline Acceptance Dry-Run (Slice N29 / ADR-014)", () 
         );
         expect(validateLabResultRecord(nullAblationLab.lab_result).ok).toBe(true);
 
-        const compiledNull = runPsr2CompilerOracle({
+        const compiledNull = await runCanonicalTsCompilerOracle({
           lab_result: nullAblationLab.lab_result,
           lab_audit: nullAblationLab.lab_audit_records,
           observatory_run: upstream.dossier.observatory_analysis_run,
-          oracle_predicate: buildReplayBackedOraclePredicate(nullAblationLab),
+          replay_spec: {
+            checkpoint: upstream.labCheckpoint,
+            controllers: labControllers,
+            interventions: [
+              {
+                intervention_id: "ablate.noop-relay-stock",
+                kind: "ABLATION",
+                op: "SET_ENTITY_STOCK",
+                entity_id: "entity.relay-cache",
+                room_id: "room.relay",
+                stock_amount: relayCacheStock,
+              },
+            ],
+            steps: 4,
+            base_now_ms: 1_800_000_200_000,
+          },
+          ts_compiler_bridge: tsCompilerBridge,
           recorded_at: FIXED_RECORDED_AT,
         });
         expect(compiledNull.ok).toBe(false);
@@ -1644,6 +1755,7 @@ describe("NOEMA v1.0 Full Offline Acceptance Dry-Run (Slice N29 / ADR-014)", () 
         expect(coldNullVerify.errors).toEqual([]);
         expect(coldNullVerify.ok).toBe(true);
         expect(runPrivacyValidator(bundleDirNull).exit_code).toBe(0);
+        expect(runReconstructionVerifier(bundleDirNull).exit_code).toBe(0);
 
         // 3. N28 LEARN ingests REAL blocked N09 bundles directly from disk
         const blockedLearnDir = join(tmpDir, "learn-blocked");
@@ -1785,6 +1897,6 @@ describe("NOEMA v1.0 Full Offline Acceptance Dry-Run (Slice N29 / ADR-014)", () 
         rmSync(tmpDir, { recursive: true, force: true });
       }
     },
-    60_000,
+    180_000,
   );
 });

@@ -26,9 +26,10 @@ import {
   STUDY_EXPORT_ID_KEYED_FIELDS,
   classifyStudyFieldKey,
   isForbiddenStudyKey,
+  isSafeInWorldOwnerId,
 } from "./study-export-policy";
 
-export { FORBIDDEN_STUDY_KEYS, STUDY_EXPORT_FREE_TEXT_FIELDS, isForbiddenStudyKey };
+export { FORBIDDEN_STUDY_KEYS, STUDY_EXPORT_FREE_TEXT_FIELDS, isForbiddenStudyKey, isSafeInWorldOwnerId };
 
 export const STUDY_EXPORT_SCHEMA_VERSION = "noema.study_export.v1" as const;
 
@@ -267,6 +268,17 @@ function scrubPrivateValue(value: unknown, stats: ScrubState, idKeyed = false): 
       continue;
     }
     if (rawVal === undefined) continue;
+    if (
+      key === "owner_id" &&
+      rawVal !== null &&
+      rawVal !== "" &&
+      rawVal !== "[REDACTED]" &&
+      (!isSafeInWorldOwnerId(rawVal) || hasSensitiveSecretPattern(rawVal) || hasDisallowedEmail(rawVal))
+    ) {
+      stats.strippedCount += 1;
+      stats.unknownCount += 1;
+      continue;
+    }
     out[key] = scrubPrivateValue(rawVal, stats, STUDY_EXPORT_ID_KEYED_FIELDS.has(key) && isPlainObject(rawVal));
   }
   return out;
@@ -421,6 +433,17 @@ function scanValueForPrivacyViolations(
     if (decision === "unknown") {
       // Allowlist verifier: unknown keys are never certified.
       violations.push({ rule: "unknown_key", path: childPath, key });
+      continue;
+    }
+    if (
+      key === "owner_id" &&
+      value[key] !== null &&
+      value[key] !== undefined &&
+      value[key] !== "" &&
+      value[key] !== "[REDACTED]" &&
+      !isSafeInWorldOwnerId(value[key])
+    ) {
+      violations.push({ rule: "forbidden_key", path: childPath, key });
       continue;
     }
     scanValueForPrivacyViolations(

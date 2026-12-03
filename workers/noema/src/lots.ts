@@ -7,6 +7,7 @@
  */
 
 import type { Budgets } from "./actions";
+import { STORAGE_CAPACITY } from "./construction";
 
 export const LOT_CATALOG_ID = "economy-catalog/gc8-s1";
 export const EXTENDED_LOT_CATALOG_ID = "economy-catalog/gc8-s5";
@@ -396,6 +397,8 @@ export function spoilWornLots(
   grades: LotGrades | undefined,
   budgets: Budgets,
   origins?: LotOrigins,
+  storageCap = STORAGE_CAPACITY,
+  itemBulk = 0,
 ): { grades: LotGrades; origins: LotOrigins; losses: Array<{ resource: keyof Budgets; amount: number }>; lines: string[] } {
   const nextGrades: LotGrades = { ...(grades || {}) };
   const nextOrigins: LotOrigins = { ...(origins || {}) };
@@ -403,6 +406,25 @@ export function spoilWornLots(
   const lines: string[] = [];
   for (const key of Object.keys(nextGrades) as Array<keyof Budgets>) {
     if (nextGrades[key] !== "WORN") continue;
+    if (key === "storage") {
+      // budgets.storage is FREE hold space; spoiling worn cargo frees occupied cargo slots.
+      const free = Math.max(0, Math.floor(budgets.storage ?? 0));
+      const occupied = Math.max(0, storageCap - free - Math.max(0, Math.floor(itemBulk)));
+      if (occupied <= 0) {
+        delete nextGrades[key];
+        delete nextOrigins[key];
+        continue;
+      }
+      const loss = Math.min(WORN_SPOIL_PER_CYCLE, occupied);
+      budgets.storage = Math.min(storageCap, free + loss);
+      losses.push({ resource: key, amount: loss });
+      lines.push(`Your worn ${key} spoiled.`);
+      if (occupied - loss <= 0) {
+        delete nextGrades[key];
+        delete nextOrigins[key];
+      }
+      continue;
+    }
     const have = budgets[key] ?? 0;
     if (have <= 0) {
       delete nextGrades[key];
