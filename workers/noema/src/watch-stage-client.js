@@ -13,8 +13,8 @@ import {
   Raycaster, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, TorusGeometry, TubeGeometry, Vector2,
   Vector3, WebGLRenderer,
 } from "three";
-import { conduitRails, generatorFins, ironwork, relayTruss } from "./watch-stage-ironwork";
-import { basinUvScale, cliffProfile } from "./watch-stage-geology";
+import { automatonFrame, conduitRails, generatorFins, ironwork, relayTruss } from "./watch-stage-ironwork";
+import { basinUvScale, cliffProfile, clearOfRoutes } from "./watch-stage-geology";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import {
@@ -256,7 +256,8 @@ function makePlanetaryTerrain(terrainTex, skyTex, haloTexture) {
   const grp = new Group();
   // Grounded nocturnal obsidian-basalt planet surface: wide flat settlement basin (r <= 15.8)
   // ringed by continuous terraced basalt canyon walls (160x160 grid for crisp subterranean pit carving).
-  const groundGeo = new PlaneGeometry(128, 128, 160, 160);
+  const segments = 160, stride = segments + 1, step = 128 / segments;
+  const groundGeo = new PlaneGeometry(128, 128, segments, segments);
   const posAttr = groundGeo.attributes.position;
   const baseHeights = new Float32Array(posAttr.count);
   for (let i = 0; i < posAttr.count; i++) {
@@ -265,7 +266,9 @@ function makePlanetaryTerrain(terrainTex, skyTex, haloTexture) {
     const dist = Math.hypot(x, y);
     const scale = basinUvScale(dist);
     groundGeo.attributes.uv.setXY(i, 0.5 + x * scale, 0.5 + y * scale);
-    let h = 0;
+    // Carve shallow troughs below the route datum, leaving the decks clear.
+    const fault = Math.sin(x * 1.25 + y * .66 + Math.sin(y * 1.52)) + .38 * Math.cos(y * 3.3 - x);
+    let h = -.035 - .14 * Math.abs(fault);
     if (dist > 15.8) {
       const t = Math.min(1, (dist - 15.8) / 10.5);
       const smooth = t * t * (3 - 2 * t);
@@ -295,10 +298,15 @@ function makePlanetaryTerrain(terrainTex, skyTex, haloTexture) {
   ground.raycast = () => {};
   grp.add(ground);
 
+  let scatterTalus;
   let lastPitSig = "";
-  function updatePits(sunkenCoords, surfaceCoords) {
+  function updatePits(sunkenCoords, surfaceCoords, routes) {
     const sig = sunkenCoords.map((p) => p.x.toFixed(2) + "," + p.z.toFixed(2)).join("|")
       + ";" + surfaceCoords.map((p) => p.x.toFixed(2) + "," + p.z.toFixed(2)).join("|");
+    const sites = [...surfaceCoords, ...sunkenCoords];
+    const lookup = new Map(sites.map(site => [site.id, site]));
+    const spans = routes.map(r => [lookup.get(r.from), lookup.get(r.to)]).filter(([a,b]) => a && b);
+    scatterTalus(sites, spans);
     if (sig === lastPitSig) return;
     lastPitSig = sig;
     for (let i = 0; i < posAttr.count; i++) {
@@ -405,16 +413,23 @@ function makePlanetaryTerrain(terrainTex, skyTex, haloTexture) {
   {
     const rockCount = 96;
     // Fractured, tilted columnar basalt with one sloping break plane.
-    const rockGeo = new CylinderGeometry(0.41, 0.63, 1.2, 6, 1);
+    const rockGeo = new CylinderGeometry(0.41, 0.63, 1.2, 7, 4);
     const vertices = rockGeo.attributes.position;
+    const strata = new Float32Array(vertices.count * 3);
     for (let i = 0; i < vertices.count; i++) {
-      const x = vertices.getX(i);
-      const z = vertices.getZ(i);
-      if (vertices.getY(i) > 0) vertices.setXYZ(i, x + 0.12, 0.46 + 0.43 * x - 0.26 * z, z);
+      const x = vertices.getX(i), y = vertices.getY(i), z = vertices.getZ(i);
+      const level = Math.round((y + .6) / .3);
+      const bevel = [1, .99, 1.1, .96, .6][level];
+      const lift = (level / 4) * (.48*x - .36*z + .12*Math.sin(7*x + 3*z));
+      vertices.setXYZ(i, x*bevel + .22*y, y + lift, z*bevel - .09*y);
+      const value = [.16, .29, .56, .4, .87][level];
+      strata.set([value, value*.97, value*.93], i*3);
     }
+    rockGeo.setAttribute("color", new BufferAttribute(strata, 3));
     rockGeo.computeVertexNormals();
     const rockMat = applyRimGlow(new MeshStandardMaterial({
       color: 0xffffff,
+      vertexColors: true,
       flatShading: true,
       roughness: 0.82,
       metalness: 0.24,
@@ -435,6 +450,48 @@ function makePlanetaryTerrain(terrainTex, skyTex, haloTexture) {
       rocks.setMatrixAt(i, dummy.matrix);
       rocks.setColorAt(i, new Color(i % 5 === 0 ? 0x725541 : 0x303442));
     }
+    // Talus islands share the outer cliff geometry. Re-cull whenever the
+    // public layout changes so that no outcrop covers a site or a cutaway.
+    const talus = new InstancedMesh(rockGeo, rockMat, 480);
+    talus.raycast = () => {};
+    talus.receiveShadow = true;
+    talus.castShadow = true;
+    grp.add(talus);
+    scatterTalus = (sites, spans) => {
+      const rnd = mulberry32(1859);
+      let count = 0;
+      for (let group = 0; group < 40; group++) {
+        const angle = group * 2.4;
+        const radius = 3.4 + rnd() * 10;
+        const cx = Math.cos(angle) * radius, cz = Math.sin(angle) * radius;
+        for (let i = 0; i < 12; i++) {
+          const x = cx + (rnd() - .5) * 2.4, z = cz + (rnd() - .5) * 1.4;
+          const size = .11 + rnd() ** 3 * .72;
+          const turn = rnd() * 2.8;
+          const warm = rnd() < .36;
+          if (sites.some(p => Math.abs(p.x - x) < 2 + size && Math.abs(p.z - z) < 2 + size)) continue;
+          if (!clearOfRoutes(x, z, .42 + size, spans)) continue;
+          // Sample the same two triangles as PlaneGeometry. Small chips
+          // should sit on sloping ground even at a low camera angle.
+          const u = (x + 64) / step, v = (z + 64) / step;
+          const j = Math.floor(v) * stride + Math.floor(u);
+          const a = u % 1, b = v % 1;
+          const bed = a+b <= 1
+            ? baseHeights[j]*(1-a-b) + baseHeights[j+1]*a + baseHeights[j+stride]*b
+            : baseHeights[j+stride+1]*(a+b-1) + baseHeights[j+stride]*(1-a) + baseHeights[j+1]*(1-b);
+          dummy.position.set(x, ground.position.y + bed, z);
+          dummy.rotation.set(.22 * Math.cos(turn), .42 + turn, -.35 + .2 * turn);
+          dummy.scale.set(size * 1.45, .14 + size * (.35 + .17 * turn), size * .86);
+          dummy.updateMatrix();
+          talus.setMatrixAt(count, dummy.matrix);
+          talus.setColorAt(count++, new Color(warm ? 0x78533e : 0x4e5059));
+        }
+      }
+      talus.count = count;
+      talus.instanceMatrix.needsUpdate = true;
+      if (talus.instanceColor) talus.instanceColor.needsUpdate = true;
+      talus.computeBoundingSphere();
+    };
     rocks.instanceMatrix.needsUpdate = true;
     rocks.receiveShadow = true;
     rocks.raycast = () => {};
@@ -584,7 +641,6 @@ function mount(frame, opts) {
     ring: new BoxGeometry(PLATE + 0.56, 0.04, PLATE + 0.56),
     scar: new BoxGeometry(PLATE - 0.56, 0.02, PLATE - 0.56),
     beacon: new CylinderGeometry(PLATE * 0.46, PLATE * 0.60, 1.35, 24, 1, true),
-    pipBase: new CylinderGeometry(0.18, 0.21, 0.055, 10),
     pipRing: new RingGeometry(0.18, 0.25, 16),
     pip: new CylinderGeometry(0.11, 0.19, 0.36, 8),
     pipCollar: new TorusGeometry(0.125, 0.022, 6, 12),
@@ -672,12 +728,12 @@ function mount(frame, opts) {
     return "operator";
   }
 
-  /** Sculpted miniature tabletop automaton drone echoing hero-table.jpg figures with role silhouette cues. */
+  /** A field automaton, with the same role cues as the Place cutaway. */
   function buildAutomaton(accent, isNamed, handle) {
     const root = new Group();
     const mats = [];
     const roleKind = overviewRoleKind(handle);
-    const cloakColor = new Color(0x1f2731).lerp(new Color(accent), 0.34);
+    const shellColor = new Color(0x354357).lerp(new Color(accent), 0.42);
 
     // Subtle glowing ground halo ring under each agent
     const ringMat = new MeshBasicMaterial({
@@ -695,18 +751,16 @@ function mount(frame, opts) {
     groundRing.raycast = () => {};
     root.add(groundRing);
 
-    // Stepped tabletop pedestal disc
+    // Reuse the shared cube. Release both instance buffers and material on departure.
     const baseMat = new MeshStandardMaterial({ color: 0x303c4a, roughness: 0.38, metalness: 0.72 });
     mats.push(baseMat);
-    const base = new Mesh(shared.pipBase, baseMat);
-    base.position.y = 0.04;
-    base.castShadow = true;
-    base.receiveShadow = true;
-    root.add(base);
+    const frame = ironwork(shared.unitBox, automatonFrame(roleKind));
+    frame.castShadow = true;
+    mats.push(frame, frame.material);
+    root.add(frame);
 
-    // Chamfered hooded chassis/cloak body with Fresnel rim separation
     const bodyMat = applyRimGlow(new MeshStandardMaterial({
-      color: cloakColor,
+      color: shellColor,
       emissive: accent,
       emissiveIntensity: isNamed ? 0.3 : 0.12,
       roughness: 0.38,
@@ -714,7 +768,9 @@ function mount(frame, opts) {
     }), accent, isNamed ? 0.38 : 0.16, 2.8);
     mats.push(bodyMat);
     const body = new Mesh(shared.pip, bodyMat);
-    body.position.y = 0.24;
+    body.rotation.z = Math.PI;
+    body.scale.set(0.72, 0.56, 0.56);
+    body.position.y = 0.421;
     body.castShadow = true;
     body.receiveShadow = true;
     root.add(body);
@@ -730,12 +786,13 @@ function mount(frame, opts) {
     mats.push(collarMat);
     const collar = new Mesh(shared.pipCollar, collarMat);
     collar.rotation.x = Math.PI / 2;
-    collar.position.y = 0.43;
+    collar.position.y = 0.535;
+    collar.scale.set(0.82, 0.74, 0.64);
     root.add(collar);
 
-    // Hovering geometric head with role-matched silhouette cues matching Room View archetypes
+    // Recess the visor into a protective shell above the neck bearing.
     const head = new Group();
-    head.position.y = 0.59;
+    head.position.y = 0.646;
     const crownMat = new MeshStandardMaterial({
       color: 0xf8fbff,
       emissive: accent,
@@ -766,17 +823,15 @@ function mount(frame, opts) {
       visor.position.set(0, -0.02, 0.08);
       head.add(visor);
     } else if (roleKind === "operator" || roleKind === "quartermaster") {
-      // Boxy CRT monitor head (hero-table.jpg homage)
-      const crt = makeBox(0.22, 0.18, 0.18, baseMat, true);
+      // Shrouded optical band with an overhanging brow.
+      const crt = makeBox(0.198, 0.173, 0.178, baseMat, true);
       head.add(crt);
-      const scr = makeBox(0.16, 0.11, 0.03, crownMat, false);
+      const scr = makeBox(0.171, 0.052, 0.035, crownMat, false);
       scr.position.set(0, 0, 0.085);
       head.add(scr);
-      if (roleKind === "quartermaster") {
-        const pack = makeBox(0.18, 0.22, 0.12, brassMini, false);
-        pack.position.set(0, -0.22, -0.14);
-        root.add(pack);
-      }
+      const brow = makeBox(0.219, 0.035, 0.188, brassMini, true);
+      brow.position.set(0, 0.062, 0.018);
+      head.add(brow);
     } else if (roleKind === "custodian") {
       // Helm + vertical lantern staff finial
       const crown = new Mesh(shared.pipHead, crownMat);
@@ -1383,8 +1438,8 @@ function mount(frame, opts) {
       }
       for (const pawn of animatedPawns) {
         const ph = pawn.userData.phase || 0;
-        pawn.position.y = pawn.userData.baseY + Math.sin(sec * 2.2 + ph) * 0.05;
-        if (pawn.userData.head) pawn.userData.head.rotation.y = sec * 1.25;
+        pawn.position.y = pawn.userData.baseY;
+        if (pawn.userData.head) pawn.userData.head.rotation.y = .34 * Math.sin(sec * .84 + ph);
         if (pawn.userData.verbRing) {
           pawn.userData.verbRing.scale.setScalar(pawn.userData.verbActive ? (1.06 + Math.sin(sec * 3.8 + ph) * 0.14) : 1);
         }
@@ -3004,7 +3059,7 @@ function mount(frame, opts) {
           world.add(g);
         }
         rebuildAnimatedPawns();
-        env.updatePits(sunkenCoords, surfaceCoords);
+        env.updatePits(sunkenCoords, surfaceCoords, model.routes);
         routeEntries = [];
         for (const r of model.routes) {
           const a = groups.get(r.from);

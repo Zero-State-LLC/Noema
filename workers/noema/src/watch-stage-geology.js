@@ -3,36 +3,7 @@
  * Keep the centre dark under public marks.
  */
 export function paintMineralFans(albedo, relief, random) {
-  for (let fan = 0; fan < 48; fan++) {
-    const angle = random() * Math.PI * 2;
-    const start = 98 + 91 * random();
-    const reach = (start - 26) * (0.42 + 0.58 * random());
-    const bend = (random() - 0.5) * 1.12;
-    const iron = random() < 0.55;
-    for (let strand = 0; strand < 19; strand++) {
-      const spread = random() - 0.5;
-      const length = reach * (0.55 + random() * 0.45);
-      albedo.strokeStyle = iron ? "rgba(191,114,61,.095)" : "rgba(88,124,151,.075)";
-      relief.strokeStyle = strand % 3 ? "rgba(164,164,164,.18)" : "rgba(66,66,66,.22)";
-      albedo.lineWidth = relief.lineWidth = 0.4 + random() * 1.35;
-      albedo.beginPath();
-      relief.beginPath();
-      for (let i = 0; i <= 14; i++) {
-        const t = i / 14;
-        const radius = start - length * t;
-        const a = angle + bend * t * t + spread * (0.21 + 0.35 * t) + random() * 0.052;
-        const x = 256 + radius * Math.cos(a);
-        const y = 256 + radius * Math.sin(a);
-        for (const ctx of [albedo, relief]) {
-          if (i === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-      }
-      albedo.stroke();
-      relief.stroke();
-    }
-  }
-  // Broken shale collects along the fans. Each angular facet has a dark lee
+  // Broken shale collects on the basin floor. Each angular facet has a dark lee
   // edge and a paler crest baked into the same atlas, with no runtime meshes.
   for (let i = 0; i < 1850; i++) {
     const angle = random() * Math.PI * 2;
@@ -88,4 +59,51 @@ export function cliffProfile(th, rIn, rOut, hBase, hVar, seed) {
 // 128-unit plane exactly once. Smooth radial compression keeps contours round.
 export function basinUvScale(radius) {
   return 0.5 * Math.hypot(64, 12) / (64 * Math.hypot(radius, 12));
+}
+
+// Bake one wind-folded basalt field at mount. Pigment, relief and roughness
+// share the same erosion bands. No world state is encoded in this texture.
+export function sedimentAtlas(size, random) {
+  const grid = Float32Array.from({length: 65536}, () => random() - 0.5);
+  function noise(x, y) {
+    const i = Math.floor(x), j = Math.floor(y);
+    let u = x - i, v = y - j;
+    u *= u * (3 - 2 * u);
+    v *= v * (3 - 2 * v);
+    const a = (j & 255) << 8, b = ((j + 1) & 255) << 8;
+    const l = i & 255, r = (i + 1) & 255;
+    return (1-v) * (grid[a+l]*(1-u) + grid[a+r]*u) + v * (grid[b+l]*(1-u) + grid[b+r]*u);
+  }
+  const pigment = new Uint8ClampedArray(size * size * 4);
+  const relief = new Uint8ClampedArray(pigment.length);
+  const matte = new Uint8ClampedArray(pigment.length);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const k = (y * size + x) * 4;
+    const u = (x + y * .42) * 16 / size, v = (y - x * .42) * 16 / size;
+    const broad = noise(u*.52,v*.72);
+    const grit = noise(u*7,v*9);
+    const warp = v + broad*1.8 + noise(u*1.4,v*1.6)*.45 + grit*.09;
+    const fold = noise(u*.82,warp*2.3);
+    const ridge = Math.abs(fold + broad*.48);
+    const vein = Math.max(0,1-ridge*16);
+    const dust = Math.min(1, Math.max(0,.35 + broad*2.6 + fold*.74));
+    const broken = noise(u*3.5,warp*6.5);
+    const shade = 26 + 22*ridge + 15*broken + 13*grit + (random()-.5)*8;
+    pigment[k] = shade + dust*54 + vein*20;
+    pigment[k+1] = shade + 7 + dust*15 + vein*11;
+    pigment[k+2] = shade + 18 - dust*13 + vein*4;
+    relief.fill(120 + ridge*68 - vein*22 + broken*18 + grit*9,k,k+3);
+    matte.fill(196 + dust*41 + grit*18,k,k+3);
+    pigment[k+3] = relief[k+3] = matte[k+3] = 255;
+  }
+  return [pigment, relief, matte];
+}
+
+// Preserve the entire span, including the approaches to sunken decks.
+export function clearOfRoutes(x, z, clearance, spans) {
+  return spans.every(([a, b]) => {
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const t = Math.max(0, Math.min(1, ((x-a.x)*dx + (z-a.z)*dz) / (dx*dx + dz*dz || 1)));
+    return (x-a.x-t*dx)**2 + (z-a.z-t*dz)**2 > clearance**2;
+  });
 }

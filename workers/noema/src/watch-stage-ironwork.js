@@ -72,3 +72,35 @@ export function relayTruss() {
   }
   return parts;
 }
+
+/** Single static chassis draw. The head scans independently; limbs stay planted.
+ * Offset boots along Z to preserve the stride even from high camera angles.
+ * These are structural parts only. The ring and visor own the public cues.
+ */
+export function automatonFrame(roleKind) {
+  const steel = 0x798e9a, joint = 0x28313a, ceramic = 0xc8c3ad, brass = 0xae7746;
+  const parts = [
+    [0, 0.297, 0, 0.197, 0.071, 0.139, joint],
+    [0, 0.453, -0.089, 0.156, 0.217, 0.074, steel],
+    [0, 0.55, 0, 0.109, 0.104, 0.096, joint],
+    [0, 0.426, 0.088, 0.109, 0.043, 0.022, ceramic],
+  ];
+  for (const side of [-1, 1]) {
+    const step = side * 0.038;
+    parts.push(
+      [side * 0.091, 0.036, step + 0.022, 0.108, 0.066, 0.165, joint],
+      [side * 0.091, 0.064, step + 0.046, 0.098, 0.034, 0.104, steel],
+      [side * 0.087, 0.131, step, 0.074, 0.149, 0.081, steel, side * 0.055],
+      [side * 0.081, 0.182, step + 0.041, 0.079, 0.064, 0.055, brass],
+      [side * 0.07, 0.233, step * 0.53, 0.089, 0.115, 0.092, joint, side * 0.19],
+      [side * 0.159, 0.489, 0, 0.108, 0.103, 0.164, ceramic, -side * 0.15],
+      [side * 0.174, 0.413, 0, 0.063, 0.127, 0.074, joint, side * 0.16],
+      [side * 0.188, 0.337, 0.023, 0.079, 0.105, 0.102, steel, -side * 0.1],
+      [side * 0.182, 0.271, 0.051, 0.059, 0.057, 0.069, joint],
+    );
+  }
+  if (roleKind === "quartermaster") {
+    parts.push([0, 0.45, -0.137, 0.25, 0.249, 0.114, brass]);
+  }
+  return parts;
+}

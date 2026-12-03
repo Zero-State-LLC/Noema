@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { basinUvScale, cliffProfile, paintMineralFans } from "../src/watch-stage-geology.js";
+import { basinUvScale, cliffProfile, paintMineralFans, clearOfRoutes, sedimentAtlas } from "../src/watch-stage-geology.js";
 import { mulberry32 } from "../src/watch-stage-craft.js";
 
 describe("WATCH overview geology", () => {
@@ -48,4 +48,25 @@ describe("WATCH overview geology", () => {
     expect(Math.min(...pigment.points)).toBeGreaterThan(20);
     expect(Math.max(...pigment.points)).toBeLessThan(201);
   });
+});
+
+
+it("keeps rock clusters away from route spans, endpoints and collapsed routes", () => {
+  const a = { x: -2, z: -2 }, b = { x: 2, z: 2 };
+  expect(clearOfRoutes(0, .1, .5, [[a,b]])).toBe(false);
+  expect(clearOfRoutes(2.1, 2, .5, [[a,b]])).toBe(false);
+  expect(clearOfRoutes(2, -2, .5, [[a,b]])).toBe(true);
+  expect(clearOfRoutes(-2, -2, .5, [[a,a]])).toBe(false);
+});
+
+it("bakes repeatable opaque, registered terrain layers with warm and cool minerals", () => {
+  const layers = sedimentAtlas(32, mulberry32(9021));
+  expect(layers).toEqual(sedimentAtlas(32, mulberry32(9021)));
+  for (const layer of layers) {
+    expect(layer).toHaveLength(4096);
+    expect(layer.every((value, i) => i % 4 !== 3 || value === 255)).toBe(true);
+  }
+  const [rgb] = layers;
+  expect(rgb.some((r,i) => i % 4 === 0 && r > rgb[i+2])).toBe(true);
+  expect(rgb.some((r,i) => i % 4 === 0 && r < rgb[i+2])).toBe(true);
 });

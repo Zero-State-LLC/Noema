@@ -7,7 +7,7 @@
  *  - Lightweight Fresnel rim-light shader hook (onBeforeCompile)
  *  - 5 distinct procedural PBR district floor/wall material sets + overview deck/terrain PBR
  */
-import { paintMineralFans } from "./watch-stage-geology";
+import { paintMineralFans, sedimentAtlas } from "./watch-stage-geology";
 import {
   BackSide,
   BoxGeometry,
@@ -314,88 +314,14 @@ export function makeOverviewTerrainPbr() {
   const hctx = h.ctx2d;
   const rctx = r.ctx2d;
 
-  const baseGrad = ctx.createRadialGradient(256, 256, 16, 256, 256, 256);
-  baseGrad.addColorStop(0, "#0c1119");
-  baseGrad.addColorStop(0.26, "#101824");
-  baseGrad.addColorStop(0.50, "#172231");
-  baseGrad.addColorStop(0.76, "#202f43");
-  baseGrad.addColorStop(1, "#111824");
-  ctx.fillStyle = baseGrad;
-  ctx.fillRect(0, 0, 512, 512);
-
-  hctx.fillStyle = "#808080";
-  hctx.fillRect(0, 0, 512, 512);
-
-  // Wind-scoured basin floor transitioning to a rough matte canyon rim
-  const rGrad = rctx.createRadialGradient(256, 256, 20, 256, 256, 256);
-  rGrad.addColorStop(0, "#c6c6c6");
-  rGrad.addColorStop(0.42, "#d2d2d2");
-  rGrad.addColorStop(0.78, "#dcdcdc");
-  rGrad.addColorStop(1, "#ececec");
-  rctx.fillStyle = rGrad;
-  rctx.fillRect(0, 0, 512, 512);
-
   const rand = mulberry32(9021);
-  for (let i = 0; i < 84; i++) {
-    const ang = rand() * Math.PI * 2;
-    const dist = 56 + rand() * 184;
-    const x = 256 + Math.cos(ang) * dist;
-    const y = 256 + Math.sin(ang) * dist;
-    const rad = 20 + rand() * 54;
-    const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
-    const cool = rand() > 0.36;
-    g.addColorStop(0, cool ? "rgba(42,62,86,0.22)" : "rgba(10,16,26,0.3)");
-    g.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = g;
-    ctx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
-  }
-
-  // Settlement basin foundation shadow
-  const sink = ctx.createRadialGradient(256, 256, 12, 256, 256, 72);
-  sink.addColorStop(0, "rgba(3,5,9,0.58)");
-  sink.addColorStop(0.76, "rgba(6,10,16,0.34)");
-  sink.addColorStop(1, "rgba(0,0,0,0)");
-  ctx.fillStyle = sink;
-  ctx.fillRect(180, 180, 152, 152);
-
-  // Carved basalt topographic terraces
-  ctx.lineWidth = 1.15;
-  hctx.lineWidth = 1.8;
-  for (let rad = 22; rad <= 240; rad += 13) {
-    const inBasin = rad < 62;
-    ctx.strokeStyle = inBasin ? "rgba(50,72,96,0.24)" : "rgba(62,88,116,0.26)";
-    hctx.strokeStyle = inBasin ? "rgba(52,52,52,0.58)" : "rgba(198,198,198,0.48)";
-    ctx.beginPath();
-    hctx.beginPath();
-    for (let a0 = 0; a0 <= 72; a0++) {
-      const th = (a0 / 72) * Math.PI * 2;
-      const wob = Math.sin(th * 5 + rad * 0.08) * 4.8 + Math.cos(th * 3 - rad * 0.05) * 3.0
-        + Math.sin(th * 13 + rad) * 1.4 + rand() * 1.5;
-      const px = 256 + Math.cos(th) * (rad + wob);
-      const py = 256 + Math.sin(th) * (rad + wob);
-      if (a0 === 0) { ctx.moveTo(px, py); hctx.moveTo(px, py); }
-      else { ctx.lineTo(px, py); hctx.lineTo(px, py); }
-    }
-    ctx.stroke();
-    hctx.stroke();
-  }
-
-  // Subtle brass cardinal survey hairlines (smooth specular metallic inlaid lines)
-  ctx.lineWidth = 0.9;
-  rctx.lineWidth = 1.4;
-  for (let i = 0; i < 12; i++) {
-    const th = (i / 12) * Math.PI * 2;
-    const isCard = i % 3 === 0;
-    ctx.strokeStyle = isCard ? "rgba(164,134,94,0.28)" : "rgba(56,78,104,0.18)";
-    rctx.strokeStyle = isCard ? "#545454" : "#808080";
-    for (const c2 of [ctx, rctx]) {
-      c2.beginPath();
-      c2.moveTo(256 + Math.cos(th) * 20, 256 + Math.sin(th) * 20);
-      c2.lineTo(256 + Math.cos(th) * 108, 256 + Math.sin(th) * 108);
-      c2.stroke();
-    }
-  }
-
+  if (typeof ctx.createImageData !== "function") return null;
+  const layers = sedimentAtlas(512, rand);
+  [ctx, hctx, rctx].forEach((surface, index) => {
+    const pixels = surface.createImageData(512, 512);
+    pixels.data.set(layers[index]);
+    surface.putImageData(pixels, 0, 0);
+  });
   paintMineralFans(ctx, hctx, mulberry32(1669));
 
   // Volcanic mineral micro-grain
@@ -410,7 +336,7 @@ export function makeOverviewTerrainPbr() {
     hctx.fillRect(x, y, 2, 2);
   }
 
-  return finalizePbr(a.canvas, h.canvas, r.canvas, { normalStrength: 0.68 });
+  return finalizePbr(a.canvas, h.canvas, r.canvas, { normalStrength: 1.05 });
 }
 
 /**

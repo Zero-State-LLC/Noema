@@ -30,3 +30,11 @@ Production source 9aa3f7e is the December 2 receipt only. Live version and Proje
 Rubric order is environment, composition, lighting, motion, interaction, inspection, originality, responsive access. Review A scored 12/10/9/5/11/6/7/4. Review B scored 14/11/10/6/11/6/8/4. Deductions include flat light, repeated headline, sparse terrain, simple figures, old actions appearing current, stale fallback labels, sparse public evidence and missing physical checks. The repair pass retires stale markers on read failure, labels brief reenactments, removes old actions and resolves exit names. A new independent score is required.
 
 The local team split environment, rooms, timeline, spec, baseline reconciliation and two reviews. The integration owner controls the generated hashes. No public world commands or new research requests are needed. Record final CI, captures and performance separately on the exact reviewed tree.
+
+## Environment pass · base a9b54852
+
+The next pass replaces radial scratches with deterministic, co-registered mineral, relief and roughness layers. Ground contact samples the triangulated terrain. One instanced talus assembly excludes public sites and route approaches. Six automaton frames share the overview silhouette grammar. Room interiors add weathering, layered supports and faceted ridgelines. All art is procedural. No asset service, private fields, fleet activation or production writes were involved.
+
+Chromium software rendering covered desktop and phone overview, ten isolated synthetic room designs, and integrated Generator Hall and Relay Quarter. The independent review of the intermediate build rated the four art categories 16/20, 11/15, 12/15 and 8/10. Combined with prior functional evidence this gives a provisional 76/100. The final pass adjusted rock contact and removed a false central shade in rooms without a plinth. The art review does not qualify hardware performance, populated institutions, screen readers or motion in the final build.
+
+Final gzip sizes in bytes are 32,046 for the overview, 28,376 for the room, 10,389 for inspection and 149,668 for the vendor module. Repeat builds matched. Remaining art work includes differentiated floor plans, consistent room and overview residents, and mobile figure readability. Keep the release gate open.
