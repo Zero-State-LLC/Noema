@@ -96,6 +96,26 @@ function normKey(s) {
   return String(s || "").trim().toLowerCase();
 }
 
+// Bake the cornice spill into wall UVs. Both walls share one map and need
+// no extra lights or transparent planes. The cove sits 0.34 m below the cap.
+function makeCoveSpill() {
+  const c = makeCanvas(1, 128);
+  if (!c) return null;
+  const { canvas, ctx2d: ctx } = c;
+  const source = 0.34 / WALL_H;
+  const wash = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  wash.addColorStop(0, "#17100a");
+  wash.addColorStop(source, "#ae8455");
+  wash.addColorStop(source + 0.07, "#705137");
+  wash.addColorStop(0.4, "#33251b");
+  wash.addColorStop(0.85, "#000000");
+  ctx.fillStyle = wash;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  return texture;
+}
+
 /** Velvety multi-stop radial glow halo texture for ground rings, lanterns, and beams. */
 function makeHaloTexture() {
   const c = makeCanvas(128, 128);
@@ -431,6 +451,7 @@ function mount(frame, opts) {
     return floorPbrCache.get(k);
   };
   const wallTex = makeCutawayWallPbr();
+  const coveSpill = makeCoveSpill();
   const wearCache = new Map();
 
   // Reset WebGL2 unpack flags on mount so remounted canvases never warn.
@@ -837,6 +858,9 @@ function mount(frame, opts) {
     });
     const wallMat = applyRimGlow(new MeshStandardMaterial({
       color: theme.wallTint,
+      emissive: coveSpill ? 0xffffff : 0x000000,
+      emissiveMap: coveSpill,
+      emissiveIntensity: 0.42,
       map: wallTex ? wallTex.map : null,
       normalMap: wallTex ? wallTex.normalMap : null,
       normalScale: new Vector2(0.75, 0.75),
@@ -3607,6 +3631,7 @@ function mount(frame, opts) {
     for (const pbr of floorPbrCache.values()) if (pbr) pbr.dispose();
     floorPbrCache.clear();
     if (wallTex) wallTex.dispose();
+    if (coveSpill) coveSpill.dispose();
     for (const texture of wearCache.values()) texture?.dispose();
     wearCache.clear();
     if (envRig) envRig.dispose();
