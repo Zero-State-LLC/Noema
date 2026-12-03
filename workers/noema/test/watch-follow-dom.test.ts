@@ -177,3 +177,12 @@ it("shows the followed resident's three latest public room entries including rep
     expect(log()).toBeNull();
   } finally { c.dom.window.close(); }
 }, 20000);
+
+it("applies camera resize immediately to the room label viewport", () => {
+  const dom = new JSDOM(watchHtml({ mode: "text" }));
+  try {
+    const w: any = dom.window;
+    const labels = w.document.getElementById("watch-room-labels")!;
+    expect(w.getComputedStyle(labels).transitionProperty).toBe("none");
+  } finally { dom.window.close(); }
+});
