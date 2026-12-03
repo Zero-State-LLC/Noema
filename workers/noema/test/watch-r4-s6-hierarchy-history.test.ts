@@ -362,3 +362,26 @@ it("uses a distinct version-preserving module URL on each explicit inspection re
     expect(d.getElementById("watch-timeline-panel").textContent).toBe("Recovered");
   } finally { dom.window.close(); }
 });
+
+it("passes deeds through the page inspector without letting a pulse or conflicting record win", async () => {
+  const deed = { sequence: 12, cycle: 3, tier: "NORMAL", line: "Crew arrived" };
+  const { dom, w } = await bootWatch(async () => ({
+    ok: true, json: async () => ({
+      projection: "public", world_id: "world.test", sequence: 12, cycle: 3, freshness: "live",
+      rooms: [], players_present: 0, agents: [], organizations: [],
+      recent_events: [
+        { ...deed, event_source: "pulse", line: "Nightfall" }, deed, { ...deed },
+        { ...deed, sequence: 11 }, { ...deed, sequence: 11, line: "Conflicting record" },
+      ],
+    }),
+  }));
+  try {
+    const drawer = w.document.getElementById("watch-timeline-drawer");
+    drawer.open = true;
+    drawer.dispatchEvent(new w.Event("toggle"));
+    let received: unknown;
+    w.NoemaWatchObservatory = { renderTimeline: (_host: unknown, opts: { events: unknown }) => { received = opts.events; } };
+    w.document.querySelector('script[src*="watch-observatory.js"]').dispatchEvent(new w.Event("load"));
+    expect(received).toEqual([deed]);
+  } finally { dom.window.close(); }
+});
