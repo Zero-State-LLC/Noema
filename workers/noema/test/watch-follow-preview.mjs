@@ -42,9 +42,9 @@ function fixture() {
   if (scenario === "incomparable") { sequence = 11; cycle = 6; }
   if (scenario === "hostile") { events[0].line = "Rivet recorded <img src=x onerror=alert(1)>"; events[0].consequence = "&lt;script&gt; stays literal"; }
   for (const [i, event] of events.entries()) { event.sequence = Math.min(event.sequence, sequence - i); event.cycle = cycle; }
-  return { schema_version: "watch-live/1.0", projection: "public", world_id: "world.synthetic-watch-preview", cycle, sequence, freshness, world_status: "TEST FIXTURE ONLY", players_present: agents.length, rooms, agents, recent_events: events, notable_event: events[0] || null };
+  return { schema_version: "watch-live/1.0", projection: "public", world_id: "world.synthetic-watch-preview", cycle, sequence, freshness, world_mode: "simulated", world_status: "TEST FIXTURE ONLY", players_present: agents.length, rooms, agents, recent_events: events, notable_event: events[0] || null };
 }
-const allowedAssets = new Set(["watch-stage.js", "watch-room-stage.js", "three-vendor.js", "THREE-LICENSE.txt", "THREE-NOTICE.txt"]);
+const allowedAssets = new Set(["watch-stage.js", "watch-room-stage.js", "watch-observatory.js", "three-vendor.js", "THREE-LICENSE.txt", "THREE-NOTICE.txt"]);
 function environmentScript(url) {
   const noWebgl = url.searchParams.get("preview_no_webgl") === "1";
   const reduceMotion = url.searchParams.get("preview_reduce_motion") === "1";
@@ -137,7 +137,7 @@ if (check) {
       assert.equal(window.matchMedia(normalMedia.media), normalMedia);
     }
     assert(!/fetch|WebSocket|location\s*=/.test(environment.replace(/\/\/[^\n]*/g, "")), "environment flags must not override I/O or location");
-    for (const name of ["watch-stage.js", "watch-room-stage.js", "three-vendor.js"]) assert.equal((await fetch(base + "/assets/" + name)).status, 200);
+    for (const name of ["watch-stage.js", "watch-room-stage.js", "watch-observatory.js", "three-vendor.js"]) assert.equal((await fetch(base + "/assets/" + name)).status, 200);
     for (const name of names.filter(name => name !== "fail")) {
       await fetch(base + "/_fixture?case=" + name);
       const data = await (await fetch(base + "/v1/watch/live")).json();
@@ -147,6 +147,6 @@ if (check) {
     }
     await fetch(base + "/_fixture?case=fail"); assert.equal((await fetch(base + "/v1/watch/live")).status, 503);
     assert.equal((await fetch(base + "/v1/command", { method: "POST" })).status, 405);
-    console.log("PASS: real watchHtml, 3 actual stage bundles, 13 bounded fixture scenarios, 4 environment flag combinations, failure and mutation refusal. No production backend.");
+    console.log("PASS: real watchHtml, 4 actual WATCH bundles, 13 bounded fixture scenarios, 4 environment flag combinations, failure and mutation refusal. No production backend.");
   } finally { await new Promise(resolve => server.close(resolve)); }
 } else console.log("Synthetic loopback WATCH preview: " + base + "/watch/world?public=1\nCases: " + base + "/_fixture?case=normal\nNo production backend, no world mutations, no WebSocket stream.");

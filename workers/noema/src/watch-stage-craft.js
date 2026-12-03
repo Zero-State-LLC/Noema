@@ -7,6 +7,7 @@
  *  - Lightweight Fresnel rim-light shader hook (onBeforeCompile)
  *  - 5 distinct procedural PBR district floor/wall material sets + overview deck/terrain PBR
  */
+import { paintMineralFans, sedimentAtlas } from "./watch-stage-geology";
 import {
   BackSide,
   BoxGeometry,
@@ -313,86 +314,15 @@ export function makeOverviewTerrainPbr() {
   const hctx = h.ctx2d;
   const rctx = r.ctx2d;
 
-  const baseGrad = ctx.createRadialGradient(256, 256, 16, 256, 256, 256);
-  baseGrad.addColorStop(0, "#0c1119");
-  baseGrad.addColorStop(0.26, "#101824");
-  baseGrad.addColorStop(0.50, "#172231");
-  baseGrad.addColorStop(0.76, "#202f43");
-  baseGrad.addColorStop(1, "#111824");
-  ctx.fillStyle = baseGrad;
-  ctx.fillRect(0, 0, 512, 512);
-
-  hctx.fillStyle = "#808080";
-  hctx.fillRect(0, 0, 512, 512);
-
-  // Polished dark obsidian basin floor (lower roughness) transitioning to rough matte canyon rim
-  const rGrad = rctx.createRadialGradient(256, 256, 20, 256, 256, 256);
-  rGrad.addColorStop(0, "#8c8c8c");
-  rGrad.addColorStop(0.42, "#b4b4b4");
-  rGrad.addColorStop(0.78, "#dcdcdc");
-  rGrad.addColorStop(1, "#ececec");
-  rctx.fillStyle = rGrad;
-  rctx.fillRect(0, 0, 512, 512);
-
   const rand = mulberry32(9021);
-  for (let i = 0; i < 84; i++) {
-    const ang = rand() * Math.PI * 2;
-    const dist = 56 + rand() * 184;
-    const x = 256 + Math.cos(ang) * dist;
-    const y = 256 + Math.sin(ang) * dist;
-    const rad = 20 + rand() * 54;
-    const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
-    const cool = rand() > 0.36;
-    g.addColorStop(0, cool ? "rgba(42,62,86,0.22)" : "rgba(10,16,26,0.3)");
-    g.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = g;
-    ctx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
-  }
-
-  // Settlement basin foundation shadow
-  const sink = ctx.createRadialGradient(256, 256, 12, 256, 256, 72);
-  sink.addColorStop(0, "rgba(3,5,9,0.58)");
-  sink.addColorStop(0.76, "rgba(6,10,16,0.34)");
-  sink.addColorStop(1, "rgba(0,0,0,0)");
-  ctx.fillStyle = sink;
-  ctx.fillRect(180, 180, 152, 152);
-
-  // Carved basalt topographic terraces
-  ctx.lineWidth = 1.15;
-  hctx.lineWidth = 1.8;
-  for (let rad = 22; rad <= 240; rad += 13) {
-    const inBasin = rad < 62;
-    ctx.strokeStyle = inBasin ? "rgba(50,72,96,0.24)" : "rgba(62,88,116,0.26)";
-    hctx.strokeStyle = inBasin ? "rgba(52,52,52,0.58)" : "rgba(198,198,198,0.48)";
-    ctx.beginPath();
-    hctx.beginPath();
-    for (let a0 = 0; a0 <= 72; a0++) {
-      const th = (a0 / 72) * Math.PI * 2;
-      const wob = inBasin ? 0 : Math.sin(th * 5 + rad * 0.08) * 2.8 + Math.cos(th * 3 - rad * 0.05) * 2.0;
-      const px = 256 + Math.cos(th) * (rad + wob);
-      const py = 256 + Math.sin(th) * (rad + wob);
-      if (a0 === 0) { ctx.moveTo(px, py); hctx.moveTo(px, py); }
-      else { ctx.lineTo(px, py); hctx.lineTo(px, py); }
-    }
-    ctx.stroke();
-    hctx.stroke();
-  }
-
-  // Subtle brass cardinal survey hairlines (smooth specular metallic inlaid lines)
-  ctx.lineWidth = 0.9;
-  rctx.lineWidth = 1.4;
-  for (let i = 0; i < 12; i++) {
-    const th = (i / 12) * Math.PI * 2;
-    const isCard = i % 3 === 0;
-    ctx.strokeStyle = isCard ? "rgba(164,134,94,0.28)" : "rgba(56,78,104,0.18)";
-    rctx.strokeStyle = isCard ? "#545454" : "#808080";
-    for (const c2 of [ctx, rctx]) {
-      c2.beginPath();
-      c2.moveTo(256 + Math.cos(th) * 20, 256 + Math.sin(th) * 20);
-      c2.lineTo(256 + Math.cos(th) * 108, 256 + Math.sin(th) * 108);
-      c2.stroke();
-    }
-  }
+  if (typeof ctx.createImageData !== "function") return null;
+  const layers = sedimentAtlas(512, rand);
+  [ctx, hctx, rctx].forEach((surface, index) => {
+    const pixels = surface.createImageData(512, 512);
+    pixels.data.set(layers[index]);
+    surface.putImageData(pixels, 0, 0);
+  });
+  paintMineralFans(ctx, hctx, mulberry32(1669));
 
   // Volcanic mineral micro-grain
   for (let i = 0; i < 4600; i++) {
@@ -406,7 +336,7 @@ export function makeOverviewTerrainPbr() {
     hctx.fillRect(x, y, 2, 2);
   }
 
-  return finalizePbr(a.canvas, h.canvas, r.canvas, { normalStrength: 2.0 });
+  return finalizePbr(a.canvas, h.canvas, r.canvas, { normalStrength: 1.05 });
 }
 
 /**
@@ -483,18 +413,19 @@ export function makeDistrictFloorPbr(style) {
       for (let gx = 0; gx < 8; gx++) {
         const px = gx * step;
         const py = gy * step;
-        const isGrate = (gx + gy) % 2 === 1;
+        // Two service runs leave broad, quiet plates beneath the residents.
+        const isGrate = (gy === 1 || gy === 6) && gx !== 3 && gx !== 4;
         const sh = isGrate ? 132 : 172 + ((rand() * 20) | 0);
         ctx.fillStyle = `rgb(${sh},${sh + 8},${sh + 16})`;
         ctx.fillRect(px + 2, py + 2, step - 4, step - 4);
-        rctx.fillStyle = isGrate ? "#565656" : "#888888";
+        rctx.fillStyle = isGrate ? "#999999" : "#ababab";
         rctx.fillRect(px + 2, py + 2, step - 4, step - 4);
         if (isGrate) {
           // Machined ventilation slots
           ctx.fillStyle = "#263240";
           hctx.fillStyle = "#1c1c1c";
           rctx.fillStyle = "#dadada";
-          for (let s = 10; s < step - 8; s += 10) {
+          for (let s = 12; s < step - 8; s += 14) {
             ctx.fillRect(px + 10, py + s, step - 20, 4);
             hctx.fillRect(px + 10, py + s, step - 20, 4);
             rctx.fillRect(px + 10, py + s, step - 20, 4);
@@ -509,7 +440,7 @@ export function makeDistrictFloorPbr(style) {
         }
       }
     }
-    ctx.strokeStyle = "#32404e";
+    ctx.strokeStyle = "#596978";
     ctx.lineWidth = 2.4;
     hctx.strokeStyle = "#202020";
     hctx.lineWidth = 3;
@@ -635,6 +566,7 @@ export function makeDistrictFloorPbr(style) {
     ctx.fillRect(x, y, len, style === "basalt" ? 3 : 1);
   }
 
+  if (style === "hexgrate") return finalizePbr(a.canvas, h.canvas, r.canvas, { repeatX: 2, repeatY: 1.75, normalStrength: 1.35 });
   return finalizePbr(a.canvas, h.canvas, r.canvas, { repeatX: 2.5, repeatY: 2.2, normalStrength: 2.6 });
 }
 

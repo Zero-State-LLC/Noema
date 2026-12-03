@@ -15,16 +15,13 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const INTERNAL_ID_RE = /\b(?:player|room|entity|ctrl|event|controller|device|org|sess|agreement)\.[a-z0-9._-]+/i;
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
 
-function safeText(raw, maxLen = 160, allowEventRef = false) {
+function safeText(raw, maxLen = 160) {
   const s = String(raw ?? "")
     .replace(/[\u0000-\u001f\u007f]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   if (!s || EMAIL_RE.test(s)) return "";
-  const re = allowEventRef
-    ? /\b(?:player|room|entity|ctrl|controller|device|org|sess|agreement)\.[a-z0-9._-]+/i
-    : INTERNAL_ID_RE;
-  if (re.test(s)) return "";
+  if (INTERNAL_ID_RE.test(s)) return "";
   return s.length > maxLen ? s.slice(0, maxLen) : s;
 }
 
@@ -335,7 +332,10 @@ const AGREEMENT_COLORS = {
  */
 export function renderInstitutions(container, live, callbacks = {}) {
   if (!container || !container.replaceChildren) return;
-  container.replaceChildren();
+  const previousKey = container._obsPartyWorld === live?.world_id ? container._obsPartyKey : undefined;
+  container._obsPartyWorld = live?.world_id;
+  const restorePicker = document.activeElement === container.querySelector(".obs-party-picker");
+  container._obsFollow = callbacks.onFollowAgent;
   const isPublic = live && live.projection === "public";
   const orgs = isPublic && Array.isArray(live.organizations) ? live.organizations.slice(0, 20) : [];
   const agreements = isPublic && Array.isArray(live.public_agreements) ? live.public_agreements.slice(0, 40) : [];
@@ -377,7 +377,7 @@ export function renderInstitutions(container, live, callbacks = {}) {
         .map((p) => {
           if (!p || typeof p !== "object") return null;
           const kind = p.kind === "org" ? "org" : p.kind === "agent" ? "agent" : "";
-          const label = safeText(p.label, 48);
+          const label = safeText(p.label, kind === "org" ? 64 : 32);
           return kind && label ? { kind, label } : null;
         })
         .filter(Boolean);
@@ -391,90 +391,80 @@ export function renderInstitutions(container, live, callbacks = {}) {
     })
     .filter(Boolean);
 
+  const signature = JSON.stringify([live?.world_id, cleanOrgs, cleanAgreements, !!callbacks.onFollowAgent]);
+  if (container._obsInstitutions === signature && container.firstChild) return;
+  container._obsInstitutions = signature;
+  container.replaceChildren();
+  container._obsPartyKey = undefined;
   if (!cleanOrgs.length && !cleanAgreements.length) {
     container.append(h("p", "obs-empty", "No active public institutions or diplomatic agreements projected yet."));
     return;
   }
 
-  // Build SVG relationship graph nodes (orgs + agreement-linked agents)
-  const nodeMap = new Map();
-  for (const o of cleanOrgs) nodeMap.set(`org:${o.name}`, { key: `org:${o.name}`, kind: "org", label: o.name });
+  // A pact joins every public party to one agreement. A pairwise diagram
+  // would invent bilateral agreements or drop the third and later parties.
+  const parties = new Map();
   for (const ag of cleanAgreements) {
-    for (const p of ag.parties) {
-      const k = `${p.kind}:${p.label}`;
-      if (!nodeMap.has(k)) nodeMap.set(k, { key: k, kind: p.kind, label: p.label });
-    }
+    for (const p of ag.parties) parties.set(JSON.stringify([p.kind, p.label]), p);
   }
-  const graphNodes = Array.from(nodeMap.values());
-  const W = 560;
-  const H = Math.max(210, Math.min(340, 150 + graphNodes.length * 22));
-  const cx = W / 2;
-  const cy = H / 2;
-  const rx = Math.min(200, W * 0.36);
-  const ry = Math.min(115, H * 0.35);
-  const coords = new Map();
-  graphNodes.forEach((nd, i) => {
-    const angle = (i / Math.max(1, graphNodes.length)) * Math.PI * 2 - Math.PI / 2;
-    coords.set(nd.key, {
-      x: graphNodes.length === 1 ? cx : cx + Math.cos(angle) * rx,
-      y: graphNodes.length === 1 ? cy : cy + Math.sin(angle) * ry,
+  const keys = [...parties.keys()];
+  const picker = h("select", "obs-party-picker");
+  picker.setAttribute("aria-label", "Filter agreements by public party");
+  picker.append(h("option", "", "All public parties"));
+  for (const p of parties.values()) {
+    picker.append(h("option", "", (p.kind === "org" ? "Institution · " : "Agent · ") + p.label));
+  }
+  picker.selectedIndex = keys.indexOf(previousKey) + 1;
+  const count = h("p", "obs-scrubber-meta");
+  count.setAttribute("role", "status");
+  const graph = h("div", "obs-pact-graph");
+  graph.setAttribute("role", "region");
+  graph.setAttribute("aria-label", "Public agreement relationships");
+  graph.tabIndex = 0;
+  const rows = [];
+  function showParties() {
+    container._obsPartyKey = keys[picker.selectedIndex - 1];
+    const selected = parties.get(container._obsPartyKey);
+    graph.replaceChildren();
+    let shown = 0;
+    cleanAgreements.forEach((ag, index) => {
+      const matches = !selected || ag.parties.some(p => selected.kind === p.kind && selected.label === p.label);
+      rows[index].hidden = !matches;
+      if (!matches) return;
+      shown++;
+      const pact = h("section", "obs-pact");
+      pact.style.setProperty("--pact-color", AGREEMENT_COLORS[ag.type] || "#8cb8c8");
+      const heading = h("strong", "", ag.type.replace(/_/g, " "));
+      const dates = [];
+      if (ag.formed !== null) dates.push("Formed C" + ag.formed);
+      if (ag.expires !== null) dates.push("Expires C" + ag.expires);
+      pact.append(heading);
+      if (dates.length) pact.append(h("span", "obs-pact-dates", dates.join(" · ")));
+      const branches = h("ul", "obs-pact-parties");
+      for (const [i, p] of ag.parties.entries()) {
+        const row = h("li", "obs-pact-party");
+        const connector = svgEl("svg", { class: "obs-rel-svg", viewBox: "0 0 32 40", preserveAspectRatio: "none", "aria-hidden": "true" });
+        connector.append(svgEl("path", {
+          d: i === ag.parties.length - 1 ? "M8 0 V12 Q8 20 16 20 H30" : "M8 0 V40 M8 20 H30",
+          fill: "none", stroke: "currentColor", "stroke-width": 1.5,
+        }));
+        row.append(connector, h("span", "obs-party-kind", p.kind === "org" ? "Institution" : "Agent"), h("strong", "", p.label));
+        branches.append(row);
+      }
+      pact.append(branches);
+      graph.append(pact);
     });
-  });
-
-  const svg = svgEl("svg", {
-    class: "obs-rel-svg",
-    viewBox: `0 0 ${W} ${H}`,
-    role: "img",
-    "aria-label": `Public institutions and agreements graph: ${cleanOrgs.length} organizations, ${cleanAgreements.length} active public agreements.`,
-  });
-
-  // Edges
-  for (const ag of cleanAgreements) {
-    const col = AGREEMENT_COLORS[ag.type] || "#8cb8c8";
-    const p0 = coords.get(`${ag.parties[0].kind}:${ag.parties[0].label}`);
-    const p1 = coords.get(`${ag.parties[1].kind}:${ag.parties[1].label}`);
-    if (!p0 || !p1) continue;
-    const line = svgEl("line", {
-      x1: p0.x.toFixed(1), y1: p0.y.toFixed(1),
-      x2: p1.x.toFixed(1), y2: p1.y.toFixed(1),
-      stroke: col, "stroke-width": "2.2",
-      "stroke-dasharray": ag.type === "NON_AGGRESSION" ? "5 3" : undefined,
-    });
-    line.append(svgEl("title", null, `${ag.type}: ${ag.parties.map((p) => p.label).join(" ↔ ")}`));
-    svg.append(line);
-    const mx = (p0.x + p1.x) / 2;
-    const my = (p0.y + p1.y) / 2 - 5;
-    svg.append(svgEl("text", {
-      x: mx.toFixed(1), y: my.toFixed(1), "text-anchor": "middle",
-      fill: col, "font-size": "8.5", "font-weight": "600",
-      "font-family": "ui-monospace, SFMono-Regular, Menlo, monospace",
-    }, ag.type.replace(/_/g, " ")));
+    count.textContent = shown + " of " + cleanAgreements.length + " public agreements · Latest snapshot";
   }
-
-  // Nodes
-  for (const nd of graphNodes) {
-    const pt = coords.get(nd.key);
-    const g = svgEl("g", { transform: `translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)})` });
-    if (nd.kind === "org") {
-      g.append(svgEl("rect", {
-        x: "-58", y: "-16", width: "116", height: "32", rx: "6",
-        fill: "#161b20", stroke: "#3ddcff", "stroke-width": "1.6",
-      }));
-    } else {
-      g.append(svgEl("ellipse", {
-        cx: "0", cy: "0", rx: "48", ry: "15",
-        fill: "#161b20", stroke: "#d4b68a", "stroke-width": "1.5",
-      }));
-    }
-    const lbl = nd.label.length > 16 ? nd.label.slice(0, 15) + "…" : nd.label;
-    g.append(svgEl("text", {
-      x: "0", y: "4", "text-anchor": "middle",
-      fill: "#f0eae0", "font-size": "10", "font-weight": "600",
-      "font-family": "ui-monospace, SFMono-Regular, Menlo, monospace",
-    }, lbl));
-    svg.append(g);
+  picker.addEventListener("change", showParties);
+  if (cleanAgreements.length) container.append(picker, count, graph);
+  function followButton(label) {
+    const button = h("button", "watch-handle-btn", label);
+    button.type = "button";
+    button.setAttribute("aria-label", "Follow " + label);
+    button.addEventListener("click", () => container._obsFollow?.(label));
+    return button;
   }
-  container.append(svg);
 
   // Accessible HTML table for Organizations & Offices
   if (cleanOrgs.length) {
@@ -506,7 +496,10 @@ export function renderInstitutions(container, live, callbacks = {}) {
           const txt = off.status === "OCCUPIED"
             ? `${off.title} (${off.holder ? off.holder : "occupied"})`
             : `${off.title} (vacant)`;
-          ul.append(h("li", "", txt));
+          const item = h("li");
+          if (off.holder && callbacks.onFollowAgent) item.append(off.title + " · ", followButton(off.holder));
+          else item.textContent = txt;
+          ul.append(item);
         }
         offTd.append(ul);
       } else {
@@ -538,20 +531,20 @@ export function renderInstitutions(container, live, callbacks = {}) {
     const tbody = h("tbody");
     for (const ag of cleanAgreements) {
       const tr = h("tr");
+      rows.push(tr);
       tr.append(h("td", "", ag.type.replace(/_/g, " ")));
-      const pTd = h("td");
+      const partyCell = h("td");
+      const pTd = h("div", "obs-party-list");
       ag.parties.forEach((p, idx) => {
-        if (idx > 0) pTd.append(document.createTextNode(" ↔ "));
+        if (idx > 0) pTd.append(document.createTextNode(", "));
         if (p.kind === "agent" && callbacks.onFollowAgent) {
-          const b = h("button", "watch-handle-btn", p.label);
-          b.type = "button";
-          b.addEventListener("click", () => callbacks.onFollowAgent(p.label));
-          pTd.append(b);
+          pTd.append(followButton(p.label));
         } else {
           pTd.append(h("span", "", p.label));
         }
       });
-      tr.append(pTd);
+      partyCell.append(pTd);
+      tr.append(partyCell);
       tr.append(h("td", "", ag.formed !== null ? `C${ag.formed}` : "—"));
       tr.append(h("td", "", ag.expires !== null ? `C${ag.expires}` : "—"));
       tbody.append(tr);
@@ -559,6 +552,55 @@ export function renderInstitutions(container, live, callbacks = {}) {
     tbl.append(tbody);
     tblWrap.append(tbl);
     container.append(tblWrap);
+  }
+  for (const table of container.querySelectorAll(".obs-table")) {
+    const headers = [...table.querySelectorAll("th")];
+    for (const row of table.querySelectorAll("tbody tr")) {
+      [...row.cells].forEach((cell, i) => cell.dataset.column = headers[i].textContent);
+    }
+  }
+  if (cleanAgreements.length) {
+    showParties();
+    if (restorePicker) picker.focus({ preventScroll: true });
+  }
+}
+
+function priorSequence(ev) {
+  const ref = /^event\.(\d+)$/i.exec(String(ev.caused_by || ""));
+  const parent = ref ? Number(ref[1]) : null;
+  return Number.isSafeInteger(parent) && parent > 0 && parent < ev.sequence ? parent : null;
+}
+
+// Follow only explicit references within this filtered public projection.
+// Strictly decreasing sequence numbers prevent loops and future disclosure.
+function appendContext(card, selected, records) {
+  const prior = [];
+  let cursor = selected;
+  let parent = priorSequence(cursor);
+  while (parent !== null && prior.length < 3) {
+    const match = records.get(parent);
+    if (!match) break;
+    cursor = match;
+    prior.unshift(cursor);
+    parent = priorSequence(cursor);
+  }
+  if (parent !== null) {
+    card.append(h("p", "obs-replay-facts", prior.length === 3
+      ? "Showing the three nearest linked records."
+      : "An earlier link could not be resolved in this view."));
+  }
+  if (prior.length) {
+    const steps = h("ol", "obs-linked-steps");
+    steps.setAttribute("aria-label", "Linked public records, oldest first");
+    for (const ev of prior) {
+      const step = h("li", "");
+      step.append(h("strong", "", "#" + ev.sequence + " "), safeText(ev.line, 200));
+      steps.append(step);
+    }
+    card.append(h("p", "obs-replay-facts", "Linked earlier events"), steps);
+  } else if (!selected.caused_by) {
+    const summary = safeText(selected.cause_summary, 120);
+    if (summary) card.append(h("p", "obs-replay-facts", "Cause: " + summary));
   }
 }
 
@@ -573,28 +615,63 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
   const live = opts.live || null;
   const rooms = live && Array.isArray(live.rooms) ? live.rooms : [];
   const rNames = roomNameMap(rooms);
-  const allEvents = (Array.isArray(opts.events) ? opts.events : [])
-    .filter((e) => e && typeof e === "object" && Number.isSafeInteger(e.sequence) && e.sequence > 0 && safeText(e.line, 240));
-  const sortedAsc = [...allEvents].sort((a, b) => a.sequence - b.sequence);
-  const sortedDesc = [...sortedAsc].reverse();
-
   const filter = opts.filter || "all";
   const follow = opts.follow || null;
   const focusRoomId = String(opts.focusRoomId || "");
   const replaySeq = Number.isSafeInteger(opts.replaySeq) ? opts.replaySeq : null;
   const highlightSeq = Number.isSafeInteger(opts.highlightSeq) ? opts.highlightSeq : null;
 
-  // Persistent shell so <input type="range"> stays mounted across onScrub updates.
+  // Apply one predicate to the controls, comparison and rows. Ambient pulses
+  // are not ledger events and can share a sequence with a real deed.
+  const sortedAsc = (Array.isArray(opts.events) ? opts.events : []).filter((ev) => {
+    if (!ev || ev.event_source === "pulse" || ev.synthetic_id ||
+        !Number.isSafeInteger(ev.sequence) || ev.sequence <= 0 || !safeText(ev.line, 240)) return false;
+    if (filter === "notable") return ev.tier === "MAJOR" || ev.tier === "NOTABLE";
+    if (filter === "followed") {
+      if (!follow || !follow.id) return false;
+      return follow.kind === "agent" ? ev.actor_label === follow.id : ev.room_id === follow.id;
+    }
+    if (filter === "site") return Boolean(focusRoomId && ev.room_id === focusRoomId);
+    return true;
+  }).sort((a, b) => a.sequence - b.sequence);
+
+  // Keep interactive nodes mounted across polls and keyboard input.
   let shell = container._obsTimelineShell;
   if (!shell || !container.contains || !container.contains(shell.root)) {
     container.replaceChildren();
     const root = h("div", "obs-timeline-root");
     const filterSlot = h("div", "obs-filter-bar");
-    filterSlot.setAttribute("role", "toolbar");
+    filterSlot.setAttribute("role", "group");
     filterSlot.setAttribute("aria-label", "History timeline filters");
+
+    const filters = new Map();
+    for (const [key, label] of [["all", "All"], ["notable", "Major & Notable"], ["followed", "Followed"], ["site", "Current Site"]]) {
+      const b = h("button", "obs-pill", label);
+      b.type = "button";
+      b.addEventListener("click", () => container._obsTimelineState.callbacks.onFilter?.(key));
+      filters.set(key, b);
+      filterSlot.append(b);
+    }
+    const loadBtn = h("button", "obs-pill obs-pill-action", "Fetch filtered history");
+    loadBtn.type = "button";
+    loadBtn.addEventListener("click", () => {
+      const st = container._obsTimelineState;
+      if (loadBtn.getAttribute("aria-disabled") !== "true") st.callbacks.onLoadFiltered?.(st.filter);
+    });
+    filterSlot.append(loadBtn);
 
     const scrubWrap = h("div", "obs-scrubber");
     const scrubHead = h("div", "obs-scrubber-head");
+    const meta = h("span", "obs-scrubber-meta");
+    const retBtn = h("button", "btn obs-return-live", "Return to Live");
+    retBtn.type = "button";
+    retBtn.addEventListener("click", () => {
+      const st = container._obsTimelineState;
+      if (st.sortedAsc.length) slider.focus();
+      else filters.get(st.filter)?.focus();
+      st.callbacks.onReturnToLive?.();
+    });
+    scrubHead.append(meta, retBtn);
     const ctrlRow = h("div", "obs-scrubber-ctrls");
 
     const prevBtn = h("button", "obs-pill", "← Earlier");
@@ -602,7 +679,7 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
     prevBtn.addEventListener("click", () => {
       const st = container._obsTimelineState;
       if (!st || !st.sortedAsc.length) return;
-      const target = st.sortedAsc[Math.max(0, st.curIdx - 1)];
+      const target = st.sortedAsc[st.previous];
       if (target && st.callbacks.onScrub) st.callbacks.onScrub(target.sequence, target);
     });
 
@@ -623,12 +700,8 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
     nextBtn.addEventListener("click", () => {
       const st = container._obsTimelineState;
       if (!st || !st.sortedAsc.length) return;
-      if (st.curIdx + 1 >= st.sortedAsc.length - 1) {
-        if (st.callbacks.onReturnToLive) st.callbacks.onReturnToLive();
-      } else {
-        const target = st.sortedAsc[st.curIdx + 1];
-        if (target && st.callbacks.onScrub) st.callbacks.onScrub(target.sequence, target);
-      }
+      const target = st.sortedAsc[st.next];
+      if (target) st.callbacks.onScrub?.(target.sequence, target);
     });
 
     ctrlRow.append(prevBtn, slider, nextBtn);
@@ -636,97 +709,89 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
     scrubWrap.append(scrubHead, ctrlRow, replayCardSlot);
 
     const listSlot = h("div", "obs-timeline-list-slot");
-    root.append(filterSlot, scrubWrap, listSlot);
+    const evidence = h("details", "obs-evidence");
+    const comparison = h("div", "obs-comparison");
+    evidence.append(h("summary", "", "Compare public records"), comparison);
+    root.append(filterSlot, scrubWrap, evidence, listSlot);
     container.append(root);
-    shell = { root, filterSlot, scrubHead, ctrlRow, prevBtn, slider, nextBtn, replayCardSlot, listSlot };
+    shell = { root, filters, loadBtn, meta, retBtn, ctrlRow, prevBtn, slider, nextBtn, replayCardSlot, listSlot, evidence, comparison };
     container._obsTimelineShell = shell;
   }
 
-  let curIdx = sortedAsc.length > 0 ? sortedAsc.length - 1 : 0;
-  if (replaySeq !== null && sortedAsc.length > 0) {
-    const found = sortedAsc.findIndex((e) => e.sequence >= replaySeq);
-    curIdx = found >= 0 ? found : sortedAsc.length - 1;
+  // A sparse filter may exclude the selected event. Never label a different
+  // record as the requested historical snapshot, or display a later deed.
+  const last = sortedAsc.length - 1;
+  const cutoff = replaySeq ?? Infinity;
+  const at = sortedAsc.findLastIndex((ev) => ev.sequence <= cutoff);
+  // A duplicate sequence is ambiguous, even if one copy arrived first.
+  const records = new Map();
+  for (let i = 0; i <= at; i++) {
+    const ev = sortedAsc[i];
+    records.set(ev.sequence, records.has(ev.sequence) ? null : ev);
   }
-  container._obsTimelineState = { sortedAsc, curIdx, callbacks };
+  const exact = at >= 0 && sortedAsc[at].sequence === cutoff;
+  const previous = exact || replaySeq === null ? at - 1 : at;
+  const next = at + 1;
+  container._obsTimelineState = { sortedAsc, previous, next, callbacks, filter };
+  for (const [key, b] of shell.filters) b.setAttribute("aria-pressed", String(filter === key));
+  shell.loadBtn.hidden = !callbacks.onLoadFiltered;
+  shell.loadBtn.setAttribute("aria-disabled", String(!!opts.loading || !!opts.exhausted ||
+    (filter === "site" && !focusRoomId) || (filter === "followed" && !follow?.id)));
+  shell.loadBtn.textContent = opts.loading ? "Loading history…" : opts.exhausted ? "History limit reached" : "Fetch filtered history";
 
-  // Update filter pills
-  shell.filterSlot.replaceChildren();
-  const pills = [
-    ["all", "All"],
-    ["notable", "Major & Notable"],
-    ["followed", "Followed"],
-    ["site", "Current Site"],
-  ];
-  for (const [key, label] of pills) {
-    const b = h("button", "obs-pill", label);
-    b.type = "button";
-    b.setAttribute("aria-pressed", filter === key ? "true" : "false");
-    b.addEventListener("click", () => { if (callbacks.onFilter) callbacks.onFilter(key); });
-    shell.filterSlot.append(b);
-  }
-  if (callbacks.onLoadFiltered) {
-    const loadBtn = h("button", "obs-pill obs-pill-action", "Fetch filtered history");
-    loadBtn.type = "button";
-    loadBtn.disabled = !!opts.loading;
-    loadBtn.addEventListener("click", () => callbacks.onLoadFiltered(filter));
-    shell.filterSlot.append(loadBtn);
-  }
-
-  // Update scrubber header & in-place slider bounds/value
-  shell.scrubHead.replaceChildren();
-  const span = live && live.history_span ? live.history_span : null;
+  const span = live?.history_span;
   const spanLabel = span && Number.isSafeInteger(span.min_sequence) && Number.isSafeInteger(span.max_sequence)
-    ? `Public span: seq ${span.min_sequence}–${span.max_sequence} (cycles ${span.min_cycle}–${span.max_cycle})`
-    : `Loaded ${sortedAsc.length} public events`;
-  shell.scrubHead.append(h("span", "obs-scrubber-meta", spanLabel));
-
-  if (replaySeq !== null) {
-    const retBtn = h("button", "btn obs-return-live", "Return to Live");
-    retBtn.type = "button";
-    retBtn.addEventListener("click", () => { if (callbacks.onReturnToLive) callbacks.onReturnToLive(); });
-    shell.scrubHead.append(retBtn);
-  }
-
-  shell.ctrlRow.hidden = sortedAsc.length === 0;
+    ? `Public span: seq ${span.min_sequence}–${span.max_sequence} · ` : "";
+  shell.meta.textContent = spanLabel + `${sortedAsc.length} matching records loaded` +
+    (replaySeq !== null ? ` · Through #${replaySeq}` : "");
+  shell.retBtn.hidden = replaySeq === null;
+  shell.ctrlRow.hidden = last < 0;
   shell.replayCardSlot.replaceChildren();
-  if (sortedAsc.length > 0) {
-    shell.prevBtn.disabled = curIdx <= 0;
-    shell.nextBtn.disabled = replaySeq === null || curIdx >= sortedAsc.length - 1;
+  if (last >= 0) {
+    shell.prevBtn.disabled = previous < 0;
+    shell.nextBtn.disabled = next > last;
     shell.slider.min = "0";
     shell.slider.max = String(Math.max(0, sortedAsc.length - 1));
-    shell.slider.value = String(curIdx);
+    shell.slider.value = String(Math.max(at, 0));
+    shell.slider.setAttribute("aria-valuetext", exact || replaySeq === null
+      ? `Public sequence ${sortedAsc[at].sequence}, ${at + 1} of ${last + 1}`
+      : `No matching record at sequence ${replaySeq}`);
 
     if (replaySeq !== null) {
-      const snapEv = sortedAsc[curIdx];
+      const snapEv = exact ? sortedAsc[at] : null;
       if (snapEv) {
         const card = h("div", "obs-replay-card");
-        card.append(h("strong", "", `HISTORICAL · Cycle ${snapEv.cycle ?? "—"} · Seq ${snapEv.sequence}`));
-        card.append(h("p", "", safeText(snapEv.line, 200)));
+        card.append(h("strong", "", `HISTORICAL · Cycle ${Number.isSafeInteger(snapEv.cycle) ? snapEv.cycle : "—"} · Seq ${snapEv.sequence}`));
+        appendContext(card, snapEv, records);
+        card.append(h("p", "obs-selected-event", safeText(snapEv.line, 240)));
         const bits = [];
         if (snapEv.actor_label) bits.push(`Actor: ${safeText(snapEv.actor_label, 32)}`);
         if (snapEv.room_id && rNames.has(snapEv.room_id)) bits.push(`Site: ${rNames.get(snapEv.room_id)}`);
-        if (snapEv.consequence) bits.push(`Consequence: ${safeText(snapEv.consequence, 140)}`);
+        const outcome = safeText(snapEv.consequence, 180);
+        card.append(h("p", "obs-outcome", outcome ? "Consequence: " + outcome : "No public consequence recorded."));
         if (bits.length) card.append(h("p", "obs-replay-facts", bits.join(" · ")));
         shell.replayCardSlot.append(card);
       }
     }
   }
 
-  // Filter events for timeline list
+  const filtered = sortedAsc.slice(0, at + 1).reverse();
+  shell.evidence.hidden = filtered.length < 2;
+  shell.comparison.replaceChildren();
+  if (filtered.length >= 2) {
+    for (const [label, ev] of [["Earliest", sortedAsc[0]], ["Latest", sortedAsc[at]]]) {
+      const line = h("p", "");
+      line.append(h("strong", "", `${label} · #${ev.sequence} `), safeText(ev.line, 200));
+      const consequence = safeText(ev.consequence, 140);
+      if (consequence) line.append(` Consequence: ${consequence}`);
+      shell.comparison.append(line);
+    }
+    shell.comparison.append(h("p", "obs-scrubber-meta",
+      `${filtered.length} matching public records through #${sortedAsc[at].sequence}. Gaps may exist. Order alone does not establish cause.`));
+  }
+  const active = document.activeElement;
+  const focusedRow = shell.listSlot.contains(active) ? active?.closest?.("[data-sequence]") : null;
   shell.listSlot.replaceChildren();
-  const filtered = sortedDesc.filter((ev) => {
-    if (replaySeq !== null && ev.sequence > replaySeq) return false;
-    if (filter === "notable") return ev.tier === "MAJOR" || ev.tier === "NOTABLE";
-    if (filter === "followed") {
-      if (!follow) return false;
-      return follow.kind === "agent" ? ev.actor_label === follow.id : ev.room_id === follow.id;
-    }
-    if (filter === "site") {
-      return Boolean(focusRoomId && ev.room_id === focusRoomId);
-    }
-    return true;
-  });
-
   if (!filtered.length) {
     const emptyMsg = filter === "followed" && !follow
       ? "Follow an agent or site to filter this timeline."
@@ -734,6 +799,7 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
         ? "Select a public site on the map to filter this timeline."
         : "No public events match this filter yet.";
     shell.listSlot.append(h("p", "obs-empty", emptyMsg));
+    if (focusedRow) shell.filters.get(filter)?.focus();
     return;
   }
 
@@ -745,13 +811,23 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
     li.setAttribute("data-sequence", String(ev.sequence));
 
     const meta = h("div", "obs-tl-meta");
-    meta.append(h("span", `obs-tier-badge is-${tier}`, ev.tier || "NORMAL"));
-    meta.append(h("span", "", `C${ev.cycle ?? 0} · #${ev.sequence}`));
+    meta.append(h("span", `obs-tier-badge is-${tier}`, tier.toUpperCase()));
+    meta.append(h("span", "", `C${Number.isSafeInteger(ev.cycle) ? ev.cycle : "—"} · #${ev.sequence}`));
     const siteName = ev.room_id ? rNames.get(ev.room_id) : "";
     if (siteName) meta.append(h("span", "", siteName));
     if (ev.actor_label) {
       const act = safeText(ev.actor_label, 32);
       if (act) meta.append(h("span", "", act));
+    }
+    if (callbacks.onScrub) {
+      const inspect = h("button", "obs-pill obs-inspect", "Inspect");
+      inspect.type = "button";
+      inspect.setAttribute("aria-label", `Inspect public sequence ${ev.sequence}`);
+      inspect.addEventListener("click", () => {
+        shell.slider.focus();
+        callbacks.onScrub(ev.sequence, ev);
+      });
+      meta.append(inspect);
     }
     li.append(meta);
 
@@ -759,28 +835,31 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
     const conseq = safeText(ev.consequence, 180);
     if (conseq) li.append(h("p", "obs-tl-conseq", `Consequence: ${conseq}`));
 
-    const cause = safeText(ev.caused_by || ev.cause_text || ev.cause, 80, true);
-    if (cause) {
-      const causeSum = safeText(ev.cause_summary, 120);
-      const isRawEventRef = /^event\.\d+$/i.test(cause);
-      const visibleCauseLabel = causeSum
-        ? `Cause: ${causeSum}`
-        : isRawEventRef
-          ? "Cause: Linked prior public event"
-          : `Cause: ${cause}`;
-      const causeBtn = h("button", "watch-cause obs-cause-btn", visibleCauseLabel);
+    // Only an explicit prior ledger reference supports a jump. Display
+    // other public descriptions as text, without inert buttons or raw IDs.
+    const parent = priorSequence(ev);
+    const summary = !ev.caused_by || records.get(parent) ? safeText(ev.cause_summary, 120) : "";
+    if (records.get(parent) && callbacks.onJumpToSequence) {
+      const causeBtn = h("button", "watch-cause obs-cause-btn", `Cause: ${summary || "Linked prior public event"}`);
       causeBtn.type = "button";
-      causeBtn.setAttribute("data-cause", cause);
-      causeBtn.addEventListener("click", () => {
-        const m = /^event\.(\d+)$/i.exec(cause);
-        if (m && callbacks.onJumpToSequence) callbacks.onJumpToSequence(Number(m[1]));
-      });
+      causeBtn.addEventListener("click", () => callbacks.onJumpToSequence(parent));
       li.append(causeBtn);
+    } else if (parent !== null && !records.get(parent)) {
+      li.append(h("p", "obs-tl-conseq", "Earlier link unavailable in this view."));
+    } else {
+      const description = summary || safeText(ev.caused_by || ev.cause_text || ev.cause, 80);
+      if (description) li.append(h("p", "obs-tl-conseq", `Cause: ${description}`));
     }
 
     list.append(li);
   }
   shell.listSlot.append(list);
+  if (focusedRow) {
+    const seq = focusedRow.getAttribute("data-sequence");
+    const selector = active.classList.contains("obs-inspect") ? ".obs-inspect" : ".obs-cause-btn";
+    const replacement = list.querySelector(`[data-sequence="${seq}"] ${selector}`);
+    (replacement || shell.slider).focus({ preventScroll: true });
+  }
 }
 
 window.NoemaWatchObservatory = {

@@ -97,7 +97,7 @@ export function roomOverlayHtml(): string {
       <div class="room-frame" id="watch-room-frame" data-label-mode="focus" tabindex="0" role="region"
         aria-label="3D Place view. Drag to orbit, scroll to zoom, 1/2/3 camera, L labels, Esc to return to World Overview.">
         <canvas id="watch-room-gl" aria-hidden="true"></canvas>
-        <div class="room3d-labels" id="watch-room-labels" aria-hidden="true"></div>
+        <div class="room3d-labels" id="watch-room-labels"></div>
         <p class="room3d-help" id="watch-room-help" aria-hidden="true">Drag to turn · scroll to zoom · 1/2/3 camera · L labels · Esc to exit</p>
         <div class="room-stage-ctrls" id="watch-room-stage-ctrls" role="toolbar" aria-label="Room view display controls">
           <div class="room-stage-group" role="group" aria-label="Room labels">
@@ -567,6 +567,7 @@ body.is-room-open{overflow:hidden}
   color:var(--ink);font:600 .68rem/1.15 var(--font-mono);white-space:nowrap;
   transition:border-color .15s var(--ease),box-shadow .15s var(--ease);
 }
+.room3d-agent-label:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .room3d-agent-label:hover,.room3d-agent-label.is-followed{
   border-color:var(--color-state-active);
   box-shadow:0 0 0 1px color-mix(in srgb,var(--color-state-active) 36%,transparent),0 8px 20px -6px rgb(0 0 0/.9);
@@ -777,6 +778,28 @@ body.is-room-open{overflow:hidden}
 .obs-table th{color:#b2beca;font-weight:600;background:#161b20}
 .obs-table-sub{margin-top:.2rem;color:#b2beca;font-size:.7rem}
 .obs-office-list{margin:0;padding-left:1rem}
+#watch-institutions-panel{container-type:inline-size;overflow-wrap:anywhere}
+.obs-party-picker{width:100%;min-width:0;min-height:44px;color:#ebf2f6;background:#10171d;border:1px solid #476574;border-radius:.4rem;padding:.4rem;font:inherit}
+.obs-pact-graph{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:.75rem;max-height:26rem;overflow:auto}
+.obs-pact{min-width:0;padding:.6rem;background:#10161b;border-top:2px solid var(--pact-color);font:.8rem/1.4 var(--font-body,sans-serif)}
+.obs-pact>strong{color:var(--pact-color);letter-spacing:.06em}
+.obs-pact-dates{display:block;color:#bdcbd5;font:.72rem/1.5 var(--font-mono)}
+.obs-pact-parties{list-style:none;margin:.45rem 0 0;padding:0}
+.obs-pact-party{display:grid;grid-template-columns:2rem 5.2rem minmax(0,1fr);min-height:2.5rem;align-items:center}
+.obs-pact-party .obs-rel-svg{width:100%;height:100%;align-self:stretch;color:var(--pact-color);background:none}
+.obs-party-kind{color:#bccad3;font:.69rem var(--font-mono)}
+.obs-table .watch-handle-btn{min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.obs-table tr[hidden]{display:none}
+@container (max-width:34rem){
+  .obs-table,.obs-table tbody,.obs-table caption,.obs-table tr{display:block}
+  .obs-table thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .obs-table tr{padding:.4rem 0;border-top:1px solid var(--line)}
+  .obs-table td{display:grid;grid-template-columns:5.4rem minmax(0,1fr);padding:.22rem 0;border:0;align-items:baseline}
+  .obs-table td::before{content:attr(data-column);color:#a3b8c5;font-size:.69rem}
+  .obs-table td>*{grid-column:2}
+  .obs-table .obs-office-list{padding:0;list-style:none}
+}
+
 .obs-filter-bar{display:flex;flex-wrap:wrap;gap:.35rem;margin:.35rem 0 .5rem}
 .obs-pill{
   cursor:pointer;min-height:44px;padding:.35rem .72rem;border:1px solid var(--line);border-radius:var(--r-md,8px);
@@ -792,6 +815,12 @@ body.is-room-open{overflow:hidden}
 .obs-scrubber-ctrls{display:flex;align-items:center;gap:.5rem}
 .obs-range{flex:1;min-height:44px;accent-color:#3ddcff}
 .obs-replay-card{margin-top:.45rem;padding:.45rem .6rem;border-left:3px solid #ffb020;background:#0e1114;color:#f0eae0;font:.76rem/1.4 var(--font-mono)}
+.obs-replay-card{overflow-wrap:anywhere}
+.obs-linked-steps{list-style:none;margin:.5rem 0;padding:0 0 0 .7rem;border-left:2px solid #61778b;color:#c0cbd5}
+.obs-linked-steps li+li{margin-top:.35rem}
+.obs-linked-steps strong{color:#85dcf2}
+.obs-selected-event{font:600 .9rem/1.4 var(--font-body, sans-serif)}
+.obs-outcome{color:#8de4d0}
 .obs-replay-card p{margin:.2rem 0 0}
 .obs-replay-facts{color:#b8c4d0;font-size:.72rem}
 .obs-timeline-list{margin:0;padding:0;list-style:none;display:grid;gap:.45rem}

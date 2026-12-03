@@ -1,3 +1,6 @@
+import { crossesLabel, crossesStem, residentStem } from "./watch-room-leaders.js";
+import { craneTruss, gateApproach, markerHeight } from "./watch-edge-architecture.js";
+import { arrivalPose, roomPositions } from "./watch-room-blocking.js";
 /**
  * WATCH Full-Screen Cutaway 3D Room Diorama Renderer (Noema-Specs specify/watch-single-3d-stage.md D7).
  * Lazy-loaded as /assets/watch-room-stage.js (sharing /assets/three-vendor.js) ONLY when a spectator
@@ -6,6 +9,7 @@
  * wall trace plaques, hero-table.jpg-inspired automaton rigs, verb VFX, resident speech bubbles,
  * and smooth close-up Agent-Follow camera.
  */
+import { automatonFrame, ironwork, overviewRoleKind } from "./watch-stage-ironwork";
 import {
   ACESFilmicToneMapping,
   AdditiveBlending,
@@ -95,6 +99,26 @@ function normKey(s) {
   return String(s || "").trim().toLowerCase();
 }
 
+// Bake the cornice spill into wall UVs. Both walls share one map and need
+// no extra lights or transparent planes. The cove sits 0.34 m below the cap.
+function makeCoveSpill() {
+  const c = makeCanvas(1, 128);
+  if (!c) return null;
+  const { canvas, ctx2d: ctx } = c;
+  const source = 0.34 / WALL_H;
+  const wash = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  wash.addColorStop(0, "#17100a");
+  wash.addColorStop(source, "#ae8455");
+  wash.addColorStop(source + 0.07, "#705137");
+  wash.addColorStop(0.4, "#33251b");
+  wash.addColorStop(0.85, "#000000");
+  ctx.fillStyle = wash;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  return texture;
+}
+
 /** Velvety multi-stop radial glow halo texture for ground rings, lanterns, and beams. */
 function makeHaloTexture() {
   const c = makeCanvas(128, 128);
@@ -169,6 +193,189 @@ function roomTheme(roomId) {
   if (s.includes("vault")) return { kind: "vault", matKind: "diamond", accent: 0x3ddcff, sec: 0xff9e30, hearthHex: 0x52c8ea, hearthInt: 3.1, floorTint: 0x263546, wallTint: 0x202d3c };
   if (s.includes("outer")) return { kind: "outer", matKind: "basalt", accent: 0x9b6dff, sec: 0xffb020, hearthHex: 0xffae48, hearthInt: 3.4, floorTint: 0x293748, wallTint: 0x223040 };
   return { kind: "frontier", matKind: "basalt", accent: 0x3ddcff, sec: 0x9b6dff, hearthHex: 0xffb450, hearthInt: 3.4, floorTint: 0x2a394b, wallTint: 0x233242 };
+}
+
+// Static architectural cut profiles, never occupancy, capacity or activity. The
+// repeated perimeter section identifies a district even in a close side view.
+const CORNICE = {
+  generator: [1.3, 1.3, 0.36, 1.3, 1.3, 0.36, 1.3, 1.3], // paired cooling fins
+  relay: [0.28, 0.62, 1.1, 1.86, 1.1, 0.62, 0.28], // aerial comb
+  archive: [0.72, 1.12, 1.12, 0.72, 0.72, 1.12, 1.12, 0.72], // codex banks
+  civic: [0.32, 0.58, 0.82, 1, 1.1, 1, 0.82, 0.58, 0.32], // pediment
+  transit: [0.92, 0.26, 0.26, 0.26, 0.92], // rail supports
+  foundry: [1.72, 1.72, 0.38, 0.38, 1.22, 1.22], // staggered flues
+  storage: [0.9, 0.9, 0.9, 0.38, 0.9, 0.9, 0.9], // paired bays
+  vault: [0.5, 0.5, 0.62, 0.62, 0.5, 0.5], // armored parapet
+  outer: [0.35, 0.66, 0.98, 1.3, 1.62], // sawtooth works
+  frontier: [1.6, 0.92, 0.44, 0.44, 0.92, 1.6], // gate posts
+};
+
+export function districtCornice(kind, unitBox, steel, trim) {
+  const profile = CORNICE[kind];
+  const count = 4 * profile.length;
+  const ribs = new InstancedMesh(unitBox, steel, count);
+  const crowns = new InstancedMesh(unitBox, trim, count);
+  const pose = new Object3D();
+  let index = 0;
+  for (const west of [false, true]) {
+    for (const side of [-1, 1]) {
+      const step = (west ? 2.48 : 2.94) / profile.length;
+      for (const [i, height] of profile.entries()) {
+        const along = side * ((west ? 4.3 : 5.1) + (i - (profile.length - 1) / 2) * step);
+        pose.position.set(west ? -HALF_W - WALL_T / 2 : along, WALL_H + height / 2,
+          west ? along : -HALF_D - WALL_T / 2);
+        pose.rotation.y = west ? Math.PI / 2 : 0;
+        pose.scale.set(step * 0.76, height, 0.46);
+        pose.updateMatrix();
+        ribs.setMatrixAt(index, pose.matrix);
+        pose.position.y = WALL_H + height;
+        pose.scale.set(step * 0.9, 0.065, 0.54);
+        pose.updateMatrix();
+        crowns.setMatrixAt(index++, pose.matrix);
+      }
+    }
+  }
+  ribs.raycast = crowns.raycast = () => {};
+  return [ribs, crowns];
+}
+
+// Structural parts only. The projecting knees, wall bays and girder ends are
+// outside the central portal spans. They do not participate in picking or status.
+export function districtFrame(kind, box) {
+  const parts = [];
+  const profile = CORNICE[kind];
+  const rand = mulberry32(hashHandle(kind) ^ 0x94821);
+  const steel = 0x536477, iron = 0x293745, bronze = 0xbd8451;
+  for (const west of [false, true]) {
+    const extent = west ? HALF_D : HALF_W;
+    const put = (u, y, offset, w, h, d, tint, lean = 0) =>
+      parts.push([west ? -HALF_W + offset : u, y, west ? u : -HALF_D + offset,
+        w, h, d, tint, west ? -Math.PI / 2 : 0, lean]);
+    for (const sign of [-1, 1]) {
+      for (const fraction of [0.4, 0.84]) {
+        const at = sign * extent * fraction;
+        // Stepped iron haunches and their bolted brass shoes.
+        for (let i = 0; i < 5; i++) {
+          put(at, 3.27 + i * 0.25, 0.23 + i * 0.105, 0.32, 0.25, 0.46 + i * 0.21,
+            i === 3 ? bronze : steel);
+        }
+        put(at, 4.57, 0.89, 0.45, 0.14, 1.84, iron);
+        put(at, 4.45, 1.63, 0.31, 0.16, 0.17, bronze);
+        put(at, 0.54, 0.23, 0.57, 1.08, 0.49, iron);
+        put(at, 1.08, 0.23, 0.61, 0.095, 0.52, steel);
+      }
+      // Recessed screens inherit the district's roof rhythm. Keep the
+      // profiles below the cove and clear of the pressure vent band.
+      const mid = sign * extent * 0.62;
+      const width = extent * 0.35;
+      for (let i = 0; i < profile.length; i++) {
+        const t = (i + 0.5) / profile.length - 0.5;
+        const h = 0.42 + profile[i] * 0.58;
+        put(mid + t * width, 3.78 - h / 2, 0.08, width / profile.length * 0.62, h, 0.14,
+          i % 3 === 1 ? steel : iron);
+      }
+      for (const s of [-1, 1]) {
+        put(mid + s * width * 0.25, 3.28, 0.19, Math.hypot(width / 2, 1.11),
+          0.085, 0.11, bronze, s * Math.atan2(1.11, width / 2));
+      }
+      put(mid, 3.9, 0.31, width + 0.52, 0.115, 0.62, steel);
+    }
+    // Sectioned sill plating along the cut edges. A few oxidized fasteners
+    // catch the warm key. Varying the tint by seed keeps it stable on reload.
+    for (let i = 0; i < 16; i++) {
+      const u = (i - 7.5) * extent / 8;
+      const face = (west ? ROOM_W : ROOM_D) + 0.5;
+      put(u, -0.56, face, extent / 8 - 0.04, 0.42, 0.12, rand() < 0.4 ? steel : iron);
+      put(u, -0.56, face + 0.08, extent / 8 - 0.19, 0.20, 0.07, iron);
+      put(u - 0.25, -0.56, face + 0.14, 0.088, 0.11, 0.08, rand() < 0.8 ? bronze : steel);
+    }
+  }
+  const batch = new InstancedMesh(box, new MeshStandardMaterial({
+    color: 0xffffff, roughness: 0.58, metalness: 0.39,
+  }), parts.length);
+  const pose = new Object3D();
+  parts.forEach(([x, y, z, w, h, d, tint, yaw, lean], i) => {
+    pose.position.set(x, y, z);
+    pose.rotation.set(0, yaw, lean);
+    pose.scale.set(w, h, d);
+    pose.updateMatrix();
+    batch.setMatrixAt(i, pose.matrix);
+    batch.setColorAt(i, new Color(tint).multiplyScalar(0.72 + 0.48 * rand()));
+  });
+  batch.raycast = () => {};
+  batch.receiveShadow = batch.castShadow = true;
+  return batch;
+}
+
+// An untiled, transparent layer breaks up repetition in the shared deck PBR.
+// Paint stationary contact shade under the walls and the central plinth only.
+function makeDeckWear(hasPlinth) {
+  const c = makeCanvas(512, 448);
+  if (!c) return null;
+  const { canvas, ctx2d: ctx } = c;
+  const rand = mulberry32(0xcb12);
+  for (const [u, v] of [[0, 68], [68, 0]]) {
+    const shade = ctx.createLinearGradient(0, 0, u, v);
+    shade.addColorStop(0, "rgba(3,5,8,.92)");
+    shade.addColorStop(0.32, "rgba(3,5,8,.44)");
+    shade.addColorStop(1, "rgba(3,5,8,0)");
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, 0, 512, 448);
+  }
+  if (hasPlinth) {
+    const recess = ctx.createRadialGradient(246, 173, 33, 246, 173, 114);
+    recess.addColorStop(0, "rgba(4,5,8,.91)");
+    recess.addColorStop(1, "rgba(4,5,8,0)");
+    ctx.fillStyle = recess;
+    ctx.fillRect(0, 0, 512, 448);
+    for (let i = 0; i < 220; i++) {
+      const a = rand() * Math.PI * 2;
+      const r = 68 + rand() * 8;
+      ctx.strokeStyle = i % 5 === 0 ? "rgba(255,209,134,.36)" : "rgba(155,114,63,.36)";
+      ctx.lineWidth = 0.6 + rand() * 2;
+      ctx.beginPath();
+      ctx.arc(246, 173, r, a, a + rand() * 0.23);
+      ctx.stroke();
+    }
+  }
+  for (let i = 0; i < 2400; i++) {
+    const x = rand() * 512, y = rand() * 448;
+    ctx.fillStyle = i % 4 ? "rgba(8,9,13,.23)" : "rgba(223,183,126,.23)";
+    ctx.fillRect(x, y, rand() ** 3 * 16 + 1, rand() * 1.6);
+  }
+  const tex = new CanvasTexture(canvas);
+  tex.colorSpace = SRGBColorSpace;
+  return tex;
+}
+
+// Sheared, eroded column profile. Split triangles keep the faces sharp.
+// Each instance shares this small mesh. Its base is buried beneath the shelf.
+export function basaltOutcrop() {
+  const vertices = [];
+  const colors = [];
+  const bands = [[-0.72, 0.66], [0.08, 0.51], [0.18, 0.38], [0.22, 0.42], [0.42, 0.34], [0.53, 0.18]];
+  const ring = (i, layer) => {
+    const a = (i % 7) * Math.PI * 2 / 7;
+    const [y, r] = bands[layer];
+    const radius = r * (1 + 0.16 * Math.cos(a * 3 + 0.4));
+    return [radius * Math.cos(a) + 0.17 * y, y + 0.09 * Math.sin(a + 1) + 0.042 * Math.sin(a * 3),
+      radius * Math.sin(a)];
+  };
+  for (let i = 0; i < 7; i++) {
+    for (let j = 0; j < bands.length - 1; j++) {
+      const a = ring(i, j), b = ring(i + 1, j), c = ring(i, j + 1), d = ring(i + 1, j + 1);
+      vertices.push(...a, ...c, ...b, ...b, ...c, ...d);
+      const tint = [0.46, 0.8, 0.23, 0.64, 0.9][j];
+      for (let n = 0; n < 6; n++) colors.push(tint, tint, tint);
+    }
+    vertices.push(...ring(i, 5), 0.04, 0.58, 0, ...ring(i + 1, 5));
+    for (let n = 0; n < 3; n++) colors.push(0.92, 0.87, 0.76);
+  }
+  const rock = new BufferGeometry();
+  rock.setAttribute("position", new BufferAttribute(new Float32Array(vertices), 3));
+  rock.setAttribute("color", new BufferAttribute(new Float32Array(colors), 3));
+  rock.computeVertexNormals();
+  return rock;
 }
 
 function verbLabel(verb) {
@@ -247,6 +454,8 @@ function mount(frame, opts) {
     return floorPbrCache.get(k);
   };
   const wallTex = makeCutawayWallPbr();
+  const coveSpill = makeCoveSpill();
+  const wearCache = new Map();
 
   // Reset WebGL2 unpack flags on mount so remounted canvases never warn.
   try {
@@ -349,11 +558,11 @@ function mount(frame, opts) {
   scene.add(envGroup);
 
   // Atmospheric Chiaroscuro Lighting Rig (hero-table.jpg contrast: cool nocturnal slate vs warm hearth core)
-  const hemi = new HemisphereLight(0x9abae0, 0x152030, 1.38);
+  const hemi = new HemisphereLight(0x9abae0, 0x152030, 0.98);
   scene.add(hemi);
 
-  const sun = new DirectionalLight(0xcbe2f8, 2.38);
-  sun.position.set(-11, 19, 13);
+  const sun = new DirectionalLight(0xffcd91, 2.75);
+  sun.position.set(13, 11, 9);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.radius = 2.6;
@@ -367,8 +576,8 @@ function mount(frame, opts) {
   sun.shadow.normalBias = 0.024;
   scene.add(sun);
 
-  const rim = new DirectionalLight(0x4cccf4, 1.38);
-  rim.position.set(14, 10, -12);
+  const rim = new DirectionalLight(0x65cdf4, 0.87);
+  rim.position.set(-12, 5, -8);
   scene.add(rim);
 
   const hearth = new PointLight(0xffb044, 3.85, 25, 1.24);
@@ -376,11 +585,11 @@ function mount(frame, opts) {
   scene.add(hearth);
   let baseHearthInt = 3.85;
 
-  const fillLight = new PointLight(0x3ddcff, 1.5, 22, 1.45);
+  const fillLight = new PointLight(0x3ddcff, 3.35, 22, 1.45);
   fillLight.position.set(4.5, 2.8, 3.5);
   scene.add(fillLight);
 
-  const coveBounce = new PointLight(0xffbe68, 1.55, 18, 1.4);
+  const coveBounce = new PointLight(0xffbe68, 5.4, 18, 1.4);
   coveBounce.position.set(-5.4, 3.6, -4.8);
   scene.add(coveBounce);
 
@@ -459,7 +668,6 @@ function mount(frame, opts) {
   // Live animation collections
   let roomAnimProps = [];
   let entityPositions = new Map();
-  let portalPositions = [];
   const agentStates = new Map(); // handle -> { root, x, z, tx, tz, yaw, tyaw, rig, labelObj, speechObj, vfx, accent }
   let activeVfx = [];
   let unnamedRigs = [];
@@ -569,7 +777,7 @@ function mount(frame, opts) {
   function buildExteriorContext(g, theme) {
     const shelfMat = new MeshStandardMaterial({ color: 0x0b111a, roughness: 0.9, metalness: 0.16 });
     const rimRockMat = applyRimGlow(new MeshStandardMaterial({
-      color: 0x131d2b,
+      color: 0x131d2b, vertexColors: true,
       roughness: 0.86,
       metalness: 0.18,
     }), theme.accent, 0.18, 3.4);
@@ -581,8 +789,8 @@ function mount(frame, opts) {
     g.add(ledge);
 
     // Instanced distant obsidian canyon crags along North-West rear horizon (1 draw call)
-    const cragCount = 26;
-    const crags = new InstancedMesh(shared.oct, rimRockMat, cragCount);
+    const cragCount = 112;
+    const crags = new InstancedMesh(basaltOutcrop(), rimRockMat, cragCount);
     const dummy = new Object3D();
     const rand = mulberry32(hashHandle(theme.kind) ^ 0x51a7);
     for (let i = 0; i < cragCount; i++) {
@@ -590,13 +798,14 @@ function mount(frame, opts) {
       const rx = side ? (-12.5 + rand() * 25) : (-12.5 - rand() * 5.2);
       const rz = side ? (-11.2 - rand() * 4.8) : (-10.5 + rand() * 21);
       const sx = 1.2 + rand() * 2.4;
-      const sy = 1.4 + rand() * 3.8;
+      const sy = 1.2 + rand() * 2.5 + (side ? -rz - 11 : -rx - 12) * 0.98;
       const sz = 1.2 + rand() * 2.2;
       dummy.position.set(rx, -1.1 + sy * 0.36, rz);
       dummy.rotation.set((rand() - 0.5) * 0.28, rand() * Math.PI * 2, (rand() - 0.5) * 0.28);
       dummy.scale.set(sx, sy, sz);
       dummy.updateMatrix();
       crags.setMatrixAt(i, dummy.matrix);
+      crags.setColorAt(i, new Color(rand() > 0.45 ? 0xcddfff : 0xffc49b).multiplyScalar(0.48 + rand() * 1.48));
     }
     crags.instanceMatrix.needsUpdate = true;
     crags.raycast = () => {};
@@ -608,6 +817,7 @@ function mount(frame, opts) {
     grp.traverse((o) => {
       if (o.isCSS2DObject && o.element && o.element.parentNode) o.element.remove();
       if (o.isLight && typeof o.dispose === "function") o.dispose();
+      if (o.isInstancedMesh) o.dispose(); // Release per-instance buffers, including shared-geometry batches.
       if (o.geometry && !sharedGeos.has(o.geometry)) o.geometry.dispose();
       if (o.material && !mats.has(o.material)) {
         mats.add(o.material);
@@ -623,7 +833,6 @@ function mount(frame, opts) {
     scene.add(roomGroup);
     roomAnimProps = [];
     entityPositions.clear();
-    portalPositions = [];
   }
 
   function clearDynamic() {
@@ -643,13 +852,16 @@ function mount(frame, opts) {
       color: theme.floorTint,
       map: fTex ? fTex.map : null,
       normalMap: fTex ? fTex.normalMap : null,
-      normalScale: new Vector2(0.72, 0.72),
+      normalScale: new Vector2(0.29, 0.29),
       roughnessMap: fTex ? fTex.roughnessMap : null,
-      roughness: 0.74,
-      metalness: 0.38,
+      roughness: 0.93,
+      metalness: 0.23,
     });
     const wallMat = applyRimGlow(new MeshStandardMaterial({
       color: theme.wallTint,
+      emissive: coveSpill ? 0xffffff : 0x000000,
+      emissiveMap: coveSpill,
+      emissiveIntensity: 0.42,
       map: wallTex ? wallTex.map : null,
       normalMap: wallTex ? wallTex.normalMap : null,
       normalScale: new Vector2(0.75, 0.75),
@@ -671,8 +883,17 @@ function mount(frame, opts) {
     });
     const grateMat = new MeshStandardMaterial({ color: 0x233142, roughness: 0.48, metalness: 0.68 });
 
-    // Grounded contact shadow beneath the entire architectural cutaway slab
-    addHalo(g, 0, -0.84, 0, 22, 0x030508, 0.72);
+    // Occlude the shelf with normal alpha blending. An additive black halo cannot darken it.
+    if (haloTexture) {
+      const shadow = new Mesh(shared.plane, new MeshBasicMaterial({
+        map: haloTexture, color: 0x000000, transparent: true, opacity: 0.95, depthWrite: false,
+      }));
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.position.y = -0.93;
+      shadow.scale.set(34, 32, 1);
+      shadow.raycast = () => {};
+      g.add(shadow);
+    }
 
     // Tier 1: stepped obsidian sub-foundation skirt
     const subSlab = makeBox(ROOM_W + 1.0, 0.54, ROOM_D + 1.0, darkBasalt, false);
@@ -689,6 +910,20 @@ function mount(frame, opts) {
     const floor = makeBox(ROOM_W, 0.24, ROOM_D, deckMat, true);
     floor.position.set(0, -0.12, 0);
     g.add(floor);
+    const hasPlinth = ["generator", "relay", "civic", "archive"].includes(theme.kind);
+    if (!wearCache.has(hasPlinth)) wearCache.set(hasPlinth, makeDeckWear(hasPlinth));
+    const wear = wearCache.get(hasPlinth);
+    if (wear) {
+      const scuffs = new Mesh(shared.plane, new MeshBasicMaterial({
+        map: wear, transparent: true, depthWrite: false,
+      }));
+      scuffs.scale.set(ROOM_W, ROOM_D, 1);
+      scuffs.rotation.x = -Math.PI / 2;
+      scuffs.position.y = 0.004;
+      scuffs.raycast = () => {};
+      g.add(scuffs);
+    }
+    g.add(districtFrame(theme.kind, shared.unitBox));
 
     // Recessed under-floor illuminated conduit channels with machined steel cross-grates
     for (const cz of [-4.1, 3.9]) {
@@ -824,6 +1059,7 @@ function mount(frame, opts) {
     // Instanced structural fasteners & grounded exterior basalt horizon context (Pass 4B)
     addInstancedHardware(g, brassMat);
     buildExteriorContext(g, theme);
+    g.add(...districtCornice(theme.kind, shared.unitBox, buttressMat, conduitGlow));
 
     // State-reactive Pressure Band: glowing amber recessed wall heat vents & floor warning louvers
     if (bands.pressure) {
@@ -901,6 +1137,35 @@ function mount(frame, opts) {
         addHalo(g, cx, 0.025, cz, 2.6 + lvl * 0.6, 0x9b6dff, lvl === 3 ? 0.42 : 0.26);
       }
     }
+  }
+
+  // Static heat exchanger. Keep risers outside the center exit, wall plaque
+  // and pressure-vent bays. Both headers and every coupling share one draw.
+  function addHeatExchanger(g) {
+    const parts = [];
+    const pipe = 0x7594af;
+    const brass = 0xd19853;
+    for (const y of [0.3, 3.68]) {
+      parts.push([4.1, y, 4.94, 0.32, pipe, true]);
+      for (const x of [1.74, 3.4, 4.76, 6.46]) parts.push([x, y, 0.12, 0.44, brass, true]);
+    }
+    for (const x of [1.95, 2.39, 2.83, 3.98, 4.42]) {
+      parts.push([x, 1.99, 3.38, 0.26, pipe, false]);
+      for (const y of [0.6, 1.17, 2.9, 3.4]) parts.push([x, y, 0.105, 0.36, brass, false]);
+      for (let n = 0; n < 7; n++) parts.push([x, 1.46 + n * 0.2, 0.068, 0.4, 0x4d6982, false]);
+    }
+    const bank = new InstancedMesh(shared.cyl, new MeshStandardMaterial({ metalness: 0.58, roughness: 0.36 }), parts.length);
+    const pose = new Object3D();
+    parts.forEach(([x, y, length, diameter, tint, horizontal], i) => {
+      pose.position.set(x, y, -HALF_D + 0.56);
+      pose.rotation.z = horizontal ? Math.PI / 2 : 0;
+      pose.scale.set(diameter, length, diameter);
+      pose.updateMatrix();
+      bank.setMatrixAt(i, pose.matrix);
+      bank.setColorAt(i, new Color(tint));
+    });
+    bank.raycast = () => {};
+    g.add(bank);
   }
 
   /** Bespoke Architectural Centerpieces for ALL 10 Perihelion Reach Districts. */
@@ -997,6 +1262,7 @@ function mount(frame, opts) {
       }
       addHalo(g, cx, 0.57, cz, 5.2, 0xffa832, 0.32);
     } else if (theme.kind === "generator") {
+      addHeatExchanger(g);
       // Generator Hall: massive vertical glowing amber plasma turbine + dual counter-rotating cyan magnetic rings + steel catwalk gantry + coolant pipes
       const base = makeCyl(2.2, 2.5, 0.46, darkMetal, true, true);
       base.position.set(cx, 0.23, cz);
@@ -1372,10 +1638,24 @@ function mount(frame, opts) {
       const mast = makeBox(0.68, 4.1, 0.68, steel, true);
       mast.position.set(-4.5, 2.05, -3.6);
       g.add(mast);
-      const boom = makeBox(0.32, 0.32, 5.4, brass, true);
-      boom.position.set(-2.5, 3.85, -1.9);
-      boom.rotation.set(-0.34, -0.68, 0);
+      // Pivot the complete truss about the mast. The spreader hangs over the pad.
+      const boom = ironwork(shared.unitBox, craneTruss());
+      boom.position.set(-4.5, 0, -3.6);
+      boom.rotation.y = -Math.atan2(2.8, 5);
+      boom.castShadow = true;
       g.add(boom);
+      for (const [radius, y, material] of [[2.72, 0.032, steel], [2.48, 0.058, darkMetal], [1.36, 0.084, slate]]) {
+        const plate = makeCyl(radius, radius, 0.04, material, false, true);
+        plate.position.set(cx + 0.8, y, cz + 0.8);
+        plate.raycast = () => {};
+        g.add(plate);
+      }
+      const indexRing = new Mesh(shared.torusThin, brass);
+      indexRing.rotation.x = Math.PI / 2;
+      indexRing.scale.setScalar(1.45);
+      indexRing.position.set(cx + 0.8, 0.09, cz + 0.8);
+      indexRing.raycast = () => {};
+      g.add(indexRing);
       const beacon = new Mesh(shared.oct, violetGlow);
       beacon.scale.setScalar(0.46);
       beacon.position.set(-4.5, 4.45, -3.6);
@@ -1394,6 +1674,9 @@ function mount(frame, opts) {
         addHalo(g, fx * 0.65, 0.04, fz * 0.65, 4.2, 0xffaa44, 0.24);
       }
     } else {
+      const approach = ironwork(shared.unitBox, gateApproach());
+      approach.position.set(cx, 0, -HALF_D);
+      g.add(approach);
       // Frontier Gate: monumental twin threshold pylons + illuminated portal lintel opening onto starlit frontier ridges + sensor bollards
       for (const gx of [-2.4, 2.4]) {
         const pylon = makeBox(1.05, 4.35, 1.15, darkMetal, true);
@@ -1580,7 +1863,6 @@ function mount(frame, opts) {
         pg.add(chip);
 
         g.add(pg);
-        portalPositions.push({ x: px, z: pz, edge });
       });
     }
   }
@@ -2050,19 +2332,15 @@ function mount(frame, opts) {
    *   4: Civic Envoy / Founder-Speaker (ceremonial brass mantle + radiant crest halo + charter scroll)
    *   5: Quartermaster Factor (strapped cargo harness + brass balance-lantern + rugged visored helm)
    */
-  function roleArchetype(handle) {
-    const s = normKey(handle);
-    if (s.includes("archivist")) return 0;
-    if (s.includes("custodian") || s.includes("maint")) return 2;
-    if (s.includes("surveyor")) return 3;
-    if (s.includes("founder") || s.includes("speaker")) return 4;
-    if (s.includes("quartermaster")) return 5;
-    return handle ? (hashHandle(handle) % 6) : 1;
+  function roleArchetype(kind) {
+    // The civic profile covers founder and speaker handles in both views.
+    return { archivist: 0, operator: 1, custodian: 2, surveyor: 3, civic: 4, quartermaster: 5 }[kind];
   }
 
   function buildAutomatonRig(handle, isFollowed) {
     const accent = agentAccent(handle);
-    const arch = roleArchetype(handle);
+    const kind = overviewRoleKind(handle);
+    const arch = roleArchetype(kind);
     const root = new Group();
     const cloakColor = new Color(0x1e2834).lerp(new Color(accent), 0.36);
 
@@ -2079,16 +2357,16 @@ function mount(frame, opts) {
     });
     const groundRing = new Mesh(shared.ring, ringMat);
     groundRing.rotation.x = -Math.PI / 2;
-    groundRing.position.y = 0.025;
+    groundRing.position.y = markerHeight(roomTheme(currentRoomId).kind);
     groundRing.scale.setScalar(isFollowed ? 0.66 : 0.54);
     groundRing.raycast = () => {};
     root.add(groundRing);
 
-    // Weighted obsidian figurine base
-    const baseMat = new MeshStandardMaterial({ color: 0x263342, roughness: 0.44, metalness: 0.68 });
-    const base = pick(makeCyl(0.36, 0.42, 0.09, baseMat, false, true));
-    base.position.y = 0.045;
-    root.add(base);
+    // Anchor the shared boot and shoulder assembly independently of torso motion.
+    const frame = pick(ironwork(shared.unitBox, automatonFrame(kind, true), true));
+    frame.scale.setScalar(1.68);
+    frame.castShadow = true;
+    root.add(frame);
 
     const bodyGroup = new Group();
     bodyGroup.position.y = 0.09;
@@ -2118,8 +2396,8 @@ function mount(frame, opts) {
     if (arch === 0) {
       // Archetype 0: Hooded Archivist
       const robe = pick(new Mesh(shared.cylTaper, cloakMat));
-      robe.scale.set(0.68, 0.86, 0.68);
-      robe.position.y = 0.43;
+      robe.scale.set(0.57, 0.43, 0.55);
+      robe.position.y = 0.61;
       robe.castShadow = true;
       robe.receiveShadow = true;
       bodyGroup.add(robe);
@@ -2155,8 +2433,8 @@ function mount(frame, opts) {
       bodyGroup.add(floatProp);
     } else if (arch === 1) {
       // Archetype 1: CRT-Headed Operator (direct hero-table.jpg homage!)
-      const coat = pick(makeBox(0.54, 0.78, 0.38, cloakMat, true));
-      coat.position.y = 0.42;
+      const coat = pick(makeBox(0.41, 0.36, 0.31, cloakMat, true));
+      coat.position.y = 0.61;
       bodyGroup.add(coat);
       const pack = pick(makeBox(0.38, 0.48, 0.22, trimMat, true));
       pack.position.set(0, 0.56, -0.26);
@@ -2193,8 +2471,8 @@ function mount(frame, opts) {
     } else if (arch === 2) {
       // Archetype 2: Lantern Custodian
       const tunic = pick(new Mesh(shared.cylTaper, cloakMat));
-      tunic.scale.set(0.62, 0.84, 0.56);
-      tunic.position.y = 0.44;
+      tunic.scale.set(0.54, 0.39, 0.48);
+      tunic.position.y = 0.61;
       tunic.castShadow = true;
       bodyGroup.add(tunic);
       for (const sx of [-0.34, 0.34]) {
@@ -2228,8 +2506,8 @@ function mount(frame, opts) {
     } else if (arch === 3) {
       // Archetype 3: Relay Surveyor
       const chassis = pick(new Mesh(shared.cylTaper, cloakMat));
-      chassis.scale.set(0.56, 0.82, 0.54);
-      chassis.position.y = 0.44;
+      chassis.scale.set(0.51, 0.39, 0.48);
+      chassis.position.y = 0.61;
       chassis.castShadow = true;
       bodyGroup.add(chassis);
       const core = new Mesh(shared.oct, glowMat);
@@ -2261,8 +2539,8 @@ function mount(frame, opts) {
     } else if (arch === 4) {
       // Archetype 4: Civic Envoy (Founder / Speaker) — ceremonial brass mantle + radiant crest + charter scroll
       const robe = pick(new Mesh(shared.cylTaper, cloakMat));
-      robe.scale.set(0.68, 0.88, 0.64);
-      robe.position.y = 0.44;
+      robe.scale.set(0.59, 0.44, 0.54);
+      robe.position.y = 0.61;
       robe.castShadow = true;
       bodyGroup.add(robe);
       const mantle = pick(new Mesh(shared.torus, brassMat));
@@ -2299,8 +2577,8 @@ function mount(frame, opts) {
       bodyGroup.add(floatProp);
     } else {
       // Archetype 5: Quartermaster Factor — strapped cargo rig + warm headlamp + supply canister pack
-      const coat = pick(makeBox(0.56, 0.8, 0.42, cloakMat, true));
-      coat.position.y = 0.42;
+      const coat = pick(makeBox(0.42, 0.38, 0.32, cloakMat, true));
+      coat.position.y = 0.61;
       bodyGroup.add(coat);
       const cargoPack = pick(makeBox(0.46, 0.56, 0.28, brassMat, true));
       cargoPack.position.set(0, 0.58, -0.32);
@@ -2572,7 +2850,7 @@ function mount(frame, opts) {
   }
 
   /** Sync live agents, smooth walking targets, nameplates, speech bubbles, and verb VFX. */
-  function syncAgentsAndActivity(live, room) {
+  function syncAgentsAndActivity(live, room, animateArrivals = false) {
     // Dispose transient VFX from previous update; preserve persistent agent positions for smooth walking!
     for (const v of activeVfx) {
       disposeGroup(v.group);
@@ -2599,8 +2877,13 @@ function mount(frame, opts) {
     const sortedActs = [...rawActivity].sort((a, b) => (b.sequence || 0) - (a.sequence || 0));
     const latestActByActor = new Map();
     const latestSpeechByActor = new Map();
+    // Only illustrate recent, timestamped public deeds. Older records stay in the log.
+    const observedAt = Date.now();
     for (const act of sortedActs) {
       if (!act || !act.actor_label) continue;
+      const age = observedAt - act.occurred_at;
+      if (!Number.isFinite(act.occurred_at) || age < 0 || age > 60000 ||
+          byHandle.get(act.actor_label)?.active === false || live?.freshness !== "live") continue;
       if (!latestActByActor.has(act.actor_label)) latestActByActor.set(act.actor_label, act);
       if (act.speech && !latestSpeechByActor.has(act.actor_label)) latestSpeechByActor.set(act.actor_label, act);
     }
@@ -2617,40 +2900,24 @@ function mount(frame, opts) {
       }
     }
 
-    // Curated scenic standing spots inside the room (generously spaced >= 4.2 units so rigs & speech bubbles never crowd)
-    const plazaSpots = [
-      [-2.8, 2.6], [2.8, 1.4], [0.2, 4.4], [-4.4, 4.0],
-      [4.3, 3.8], [-3.2, -1.2], [3.4, -1.2], [0.0, 0.8],
-    ];
+    const reserve = roomPositions(entityPositions.values());
+    const ordered = [...agentStates.keys(), ...activeHandles.filter(h => !agentStates.has(h))];
+    let arrivalRank = 0;
     let speechRank = 0;
 
     // First pass: resolve target positions & build/update rigs
-    activeHandles.forEach((handle, idx) => {
+    ordered.forEach((handle, idx) => {
       const info = byHandle.get(handle) || {};
       const act = latestActByActor.get(handle) || null;
       const speechAct = latestSpeechByActor.get(handle) || null;
-      const effVerb = (act && act.verb) || info.last_verb || (speechAct ? "message" : "");
-      const effTargetLabel = (act && act.target_label) || info.last_target_label || "";
+      const effVerb = (act && act.verb) || (speechAct ? "message" : "");
+      const effTargetLabel = (act && act.target_label) || "";
       const targetEnt = effTargetLabel ? entityPositions.get(normKey(effTargetLabel)) : null;
 
-      let tx;
-      let tz;
-      let lookX = 0;
-      let lookZ = -1.6;
-      if (targetEnt) {
-        // Stand facing the target workstation from the camera-friendly side
-        const ang = (idx % 2 === 0 ? 0.65 : -0.65);
-        tx = Math.max(-HALF_W + 1.3, Math.min(HALF_W - 1.3, targetEnt.x + Math.sin(ang) * 1.35));
-        tz = Math.max(-HALF_D + 1.3, Math.min(HALF_D - 1.3, targetEnt.z + Math.cos(ang) * 1.35));
-        lookX = targetEnt.x;
-        lookZ = targetEnt.z;
-      } else {
-        const sp = plazaSpots[idx % plazaSpots.length];
-        tx = sp[0];
-        tz = sp[1];
-      }
-
       let st = agentStates.get(handle);
+      const [tx, tz] = reserve(targetEnt, st);
+      const lookX = targetEnt ? targetEnt.x : 0;
+      const lookZ = targetEnt ? targetEnt.z : -1.6;
       const isFollowed = !!followHandle && followHandle === handle;
       const eqCats = Array.isArray(info.equipped_categories) ? info.equipped_categories : [];
       if (!st) {
@@ -2660,10 +2927,7 @@ function mount(frame, opts) {
           rig.equipProps.weapon.visible = eqCats.includes("weapon");
           rig.equipProps.rig.visible = eqCats.includes("rig");
         }
-        // If newly arriving in an already-framed room, walk in smoothly from a portal edge!
-        const spawnPortal = framed && !reduce && portalPositions.length ? portalPositions[idx % portalPositions.length] : null;
-        const sx = spawnPortal ? spawnPortal.x * 0.85 : tx;
-        const sz = spawnPortal ? spawnPortal.z * 0.85 : tz;
+        const [sx, sz] = arrivalPose(tx, tz, animateArrivals, arrivalRank++);
         rig.root.position.set(sx, 0, sz);
         dynamicGroup.add(rig.root);
 
@@ -2672,6 +2936,7 @@ function mount(frame, opts) {
         lbl.type = "button";
         lbl.className = "room3d-agent-label";
         lbl.dataset.handle = handle;
+        lbl.setAttribute("aria-label", "Follow " + handle);
         const dot = document.createElement("span");
         dot.className = "room3d-dot";
         dot.style.background = hexCss(rig.accent);
@@ -2727,10 +2992,11 @@ function mount(frame, opts) {
 
       // Update nameplate visual state & verb micro-tag
       st.labelEl.classList.toggle("is-followed", isFollowed);
+      st.labelEl.setAttribute("aria-pressed", String(isFollowed));
       st.labelEl.dataset.priority = isFollowed ? "38" : "28";
       st.rig.ringMat.opacity = isFollowed ? 0.96 : 0.62;
       const vText = verbLabel(effVerb);
-      st.verbSpan.textContent = vText ? ` · ${vText}` : "";
+      st.verbSpan.textContent = vText ? ` · replay: ${vText}` : "";
       st.verbSpan.style.display = vText ? "" : "none";
 
       // Diegetic resident speech bubble (.room3d-speech)
@@ -2806,7 +3072,7 @@ function mount(frame, opts) {
     unnamedRigs = [];
     const unnamed = Math.max(0, (room.players_present || 0) - activeHandles.length);
     for (let u = 0; u < Math.min(unnamed, 4); u++) {
-      const sp = plazaSpots[(activeHandles.length + u) % plazaSpots.length];
+      const sp = reserve(null, null);
       const rig = buildAutomatonRig("", false);
       rig.root.position.set(sp[0], 0, sp[1]);
       rig.root.rotation.y = Math.atan2(-sp[0], -1.6 - sp[1]);
@@ -2822,7 +3088,16 @@ function mount(frame, opts) {
     let offset;
     if (preset === 2) offset = new Vector3(11.4, 5.8, 12.2).multiplyScalar(distScale); // Low dramatic tabletop
     else if (preset === 3) offset = new Vector3(4.2, 20.5, 6.4).multiplyScalar(distScale); // High tactical
-    else offset = new Vector3(13.2, 11.0, 14.0).multiplyScalar(distScale); // 1: Classic 3/4 isometric
+    else {
+      // Center the projected cutaway, including the near deck lip and highest aerial.
+      // At 36° vertical FOV its 22-unit diagonal needs ~36 units at square aspect.
+      target.set(1.1, 1.02, 1.03);
+      // Tilt up toward a plan view on tall screens to separate the near and far rows.
+      const portrait = Math.max(0, Math.min(1, (1 - aspect) / 0.4));
+      offset = new Vector3(13.2, 11 + 6 * portrait, 14).setLength(
+        Math.max(27.5, (36 - 5.5 * portrait) / aspect),
+      );
+    }
     return { target, position: target.clone().add(offset) };
   }
 
@@ -2909,6 +3184,7 @@ function mount(frame, opts) {
     renderer.setSize(w, h, false);
     labels.setSize(w, h);
     camera.aspect = w / h;
+    controls.maxDistance = Math.max(46, 36 / Math.max(0.42, camera.aspect));
     camera.updateProjectionMatrix();
     if (framed && !spectatorMoved && !tween && !followHandle) {
       const v = defaultView();
@@ -2934,7 +3210,7 @@ function mount(frame, opts) {
     labelRoot.appendChild(leaderSvg);
   }
 
-  /** Screen-space decluttering + crisp SVG leader stems when speech bubbles shift from their speaker. */
+  /** Resolve nameplates and speech against their projected room positions. */
   function declutter() {
     if (leaderSvg) while (leaderSvg.firstChild) leaderSvg.removeChild(leaderSvg.firstChild);
     const els = Array.from(
@@ -2946,11 +3222,34 @@ function mount(frame, opts) {
       leaderSvg.setAttribute("viewBox", `0 0 ${Math.round(fr.width)} ${Math.round(fr.height)}`);
     }
     const placed = [];
+    const anchors = new Map();
+    const stems = [];
+    if (labelMode !== "clean") {
+      for (const st of agentStates.values()) {
+        const head = new Vector3(0, 1.42, 0).applyMatrix4(st.root.matrixWorld).project(camera);
+        if (Math.abs(head.z) > 1 || Math.abs(head.x) > 1 || Math.abs(head.y) > 1) continue;
+        const x = (head.x + 1) * fr.width / 2;
+        const y = (1 - head.y) * fr.height / 2;
+        anchors.set(st.labelEl, { x, y, accent: hexCss(st.accent) });
+        // Reserve the projected silhouette before placing any names. In the
+        // overhead view a name's default position falls across its own head.
+        const foot = new Vector3().setFromMatrixPosition(st.root.matrixWorld).project(camera);
+        const floorX = (foot.x + 1) * fr.width / 2;
+        const floorY = (1 - foot.y) * fr.height / 2;
+        placed.push({
+          left: fr.left + Math.min(x, floorX) - 3, right: fr.left + Math.max(x, floorX) + 3,
+          top: fr.top + Math.min(y, floorY) - 1, bottom: fr.top + Math.max(y, floorY) + 1,
+          resident: true,
+        });
+      }
+    }
     const padX = 10;
     const padY = 8;
-    const overlaps = (a, b) =>
-      a.left < b.right + padX && a.right > b.left - padX && a.top < b.bottom + padY && a.bottom > b.top - padY;
+    const overlaps = (a, b) => b.resident
+      ? a.left < b.right + 4 && a.right > b.left - 4 && a.top < b.bottom + 3 && a.bottom > b.top - 3
+      : a.left < b.right + padX && a.right > b.left - padX && a.top < b.bottom + padY && a.bottom > b.top - padY;
     const overlapArea = (a, b) => {
+      if (b.resident && !overlaps(a, b)) return 0;
       const ox = Math.min(a.right + padX, b.right + padX) - Math.max(a.left - padX, b.left - padX);
       const oy = Math.min(a.bottom + padY, b.bottom + padY) - Math.max(a.top - padY, b.top - padY);
       return ox > 0 && oy > 0 ? ox * oy : 0;
@@ -2969,9 +3268,13 @@ function mount(frame, opts) {
       return [ox, oy];
     };
     const offsets = [
-      [0, 0], [0, -34], [0, 34], [-54, -26], [54, -26], [0, -68], [0, 68],
+      [0, 0], [0, -34], [0, 34], [-54, 0], [54, 0], [-54, -26], [54, -26], [0, -68], [0, 68],
       [-92, -36], [92, -36], [-115, 0], [115, 0], [0, -104], [-96, -78], [96, -78],
       [-145, -48], [145, -48], [0, 102], [-150, 26], [150, 26],
+      [-54, 48], [54, 48], [-64, 84], [64, 84], [-32, -102], [32, -102],
+      [-32, 102], [32, 102], [0, -130], [0, 130],
+      [-80, 98], [80, 98], [-50, 126], [50, 126], [-98, 68], [98, 68],
+      [-122, 45], [122, 45], [-72, 115], [72, 115], [-24, 135], [24, 135],
     ];
 
     for (const el of els) {
@@ -2986,7 +3289,18 @@ function mount(frame, opts) {
       const maxShift = isSpeech ? 220 : 140;
       let [ox, oy] = clamp(base, 0, 0, maxShift);
       let box = { left: base.left + ox, right: base.right + ox, top: base.top + oy, bottom: base.bottom + oy };
-      let clear = !placed.some((p) => overlaps(box, p));
+      const anchor = anchors.get(el);
+      const obstructed = (candidate) => {
+        if (stems.some(([x, y, x2, y2]) => crossesLabel(x, y, x2, y2, candidate))) return true;
+        if (!anchor) return false;
+        const x = fr.left + anchor.x, y = fr.top + anchor.y;
+        const bx = (candidate.left + candidate.right) / 2;
+        const by = (candidate.top + candidate.bottom) / 2;
+        if (placed.some(p => !p.resident && crossesLabel(x, y, bx, by, p))) return true;
+        const line = residentStem(x, y, candidate, fr.right, fr.bottom);
+        return line && stems.some(([a, b, c, d]) => crossesStem(...line, a, b, c, d));
+      };
+      let clear = !placed.some((p) => overlaps(box, p)) && !obstructed(box);
       let bestOx = ox;
       let bestOy = oy;
       let bestBox = box;
@@ -2998,6 +3312,7 @@ function mount(frame, opts) {
           const tb = { left: base.left + tx, right: base.right + tx, top: base.top + ty, bottom: base.bottom + ty };
           let area = 0;
           for (const p of placed) area += overlapArea(tb, p);
+          if (!area && obstructed(tb)) area = 1;
           const score = area * 120 + Math.hypot(tx, ty);
           if (area === 0) {
             ox = tx; oy = ty; box = tb; clear = true; break;
@@ -3006,7 +3321,7 @@ function mount(frame, opts) {
         }
       }
       if (!clear) {
-        // Iterative repulsion fallback guarantees zero residual overlap
+        // Keep the lowest-overlap fallback when space is exhausted.
         ox = bestOx; oy = bestOy; box = bestBox;
         for (let iter = 0; iter < 10; iter++) {
           let dx = 0; let dy = 0; let hits = 0;
@@ -3035,25 +3350,31 @@ function mount(frame, opts) {
       const fbox = clear ? box : bestBox;
       if (Math.abs(fx) >= 1) el.style.marginLeft = Math.round(fx) + "px";
       if (Math.abs(fy) >= 1) el.style.marginTop = Math.round(fy) + "px";
-      if (leaderSvg && isSpeech && Math.hypot(fx, fy) > 28 && fr.width > 10) {
-        const ax = (base.left + base.right) * 0.5 - fr.left;
-        const ay = base.bottom - fr.top;
-        const bx = (fbox.left + fbox.right) * 0.5 - fr.left;
-        const by = fbox.bottom - fr.top;
-        const accent = el.style.getPropertyValue("--speech-accent") || "#3ddcff";
+      const stem = anchor && residentStem(anchor.x, anchor.y, {
+        left: fbox.left - fr.left, right: fbox.right - fr.left,
+        top: fbox.top - fr.top, bottom: fbox.bottom - fr.top,
+      }, fr.width, fr.height);
+      if (leaderSvg && fr.width > 10 && (stem || (isSpeech && Math.hypot(fx, fy) > 28))) {
+        const [ax, ay, bx, by] = stem || [
+          (base.left + base.right) * 0.5 - fr.left, base.bottom - fr.top,
+          (fbox.left + fbox.right) * 0.5 - fr.left, fbox.bottom - fr.top,
+        ];
+        if (stem) stems.push([ax + fr.left, ay + fr.top, bx + fr.left, by + fr.top]);
+        const accent = anchor?.accent || el.style.getPropertyValue("--speech-accent") || "#3ddcff";
         const ln = document.createElementNS(SVG_NS, "line");
         ln.setAttribute("x1", ax.toFixed(1));
         ln.setAttribute("y1", ay.toFixed(1));
         ln.setAttribute("x2", bx.toFixed(1));
         ln.setAttribute("y2", by.toFixed(1));
         ln.setAttribute("stroke", accent);
-        ln.setAttribute("stroke-opacity", "0.52");
+        ln.setAttribute("stroke-opacity", stem ? "0.9" : "0.52");
         ln.setAttribute("stroke-width", "1.2");
-        ln.setAttribute("stroke-dasharray", "3 3");
+        if (!stem) ln.setAttribute("stroke-dasharray", "3 3");
+        else ln.setAttribute("class", "room3d-resident-stem");
         const dot = document.createElementNS(SVG_NS, "circle");
         dot.setAttribute("cx", ax.toFixed(1));
         dot.setAttribute("cy", ay.toFixed(1));
-        dot.setAttribute("r", "2.6");
+        dot.setAttribute("r", stem ? "1.9" : "2.6");
         dot.setAttribute("fill", accent);
         dot.setAttribute("fill-opacity", "0.8");
         leaderSvg.append(ln, dot);
@@ -3105,10 +3426,10 @@ function mount(frame, opts) {
         const dz = st.tz - st.z;
         const dist = Math.hypot(dx, dz);
         let walking = false;
-        if (dist > 0.04) {
+        if (dist > 0.0001) {
           walking = true;
           anyWalking = true;
-          const step = Math.min(dist, dt * 2.6);
+          const step = Math.min(dist, dt * Math.min(2.6, 0.48 + dist * 3.6));
           st.x += (dx / dist) * step;
           st.z += (dz / dist) * step;
           st.root.position.set(st.x, 0, st.z);
@@ -3120,7 +3441,7 @@ function mount(frame, opts) {
         st.root.rotation.y = st.yaw;
         // Stride bob + subtle forward lean & lateral roll when walking; gentle breathing + working sway when idle
         st.rig.bodyGroup.position.y = 0.09 + (walking
-          ? Math.abs(Math.sin(sec * 9.5 + st.phase)) * 0.085
+          ? Math.abs(Math.sin(sec * 9.5 + st.phase)) * 0.035
           : Math.sin(sec * 2.1 + st.phase) * 0.024);
         st.rig.bodyGroup.rotation.x = walking
           ? 0.09
@@ -3189,6 +3510,8 @@ function mount(frame, opts) {
       renderer.shadowMap.needsUpdate = true;
       shadowsDirty = false;
     }
+    // Portrait framing moves the camera back. Keep the same optical depth at the deck.
+    scene.fog.density = 0.011 * Math.min(1, 28 / camera.position.distanceTo(controls.target));
     renderer.render(scene, camera);
     labels.render(scene, camera);
     if (declutterDirty || tween) {
@@ -3258,7 +3581,7 @@ function mount(frame, opts) {
       shadowsDirty = true;
     }
 
-    syncAgentsAndActivity(live, room);
+    syncAgentsAndActivity(live, room, framed && !roomChanged && !reduce && !paused && live?.freshness === "live");
     shadowsDirty = true;
     declutterDirty = true;
 
@@ -3357,6 +3680,9 @@ function mount(frame, opts) {
     for (const pbr of floorPbrCache.values()) if (pbr) pbr.dispose();
     floorPbrCache.clear();
     if (wallTex) wallTex.dispose();
+    if (coveSpill) coveSpill.dispose();
+    for (const texture of wearCache.values()) texture?.dispose();
+    wearCache.clear();
     if (envRig) envRig.dispose();
     controls.dispose();
     controls.stopListenToKeyEvents();
@@ -3382,4 +3708,4 @@ function mount(frame, opts) {
   return { update, followAgent, reset, setLabelMode, setCameraPreset, dispose, pause };
 }
 
-window.NoemaWatchRoomStage = { mount };
+if (typeof window !== "undefined") window.NoemaWatchRoomStage = { mount };

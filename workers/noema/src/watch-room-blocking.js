@@ -1,0 +1,41 @@
+// Display coordinates only. A public location does not establish a travel route.
+const plaza = [
+  [-2.8, 2.6], [2.8, 1.4], [0.2, 4.4], [-4.4, 4],
+  [4.3, 3.8], [-4.7, -1.6], [3.4, -1.2], [0, 0.8],
+];
+for (const z of [5.4, 3.9, 2.4, 0.9, -0.6, -2.1, -3.6, -5.1]) {
+  for (let x = -6; x <= 6; x += 1.5) {
+    if (Math.hypot(x, z + 1.6) > 2.7) plaza.push([x, z]);
+  }
+}
+
+export function roomPositions(entities = []) {
+  const taken = Array.from(entities, ({ x, z }) => [x, z]);
+  const free = ([x, z]) => taken.every(([a, b]) => Math.hypot(x - a, z - b) >= 1.2);
+  return (target, previous) => {
+    const choices = [];
+    if (previous && previous.targetEnt?.x === target?.x && previous.targetEnt?.z === target?.z) {
+      choices.push([previous.tx, previous.tz]);
+    }
+    if (target) {
+      // Fan out around a shared workstation instead of alternating two points.
+      for (const angle of [0.65, -0.65, 1.7, -1.7, 2.72, -2.72]) {
+        choices.push([
+          Math.max(-6.7, Math.min(6.7, target.x + Math.sin(angle) * 1.35)),
+          Math.max(-5.7, Math.min(5.7, target.z + Math.cos(angle) * 1.35)),
+        ]);
+      }
+    }
+    const spot = choices.find(free) || plaza.find(free) || plaza[taken.length % plaza.length];
+    taken.push(spot);
+    return spot;
+  };
+}
+
+export function arrivalPose(x, z, animate, rank) {
+  if (!animate) return [x, z];
+  // A short settling step keeps simultaneous arrivals in separate lanes.
+  // With 1.2 units between targets, a common direction and a 0.38 cap
+  // preserve at least 0.82 units even beside a stationary neighbor.
+  return [x, Math.min(5.95, z + 0.26 + (rank % 3) * 0.06)];
+}
