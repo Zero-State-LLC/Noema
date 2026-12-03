@@ -413,18 +413,19 @@ export function makeDistrictFloorPbr(style) {
       for (let gx = 0; gx < 8; gx++) {
         const px = gx * step;
         const py = gy * step;
-        const isGrate = (gx + gy) % 2 === 1;
+        // Two service runs leave broad, quiet plates beneath the residents.
+        const isGrate = (gy === 1 || gy === 6) && gx !== 3 && gx !== 4;
         const sh = isGrate ? 132 : 172 + ((rand() * 20) | 0);
         ctx.fillStyle = `rgb(${sh},${sh + 8},${sh + 16})`;
         ctx.fillRect(px + 2, py + 2, step - 4, step - 4);
-        rctx.fillStyle = isGrate ? "#565656" : "#888888";
+        rctx.fillStyle = isGrate ? "#999999" : "#ababab";
         rctx.fillRect(px + 2, py + 2, step - 4, step - 4);
         if (isGrate) {
           // Machined ventilation slots
           ctx.fillStyle = "#263240";
           hctx.fillStyle = "#1c1c1c";
           rctx.fillStyle = "#dadada";
-          for (let s = 10; s < step - 8; s += 10) {
+          for (let s = 12; s < step - 8; s += 14) {
             ctx.fillRect(px + 10, py + s, step - 20, 4);
             hctx.fillRect(px + 10, py + s, step - 20, 4);
             rctx.fillRect(px + 10, py + s, step - 20, 4);
@@ -439,7 +440,7 @@ export function makeDistrictFloorPbr(style) {
         }
       }
     }
-    ctx.strokeStyle = "#32404e";
+    ctx.strokeStyle = "#596978";
     ctx.lineWidth = 2.4;
     hctx.strokeStyle = "#202020";
     hctx.lineWidth = 3;
@@ -565,6 +566,7 @@ export function makeDistrictFloorPbr(style) {
     ctx.fillRect(x, y, len, style === "basalt" ? 3 : 1);
   }
 
+  if (style === "hexgrate") return finalizePbr(a.canvas, h.canvas, r.canvas, { repeatX: 2, repeatY: 1.75, normalStrength: 1.35 });
   return finalizePbr(a.canvas, h.canvas, r.canvas, { repeatX: 2.5, repeatY: 2.2, normalStrength: 2.6 });
 }
 
