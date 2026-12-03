@@ -357,7 +357,7 @@ it("uses a distinct version-preserving module URL on each explicit inspection re
       expect(scripts()[i].src).toBe(original + "&retry=" + i);
       expect(d.getElementById("watch-inspection-error").hidden).toBe(true);
     }
-    w.NoemaWatchObservatory = { renderTimeline: (host: HTMLElement) => { host.textContent = "Recovered"; } };
+    w.NoemaWatchObservatory = { renderTimeline: (host: { textContent: string | null }) => { host.textContent = "Recovered"; } };
     scripts()[2].dispatchEvent(new w.Event("load"));
     expect(d.getElementById("watch-timeline-panel").textContent).toBe("Recovered");
   } finally { dom.window.close(); }
