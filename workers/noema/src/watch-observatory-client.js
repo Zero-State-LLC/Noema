@@ -332,7 +332,10 @@ const AGREEMENT_COLORS = {
  */
 export function renderInstitutions(container, live, callbacks = {}) {
   if (!container || !container.replaceChildren) return;
-  container.replaceChildren();
+  const previousKey = container._obsPartyWorld === live?.world_id ? container._obsPartyKey : undefined;
+  container._obsPartyWorld = live?.world_id;
+  const restorePicker = document.activeElement === container.querySelector(".obs-party-picker");
+  container._obsFollow = callbacks.onFollowAgent;
   const isPublic = live && live.projection === "public";
   const orgs = isPublic && Array.isArray(live.organizations) ? live.organizations.slice(0, 20) : [];
   const agreements = isPublic && Array.isArray(live.public_agreements) ? live.public_agreements.slice(0, 40) : [];
@@ -374,7 +377,7 @@ export function renderInstitutions(container, live, callbacks = {}) {
         .map((p) => {
           if (!p || typeof p !== "object") return null;
           const kind = p.kind === "org" ? "org" : p.kind === "agent" ? "agent" : "";
-          const label = safeText(p.label, 48);
+          const label = safeText(p.label, kind === "org" ? 64 : 32);
           return kind && label ? { kind, label } : null;
         })
         .filter(Boolean);
@@ -388,90 +391,80 @@ export function renderInstitutions(container, live, callbacks = {}) {
     })
     .filter(Boolean);
 
+  const signature = JSON.stringify([live?.world_id, cleanOrgs, cleanAgreements, !!callbacks.onFollowAgent]);
+  if (container._obsInstitutions === signature && container.firstChild) return;
+  container._obsInstitutions = signature;
+  container.replaceChildren();
+  container._obsPartyKey = undefined;
   if (!cleanOrgs.length && !cleanAgreements.length) {
     container.append(h("p", "obs-empty", "No active public institutions or diplomatic agreements projected yet."));
     return;
   }
 
-  // Build SVG relationship graph nodes (orgs + agreement-linked agents)
-  const nodeMap = new Map();
-  for (const o of cleanOrgs) nodeMap.set(`org:${o.name}`, { key: `org:${o.name}`, kind: "org", label: o.name });
+  // A pact joins every public party to one agreement. A pairwise diagram
+  // would invent bilateral agreements or drop the third and later parties.
+  const parties = new Map();
   for (const ag of cleanAgreements) {
-    for (const p of ag.parties) {
-      const k = `${p.kind}:${p.label}`;
-      if (!nodeMap.has(k)) nodeMap.set(k, { key: k, kind: p.kind, label: p.label });
-    }
+    for (const p of ag.parties) parties.set(JSON.stringify([p.kind, p.label]), p);
   }
-  const graphNodes = Array.from(nodeMap.values());
-  const W = 560;
-  const H = Math.max(210, Math.min(340, 150 + graphNodes.length * 22));
-  const cx = W / 2;
-  const cy = H / 2;
-  const rx = Math.min(200, W * 0.36);
-  const ry = Math.min(115, H * 0.35);
-  const coords = new Map();
-  graphNodes.forEach((nd, i) => {
-    const angle = (i / Math.max(1, graphNodes.length)) * Math.PI * 2 - Math.PI / 2;
-    coords.set(nd.key, {
-      x: graphNodes.length === 1 ? cx : cx + Math.cos(angle) * rx,
-      y: graphNodes.length === 1 ? cy : cy + Math.sin(angle) * ry,
+  const keys = [...parties.keys()];
+  const picker = h("select", "obs-party-picker");
+  picker.setAttribute("aria-label", "Filter agreements by public party");
+  picker.append(h("option", "", "All public parties"));
+  for (const p of parties.values()) {
+    picker.append(h("option", "", (p.kind === "org" ? "Institution · " : "Agent · ") + p.label));
+  }
+  picker.selectedIndex = keys.indexOf(previousKey) + 1;
+  const count = h("p", "obs-scrubber-meta");
+  count.setAttribute("role", "status");
+  const graph = h("div", "obs-pact-graph");
+  graph.setAttribute("role", "region");
+  graph.setAttribute("aria-label", "Public agreement relationships");
+  graph.tabIndex = 0;
+  const rows = [];
+  function showParties() {
+    container._obsPartyKey = keys[picker.selectedIndex - 1];
+    const selected = parties.get(container._obsPartyKey);
+    graph.replaceChildren();
+    let shown = 0;
+    cleanAgreements.forEach((ag, index) => {
+      const matches = !selected || ag.parties.some(p => selected.kind === p.kind && selected.label === p.label);
+      rows[index].hidden = !matches;
+      if (!matches) return;
+      shown++;
+      const pact = h("section", "obs-pact");
+      pact.style.setProperty("--pact-color", AGREEMENT_COLORS[ag.type] || "#8cb8c8");
+      const heading = h("strong", "", ag.type.replace(/_/g, " "));
+      const dates = [];
+      if (ag.formed !== null) dates.push("Formed C" + ag.formed);
+      if (ag.expires !== null) dates.push("Expires C" + ag.expires);
+      pact.append(heading);
+      if (dates.length) pact.append(h("span", "obs-pact-dates", dates.join(" · ")));
+      const branches = h("ul", "obs-pact-parties");
+      for (const [i, p] of ag.parties.entries()) {
+        const row = h("li", "obs-pact-party");
+        const connector = svgEl("svg", { class: "obs-rel-svg", viewBox: "0 0 32 40", preserveAspectRatio: "none", "aria-hidden": "true" });
+        connector.append(svgEl("path", {
+          d: i === ag.parties.length - 1 ? "M8 0 V12 Q8 20 16 20 H30" : "M8 0 V40 M8 20 H30",
+          fill: "none", stroke: "currentColor", "stroke-width": 1.5,
+        }));
+        row.append(connector, h("span", "obs-party-kind", p.kind === "org" ? "Institution" : "Agent"), h("strong", "", p.label));
+        branches.append(row);
+      }
+      pact.append(branches);
+      graph.append(pact);
     });
-  });
-
-  const svg = svgEl("svg", {
-    class: "obs-rel-svg",
-    viewBox: `0 0 ${W} ${H}`,
-    role: "img",
-    "aria-label": `Public institutions and agreements graph: ${cleanOrgs.length} organizations, ${cleanAgreements.length} active public agreements.`,
-  });
-
-  // Edges
-  for (const ag of cleanAgreements) {
-    const col = AGREEMENT_COLORS[ag.type] || "#8cb8c8";
-    const p0 = coords.get(`${ag.parties[0].kind}:${ag.parties[0].label}`);
-    const p1 = coords.get(`${ag.parties[1].kind}:${ag.parties[1].label}`);
-    if (!p0 || !p1) continue;
-    const line = svgEl("line", {
-      x1: p0.x.toFixed(1), y1: p0.y.toFixed(1),
-      x2: p1.x.toFixed(1), y2: p1.y.toFixed(1),
-      stroke: col, "stroke-width": "2.2",
-      "stroke-dasharray": ag.type === "NON_AGGRESSION" ? "5 3" : undefined,
-    });
-    line.append(svgEl("title", null, `${ag.type}: ${ag.parties.map((p) => p.label).join(" ↔ ")}`));
-    svg.append(line);
-    const mx = (p0.x + p1.x) / 2;
-    const my = (p0.y + p1.y) / 2 - 5;
-    svg.append(svgEl("text", {
-      x: mx.toFixed(1), y: my.toFixed(1), "text-anchor": "middle",
-      fill: col, "font-size": "8.5", "font-weight": "600",
-      "font-family": "ui-monospace, SFMono-Regular, Menlo, monospace",
-    }, ag.type.replace(/_/g, " ")));
+    count.textContent = shown + " of " + cleanAgreements.length + " public agreements · Latest snapshot";
   }
-
-  // Nodes
-  for (const nd of graphNodes) {
-    const pt = coords.get(nd.key);
-    const g = svgEl("g", { transform: `translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)})` });
-    if (nd.kind === "org") {
-      g.append(svgEl("rect", {
-        x: "-58", y: "-16", width: "116", height: "32", rx: "6",
-        fill: "#161b20", stroke: "#3ddcff", "stroke-width": "1.6",
-      }));
-    } else {
-      g.append(svgEl("ellipse", {
-        cx: "0", cy: "0", rx: "48", ry: "15",
-        fill: "#161b20", stroke: "#d4b68a", "stroke-width": "1.5",
-      }));
-    }
-    const lbl = nd.label.length > 16 ? nd.label.slice(0, 15) + "…" : nd.label;
-    g.append(svgEl("text", {
-      x: "0", y: "4", "text-anchor": "middle",
-      fill: "#f0eae0", "font-size": "10", "font-weight": "600",
-      "font-family": "ui-monospace, SFMono-Regular, Menlo, monospace",
-    }, lbl));
-    svg.append(g);
+  picker.addEventListener("change", showParties);
+  if (cleanAgreements.length) container.append(picker, count, graph);
+  function followButton(label) {
+    const button = h("button", "watch-handle-btn", label);
+    button.type = "button";
+    button.setAttribute("aria-label", "Follow " + label);
+    button.addEventListener("click", () => container._obsFollow?.(label));
+    return button;
   }
-  container.append(svg);
 
   // Accessible HTML table for Organizations & Offices
   if (cleanOrgs.length) {
@@ -503,7 +496,10 @@ export function renderInstitutions(container, live, callbacks = {}) {
           const txt = off.status === "OCCUPIED"
             ? `${off.title} (${off.holder ? off.holder : "occupied"})`
             : `${off.title} (vacant)`;
-          ul.append(h("li", "", txt));
+          const item = h("li");
+          if (off.holder && callbacks.onFollowAgent) item.append(off.title + " · ", followButton(off.holder));
+          else item.textContent = txt;
+          ul.append(item);
         }
         offTd.append(ul);
       } else {
@@ -535,20 +531,20 @@ export function renderInstitutions(container, live, callbacks = {}) {
     const tbody = h("tbody");
     for (const ag of cleanAgreements) {
       const tr = h("tr");
+      rows.push(tr);
       tr.append(h("td", "", ag.type.replace(/_/g, " ")));
-      const pTd = h("td");
+      const partyCell = h("td");
+      const pTd = h("div", "obs-party-list");
       ag.parties.forEach((p, idx) => {
-        if (idx > 0) pTd.append(document.createTextNode(" ↔ "));
+        if (idx > 0) pTd.append(document.createTextNode(", "));
         if (p.kind === "agent" && callbacks.onFollowAgent) {
-          const b = h("button", "watch-handle-btn", p.label);
-          b.type = "button";
-          b.addEventListener("click", () => callbacks.onFollowAgent(p.label));
-          pTd.append(b);
+          pTd.append(followButton(p.label));
         } else {
           pTd.append(h("span", "", p.label));
         }
       });
-      tr.append(pTd);
+      partyCell.append(pTd);
+      tr.append(partyCell);
       tr.append(h("td", "", ag.formed !== null ? `C${ag.formed}` : "—"));
       tr.append(h("td", "", ag.expires !== null ? `C${ag.expires}` : "—"));
       tbody.append(tr);
@@ -556,6 +552,16 @@ export function renderInstitutions(container, live, callbacks = {}) {
     tbl.append(tbody);
     tblWrap.append(tbl);
     container.append(tblWrap);
+  }
+  for (const table of container.querySelectorAll(".obs-table")) {
+    const headers = [...table.querySelectorAll("th")];
+    for (const row of table.querySelectorAll("tbody tr")) {
+      [...row.cells].forEach((cell, i) => cell.dataset.column = headers[i].textContent);
+    }
+  }
+  if (cleanAgreements.length) {
+    showParties();
+    if (restorePicker) picker.focus({ preventScroll: true });
   }
 }
 

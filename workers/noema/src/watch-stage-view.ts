@@ -777,6 +777,28 @@ body.is-room-open{overflow:hidden}
 .obs-table th{color:#b2beca;font-weight:600;background:#161b20}
 .obs-table-sub{margin-top:.2rem;color:#b2beca;font-size:.7rem}
 .obs-office-list{margin:0;padding-left:1rem}
+#watch-institutions-panel{container-type:inline-size;overflow-wrap:anywhere}
+.obs-party-picker{width:100%;min-width:0;min-height:44px;color:#ebf2f6;background:#10171d;border:1px solid #476574;border-radius:.4rem;padding:.4rem;font:inherit}
+.obs-pact-graph{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:.75rem;max-height:26rem;overflow:auto}
+.obs-pact{min-width:0;padding:.6rem;background:#10161b;border-top:2px solid var(--pact-color);font:.8rem/1.4 var(--font-body,sans-serif)}
+.obs-pact>strong{color:var(--pact-color);letter-spacing:.06em}
+.obs-pact-dates{display:block;color:#bdcbd5;font:.72rem/1.5 var(--font-mono)}
+.obs-pact-parties{list-style:none;margin:.45rem 0 0;padding:0}
+.obs-pact-party{display:grid;grid-template-columns:2rem 5.2rem minmax(0,1fr);min-height:2.5rem;align-items:center}
+.obs-pact-party .obs-rel-svg{width:100%;height:100%;align-self:stretch;color:var(--pact-color);background:none}
+.obs-party-kind{color:#bccad3;font:.69rem var(--font-mono)}
+.obs-table .watch-handle-btn{min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.obs-table tr[hidden]{display:none}
+@container (max-width:34rem){
+  .obs-table,.obs-table tbody,.obs-table caption,.obs-table tr{display:block}
+  .obs-table thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .obs-table tr{padding:.4rem 0;border-top:1px solid var(--line)}
+  .obs-table td{display:grid;grid-template-columns:5.4rem minmax(0,1fr);padding:.22rem 0;border:0;align-items:baseline}
+  .obs-table td::before{content:attr(data-column);color:#a3b8c5;font-size:.69rem}
+  .obs-table td>*{grid-column:2}
+  .obs-table .obs-office-list{padding:0;list-style:none}
+}
+
 .obs-filter-bar{display:flex;flex-wrap:wrap;gap:.35rem;margin:.35rem 0 .5rem}
 .obs-pill{
   cursor:pointer;min-height:44px;padding:.35rem .72rem;border:1px solid var(--line);border-radius:var(--r-md,8px);
