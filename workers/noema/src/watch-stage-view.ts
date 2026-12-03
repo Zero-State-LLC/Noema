@@ -97,7 +97,7 @@ export function roomOverlayHtml(): string {
       <div class="room-frame" id="watch-room-frame" data-label-mode="focus" tabindex="0" role="region"
         aria-label="3D Place view. Drag to orbit, scroll to zoom, 1/2/3 camera, L labels, Esc to return to World Overview.">
         <canvas id="watch-room-gl" aria-hidden="true"></canvas>
-        <div class="room3d-labels" id="watch-room-labels" aria-hidden="true"></div>
+        <div class="room3d-labels" id="watch-room-labels"></div>
         <p class="room3d-help" id="watch-room-help" aria-hidden="true">Drag to turn · scroll to zoom · 1/2/3 camera · L labels · Esc to exit</p>
         <div class="room-stage-ctrls" id="watch-room-stage-ctrls" role="toolbar" aria-label="Room view display controls">
           <div class="room-stage-group" role="group" aria-label="Room labels">
@@ -567,6 +567,7 @@ body.is-room-open{overflow:hidden}
   color:var(--ink);font:600 .68rem/1.15 var(--font-mono);white-space:nowrap;
   transition:border-color .15s var(--ease),box-shadow .15s var(--ease);
 }
+.room3d-agent-label:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .room3d-agent-label:hover,.room3d-agent-label.is-followed{
   border-color:var(--color-state-active);
   box-shadow:0 0 0 1px color-mix(in srgb,var(--color-state-active) 36%,transparent),0 8px 20px -6px rgb(0 0 0/.9);
