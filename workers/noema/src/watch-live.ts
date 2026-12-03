@@ -53,9 +53,17 @@ export type WatchEvent = {
   target_label?: string;
   /** ADR-0012 (2026-12-01 amendment): explicit causal edge only (never sequence-inferred). */
   caused_by?: string;
+  /** M4: public line of an explicit public causal parent event; omitted unless resolvable publicly. */
+  cause_summary?: string;
   /** ADR-0012 (2026-12-01 amendment): non-colliding synthetic identifier for ambient pulses. */
   synthetic_id?: string;
   event_source?: "ledger" | "pulse";
+};
+
+export type WatchOrganizationOfficeSummary = {
+  title: string;
+  status: "OCCUPIED" | "VACANT";
+  holder_label?: string;
 };
 
 export type WatchOrganizationSummary = {
@@ -64,6 +72,32 @@ export type WatchOrganizationSummary = {
   office_count: number;
   active_agreement_count: number;
   public_notice?: string;
+  charter?: string;
+  offices?: WatchOrganizationOfficeSummary[];
+};
+
+export type WatchPublicAgreement = {
+  agreement_type: string;
+  parties: Array<{ kind: "org" | "agent"; label: string }>;
+  formed_cycle?: number;
+  expires_cycle?: number;
+};
+
+export type WatchCivilizationHealth = {
+  public_sites_count: number;
+  active_sites_count: number;
+  organizations_count: number;
+  active_agreement_count: number;
+  infra_bands: { ok: number; degraded: number; failed: number };
+  scar_band: "faint" | "marked" | "deep" | null;
+  traditions_active_count: number;
+};
+
+export type WatchHistorySpan = {
+  min_sequence: number;
+  max_sequence: number;
+  min_cycle: number;
+  max_cycle: number;
 };
 
 export type WatchRoomActivityKind = "deed" | "speech" | "posture";
@@ -102,6 +136,8 @@ export type WatchRoomIn = {
     entity_id: string;
     label: string;
     entity_type: string;
+    condition?: number;
+    infra_type?: string;
     hidden?: boolean;
     scar?: boolean;
     in_progress?: boolean;
@@ -345,7 +381,7 @@ export function publicOccupantLabel(
   rooms?: Iterable<OccupantRoomRef>,
 ): string | null {
   const label = publicHandle(p);
-  if (!label || isRoomNameOccupantLabel(label, rooms)) return null;
+  if (!label || isRoomNameOccupantLabel(label, rooms) || containsPublicLeak(label)) return null;
   return label;
 }
 
@@ -357,7 +393,7 @@ export function occupantLabelsFrom(
   const out: string[] = [];
   for (const raw of labels) {
     const label = String(raw || "").trim();
-    if (!label || isRoomNameOccupantLabel(label, rooms)) continue;
+    if (!label || isRoomNameOccupantLabel(label, rooms) || containsPublicLeak(label)) continue;
     if (out.includes(label)) continue;
     out.push(label.slice(0, 32));
   }
@@ -814,7 +850,7 @@ function publicPlayerLabel(p: WatchPlayerIn, rooms?: Iterable<OccupantRoomRef>):
   return publicOccupantLabel(p, rooms);
 }
 
-const INTERNAL_ID_RE = /\b(?:player|room|entity|ctrl|event|controller|device|org|sess)\.[a-z0-9._-]+/i;
+const INTERNAL_ID_RE = /\b(?:player|room|entity|ctrl|event|controller|device|org|sess|agreement)\.[a-z0-9._-]+/i;
 const RESERVED_SYSTEM_PLAYER_RE = /^player\.(?:reach-maint|tester|system-)/i;
 
 export function containsInternalId(text: string | undefined | null): boolean {
@@ -1042,7 +1078,7 @@ function sourceToWatchEvent(
     rawCause &&
     causeViews !== null &&
     causeViews !== "OVERSIZED" &&
-    !causeViews.some((view) => /\b(?:player|ctrl|controller|device|sess)\./i.test(view)) &&
+    !causeViews.some((view) => /\b(?:player|room|entity|org|agreement|ctrl|controller|device|sess)\./i.test(view)) &&
     !hasSecretOrEmail(rawCause)
       ? rawCause.slice(0, 80)
       : undefined;
@@ -1762,6 +1798,29 @@ function buildRoomActivityMap(
   return out;
 }
 
+function attachCauseSummaries(events: WatchEvent[], lookup: Map<number, WatchEvent>): WatchEvent[] {
+  return events.map((ev) => {
+    if (!ev.caused_by) return ev;
+    const match = /^event\.(\d+)$/i.exec(ev.caused_by.trim());
+    if (!match) return ev;
+    const parentSeq = Number(match[1]);
+    if (!Number.isSafeInteger(parentSeq) || parentSeq === ev.sequence) return ev;
+    const parent = lookup.get(parentSeq);
+    if (!parent || !parent.line) return ev;
+    const summary = sanitizePublicSpeech(parent.line)?.slice(0, 120);
+    if (!summary) return ev;
+    return { ...ev, cause_summary: summary };
+  });
+}
+
+const PUBLIC_AGREEMENT_TYPES = new Set([
+  "TRADE",
+  "NON_AGGRESSION",
+  "ACCESS",
+  "RESOURCE_COMMITMENT",
+  "MUTUAL_DEFENSE",
+]);
+
 export function buildWatchLive(input: {
   world_id: string;
   cycle: number;
@@ -1777,9 +1836,22 @@ export function buildWatchLive(input: {
   now?: number;
   rumor?: LaterTraceRumor;
   organizations?: Array<
-    LaterTraceOrg & { status?: string; public_notice?: string; active_agreement_count?: number }
+    LaterTraceOrg & {
+      status?: string;
+      charter?: string;
+      public_notice?: string;
+      active_agreement_count?: number;
+      offices?: Record<string, { status?: string; display_name?: string; holder_player_id?: string }>;
+    }
   >;
-  agreements?: Array<{ status?: string; visibility?: string; party_ids?: string[] }>;
+  agreements?: Array<{
+    status?: string;
+    visibility?: string;
+    party_ids?: string[];
+    agreement_type?: string;
+    formed_cycle?: number;
+    expires_cycle?: number;
+  }>;
   // Raw records must pass the public visibility gate below.
   reconstructions?: Array<{
     fidelity?: number;
@@ -1796,6 +1868,8 @@ export function buildWatchLive(input: {
   /** RFC-0136: band-redacted Deep Time & Culture inputs (filtered strictly to public rooms). */
   scars?: Array<{ room_id?: string; strength: number; visibility: string; domain: string; fossilized?: boolean }>;
   harvest_pressure?: Record<string, number>;
+  protocol_strength?: Record<string, number>;
+  history_span?: WatchHistorySpan;
   lore_attractors?: Array<{ room_id?: string; label: string; weight: number; basin: string }>;
   culture?: CultureState | null;
   /** RFC-0144 §5: band-redacted market, crime, and equipped-category inputs (public rooms only). */
@@ -1806,6 +1880,8 @@ export function buildWatchLive(input: {
 }): Record<string, unknown> {
   const now = input.now ?? Date.now();
   const freshness = input.freshness || "live";
+  const world_mode: "live" | "simulated" =
+    String(input.world_status || "").toUpperCase() === "DEMO_SEED" ? "simulated" : "live";
   const locatedPulses = normalizePublicPulses(input.public_pulses);
   const pulses = locatedPulses.map((p) => p.text);
 
@@ -1824,9 +1900,16 @@ export function buildWatchLive(input: {
     byRoom.set(p.room_id, list);
   }
 
-  const fromEvents = (input.events || [])
+  const rawFromEvents = (input.events || [])
     .map((ev) => sourceToWatchEvent(ev, publicRooms, live))
     .filter((e): e is WatchEvent => Boolean(e));
+  const publicEventBySeq = new Map<number, WatchEvent>();
+  for (const ev of rawFromEvents) {
+    if (Number.isSafeInteger(ev.sequence) && ev.sequence > 0 && !publicEventBySeq.has(ev.sequence)) {
+      publicEventBySeq.set(ev.sequence, ev);
+    }
+  }
+  const fromEvents = attachCauseSummaries(rawFromEvents, publicEventBySeq);
 
   const fromPulses = locatedPulses.map((p, i) =>
     pulseToWatchEvent(p.text, i, input.cycle, publicRooms, p.room_id),
@@ -1896,21 +1979,34 @@ export function buildWatchLive(input: {
   };
 
   const roomRefs = Object.values(publicRooms);
+  const infraBands = { ok: 0, degraded: 0, failed: 0 };
+  let traditionsActiveCount = 0;
   const roomsOut = Object.values(publicRooms).map((r) => {
     const here = byRoom.get(r.room_id) || [];
     const labels = here.map((p) => publicPlayerLabel(p, roomRefs)).filter((h): h is string => Boolean(h));
     const exits = (r.exits || []).filter((x) => x.hidden !== true && Boolean(publicRooms[x.to_room_id]));
     const publicEntities = (r.entities || []).filter(isPublicEntity);
     // WATCH-LIGHTWEIGHT-SPECTATOR pins this projection to public entity fields
-    // and separately forbids entity ids on `rooms[].traces[]`. The id was
-    // shipped here for a `label || entity_id` fallback in the spectator page
-    // that cannot fire -- `label` is required on EntityRuntime -- so it was
-    // publishing an internal identifier to satisfy an unreachable branch.
-    const entities = publicEntities.map((e) => ({
-      label: e.label,
-      entity_type: e.entity_type,
-      glyph: glyphForEntity(e.entity_type, e.label),
-    }));
+    // and separately forbids entity ids on `rooms[].traces[]`. Only band-redacted
+    // condition and public lifecycle flags leave the Worker — never integers or ids.
+    const entities = publicEntities.map((e) => {
+      const condBand =
+        typeof e.condition === "number" && Number.isFinite(e.condition)
+          ? conditionBand(e.condition)
+          : undefined;
+      if (condBand && e.scar !== true) {
+        infraBands[condBand] += 1;
+      }
+      return {
+        label: e.label,
+        entity_type: e.entity_type,
+        glyph: glyphForEntity(e.entity_type, e.label),
+        ...(condBand ? { condition_band: condBand } : {}),
+        ...(e.in_progress === true ? { in_progress: true as const } : {}),
+        ...(e.unclaimed === true ? { unclaimed: true as const } : {}),
+        ...(e.scar === true ? { scar: true as const } : {}),
+      };
+    });
     const traces = publicTraces(
       projectRoomTraces({
         hidden: r.hidden,
@@ -1963,6 +2059,8 @@ export function buildWatchLive(input: {
     }
     const pBand = pressureBand(input.harvest_pressure?.[r.room_id] || 0);
     if (pBand) row.pressure_band = pBand;
+    const protoBand = pressureBand(input.protocol_strength?.[r.room_id] || 0);
+    if (protoBand) row.protocol_band = protoBand;
     const loreInfo = topLoreByRoom.get(r.room_id);
     if (loreInfo) {
       row.lore_state = loreInfo.state;
@@ -1986,6 +2084,9 @@ export function buildWatchLive(input: {
         row.tradition_status = bestStatus;
         if (inherited) row.tradition_inherited = true;
         if (schism) row.tradition_schism = true;
+        if (bestStatus === "CUSTOM" || bestStatus === "TRADITION" || bestStatus === "REVIVED") {
+          traditionsActiveCount += 1;
+        }
       }
     }
     // RFC-0144 §5: strictly optional, band-redacted market/crime indicators & occupant equipment categories.
@@ -2024,6 +2125,113 @@ export function buildWatchLive(input: {
     (input.events || []) as unknown as SocialEvent[],
     handles,
   );
+
+  // Resolve public org summaries, offices, holder labels, and active public agreements first
+  // so agents[] can carry their public occupied office title cleanly.
+  const activePublicAgreements = (input.agreements || []).filter(
+    (a) => a.status === "ACTIVE" && String(a.visibility || "").toUpperCase() === "PUBLIC",
+  );
+  const publicHandleByPlayerId = new Map<string, string>();
+  const blockedPlayerIds = new Set<string>();
+  for (const p of input.players || []) {
+    if (!p?.player_id) continue;
+    if (
+      p.actor_kind === "system" ||
+      RESERVED_SYSTEM_PLAYER_RE.test(p.player_id) ||
+      p.controller_type === "human" ||
+      p.controller_type === "hybrid"
+    ) {
+      blockedPlayerIds.add(p.player_id);
+      continue;
+    }
+    const lbl = publicOccupantLabel(p, roomRefs);
+    if (lbl && !containsPublicLeak(lbl)) publicHandleByPlayerId.set(p.player_id, lbl);
+  }
+  for (const [pid, rawHandle] of Object.entries(handles)) {
+    if (!pid || blockedPlayerIds.has(pid) || publicHandleByPlayerId.has(pid) || RESERVED_SYSTEM_PLAYER_RE.test(pid)) continue;
+    const lbl = publicOccupantLabel({ player_id: pid, handle: rawHandle }, roomRefs);
+    if (lbl && !containsPublicLeak(lbl)) publicHandleByPlayerId.set(pid, lbl);
+  }
+
+  const officeByPlayerId = new Map<string, string>();
+  const publicOrgNameById = new Map<string, string>();
+  const organizationsSummary: WatchOrganizationSummary[] = (input.organizations || []).flatMap((o) => {
+    if (o.status && o.status !== "ACTIVE") return [];
+    if (!o.org_id || !String(o.org_id).startsWith("org.")) return [];
+    const name = sanitizePublicLabel(o.name);
+    if (!name) return [];
+    publicOrgNameById.set(o.org_id, name);
+    const rawOffices = o.offices || {};
+    const office_count = Object.keys(rawOffices).length;
+    const active_agreement_count =
+      typeof o.active_agreement_count === "number"
+        ? Math.max(0, Math.floor(o.active_agreement_count))
+        : activePublicAgreements.filter((a) => (a.party_ids || []).includes(o.org_id)).length;
+    const public_notice = sanitizePublicSpeech(o.public_notice);
+    const charter = sanitizePublicSpeech(o.charter)?.slice(0, 160);
+    const officesList: WatchOrganizationOfficeSummary[] = [];
+    for (const off of Object.values(rawOffices)) {
+      if (!off || typeof off !== "object") continue;
+      const st = String(off.status || "").toUpperCase();
+      if (st !== "OCCUPIED" && st !== "VACANT") continue;
+      const title = sanitizePublicLabel(off.display_name);
+      if (!title) continue;
+      const holderId = typeof off.holder_player_id === "string" ? off.holder_player_id : "";
+      const holder_label = st === "OCCUPIED" && holderId ? publicHandleByPlayerId.get(holderId) : undefined;
+      if (st === "OCCUPIED" && holderId && !officeByPlayerId.has(holderId)) {
+        officeByPlayerId.set(holderId, title);
+      }
+      officesList.push({
+        title,
+        status: st,
+        ...(holder_label ? { holder_label } : {}),
+      });
+    }
+    return [
+      {
+        org_id: o.org_id,
+        name,
+        office_count,
+        active_agreement_count,
+        ...(public_notice ? { public_notice } : {}),
+        ...(charter ? { charter } : {}),
+        ...(officesList.length ? { offices: officesList } : {}),
+      },
+    ];
+  });
+
+  const publicAgreementsOut: WatchPublicAgreement[] = [];
+  for (const a of activePublicAgreements) {
+    const rawType = String(a.agreement_type || "").trim().toUpperCase();
+    const agreement_type = PUBLIC_AGREEMENT_TYPES.has(rawType) ? rawType : "";
+    if (!agreement_type) continue;
+    const parties: Array<{ kind: "org" | "agent"; label: string }> = [];
+    const seenParty = new Set<string>();
+    for (const pid of Array.isArray(a.party_ids) ? a.party_ids : []) {
+      const id = String(pid || "").trim();
+      if (!id || seenParty.has(id)) continue;
+      const orgLabel = publicOrgNameById.get(id);
+      if (orgLabel) {
+        seenParty.add(id);
+        parties.push({ kind: "org", label: orgLabel });
+        continue;
+      }
+      const agentLabel = publicHandleByPlayerId.get(id);
+      if (agentLabel) {
+        seenParty.add(id);
+        parties.push({ kind: "agent", label: agentLabel });
+      }
+    }
+    if (parties.length < 2) continue;
+    const entry: WatchPublicAgreement = { agreement_type, parties };
+    if (typeof a.formed_cycle === "number" && Number.isSafeInteger(a.formed_cycle) && a.formed_cycle >= 0) {
+      entry.formed_cycle = a.formed_cycle;
+    }
+    if (typeof a.expires_cycle === "number" && Number.isSafeInteger(a.expires_cycle) && a.expires_cycle >= 0) {
+      entry.expires_cycle = a.expires_cycle;
+    }
+    publicAgreementsOut.push(entry);
+  }
 
   const latestActionByActor = new Map<string, WatchEvent>();
   // Scan the full event window (matching roomActivityByRoom) rather than the top-16
@@ -2064,6 +2272,11 @@ export function buildWatchLive(input: {
       ? (lastAct!.occurred_at ?? (sameSeq ? lastEv?.occurred_at : null) ?? null)
       : (lastEv?.occurred_at ?? null);
     const equippedCats = input.items ? equippedCategoriesForWatch(input.items, p.player_id) : [];
+    const office = officeByPlayerId.get(p.player_id);
+    const rawTitle = publicTitleLine(label, p.practice, input.cycle, p.player_id);
+    const publicTitle = rawTitle ? sanitizePublicSpeech(rawTitle)?.slice(0, 120) : undefined;
+    const rawFocus = publicFocusLine(label, p.focus, p.practice, input.cycle, p.player_id);
+    const publicFocus = rawFocus ? sanitizePublicSpeech(rawFocus)?.slice(0, 120) : undefined;
     return [
       {
         label,
@@ -2076,34 +2289,53 @@ export function buildWatchLive(input: {
         ...(lastVerb ? { last_verb: lastVerb } : {}),
         ...(lastTargetLabel ? { last_target_label: lastTargetLabel } : {}),
         ...(equippedCats.length ? { equipped_categories: equippedCats } : {}),
+        ...(office ? { office } : {}),
+        ...(publicTitle ? { public_title: publicTitle } : {}),
+        ...(publicFocus ? { public_focus: publicFocus } : {}),
       },
     ];
   });
 
-  const activePublicAgreements = (input.agreements || []).filter(
-    (a) => a.status === "ACTIVE" && String(a.visibility || "").toUpperCase() === "PUBLIC",
-  );
-  const organizationsSummary: WatchOrganizationSummary[] = (input.organizations || []).flatMap((o) => {
-    if (o.status && o.status !== "ACTIVE") return [];
-    if (!o.org_id || !String(o.org_id).startsWith("org.")) return [];
-    const name = sanitizePublicLabel(o.name);
-    if (!name) return [];
-    const office_count = Object.keys(o.offices || {}).length;
-    const active_agreement_count =
-      typeof o.active_agreement_count === "number"
-        ? Math.max(0, Math.floor(o.active_agreement_count))
-        : activePublicAgreements.filter((a) => (a.party_ids || []).includes(o.org_id)).length;
-    const public_notice = sanitizePublicSpeech(o.public_notice);
-    return [
-      {
-        org_id: o.org_id,
-        name,
-        office_count,
-        active_agreement_count,
-        ...(public_notice ? { public_notice } : {}),
-      },
-    ];
-  });
+  let totalPublicScarStrength = 0;
+  for (const sc of publicScarsByRoom.values()) totalPublicScarStrength += sc.strength;
+  const civilization_health: WatchCivilizationHealth = {
+    public_sites_count: roomsOut.length,
+    active_sites_count: roomsOut.filter((r) => r.active === true).length,
+    organizations_count: organizationsSummary.length,
+    active_agreement_count: activePublicAgreements.length,
+    infra_bands: infraBands,
+    scar_band: scarBand(totalPublicScarStrength),
+    traditions_active_count: traditionsActiveCount,
+  };
+
+  let history_span: WatchHistorySpan;
+  if (input.history_span) {
+    history_span = {
+      min_sequence: input.history_span.min_sequence,
+      max_sequence: input.history_span.max_sequence,
+      min_cycle: input.history_span.min_cycle,
+      max_cycle: input.history_span.max_cycle,
+    };
+  } else if (fromEvents.length > 0) {
+    let minSeq = fromEvents[0].sequence;
+    let maxSeq = fromEvents[0].sequence;
+    let minCyc = fromEvents[0].cycle;
+    let maxCyc = fromEvents[0].cycle;
+    for (const ev of fromEvents) {
+      if (ev.sequence < minSeq) minSeq = ev.sequence;
+      if (ev.sequence > maxSeq) maxSeq = ev.sequence;
+      if (ev.cycle < minCyc) minCyc = ev.cycle;
+      if (ev.cycle > maxCyc) maxCyc = ev.cycle;
+    }
+    history_span = { min_sequence: minSeq, max_sequence: maxSeq, min_cycle: minCyc, max_cycle: maxCyc };
+  } else {
+    history_span = {
+      min_sequence: input.sequence,
+      max_sequence: input.sequence,
+      min_cycle: input.cycle,
+      max_cycle: input.cycle,
+    };
+  }
 
   return {
     reconstruction_fidelity,
@@ -2112,12 +2344,16 @@ export function buildWatchLive(input: {
     watch_live: WATCH_LIVE_PIN,
     projection: "public",
     world_id: input.world_id,
+    world_mode,
     cycle: input.cycle,
     sequence: input.sequence,
     players_present: playersPresent,
     agents,
     organizations: organizationsSummary,
+    public_agreements: publicAgreementsOut,
     active_agreement_count: activePublicAgreements.length,
+    civilization_health,
+    history_span,
     world_status: input.world_status || null,
     freshness,
     public_pulses: pulses,
@@ -2182,9 +2418,66 @@ export const projectWatchLive = buildWatchLive;
 
 export const MAX_WATCH_HISTORY_LIMIT = 20;
 
+export function computePublicHistorySpan(input: {
+  rooms: Record<string, WatchRoomIn>;
+  players: WatchPlayerIn[];
+  events: WatchSourceEvent[];
+  fallbackSequence: number;
+  fallbackCycle: number;
+  now?: number;
+}): WatchHistorySpan {
+  const now = input.now ?? Date.now();
+  const publicRooms: Record<string, WatchRoomIn> = {};
+  for (const r of Object.values(input.rooms || {})) {
+    if (!r || isHiddenRoom(r)) continue;
+    publicRooms[r.room_id] = r;
+  }
+  const live = livePublicPlayers(input.players || [], now);
+  let minSeq = Infinity;
+  let maxSeq = -Infinity;
+  let minCyc = Infinity;
+  let maxCyc = -Infinity;
+  for (const ev of input.events || []) {
+    const we = sourceToWatchEvent(ev, publicRooms, live);
+    if (!we) continue;
+    if (we.sequence < minSeq) minSeq = we.sequence;
+    if (we.sequence > maxSeq) maxSeq = we.sequence;
+    if (we.cycle < minCyc) minCyc = we.cycle;
+    if (we.cycle > maxCyc) maxCyc = we.cycle;
+  }
+  if (!Number.isFinite(minSeq)) {
+    return {
+      min_sequence: input.fallbackSequence,
+      max_sequence: input.fallbackSequence,
+      min_cycle: input.fallbackCycle,
+      max_cycle: input.fallbackCycle,
+    };
+  }
+  return {
+    min_sequence: minSeq,
+    max_sequence: maxSeq,
+    min_cycle: minCyc,
+    max_cycle: maxCyc,
+  };
+}
+
+export function parseHistoryTierFilter(raw: string | string[] | undefined): Set<"MAJOR" | "NOTABLE"> | undefined {
+  if (raw === undefined) return undefined;
+  const tokens = Array.isArray(raw) ? raw : String(raw).split(",");
+  const allowed = new Set<"MAJOR" | "NOTABLE">();
+  for (const tok of tokens) {
+    const up = String(tok || "").trim().toUpperCase();
+    if (!up) continue;
+    if (up === "MAJOR" || up === "NOTABLE") allowed.add(up);
+  }
+  return allowed.size > 0 ? allowed : undefined;
+}
+
 /**
  * Bounded read-only history cursor projection (`?before_sequence=<N>`), applying the identical
  * public-room, public-event, and redaction filters as `buildWatchLive`.
+ * Safe filters: `tier` ("MAJOR", "NOTABLE", or comma-separated "MAJOR,NOTABLE"),
+ * `room_id` (fails closed for hidden/unknown rooms), and `filter_cycle` (exact cycle match).
  */
 export function projectPublicWatchHistory(input: {
   world_id: string;
@@ -2195,6 +2488,9 @@ export function projectPublicWatchHistory(input: {
   events: WatchSourceEvent[];
   before_sequence: number;
   limit?: number;
+  tier?: "MAJOR" | "NOTABLE" | Array<"MAJOR" | "NOTABLE"> | string;
+  room_id?: string;
+  filter_cycle?: number;
   now?: number;
 }): {
   watch_live: string;
@@ -2216,13 +2512,46 @@ export function projectPublicWatchHistory(input: {
     if (!r || isHiddenRoom(r)) continue;
     publicRooms[r.room_id] = r;
   }
+  // Fail closed: hidden or unknown room_id always returns empty without revealing existence.
+  const filterRoomId = typeof input.room_id === "string" && input.room_id.trim() ? input.room_id.trim() : undefined;
+  if (filterRoomId && !publicRooms[filterRoomId]) {
+    return {
+      watch_live: WATCH_LIVE_PIN,
+      projection: "public",
+      world_id: input.world_id,
+      cycle: input.cycle,
+      sequence: input.sequence,
+      before_sequence: input.before_sequence,
+      limit,
+      has_more: false,
+      next_before_sequence: null,
+      recent_events: [],
+      note: "Spectator projection is never world truth and never mutates the ledger.",
+    };
+  }
+  const filterTiers = parseHistoryTierFilter(input.tier);
+  const filterCycle =
+    typeof input.filter_cycle === "number" && Number.isSafeInteger(input.filter_cycle) && input.filter_cycle >= 0
+      ? input.filter_cycle
+      : undefined;
+
   const live = livePublicPlayers(input.players || [], now);
-  const eligible = (input.events || [])
-    .filter((ev) => ev.sequence < input.before_sequence)
+  const allPublic = (input.events || [])
     .map((ev) => sourceToWatchEvent(ev, publicRooms, live))
-    .filter((e): e is WatchEvent => Boolean(e))
+    .filter((e): e is WatchEvent => Boolean(e));
+  const publicBySeq = new Map<number, WatchEvent>();
+  for (const ev of allPublic) {
+    if (Number.isSafeInteger(ev.sequence) && ev.sequence > 0 && !publicBySeq.has(ev.sequence)) {
+      publicBySeq.set(ev.sequence, ev);
+    }
+  }
+  const eligible = allPublic
+    .filter((ev) => ev.sequence < input.before_sequence)
+    .filter((ev) => (!filterTiers ? true : filterTiers.has(ev.tier as "MAJOR" | "NOTABLE")))
+    .filter((ev) => (!filterRoomId ? true : ev.room_id === filterRoomId))
+    .filter((ev) => (filterCycle === undefined ? true : ev.cycle === filterCycle))
     .sort((a, b) => b.sequence - a.sequence);
-  const page = eligible.slice(0, limit);
+  const page = attachCauseSummaries(eligible.slice(0, limit), publicBySeq);
   const has_more = eligible.length > limit;
   const next_before_sequence = has_more && page.length ? page[page.length - 1].sequence : null;
   return {
