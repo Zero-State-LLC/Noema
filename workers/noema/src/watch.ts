@@ -177,6 +177,13 @@ body:has(.watch-stage) .wrap{width:min(88rem,calc(100% - 2*var(--pad)));padding-
   .watch-head .watch-state-plate{margin:0;padding:.2rem 0;gap:.1rem .75rem;overflow-wrap:anywhere}
   .watch-head .watch-state-plate .v{font-size:.72rem}
   .watch-head .watch-age{flex:1 1 auto}
+  .watch-head .watch-meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));row-gap:.1rem}
+  .watch-head .watch-meta .btn{grid-row:2;min-width:0;padding-inline:.15rem}
+  .watch-head .watch-age{grid-column:3;grid-row:1;text-align:right;overflow-wrap:anywhere}
+  .watch-head .watch-meta .tag{justify-self:start;max-width:100%;overflow-wrap:anywhere}
+  .watch-head .watch-meta #watch-state{grid-column:2;grid-row:1}
+  .watch-head .watch-meta #watch-provenance{grid-column:1;grid-row:1}
+  @media(max-width:360px){.watch-head .watch-meta .tag{letter-spacing:0;padding-inline:.2rem;font-size:.625rem}}
   .watch-head .watch-civ-health:empty{display:none}
   .watch-now-strip#watch-now-strip{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 .6rem;padding:.26rem .5rem;margin:.28rem 0;overflow-wrap:anywhere}
   #watch-now-strip h2{margin:0}

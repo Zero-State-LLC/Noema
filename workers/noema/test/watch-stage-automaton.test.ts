@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { automatonFrame, ironwork } from "../src/watch-stage-ironwork.js";
+import { automatonFrame, ironwork, overviewRoleKind } from "../src/watch-stage-ironwork.js";
 
 describe("WATCH field automata", () => {
+  it("keeps the room chassis available for follow clicks", () => {
+    const frame = ironwork(undefined, automatonFrame("operator", true), true);
+    expect(frame.raycast).toBe(Object.getPrototypeOf(frame).raycast);
+    frame.dispose();
+    frame.material.dispose();
+    frame.geometry.dispose();
+  });
+
   it("keeps six chassis inside their slots and both boots grounded", () => {
     for (const role of ["operator", "quartermaster", "custodian", "surveyor", "archivist", "civic"]) {
       const parts = automatonFrame(role);
@@ -21,4 +29,20 @@ describe("WATCH field automata", () => {
       batch.geometry.dispose();
     }
   });
+});
+
+it("keeps the same visual role across scales and reserves the gesture arm for animation", () => {
+  for (const [handle, expected] of [
+    ["Rivet", "operator"], ["Wren", "operator"], ["MAINT", "custodian"],
+    ["Archivist", "archivist"], ["Surveyor", "surveyor"], ["Quartermaster", "quartermaster"],
+    ["Founder", "civic"], ["Speaker", "civic"],
+  ]) {
+    const kind = overviewRoleKind(handle);
+    expect(kind).toBe(expected);
+    const full = automatonFrame(kind);
+    const room = automatonFrame(kind, true);
+    expect(room.length).toBe(full.length - (kind === "quartermaster" ? 4 : 3));
+    expect(room.filter(([,y,,,h]) => y-h/2 < .01)).toHaveLength(2);
+    expect(room.every(part => full.some(other => other.join() === part.join()))).toBe(true);
+  }
 });

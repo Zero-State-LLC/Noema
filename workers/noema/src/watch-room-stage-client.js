@@ -6,6 +6,7 @@
  * wall trace plaques, hero-table.jpg-inspired automaton rigs, verb VFX, resident speech bubbles,
  * and smooth close-up Agent-Follow camera.
  */
+import { automatonFrame, ironwork, overviewRoleKind } from "./watch-stage-ironwork";
 import {
   ACESFilmicToneMapping,
   AdditiveBlending,
@@ -2290,19 +2291,15 @@ function mount(frame, opts) {
    *   4: Civic Envoy / Founder-Speaker (ceremonial brass mantle + radiant crest halo + charter scroll)
    *   5: Quartermaster Factor (strapped cargo harness + brass balance-lantern + rugged visored helm)
    */
-  function roleArchetype(handle) {
-    const s = normKey(handle);
-    if (s.includes("archivist")) return 0;
-    if (s.includes("custodian") || s.includes("maint")) return 2;
-    if (s.includes("surveyor")) return 3;
-    if (s.includes("founder") || s.includes("speaker")) return 4;
-    if (s.includes("quartermaster")) return 5;
-    return handle ? (hashHandle(handle) % 6) : 1;
+  function roleArchetype(kind) {
+    // The civic profile covers founder and speaker handles in both views.
+    return { archivist: 0, operator: 1, custodian: 2, surveyor: 3, civic: 4, quartermaster: 5 }[kind];
   }
 
   function buildAutomatonRig(handle, isFollowed) {
     const accent = agentAccent(handle);
-    const arch = roleArchetype(handle);
+    const kind = overviewRoleKind(handle);
+    const arch = roleArchetype(kind);
     const root = new Group();
     const cloakColor = new Color(0x1e2834).lerp(new Color(accent), 0.36);
 
@@ -2324,11 +2321,11 @@ function mount(frame, opts) {
     groundRing.raycast = () => {};
     root.add(groundRing);
 
-    // Weighted obsidian figurine base
-    const baseMat = new MeshStandardMaterial({ color: 0x263342, roughness: 0.44, metalness: 0.68 });
-    const base = pick(makeCyl(0.36, 0.42, 0.09, baseMat, false, true));
-    base.position.y = 0.045;
-    root.add(base);
+    // Anchor the shared boot and shoulder assembly independently of torso motion.
+    const frame = pick(ironwork(shared.unitBox, automatonFrame(kind, true), true));
+    frame.scale.setScalar(1.68);
+    frame.castShadow = true;
+    root.add(frame);
 
     const bodyGroup = new Group();
     bodyGroup.position.y = 0.09;
@@ -2358,8 +2355,8 @@ function mount(frame, opts) {
     if (arch === 0) {
       // Archetype 0: Hooded Archivist
       const robe = pick(new Mesh(shared.cylTaper, cloakMat));
-      robe.scale.set(0.68, 0.86, 0.68);
-      robe.position.y = 0.43;
+      robe.scale.set(0.57, 0.43, 0.55);
+      robe.position.y = 0.61;
       robe.castShadow = true;
       robe.receiveShadow = true;
       bodyGroup.add(robe);
@@ -2395,8 +2392,8 @@ function mount(frame, opts) {
       bodyGroup.add(floatProp);
     } else if (arch === 1) {
       // Archetype 1: CRT-Headed Operator (direct hero-table.jpg homage!)
-      const coat = pick(makeBox(0.54, 0.78, 0.38, cloakMat, true));
-      coat.position.y = 0.42;
+      const coat = pick(makeBox(0.41, 0.36, 0.31, cloakMat, true));
+      coat.position.y = 0.61;
       bodyGroup.add(coat);
       const pack = pick(makeBox(0.38, 0.48, 0.22, trimMat, true));
       pack.position.set(0, 0.56, -0.26);
@@ -2433,8 +2430,8 @@ function mount(frame, opts) {
     } else if (arch === 2) {
       // Archetype 2: Lantern Custodian
       const tunic = pick(new Mesh(shared.cylTaper, cloakMat));
-      tunic.scale.set(0.62, 0.84, 0.56);
-      tunic.position.y = 0.44;
+      tunic.scale.set(0.54, 0.39, 0.48);
+      tunic.position.y = 0.61;
       tunic.castShadow = true;
       bodyGroup.add(tunic);
       for (const sx of [-0.34, 0.34]) {
@@ -2468,8 +2465,8 @@ function mount(frame, opts) {
     } else if (arch === 3) {
       // Archetype 3: Relay Surveyor
       const chassis = pick(new Mesh(shared.cylTaper, cloakMat));
-      chassis.scale.set(0.56, 0.82, 0.54);
-      chassis.position.y = 0.44;
+      chassis.scale.set(0.51, 0.39, 0.48);
+      chassis.position.y = 0.61;
       chassis.castShadow = true;
       bodyGroup.add(chassis);
       const core = new Mesh(shared.oct, glowMat);
@@ -2501,8 +2498,8 @@ function mount(frame, opts) {
     } else if (arch === 4) {
       // Archetype 4: Civic Envoy (Founder / Speaker) — ceremonial brass mantle + radiant crest + charter scroll
       const robe = pick(new Mesh(shared.cylTaper, cloakMat));
-      robe.scale.set(0.68, 0.88, 0.64);
-      robe.position.y = 0.44;
+      robe.scale.set(0.59, 0.44, 0.54);
+      robe.position.y = 0.61;
       robe.castShadow = true;
       bodyGroup.add(robe);
       const mantle = pick(new Mesh(shared.torus, brassMat));
@@ -2539,8 +2536,8 @@ function mount(frame, opts) {
       bodyGroup.add(floatProp);
     } else {
       // Archetype 5: Quartermaster Factor — strapped cargo rig + warm headlamp + supply canister pack
-      const coat = pick(makeBox(0.56, 0.8, 0.42, cloakMat, true));
-      coat.position.y = 0.42;
+      const coat = pick(makeBox(0.42, 0.38, 0.32, cloakMat, true));
+      coat.position.y = 0.61;
       bodyGroup.add(coat);
       const cargoPack = pick(makeBox(0.46, 0.56, 0.28, brassMat, true));
       cargoPack.position.set(0, 0.58, -0.32);
@@ -3371,7 +3368,7 @@ function mount(frame, opts) {
         st.root.rotation.y = st.yaw;
         // Stride bob + subtle forward lean & lateral roll when walking; gentle breathing + working sway when idle
         st.rig.bodyGroup.position.y = 0.09 + (walking
-          ? Math.abs(Math.sin(sec * 9.5 + st.phase)) * 0.085
+          ? Math.abs(Math.sin(sec * 9.5 + st.phase)) * 0.035
           : Math.sin(sec * 2.1 + st.phase) * 0.024);
         st.rig.bodyGroup.rotation.x = walking
           ? 0.09

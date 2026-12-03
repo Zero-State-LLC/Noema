@@ -13,7 +13,7 @@ import {
   Raycaster, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, TorusGeometry, TubeGeometry, Vector2,
   Vector3, WebGLRenderer,
 } from "three";
-import { automatonFrame, conduitRails, generatorFins, ironwork, relayTruss } from "./watch-stage-ironwork";
+import { overviewRoleKind, automatonFrame, conduitRails, generatorFins, ironwork, relayTruss } from "./watch-stage-ironwork";
 import { basinUvScale, cliffProfile, clearOfRoutes } from "./watch-stage-geology";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
@@ -715,17 +715,6 @@ function mount(frame, opts) {
     m.scale.set(sx, sy, sz);
     if (shadow !== false) { m.castShadow = true; m.receiveShadow = true; }
     return m;
-  }
-
-  /** Determine deterministic role archetype cue from public handle (Founder/Quartermaster/Custodian/Archivist/Speaker/Surveyor). */
-  function overviewRoleKind(handle) {
-    const s = String(handle || "").toLowerCase();
-    if (s.includes("archivist")) return "archivist";
-    if (s.includes("custodian") || s.includes("maint")) return "custodian";
-    if (s.includes("surveyor")) return "surveyor";
-    if (s.includes("quartermaster")) return "quartermaster";
-    if (s.includes("founder") || s.includes("speaker")) return "civic";
-    return "operator";
   }
 
   /** A field automaton, with the same role cues as the Place cutaway. */
