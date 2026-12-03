@@ -1845,7 +1845,8 @@ function mount(frame, opts) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "room3d-portal";
-        btn.dataset.priority = "18";
+        // Reserve navigation before ordinary names (28), after the followed resident (38).
+        btn.dataset.priority = "32";
         btn.dataset.exitRoomId = ex.to_room_id;
         const dirSpan = document.createElement("span");
         dirSpan.className = "room3d-portal-dir";
@@ -1855,6 +1856,7 @@ function mount(frame, opts) {
         destSpan.textContent = ` → ${ex.to_room_name || ex.to_room_id}`;
         btn.append(dirSpan, destSpan);
         btn.title = `Step ${ex.direction} into ${ex.to_room_name || ex.to_room_id}`;
+        btn.setAttribute("aria-label", dirSpan.textContent + destSpan.textContent);
         btn.addEventListener("click", (ev) => {
           ev.stopPropagation();
           onNavigateRoom(ex.to_room_id);
@@ -3378,6 +3380,11 @@ function mount(frame, opts) {
       const fbox = clear ? box : bestBox;
       if (Math.abs(fx) >= 1) el.style.marginLeft = Math.round(fx) + "px";
       if (Math.abs(fy) >= 1) el.style.marginTop = Math.round(fy) + "px";
+      if (el.classList.contains("room3d-portal")) {
+        // Expand toward the interior without moving the pointer target.
+        el.classList.toggle("align-end", fbox.left + fbox.right > fr.left + fr.right);
+        el.classList.toggle("below", fbox.top < fr.top + 48);
+      }
       const stem = anchor && residentStem(anchor.x, anchor.y, {
         left: fbox.left - fr.left, right: fbox.right - fr.left,
         top: fbox.top - fr.top, bottom: fbox.bottom - fr.top,
