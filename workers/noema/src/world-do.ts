@@ -629,7 +629,7 @@ export class NoemaWorldDO {
           })),
         ),
         ...publicPressurePulses(this.world!.pressure, this.world!.cycle),
-        ...publicRumorPulses(this.world!.rumor),
+        ...publicRumorPulses(this.world!.rumor, this.world!.cycle),
         ...(this.world!.institution_pulses || []).map((text) => locateInstitutionWatchPulse(this.world!, text)),
         ...publicEmergencyPulses(this.world!.organizations, this.world!.cycle).map((text) =>
           locateInstitutionWatchPulse(this.world!, text),

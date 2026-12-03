@@ -3,6 +3,8 @@
  * Authority: Noema-Specs docs/GC5-S2-RUMOR.md / RFC-0028.
  */
 
+import { deterministicId } from "./ids";
+
 export const RUMOR_CATALOG_ID = "communication-catalog/gc5-s2";
 export const STALE_AFTER_CYCLES = 8;
 export const WATCH_REPORT_PULSE = "A report is circulating.";
@@ -59,8 +61,14 @@ export function normalizeClaimText(text: string): string {
   return String(text || "").trim().replace(/\s+/g, " ");
 }
 
-export function allocateClaimId(): string {
-  return `claim.${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+export function allocateClaimId(
+  seq?: number,
+  cycle?: number,
+  originator?: string,
+  content?: string,
+): string {
+  // ADR-008: derived from committed world facts, not an implicit random stream.
+  return deterministicId("claim", seq, cycle, originator, content);
 }
 
 export function holdsClaim(state: RumorState, playerId: string, claimId: string): boolean {
@@ -99,6 +107,7 @@ export function resolveRetell(
   parentClaimId: string | undefined,
   text: string,
   cycle: number,
+  seq?: number,
 ):
   | { ok: true; claim: ClaimRecord; same_claim: boolean; derived: boolean }
   | { ok: false; code: "NOT_FOUND" } {
@@ -113,7 +122,11 @@ export function resolveRetell(
   if (normalizeClaimText(parent.content) === content) {
     return { ok: true, claim: parent, same_claim: true, derived: false };
   }
-  const claim_id = allocateClaimId();
+  const baseSeq = seq ?? Object.keys(state.claims).length;
+  let claim_id = allocateClaimId(baseSeq, cycle, senderId, content);
+  for (let bump = 1; state.claims[claim_id]; bump++) {
+    claim_id = allocateClaimId(baseSeq, cycle, senderId, `${content}#${bump}`);
+  }
   const derived: ClaimRecord = {
     claim_id,
     originator_ref: senderId,
@@ -178,11 +191,13 @@ export function rumorLines(
   return [...new Set(lines)].slice(0, 6);
 }
 
-export function publicRumorPulses(state: RumorState | undefined | null): string[] {
+export function publicRumorPulses(state: RumorState | undefined | null, cycle?: number): string[] {
   const snap = ensureRumor(state);
-  const pub = Object.values(snap.claims).filter(
-    (c) => c.visibility === "PUBLIC" || c.visibility === "INSTITUTIONAL",
-  );
+  const pub = Object.values(snap.claims).filter((c) => {
+    if (c.visibility !== "PUBLIC" && c.visibility !== "INSTITUTIONAL") return false;
+    if (typeof cycle === "number" && cycle - c.created_cycle >= STALE_AFTER_CYCLES) return false;
+    return true;
+  });
   if (!pub.length) return [];
   const pulses = [WATCH_REPORT_PULSE];
   const bySubject = new Map<string, ClaimRecord[]>();

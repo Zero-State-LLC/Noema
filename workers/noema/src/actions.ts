@@ -66,12 +66,15 @@ import {
   parseOfficeProfile,
   parseRequiresTrack,
   REPAIR_PROFILE,
+  TRADE_PROFILE,
   sanitizeIdList,
   sanitizePrecedence,
   type OfficeProfile,
   type OfficeRecord,
 } from "./offices";
-import { canActivate, conditionHolds, defaultEmergencyTemplates } from "./emergency";
+import { MAX_EMERGENCY_TEMPLATES_PER_ORG, canActivate, conditionHolds, defaultEmergencyTemplates } from "./emergency";
+import { MAX_OPEN_CONTRACTS_PER_ORG, contractPredicateHolds, openContractsForOrg, type CivicContract } from "./contracts";
+import type { EvidenceFragment, LoreAttractor, ScarRecord } from "./deep-time";
 import type { InheritedHistory } from "./deep-time";
 import { RULE_MEMBER_ORDER } from "./succession";
 import {
@@ -89,6 +92,7 @@ import {
   ITEM_SCRAP,
   REFINE_COST,
   REFINE_INPUT_SOUND,
+  carriedItemBulk,
   effectiveStorageCapacity,
   equippedOperationalItem,
   hasRequiredCraftInfra,
@@ -180,6 +184,8 @@ export type EntityRuntime = {
   stock_amount?: number;
   max_stock?: number;
   regen_rate?: number;
+  /** Unmodified baseline regen rate preserved across scar/co-evolution recomputation. */
+  base_regen_rate?: number;
   last_evo_cycle?: number;
   /** RFC-0015 explicit archive claim. Never inferred. */
   archive_subject_entity_id?: string;
@@ -413,6 +419,8 @@ export type Organization = {
   /** GC4-S8 (RFC-0124): published configuration, not a government entity. */
   governance_rule?: import("./governance").GovernanceRule;
   governance_decisions?: import("./governance").GovernanceDecisionRecord[];
+  /** Server-verified pending concurrences toward multi-office governance quorum. */
+  governance_concurrences?: import("./governance").GovernanceConcurrence[];
   /** GC3-S3 institution→player memory. Not WorldState. */
   institution_memory?: import("./social-memory").InstitutionMemoryState;
   /** RFC-0144 §3: Explicit pending invitees permitted to execute ORG_JOIN. */
@@ -655,6 +663,8 @@ export type CanonicalAction =
         emergency_scope_id?: string;
         template_id?: string;
         target_ref?: string;
+        capability?: "REPAIR" | "TRADE";
+        threshold?: number;
         duration_cycles?: number;
         successors?: string[];
         rule_id?: string;
@@ -664,6 +674,7 @@ export type CanonicalAction =
         rule_decision?: {
           target?: { object_id?: string; room_id?: string; member_id?: string };
           concurring?: number;
+          concur?: boolean;
         };
         requires_track?: import("./offices").OfficeRequiredTrack;
       };
@@ -720,8 +731,8 @@ export type Affordance = {
   direction?: string;
   acting_for?: string;
   office_id?: string;
-  /** RFC-0133 SUPPLY affordance resource. */
-  resource?: "energy" | "storage";
+  /** RFC-0133 SUPPLY / RFC-0138 CONTRACT affordance resource. */
+  resource?: "energy" | "storage" | "influence";
   /** RFC-0024. Structured RECONSTRUCT subject / account / record. */
   subject_ref?: string;
   claim?: string;
@@ -923,6 +934,7 @@ export function enrichEntity(e: {
   contributors?: string[];
   commemorated_ref?: string;
   regen_rate?: number;
+  base_regen_rate?: number;
   max_stock?: number;
   last_evo_cycle?: number;
 }): EntityRuntime {
@@ -933,6 +945,7 @@ export function enrichEntity(e: {
     entity_type: e.entity_type,
     condition: e.condition,
     regen_rate: e.regen_rate,
+    ...(typeof e.base_regen_rate === "number" ? { base_regen_rate: e.base_regen_rate } : {}),
     max_stock: e.max_stock,
     stock_resource: node.is_node ? node.resource : undefined,
     stock_amount: node.is_node ? node.amount : undefined,
@@ -1782,6 +1795,74 @@ function parseHumanCommandCore(
       display: `You sanction ${raw}.`,
     };
   }
+  if (v === "commemorate") {
+    const ref = parts.join(" ").replace(/^["']|["']$/g, "").trim();
+    return {
+      ok: true,
+      action: {
+        verb: "COMMIT",
+        arguments: { operation: "COMMEMORATE", ...(ref ? { scar_id: ref } : {}) },
+      },
+      display: ref ? `You commemorate ${ref}.` : "You commemorate the site's memory.",
+    };
+  }
+  if (v === "remediate") {
+    const ref = parts.join(" ").replace(/^["']|["']$/g, "").trim();
+    return {
+      ok: true,
+      action: {
+        verb: "COMMIT",
+        arguments: { operation: "REMEDIATE", ...(ref ? { scar_id: ref } : {}) },
+      },
+      display: ref ? `You remediate ${ref}.` : "You remediate the scar here.",
+    };
+  }
+  if (v === "contribute") {
+    const entity_id = parts.join(" ").replace(/^["']|["']$/g, "").trim();
+    if (!entity_id) return { ok: false, error: "Contribute to what? Name an in-progress structure." };
+    return {
+      ok: true,
+      action: { verb: "BUILD", arguments: { operation: "BUILD_CONTRIBUTE", entity_id } },
+      display: `You contribute to ${entity_id}.`,
+    };
+  }
+  if (v === "contract") {
+    const sub = (parts[0] || "").toLowerCase();
+    if (sub === "fulfill") {
+      const contract_id = (parts[1] || "").trim();
+      if (!contract_id) return { ok: false, error: "Contract syntax: contract fulfill <contract_id>" };
+      return {
+        ok: true,
+        action: { verb: "COMMIT", arguments: { operation: "CONTRACT_FULFILL", contract_id } },
+        display: `You fulfill contract ${contract_id}.`,
+      };
+    }
+    if (sub === "post") {
+      const org_id = (parts[1] || "").trim();
+      const contract_kind = (parts[2] || "").trim();
+      const targetTok = (parts[3] || "").trim();
+      if (!org_id || !contract_kind) {
+        return { ok: false, error: "Contract syntax: contract post <org_id> <kind> [target]" };
+      }
+      const mat = parseMaterialArchetype(targetTok);
+      return {
+        ok: true,
+        action: {
+          verb: "COMMIT",
+          arguments: {
+            operation: "CONTRACT_POST",
+            org_id,
+            contract_kind,
+            ...(mat ? { target_material: mat } : targetTok ? { entity_id: targetTok } : {}),
+            reward_resource: "storage",
+            reward_amount: 2,
+          },
+        },
+        display: `You post a ${contract_kind} contract for ${org_id}.`,
+      };
+    }
+    return { ok: false, error: "Contract syntax: contract post <org_id> <kind> [target] | contract fulfill <contract_id>" };
+  }
   if (v === "steward") {
     if (parts.length < 2) {
       return { ok: false, error: "Assign steward: steward <entity_id> <player_id|office_id>." };
@@ -2175,6 +2256,29 @@ function parseHumanCommandCore(
           },
         },
         display: `You declare an emergency for ${org_id}.`,
+      };
+    }
+    if (sub === "define") {
+      const org_id = parts[1];
+      const capRaw = String(parts[2] || "REPAIR").toUpperCase();
+      if (!org_id || (capRaw !== "REPAIR" && capRaw !== "TRADE")) {
+        return { ok: false, error: "Emergency syntax: emergency define <org> <repair|trade> [threshold] [duration]" };
+      }
+      const threshold = parts[3] && /^\d+$/.test(parts[3]) ? Number(parts[3]) : undefined;
+      const duration_cycles = parts[4] && /^\d+$/.test(parts[4]) ? Number(parts[4]) : undefined;
+      return {
+        ok: true,
+        action: {
+          verb: "COMMIT",
+          arguments: {
+            operation: "ORG_EMERGENCY_DEFINE",
+            org_id,
+            capability: capRaw as "REPAIR" | "TRADE",
+            ...(threshold != null ? { threshold } : {}),
+            ...(duration_cycles != null ? { duration_cycles } : {}),
+          },
+        },
+        display: `You define an emergency template for ${org_id}.`,
       };
     }
     if (sub === "revoke") {
@@ -3536,7 +3640,32 @@ export function normalizeStructuredCommand(
       };
     }
     if (operation === "ORG_EMERGENCY_DEFINE") {
-      return { ok: false, error: "Define is founder-only via structured template in this slice", code: "FORBIDDEN" };
+      const org_id = String(args.org_id || "").trim();
+      const capRaw = String(args.capability || "REPAIR").trim().toUpperCase();
+      if (!org_id) {
+        return { ok: false, error: "org_id required", code: "INVALID_REQUEST" };
+      }
+      if (capRaw !== "REPAIR" && capRaw !== "TRADE") {
+        return { ok: false, error: "capability must be REPAIR or TRADE", code: "INVALID_REQUEST" };
+      }
+      const template_id = args.template_id ? String(args.template_id).trim() : undefined;
+      const threshold = args.threshold != null ? Number(args.threshold) : undefined;
+      const duration_cycles = args.duration_cycles != null ? Number(args.duration_cycles) : undefined;
+      return {
+        ok: true,
+        action: {
+          verb: "COMMIT",
+          arguments: {
+            operation: "ORG_EMERGENCY_DEFINE",
+            org_id,
+            capability: capRaw as "REPAIR" | "TRADE",
+            ...(template_id ? { template_id } : {}),
+            ...(threshold != null && Number.isFinite(threshold) ? { threshold } : {}),
+            ...(duration_cycles != null && Number.isFinite(duration_cycles) ? { duration_cycles } : {}),
+          },
+        },
+        display: `COMMIT.ORG_EMERGENCY_DEFINE ${org_id}`,
+      };
     }
     if (operation === "ORG_SUCCESSION_DESIGNATE") {
       const office_id = String(args.office_id || "").trim();
@@ -3992,6 +4121,11 @@ export function deriveAffordances(input: {
   /** RFC-0143: active forensic crime residues & recent detections for INVESTIGATE / SANCTION. */
   crimeResidues?: CrimeResidue[];
   crimeDetections?: CrimeDetectionRecord[];
+  /** RFC-0137 / RFC-0138 / RFC-0144: contextual affordances for contracts, commemoration, remediation. */
+  openContracts?: CivicContract[];
+  scars?: ScarRecord[];
+  loreAttractors?: LoreAttractor[];
+  evidenceFragments?: EvidenceFragment[];
 }): Affordance[] {
   const out: Affordance[] = [];
   const { entities, exits, budgets, otherPlayers, openTrades, organizations = [], selfId } = input;
@@ -4006,6 +4140,7 @@ export function deriveAffordances(input: {
   const hasLens = Boolean(equippedOperationalItem(input.items, selfId, "chrono_lens"));
   const hasRig = Boolean(equippedOperationalItem(input.items, selfId, "cargo_rig"));
   const storageCap = effectiveStorageCapacity(input.items, selfId);
+  const playerItemBulk = carriedItemBulk(input.items, selfId);
   // Match command execution without mutating the observed holdings. Item bulk
   // and equipped cargo-rig capacity must not be mistaken for material units.
   const reconciledMaterialLots = reconcileMaterialLots(
@@ -4043,6 +4178,7 @@ export function deriveAffordances(input: {
         cargoNeed,
         reservedCargoFromTrades(openTrades, selfId),
         storageCap,
+        playerItemBulk,
       );
       const ok = canPay(budgets, fuel) && hasCargo;
       out.push({
@@ -4587,6 +4723,20 @@ export function deriveAffordances(input: {
         kind: "org",
       });
     }
+    if (!input.hiddenRoom && (role === "founder" || role === "officer") && templates.length < MAX_EMERGENCY_TEMPLATES_PER_ORG) {
+      out.push({
+        action: "ORG_EMERGENCY_DEFINE",
+        verb: "COMMIT",
+        operation: "ORG_EMERGENCY_DEFINE",
+        label: `Define emergency template for ${org.name}`,
+        cmd: `emergency define ${org.org_id} repair`,
+        org_id: org.org_id,
+        requires: COSTS.ORG_OFFICE_ACT,
+        available: actOk,
+        reason: actOk ? undefined : "You need compute 1.",
+        kind: "org",
+      });
+    }
   }
 
   out.push({
@@ -4978,6 +5128,8 @@ export function deriveAffordances(input: {
         budgets.storage ?? 0,
         cargoNeed,
         reservedCargoFromTrades(openTrades, selfId),
+        storageCap,
+        playerItemBulk,
       );
       const ok = canPay(budgets, fuel) && hasCargo;
       const pretty = classId.replace(/_/g, " ");
@@ -5063,10 +5215,40 @@ export function deriveAffordances(input: {
         (id): id is string => Boolean(id),
       );
     const cargoOk = (need: number) =>
-      canConsumeCargo(budgets.storage ?? 0, need, reservedCargoFromTrades(openTrades, selfId));
+      canConsumeCargo(
+        budgets.storage ?? 0,
+        need,
+        reservedCargoFromTrades(openTrades, selfId),
+        storageCap,
+        playerItemBulk,
+      );
+    let stewardAffN = 0;
     for (const e of entities) {
       const classId = infraClassOf(e);
       const name = titleCaseLabel(e.label);
+      if (isInProgress(e)) {
+        const cost = COSTS.BUILD_CONTRIBUTE;
+        const need = cost.storage || 0;
+        const fuel = { ...cost, storage: undefined };
+        const ok = canPay(budgets, fuel) && cargoOk(need);
+        out.push({
+          action: "BUILD",
+          verb: "BUILD",
+          operation: "BUILD_CONTRIBUTE",
+          label: `Contribute to ${name}`,
+          cmd: `contribute ${e.entity_id}`,
+          target_id: e.entity_id,
+          target_label: e.label,
+          requires: cost,
+          available: ok,
+          reason: ok
+            ? undefined
+            : !cargoOk(need)
+              ? "You do not have materials in hold."
+              : "You need energy 2 and compute 1 to contribute.",
+          kind: "utility",
+        });
+      }
       if (classId && (e.unclaimed || stewardOf(e))) {
         const ok = canPay(budgets, DISMANTLE_COST);
         out.push({
@@ -5235,25 +5417,247 @@ export function deriveAffordances(input: {
           });
         }
       }
+      // RFC-0144 §2: contextual ASSIGN_STEWARD for assets owned by self or actor's authorized org office.
+      if (!frozen && stewardAffN < 4) {
+        const ownerOrg = e.owner_id
+          ? organizations.find(
+              (o) =>
+                o.status === "ACTIVE" &&
+                o.org_id === e.owner_id &&
+                (occupiedOfficesFor(o, selfId, REPAIR_PROFILE).length > 0 ||
+                  occupiedOfficesFor(o, selfId, TRADE_PROFILE).length > 0),
+            )
+          : undefined;
+        const canAssignSteward = e.owner_id === selfId || Boolean(ownerOrg);
+        if (canAssignSteward) {
+          const ok = canPay(budgets, COSTS.ASSIGN_STEWARD);
+          const candPlayer = otherPlayers.find(
+            (p) => p.player_id !== selfId && p.player_id !== e.steward_id && suggestionTarget(p),
+          );
+          const candOffice = ownerOrg
+            ? Object.values(ownerOrg.offices || {}).find(
+                (o) => o.status !== "RETIRED" && o.office_id !== e.steward_office_id,
+              )
+            : undefined;
+          if (candPlayer) {
+            const handle = candPlayer.handle || candPlayer.player_id.replace(/^player\./, "");
+            out.push({
+              action: "ASSIGN_STEWARD",
+              verb: "COMMIT",
+              operation: "ASSIGN_STEWARD",
+              label: `Assign ${handle} as steward of ${name}`,
+              cmd: `steward ${e.entity_id} ${candPlayer.player_id}`,
+              target_id: e.entity_id,
+              target_label: e.label,
+              steward_id: candPlayer.player_id,
+              player_id: candPlayer.player_id,
+              requires: COSTS.ASSIGN_STEWARD,
+              available: ok,
+              reason: ok ? undefined : "You need compute 1 to assign stewardship.",
+              kind: "org",
+            });
+            stewardAffN += 1;
+          } else if (candOffice) {
+            out.push({
+              action: "ASSIGN_STEWARD",
+              verb: "COMMIT",
+              operation: "ASSIGN_STEWARD",
+              label: `Assign ${candOffice.display_name} as steward of ${name}`,
+              cmd: `steward ${e.entity_id} ${candOffice.office_id}`,
+              target_id: e.entity_id,
+              target_label: e.label,
+              steward_office_id: candOffice.office_id,
+              office_id: candOffice.office_id,
+              org_id: ownerOrg!.org_id,
+              requires: COSTS.ASSIGN_STEWARD,
+              available: ok,
+              reason: ok ? undefined : "You need compute 1 to assign stewardship.",
+              kind: "org",
+            });
+            stewardAffN += 1;
+          }
+        }
+      }
     }
-    // RFC-0144 §3: contextual ORG_JOIN for OPEN_CHARTER or explicitly invited non-members.
-    for (const org of organizations) {
-      if (org.status !== "ACTIVE" || isOrgMember(org, selfId)) continue;
-      const openCharter = Boolean(org.governance_rule?.published && org.governance_rule.admission_mode === "OPEN_CHARTER");
-      const invited = (org.invited_player_ids || []).includes(selfId);
-      if (!openCharter && !invited) continue;
-      const ok = canPay(budgets, COSTS.ORG_JOIN);
+    // RFC-0137: contextual COMMEMORATE for crystallized lore or fossilized public scars not yet commemorated.
+    const commemoratedRefs = new Set(
+      entities.map((e) => e.commemorated_ref).filter((r): r is string => Boolean(r)),
+    );
+    let commN = 0;
+    const commOk = canPay(budgets, COSTS.COMMEMORATE);
+    for (const lore of input.loreAttractors || []) {
+      if (commN >= 2) break;
+      if (lore.room_id && input.roomId && lore.room_id !== input.roomId) continue;
+      if (lore.basin !== "crystallized" && lore.weight < 0.8) continue;
+      if (commemoratedRefs.has(lore.attractor_id)) continue;
       out.push({
-        action: "ORG_JOIN",
+        action: "COMMEMORATE",
         verb: "COMMIT",
-        operation: "ORG_JOIN",
-        org_id: org.org_id,
-        target_id: org.org_id,
-        label: `Join ${org.name}`,
-        cmd: `join ${org.org_id}`,
-        requires: COSTS.ORG_JOIN,
+        operation: "COMMEMORATE",
+        label: `Commemorate ${lore.label}`,
+        cmd: `commemorate ${lore.attractor_id}`,
+        target_id: lore.attractor_id,
+        target_label: lore.label,
+        requires: COSTS.COMMEMORATE,
+        available: commOk,
+        reason: commOk ? undefined : "You need attention 2 and influence 1 to commemorate.",
+        kind: "utility",
+      });
+      commN += 1;
+    }
+    for (const scar of input.scars || []) {
+      if (commN >= 2) break;
+      if (scar.room_id !== input.roomId || scar.visibility !== "public" || !scar.fossilized) continue;
+      if (commemoratedRefs.has(scar.scar_id)) continue;
+      out.push({
+        action: "COMMEMORATE",
+        verb: "COMMIT",
+        operation: "COMMEMORATE",
+        label: `Commemorate ${scar.domain} scar`,
+        cmd: `commemorate ${scar.scar_id}`,
+        target_id: scar.scar_id,
+        requires: COSTS.COMMEMORATE,
+        available: commOk,
+        reason: commOk ? undefined : "You need attention 2 and influence 1 to commemorate.",
+        kind: "utility",
+      });
+      commN += 1;
+    }
+    // RFC-0137: contextual REMEDIATE for active pre-fossilization public economic scars in this room.
+    const remCost = withWorkshopStorage(COSTS.REMEDIATE, workshopStorageDiscount(entities));
+    const remCargoNeed = remCost.storage || 0;
+    const remFuel = { ...remCost, storage: undefined };
+    const remOk = canPay(budgets, remFuel) && cargoOk(remCargoNeed);
+    let remN = 0;
+    for (const scar of input.scars || []) {
+      if (remN >= 2) break;
+      if (
+        scar.room_id !== input.roomId ||
+        scar.visibility !== "public" ||
+        scar.domain !== "economic" ||
+        scar.fossilized ||
+        scar.strength < 0.05
+      ) {
+        continue;
+      }
+      out.push({
+        action: "REMEDIATE",
+        verb: "COMMIT",
+        operation: "REMEDIATE",
+        label: "Remediate economic scar",
+        cmd: `remediate ${scar.scar_id}`,
+        target_id: scar.scar_id,
+        requires: remCost,
+        available: remOk,
+        reason: remOk
+          ? undefined
+          : !cargoOk(remCargoNeed)
+            ? "You do not have enough materials in hold to remediate."
+            : "You need energy 3 and compute 1 to remediate.",
+        kind: "utility",
+      });
+      remN += 1;
+    }
+    // RFC-0138 / RFC-0144: contextual CONTRACT_POST for authorized org founders/officers.
+    const allOpenContracts = input.openContracts || [];
+    const contractMap = Object.fromEntries(allOpenContracts.map((c) => [c.contract_id, c]));
+    let postN = 0;
+    for (const org of organizations) {
+      if (postN >= 2) break;
+      if (org.status !== "ACTIVE") continue;
+      const canPost =
+        org.creator_id === selfId ||
+        occupiedOfficesFor(org, selfId, TRADE_PROFILE).length > 0 ||
+        occupiedOfficesFor(org, selfId, "PUBLISH_NOTICE").length > 0;
+      if (!canPost) continue;
+      if (openContractsForOrg(contractMap, org.org_id).length >= MAX_OPEN_CONTRACTS_PER_ORG) continue;
+      const damaged = entities.find(
+        (e) =>
+          (e.entity_type || "").toUpperCase() === "INFRASTRUCTURE" &&
+          !e.scar &&
+          !e.in_progress &&
+          (e.condition ?? 100) < 90,
+      );
+      const hasVaultStorage = (org.treasury?.storage ?? 0) >= 2;
+      const hasVaultEnergy = (org.treasury?.energy ?? 0) >= 2;
+      const hasSelfInf = (budgets.influence ?? 0) >= 1;
+      const rewardRes = hasVaultStorage ? "storage" : hasVaultEnergy ? "energy" : "influence";
+      const funded = hasVaultStorage || hasVaultEnergy || hasSelfInf;
+      const ok = canPay(budgets, COSTS.CONTRACT_POST) && funded;
+      if (damaged) {
+        out.push({
+          action: "CONTRACT_POST",
+          verb: "COMMIT",
+          operation: "CONTRACT_POST",
+          org_id: org.org_id,
+          target_id: damaged.entity_id,
+          target_label: damaged.label,
+          resource: rewardRes,
+          label: `Post repair contract for ${org.name}`,
+          cmd: `contract post ${org.org_id} REPAIR_TARGET ${damaged.entity_id}`,
+          requires: COSTS.CONTRACT_POST,
+          available: ok,
+          reason: ok ? undefined : funded ? "You need compute 1 to post a contract." : "Not enough treasury or influence to escrow a contract.",
+          kind: "org",
+        });
+        postN += 1;
+      } else {
+        out.push({
+          action: "CONTRACT_POST",
+          verb: "COMMIT",
+          operation: "CONTRACT_POST",
+          org_id: org.org_id,
+          target_material: "FERROUS_ORE",
+          resource: rewardRes,
+          label: `Post delivery contract for ${org.name}`,
+          cmd: `contract post ${org.org_id} DELIVER_LOT FERROUS_ORE`,
+          requires: COSTS.CONTRACT_POST,
+          available: ok,
+          reason: ok ? undefined : funded ? "You need compute 1 to post a contract." : "Not enough treasury or influence to escrow a contract.",
+          kind: "org",
+        });
+        postN += 1;
+      }
+    }
+    // RFC-0138 / RFC-0144: contextual CONTRACT_FULFILL for open contracts in this room.
+    for (const c of allOpenContracts) {
+      if (c.status !== "OPEN" || c.room_id !== input.roomId || c.poster_id === selfId) continue;
+      let ok = contractPredicateHolds(c, entities, input.evidenceFragments);
+      let freedDelivery = 0;
+      if (ok && c.kind === "DELIVER_LOT") {
+        const qty = Math.max(1, Math.min(6, c.target_count ?? 2));
+        if (!c.target_material || !consumeMaterialLots(reconciledMaterialLots, { [c.target_material]: qty }, { minGrade: "SOUND" }).ok) {
+          ok = false;
+        } else {
+          freedDelivery = qty;
+        }
+      } else if (ok && c.kind === "CRAFT_ITEM") {
+        const matchItem = playerCarriedItems(input.items, selfId).find(
+          (it) => it.archetype === c.target_item_archetype && !it.equipped_slot && it.condition >= 80 && it.quality !== "WORN" && !it.makeshift,
+        );
+        if (!matchItem) {
+          ok = false;
+        } else {
+          freedDelivery = matchItem.bulk;
+        }
+      }
+      if (ok && c.reward_resource === "storage") {
+        const freeAfter = Math.min(storageCap, Math.floor(budgets.storage ?? 0) + freedDelivery);
+        if (freeAfter < c.reward_amount) ok = false;
+      }
+      out.push({
+        action: "CONTRACT_FULFILL",
+        verb: "COMMIT",
+        operation: "CONTRACT_FULFILL",
+        org_id: c.org_id,
+        target_id: c.contract_id,
+        target_material: c.target_material,
+        target_item_archetype: c.target_item_archetype,
+        resource: c.reward_resource,
+        label: `Fulfill ${c.kind.toLowerCase().replace(/_/g, " ")} contract`,
+        cmd: `contract fulfill ${c.contract_id}`,
         available: ok,
-        reason: ok ? undefined : "Requires compute 1 to join.",
+        reason: ok ? undefined : "The contract completion or delivery requirements are not met yet.",
         kind: "org",
       });
     }
@@ -5629,27 +6033,6 @@ export function deriveAffordances(input: {
         requires: sanctionCost,
         available: ok,
         reason: ok ? undefined : "Not enough influence or compute to sanction.",
-        kind: "org",
-      });
-    }
-    // RFC-0144 §3: contextual ORG_JOIN for OPEN_CHARTER or explicitly invited non-members.
-    for (const org of organizations) {
-      if (org.status !== "ACTIVE" || isOrgMember(org, selfId)) continue;
-      const openCharter = Boolean(org.governance_rule?.published && org.governance_rule.admission_mode === "OPEN_CHARTER");
-      const invited = (org.invited_player_ids || []).includes(selfId);
-      if (!openCharter && !invited) continue;
-      const ok = canPay(budgets, COSTS.ORG_JOIN);
-      out.push({
-        action: "ORG_JOIN",
-        verb: "COMMIT",
-        operation: "ORG_JOIN",
-        org_id: org.org_id,
-        target_id: org.org_id,
-        label: `Join ${org.name}`,
-        cmd: `join ${org.org_id}`,
-        requires: COSTS.ORG_JOIN,
-        available: ok,
-        reason: ok ? undefined : "Requires compute 1 to join.",
         kind: "org",
       });
     }
