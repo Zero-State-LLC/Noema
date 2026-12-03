@@ -1,3 +1,4 @@
+import { crossesLabel, residentStem } from "./watch-room-leaders.js";
 import { craneTruss, gateApproach, markerHeight } from "./watch-edge-architecture.js";
 import { arrivalPose, roomPositions } from "./watch-room-blocking.js";
 /**
@@ -2935,6 +2936,7 @@ function mount(frame, opts) {
         lbl.type = "button";
         lbl.className = "room3d-agent-label";
         lbl.dataset.handle = handle;
+        lbl.setAttribute("aria-label", "Follow " + handle);
         const dot = document.createElement("span");
         dot.className = "room3d-dot";
         dot.style.background = hexCss(rig.accent);
@@ -2990,6 +2992,7 @@ function mount(frame, opts) {
 
       // Update nameplate visual state & verb micro-tag
       st.labelEl.classList.toggle("is-followed", isFollowed);
+      st.labelEl.setAttribute("aria-pressed", String(isFollowed));
       st.labelEl.dataset.priority = isFollowed ? "38" : "28";
       st.rig.ringMat.opacity = isFollowed ? 0.96 : 0.62;
       const vText = verbLabel(effVerb);
@@ -3203,7 +3206,7 @@ function mount(frame, opts) {
     labelRoot.appendChild(leaderSvg);
   }
 
-  /** Screen-space decluttering + crisp SVG leader stems when speech bubbles shift from their speaker. */
+  /** Resolve nameplates and speech against their projected room positions. */
   function declutter() {
     if (leaderSvg) while (leaderSvg.firstChild) leaderSvg.removeChild(leaderSvg.firstChild);
     const els = Array.from(
@@ -3215,11 +3218,34 @@ function mount(frame, opts) {
       leaderSvg.setAttribute("viewBox", `0 0 ${Math.round(fr.width)} ${Math.round(fr.height)}`);
     }
     const placed = [];
+    const anchors = new Map();
+    const stems = [];
+    if (labelMode !== "clean") {
+      for (const st of agentStates.values()) {
+        const head = new Vector3(0, 1.42, 0).applyMatrix4(st.root.matrixWorld).project(camera);
+        if (Math.abs(head.z) > 1 || Math.abs(head.x) > 1 || Math.abs(head.y) > 1) continue;
+        const x = (head.x + 1) * fr.width / 2;
+        const y = (1 - head.y) * fr.height / 2;
+        anchors.set(st.labelEl, { x, y, accent: hexCss(st.accent) });
+        // Reserve the projected silhouette before placing any names. In the
+        // overhead view a name's default position falls across its own head.
+        const foot = new Vector3().setFromMatrixPosition(st.root.matrixWorld).project(camera);
+        const floorX = (foot.x + 1) * fr.width / 2;
+        const floorY = (1 - foot.y) * fr.height / 2;
+        placed.push({
+          left: fr.left + Math.min(x, floorX) - 3, right: fr.left + Math.max(x, floorX) + 3,
+          top: fr.top + Math.min(y, floorY) - 1, bottom: fr.top + Math.max(y, floorY) + 1,
+          resident: true,
+        });
+      }
+    }
     const padX = 10;
     const padY = 8;
-    const overlaps = (a, b) =>
-      a.left < b.right + padX && a.right > b.left - padX && a.top < b.bottom + padY && a.bottom > b.top - padY;
+    const overlaps = (a, b) => b.resident
+      ? a.left < b.right + 4 && a.right > b.left - 4 && a.top < b.bottom + 3 && a.bottom > b.top - 3
+      : a.left < b.right + padX && a.right > b.left - padX && a.top < b.bottom + padY && a.bottom > b.top - padY;
     const overlapArea = (a, b) => {
+      if (b.resident && !overlaps(a, b)) return 0;
       const ox = Math.min(a.right + padX, b.right + padX) - Math.max(a.left - padX, b.left - padX);
       const oy = Math.min(a.bottom + padY, b.bottom + padY) - Math.max(a.top - padY, b.top - padY);
       return ox > 0 && oy > 0 ? ox * oy : 0;
@@ -3255,7 +3281,16 @@ function mount(frame, opts) {
       const maxShift = isSpeech ? 220 : 140;
       let [ox, oy] = clamp(base, 0, 0, maxShift);
       let box = { left: base.left + ox, right: base.right + ox, top: base.top + oy, bottom: base.bottom + oy };
-      let clear = !placed.some((p) => overlaps(box, p));
+      const anchor = anchors.get(el);
+      const obstructed = (candidate) => {
+        if (stems.some(([x, y, x2, y2]) => crossesLabel(x, y, x2, y2, candidate))) return true;
+        if (!anchor) return false;
+        const x = fr.left + anchor.x, y = fr.top + anchor.y;
+        const bx = (candidate.left + candidate.right) / 2;
+        const by = (candidate.top + candidate.bottom) / 2;
+        return placed.some(p => !p.resident && crossesLabel(x, y, bx, by, p));
+      };
+      let clear = !placed.some((p) => overlaps(box, p)) && !obstructed(box);
       let bestOx = ox;
       let bestOy = oy;
       let bestBox = box;
@@ -3267,6 +3302,7 @@ function mount(frame, opts) {
           const tb = { left: base.left + tx, right: base.right + tx, top: base.top + ty, bottom: base.bottom + ty };
           let area = 0;
           for (const p of placed) area += overlapArea(tb, p);
+          if (!area && obstructed(tb)) area = 1;
           const score = area * 120 + Math.hypot(tx, ty);
           if (area === 0) {
             ox = tx; oy = ty; box = tb; clear = true; break;
@@ -3275,7 +3311,7 @@ function mount(frame, opts) {
         }
       }
       if (!clear) {
-        // Iterative repulsion fallback guarantees zero residual overlap
+        // Keep the lowest-overlap fallback when space is exhausted.
         ox = bestOx; oy = bestOy; box = bestBox;
         for (let iter = 0; iter < 10; iter++) {
           let dx = 0; let dy = 0; let hits = 0;
@@ -3304,25 +3340,31 @@ function mount(frame, opts) {
       const fbox = clear ? box : bestBox;
       if (Math.abs(fx) >= 1) el.style.marginLeft = Math.round(fx) + "px";
       if (Math.abs(fy) >= 1) el.style.marginTop = Math.round(fy) + "px";
-      if (leaderSvg && isSpeech && Math.hypot(fx, fy) > 28 && fr.width > 10) {
-        const ax = (base.left + base.right) * 0.5 - fr.left;
-        const ay = base.bottom - fr.top;
-        const bx = (fbox.left + fbox.right) * 0.5 - fr.left;
-        const by = fbox.bottom - fr.top;
-        const accent = el.style.getPropertyValue("--speech-accent") || "#3ddcff";
+      const stem = anchor && residentStem(anchor.x, anchor.y, {
+        left: fbox.left - fr.left, right: fbox.right - fr.left,
+        top: fbox.top - fr.top, bottom: fbox.bottom - fr.top,
+      }, fr.width, fr.height);
+      if (leaderSvg && fr.width > 10 && (stem || (isSpeech && Math.hypot(fx, fy) > 28))) {
+        const [ax, ay, bx, by] = stem || [
+          (base.left + base.right) * 0.5 - fr.left, base.bottom - fr.top,
+          (fbox.left + fbox.right) * 0.5 - fr.left, fbox.bottom - fr.top,
+        ];
+        if (stem) stems.push([ax + fr.left, ay + fr.top, bx + fr.left, by + fr.top]);
+        const accent = anchor?.accent || el.style.getPropertyValue("--speech-accent") || "#3ddcff";
         const ln = document.createElementNS(SVG_NS, "line");
         ln.setAttribute("x1", ax.toFixed(1));
         ln.setAttribute("y1", ay.toFixed(1));
         ln.setAttribute("x2", bx.toFixed(1));
         ln.setAttribute("y2", by.toFixed(1));
         ln.setAttribute("stroke", accent);
-        ln.setAttribute("stroke-opacity", "0.52");
+        ln.setAttribute("stroke-opacity", stem ? "0.9" : "0.52");
         ln.setAttribute("stroke-width", "1.2");
-        ln.setAttribute("stroke-dasharray", "3 3");
+        if (!stem) ln.setAttribute("stroke-dasharray", "3 3");
+        else ln.setAttribute("class", "room3d-resident-stem");
         const dot = document.createElementNS(SVG_NS, "circle");
         dot.setAttribute("cx", ax.toFixed(1));
         dot.setAttribute("cy", ay.toFixed(1));
-        dot.setAttribute("r", "2.6");
+        dot.setAttribute("r", stem ? "1.9" : "2.6");
         dot.setAttribute("fill", accent);
         dot.setAttribute("fill-opacity", "0.8");
         leaderSvg.append(ln, dot);
