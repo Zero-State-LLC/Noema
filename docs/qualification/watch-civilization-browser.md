@@ -31,3 +31,26 @@ After an explicit synthetic fixture advance and one resumed read, polling was pa
 The browser driver's synthetic Enter action did not reliably perform a native button default action. No keyboard-only acceptance or screen-reader qualification is claimed from that action, native element semantics or DOM tests. Outstanding WATCH acceptance issues #783 and #784 remain independent gates. Actual assistive-technology testing, physical low-performance/mobile devices, sustained spectator load, production freshness and live consequence attribution are NOT_COMPUTABLE from this local fixture campaign.
 
 The WebGL-unavailable environment is deliberately forced by the test-only preview. It establishes the actual fallback path with public data, not hardware performance. No new public projection fields, private goals, relationship memory, prompts, predictions or operator controls are introduced by this UI slice.
+
+## Room Activity reflow regression check
+
+Use the local WATCH preview with WebGL enabled, a public room with eight named
+residents, and enough public activity to scroll the drawer. Use the same tab
+throughout. Run once with reduced motion and once with motion enabled.
+
+1. At 375 × 812 CSS pixels, open Activity and follow a named resident from
+   the roster. Keep Activity open.
+2. Resize to 568 × 320, 667 × 375, 812 × 375, 844 × 390, 1024 × 640,
+   768 × 1024, 320 × 720 and back to 375 × 812.
+3. At each size, check that the Follow toggle remains pressed and that
+   hitting the center of the followed nameplate with `document.elementFromPoint`
+   resolves to that resident's button or a child. The drawer must not cover
+   the room. Check that the recent activity list scrolls independently.
+4. Sweep the viewport between portrait and landscape with the drawer open.
+   In a ResizeObserver registered after room initialization, compare the
+   label overlay's client width and height with the room frame's client
+   dimensions. Record observed deliveries, since browsers may combine
+   consecutive viewport changes. Verify both dimensions after settling.
+
+This check covers browser layout and selection continuity. Physical rotation,
+touch input and live moving-agent tracking require separate evidence.
