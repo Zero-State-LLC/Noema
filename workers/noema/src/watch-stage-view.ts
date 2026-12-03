@@ -563,7 +563,7 @@ body.is-room-open{overflow:hidden}
 .room3d-agent-label{
   pointer-events:auto;cursor:pointer;display:inline-flex;align-items:center;gap:5px;
   padding:3px 9px 3px 7px;border:1px solid color-mix(in srgb,var(--line-hot) 64%,var(--line));
-  border-radius:999px;background:color-mix(in srgb,var(--void) 88%,transparent);backdrop-filter:blur(6px);
+  border-radius:999px;background:var(--void);
   box-shadow:0 5px 14px -4px rgb(0 0 0/.84),inset 0 1px 0 color-mix(in srgb,var(--ink) 8%,transparent);
   color:var(--ink);font:600 .68rem/1.15 var(--font-mono);white-space:nowrap;
   transition:border-color .15s var(--ease),box-shadow .15s var(--ease);
