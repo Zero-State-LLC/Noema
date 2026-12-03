@@ -1,5 +1,6 @@
 import { crossesLabel, crossesStem, residentStem } from "./watch-room-leaders.js";
 import { craneTruss, gateApproach, markerHeight } from "./watch-edge-architecture.js";
+import { movePulse, replayClock } from "./watch-room-replay.js";
 import { arrivalPose, roomPositions } from "./watch-room-blocking.js";
 /**
  * WATCH Full-Screen Cutaway 3D Room Diorama Renderer (Noema-Specs specify/watch-single-3d-stage.md D7).
@@ -401,7 +402,7 @@ function verbLabel(verb) {
     case "observe": return "observing";
     case "wait": return "holding";
     case "message": return "speaking";
-    case "move": return "arriving";
+    case "move": return "moved";
     case "production": return "producing";
     default: return verb ? String(verb).slice(0, 14) : "";
   }
@@ -2652,7 +2653,7 @@ function mount(frame, opts) {
     equipGroup.add(toolProp, weaponProp, rigProp);
     bodyGroup.add(equipGroup);
 
-    return { root, bodyGroup, headGroup, armGroup, floatProp, ringMat, accent, equipProps: { tool: toolProp, weapon: weaponProp, rig: rigProp } };
+    return { root, bodyGroup, headGroup, armGroup, floatProp, ringMat, groundRing, accent, equipProps: { tool: toolProp, weapon: weaponProp, rig: rigProp } };
   }
 
   /** Build diegetic verb VFX for an acting agent (beams, weld sparks, charter sigils, scanner cones, speech arcs). */
@@ -2996,7 +2997,12 @@ function mount(frame, opts) {
       st.labelEl.dataset.priority = isFollowed ? "38" : "28";
       st.rig.ringMat.opacity = isFollowed ? 0.96 : 0.62;
       const vText = verbLabel(effVerb);
-      st.verbSpan.textContent = vText ? ` · replay: ${vText}` : "";
+      const clock = replayClock(act?.occurred_at);
+      const detail = vText ? [`Replay: ${vText}`, clock].filter(Boolean).join("\n") : "";
+      st.verbSpan.textContent = detail;
+      if (detail) st.labelEl.setAttribute("aria-description", detail.replace("\n", " at "));
+      else st.labelEl.removeAttribute("aria-description");
+      st.rig.groundRing.scale.setScalar(isFollowed ? 0.66 : 0.54);
       st.verbSpan.style.display = vText ? "" : "none";
 
       // Diegetic resident speech bubble (.room3d-speech)
@@ -3420,8 +3426,15 @@ function mount(frame, opts) {
       }
 
       // Smooth agent walking, turning, breathing & floating props
+      const eventNow = Date.now();
       let anyWalking = false;
       for (const st of agentStates.values()) {
+        if (st.effAct?.verb === "move") {
+          const pulse = movePulse(st.effAct.occurred_at, eventNow);
+          const following = followHandle === st.handle;
+          st.rig.groundRing.scale.setScalar((following ? 0.66 : 0.54) + 0.52 * pulse);
+          st.rig.ringMat.opacity = following ? 0.96 : 0.62 + 0.35 * pulse;
+        }
         const dx = st.tx - st.x;
         const dz = st.tz - st.z;
         const dist = Math.hypot(dx, dz);
