@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { enrichEntity } from "../src/actions";
-import { canonicalStateMaterial } from "../src/canonical-state";
+import { canonicalEventDigest, canonicalStateMaterial } from "../src/canonical-state";
 import {
   createResearchCheckpoint,
   createScriptedController,
@@ -490,5 +490,56 @@ describe("Canonical TS Counterfactual Lab & Behavioral Witness Compiler (ADR-014
     expect(invalidRes.status).toBe("INVALID_EVIDENCE");
     expect(invalidRes.minimality_status).toBe("NOT_MINIMIZED");
     expect(invalidRes.oracle_calls).toBe(1);
+  });
+
+  it("M6: hashes each committed event using its own commit cycle ev.cycle rather than final forkWorld.cycle", async () => {
+    const sourceWorld = makeRichWorld();
+    const alice = makePrincipal("player.alice");
+    const controller = createScriptedController(alice, [
+      { command: "ENTER_WORLD" },
+      { command: "HARVEST", arguments: { entity_id: "entity.node-1", amount: 1 } },
+      { command: "WAIT" },
+      { command: "REPAIR", arguments: { entity_id: "entity.relay-1" } },
+      { command: "WAIT" },
+    ]);
+
+    const trial = await runCounterfactualTrial(sourceWorld, [controller], [], {
+      steps: 5,
+      baseNowMs: 1_700_000_060_000,
+    });
+    const baseline = trial.arms.baseline;
+    expect(baseline.final_cycle).toBeGreaterThan(sourceWorld.cycle);
+    expect(baseline.committed_events.length).toBeGreaterThanOrEqual(4);
+
+    // Events committed before WAIT must carry an earlier cycle than final_cycle
+    const distinctCycles = new Set(baseline.committed_events.map((ev) => ev.cycle));
+    expect(distinctCycles.size).toBeGreaterThanOrEqual(2);
+
+    // Recompute canonical event chain digest using each event's own ev.cycle
+    let expectedWithEventCycle: string | null = null;
+    let wrongWithFinalCycle: string | null = null;
+    for (const ev of baseline.committed_events) {
+      expectedWithEventCycle = await canonicalEventDigest({
+        world_id: sourceWorld.world_id,
+        sequence: ev.sequence,
+        cycle: ev.cycle,
+        event_id: ev.event_id,
+        event_type: ev.event_type,
+        payload: ev.payload || {},
+        previous_digest: expectedWithEventCycle,
+      });
+      wrongWithFinalCycle = await canonicalEventDigest({
+        world_id: sourceWorld.world_id,
+        sequence: ev.sequence,
+        cycle: baseline.final_cycle,
+        event_id: ev.event_id,
+        event_type: ev.event_type,
+        payload: ev.payload || {},
+        previous_digest: wrongWithFinalCycle,
+      });
+    }
+
+    expect(baseline.metrics.event_chain_digest).toBe(expectedWithEventCycle);
+    expect(baseline.metrics.event_chain_digest).not.toBe(wrongWithFinalCycle);
   });
 });

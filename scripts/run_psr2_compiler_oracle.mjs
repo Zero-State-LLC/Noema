@@ -23,9 +23,55 @@
  */
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const THIS_DIR = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = resolve(THIS_DIR, "..");
+const WORKER_ROOT = join(REPO_ROOT, "workers", "noema");
+const COMPILER_BRIDGE_TS_ENTRY = join(WORKER_ROOT, "src", "psr2-ts-compiler-bridge.ts");
+
+let cachedTsCompilerBridgePromise = null;
+
+/**
+ * Compile and load the canonical TypeScript Compiler Oracle Replay Bridge
+ * (`workers/noema/src/psr2-ts-compiler-bridge.ts` -> `research-lab.ts:minimizeBehavioralWitness`)
+ * using the workspace `esbuild` bundler so Node CLI invokes the exact authoritative TS engine.
+ */
+export async function loadCanonicalTsCompilerBridge() {
+  if (cachedTsCompilerBridgePromise) return cachedTsCompilerBridgePromise;
+  cachedTsCompilerBridgePromise = (async () => {
+    const req = createRequire(join(WORKER_ROOT, "package.json"));
+    const esbuild = req("esbuild");
+    const built = await esbuild.build({
+      entryPoints: [COMPILER_BRIDGE_TS_ENTRY],
+      bundle: true,
+      write: false,
+      format: "esm",
+      platform: "node",
+      target: "node20",
+    });
+    const code = built.outputFiles[0].text;
+    const tempDir = mkdtempSync(join(tmpdir(), "noema-psr2-ts-compiler-"));
+    const bundlePath = join(tempDir, "psr2-ts-compiler-bridge.mjs");
+    try {
+      writeFileSync(bundlePath, code, "utf8");
+      const mod = await import(pathToFileURL(bundlePath).href);
+      return mod;
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  })();
+  try {
+    return await cachedTsCompilerBridgePromise;
+  } catch (err) {
+    cachedTsCompilerBridgePromise = null;
+    throw err;
+  }
+}
 
 export const COMPILER_VERSION = "phenomenon-compiler/0.5.0";
 export const CAPTURED_TEST_VERSION = "captured-test/0.5.0";
@@ -193,14 +239,36 @@ function isReplicationOutcomeEntry(key) {
 
 // Fail-closed recursive secret & private-field detection.
 const ALLOWED_EMAIL_DOMAINS = new Set(["example.com", "users.noreply.github.com"]);
+const SAFE_IN_WORLD_OWNER_ID_RE = /^(?:player|org)\.[a-z0-9._-]+$/i;
+const UUID_SUBSTRING_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const SENSITIVE_KEY_RE =
-  /(?:^|[_.-])(?:owner_id|raw_owner_id|private_inbox|inbox_messages|private_cognition|controller_prompt|system_prompt|hidden_prompt|chain_of_thought|latent_activations|direct_message_body|raw_email|user_email|operator_email|token|secret|bearer|authorization|password|passwd|api_key|apikey|private_key|connect_code|access_token|refresh_token|session_cookie)(?:$|[_.-])/i;
+  /(?:^|[_.-])(?:owner_id|operator_owner_id|raw_owner_id|supabase_owner_id|private_inbox|inbox_messages|private_cognition|controller_prompt|system_prompt|hidden_prompt|chain_of_thought|latent_activations|direct_message_body|raw_email|user_email|operator_email|token|secret|bearer|authorization|password|passwd|api_key|apikey|private_key|connect_code|access_token|refresh_token|session_cookie)(?:$|[_.-])/i;
 const JWT_RE = /\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/;
 const NMA_TOKEN_RE = /\bnma_[A-Za-z0-9_-]{4,}\b/i;
 const BEARER_RE = /\bbearer\s+[A-Za-z0-9._~+/=-]{4,}/i;
 const AUTH_HEADER_RE = /\bauthorization\s*:/i;
 const INLINE_SECRET_RE =
-  /(?:token_hash|connect_code|access_token|refresh_token|api_key|apikey|secret|password|passwd|noema\.play\.token|owner_id)\s*[:=]\s*\S+/i;
+  /(?:token_hash|connect_code|access_token|refresh_token|api_key|apikey|secret|password|passwd|noema\.play\.token|operator_owner_id|raw_owner_id|supabase_owner_id|account_owner_id)\s*[:=]\s*\S+/i;
+const INLINE_OWNER_ID_ASSIGN_RE = /\bowner_id\s*[:=]\s*["']?([^\s"',;}\]]+)/gi;
+
+export function isSafeInWorldOwnerId(value) {
+  return (
+    typeof value === "string" &&
+    SAFE_IN_WORLD_OWNER_ID_RE.test(value) &&
+    !UUID_SUBSTRING_RE.test(value)
+  );
+}
+
+function hasUnsafeInlineOwnerId(text) {
+  INLINE_OWNER_ID_ASSIGN_RE.lastIndex = 0;
+  let match;
+  while ((match = INLINE_OWNER_ID_ASSIGN_RE.exec(text)) !== null) {
+    const val = match[1];
+    if (val === "[REDACTED]") continue;
+    if (!isSafeInWorldOwnerId(val)) return true;
+  }
+  return false;
+}
 const PROVIDER_TOKEN_RE =
   /\b(?:sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{12,}|sb_[A-Za-z0-9_-]{12,}|re_[A-Za-z0-9_-]{12,})\b/;
 const PEM_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
@@ -274,6 +342,7 @@ export function containsSensitivePattern(text) {
     BEARER_RE.test(text) ||
     AUTH_HEADER_RE.test(text) ||
     INLINE_SECRET_RE.test(text) ||
+    hasUnsafeInlineOwnerId(text) ||
     PROVIDER_TOKEN_RE.test(text) ||
     PEM_KEY_RE.test(text) ||
     HOST_PATH_RE.test(text)
@@ -317,7 +386,8 @@ export function findSecretViolations(node, rootLabel = "$") {
           violations.push({ rule: "sensitive_key_value", path: `${path}.[redacted_key]` });
           continue;
         }
-        if (SENSITIVE_KEY_RE.test(key) && !isRedactedPlaceholder(child)) {
+        const safeInWorldOwner = key === "owner_id" && isSafeInWorldOwnerId(child);
+        if (SENSITIVE_KEY_RE.test(key) && !isRedactedPlaceholder(child) && !safeInWorldOwner) {
           violations.push({ rule: "forbidden_private_key", path: childPath });
           continue;
         }
@@ -612,7 +682,13 @@ function evaluateAdmissionAndControls(labResult, exportClass) {
  * Deterministically extract causal units and dependency edges from `lab_result`,
  * optional `lab_audit` records, optional `observatory_run`, and optional explicit `units`.
  */
-export function extractCausalUnits({ labResult, labAudit = null, observatoryRun = null, unitManifest = null }) {
+export function extractCausalUnits({
+  labResult,
+  labAudit = null,
+  observatoryRun = null,
+  unitManifest = null,
+  tsReplayWitness = null,
+}) {
   if (unitManifest && Array.isArray(unitManifest.units) && unitManifest.units.length > 0) {
     const normalized = unitManifest.units.map((u, idx) => ({
       unit_id: sanitizeIdToken(u.unit_id, `unit.custom.${idx}`),
@@ -802,6 +878,30 @@ export function extractCausalUnits({ labResult, labAudit = null, observatoryRun 
     }
   }
 
+  // 7. Canonical TS replay witness candidate units (empirically minimized by `minimizeBehavioralWitness`).
+  if (
+    isPlainObject(tsReplayWitness) &&
+    Array.isArray(tsReplayWitness.all_witness_units) &&
+    tsReplayWitness.all_witness_units.length > 0
+  ) {
+    for (const rawWid of [...tsReplayWitness.all_witness_units].sort()) {
+      const safeWid = sanitizeIdToken(String(rawWid));
+      units.push({
+        unit_id: `unit.witness.${safeWid}`,
+        unit_kind: "WITNESS_UNIT",
+        layer: "PERIPHERAL_CONTEXT",
+        protected: false,
+        eligible_for_removal: true,
+        depends_on: [],
+        causal_role: {
+          witness_unit_id: String(rawWid),
+          required_for_behavior: false,
+        },
+        label: `witness candidate ${safeWid}`,
+      });
+    }
+  }
+
   units.sort((a, b) => a.unit_id.localeCompare(b.unit_id));
   return units;
 }
@@ -961,8 +1061,12 @@ export function evaluateBehavioralOracle({ retainedIds, allUnits, oraclePredicat
 
   const frozenUnitsA = Object.freeze(retainedUnits.map((u) => Object.freeze(structuredClone(u))));
   const frozenUnitsB = Object.freeze(retainedUnits.map((u) => Object.freeze(structuredClone(u))));
-  const first = normalizeOraclePredicateOutput(oraclePredicate(frozenUnitsA, context));
-  const second = normalizeOraclePredicateOutput(oraclePredicate(frozenUnitsB, context));
+  const evalContext = {
+    ...context,
+    has_witness_units: allUnits.some((u) => u.unit_kind === "WITNESS_UNIT"),
+  };
+  const first = normalizeOraclePredicateOutput(oraclePredicate(frozenUnitsA, evalContext));
+  const second = normalizeOraclePredicateOutput(oraclePredicate(frozenUnitsB, evalContext));
   if (first !== second) {
     return {
       result: "INVALID",
@@ -1113,6 +1217,7 @@ export function runPsr2CompilerOracle(input) {
   const labAudit = input.lab_audit !== undefined ? structuredClone(input.lab_audit) : null;
   const observatoryRun = input.observatory_run !== undefined ? structuredClone(input.observatory_run) : null;
   const unitManifest = input.unit_manifest !== undefined ? structuredClone(input.unit_manifest) : null;
+  const tsReplayWitness = isPlainObject(input.ts_replay_witness) ? structuredClone(input.ts_replay_witness) : null;
   const oraclePredicate = typeof input.oracle_predicate === "function" ? input.oracle_predicate : null;
 
   // Fail-closed recursive secret scan on all structured inputs BEFORE processing.
@@ -1122,6 +1227,7 @@ export function runPsr2CompilerOracle(input) {
       lab_audit: labAudit,
       observatory_run: observatoryRun,
       unit_manifest: unitManifest,
+      ts_replay_witness: tsReplayWitness,
       metadata: input.metadata ?? null,
     },
     "compiler_input",
@@ -1184,6 +1290,14 @@ export function runPsr2CompilerOracle(input) {
     target_digest: targetDigest,
     boundary_digest: boundaryDigest,
     deterministic_replay_predicate: oraclePredicate !== null,
+    ...(tsReplayWitness
+      ? {
+          execution_mode: tsReplayWitness.execution_mode,
+          source_state_digest: tsReplayWitness.source_state_digest,
+          minimal_witness_state_digest: tsReplayWitness.minimal_witness_state_digest,
+          witness_digest: tsReplayWitness.witness_digest,
+        }
+      : {}),
   };
 
   const auditRecords = [];
@@ -1332,11 +1446,12 @@ export function runPsr2CompilerOracle(input) {
         removed_units: [],
         all_units: [],
       },
+      ...(tsReplayWitness ? { ts_replay_witness: tsReplayWitness } : {}),
     };
   }
 
   // Phase 2: UNIT_EXTRACTION & DEPENDENCY_CLOSURE
-  const allUnits = extractCausalUnits({ labResult, labAudit, observatoryRun, unitManifest });
+  const allUnits = extractCausalUnits({ labResult, labAudit, observatoryRun, unitManifest, tsReplayWitness });
   const protectedUnitIds = allUnits.filter((u) => u.protected).map((u) => u.unit_id).sort();
   const byId = new Map(allUnits.map((u) => [u.unit_id, u]));
 
@@ -1516,6 +1631,7 @@ export function runPsr2CompilerOracle(input) {
         removed_units: [],
         all_units: allUnits,
       },
+      ...(tsReplayWitness ? { ts_replay_witness: tsReplayWitness } : {}),
     };
   }
 
@@ -1910,6 +2026,16 @@ export function runPsr2CompilerOracle(input) {
         protected_unit_ids: protectedUnitIds,
         invariants: finalEval.invariants,
         zero_scalar_ranking: true,
+        ...(tsReplayWitness
+          ? {
+              execution_mode: tsReplayWitness.execution_mode,
+              source_state_digest: tsReplayWitness.source_state_digest,
+              baseline_state_digest: tsReplayWitness.baseline_state_digest,
+              minimal_witness_state_digest: tsReplayWitness.minimal_witness_state_digest,
+              retained_witness_units: tsReplayWitness.retained_witness_units,
+              removed_witness_units: tsReplayWitness.removed_witness_units,
+            }
+          : {}),
       },
       expected_result: {
         oracle: "PRESERVED",
@@ -1951,6 +2077,15 @@ export function runPsr2CompilerOracle(input) {
         source_lab_result_digest: labResult.digest,
         oracle_identity: oracleIdentity,
         canonicalization: CANONICALIZATION_ID,
+        ...(tsReplayWitness
+          ? {
+              execution_mode: tsReplayWitness.execution_mode,
+              ts_replay_witness_digest: tsReplayWitness.witness_digest,
+              ts_replay_oracle_calls: tsReplayWitness.oracle_calls,
+              determinism_reverified: tsReplayWitness.determinism_reverified,
+              production_mutated: false,
+            }
+          : {}),
       },
     };
 
@@ -1977,11 +2112,59 @@ export function runPsr2CompilerOracle(input) {
       removed_units: removedUnitObjects,
       all_units: allUnits,
     },
+    ...(tsReplayWitness ? { ts_replay_witness: tsReplayWitness } : {}),
   };
 
   // Final defense-in-depth fail-closed zero-secret guard across ALL outputs.
   assertZeroSecrets(output, "compiler_output");
   return output;
+}
+
+/**
+ * Execute the PSR-2 Phenomenon Compiler Oracle wired directly to the canonical
+ * TypeScript world engine (`research-lab.ts:minimizeBehavioralWitness`) via
+ * `workers/noema/src/psr2-ts-compiler-bridge.ts`.
+ *
+ * Keeps `runPsr2CompilerOracle` 100% synchronous while providing genuine real-engine
+ * replay minimization whenever `replay_spec` is provided.
+ *
+ * @param {object} input
+ */
+export async function runCanonicalTsCompilerOracle(input) {
+  if (!isPlainObject(input)) {
+    throw new Error("runCanonicalTsCompilerOracle input must be a plain object");
+  }
+
+  const exportClass = VALID_EXPORT_CLASSES.has(input.export_class) ? input.export_class : "RESEARCH_ISOLATED";
+  const admission = evaluateAdmissionAndControls(input.lab_result, exportClass);
+
+  // If Lab admission fails (e.g. CONTROL_FAILED / NOT_READY / INVALID_EVIDENCE),
+  // fail closed immediately via the canonical compiler admission gate.
+  if (!admission.admitted || !input.replay_spec) {
+    return runPsr2CompilerOracle(input);
+  }
+
+  const bridge =
+    isPlainObject(input.ts_compiler_bridge) &&
+    typeof input.ts_compiler_bridge.evaluateCanonicalTsReplayWitness === "function" &&
+    typeof input.ts_compiler_bridge.createCanonicalTsReplayOraclePredicate === "function"
+      ? input.ts_compiler_bridge
+      : await loadCanonicalTsCompilerBridge();
+
+  const tsReplayWitness = await bridge.evaluateCanonicalTsReplayWitness(input.replay_spec);
+  const replayPredicate = bridge.createCanonicalTsReplayOraclePredicate(tsReplayWitness, input.lab_result);
+
+  const {
+    replay_spec: _replaySpec,
+    ts_compiler_bridge: _bridge,
+    ...compilerInput
+  } = input;
+
+  return runPsr2CompilerOracle({
+    ...compilerInput,
+    oracle_predicate: replayPredicate,
+    ts_replay_witness: tsReplayWitness,
+  });
 }
 
 /**
@@ -2217,6 +2400,7 @@ function parseCliArgs(argv) {
     observatoryRun: null,
     unitManifest: null,
     oracleModule: null,
+    replaySpec: null,
     outputDir: null,
     out: null,
     exportClass: "RESEARCH_ISOLATED",
@@ -2233,6 +2417,7 @@ function parseCliArgs(argv) {
     else if (tok === "--observatory-run" && argv[i + 1]) args.observatoryRun = argv[++i];
     else if (tok === "--unit-manifest" && argv[i + 1]) args.unitManifest = argv[++i];
     else if (tok === "--oracle-module" && argv[i + 1]) args.oracleModule = argv[++i];
+    else if (tok === "--replay-spec" && argv[i + 1]) args.replaySpec = argv[++i];
     else if (tok === "--output-dir" && argv[i + 1]) args.outputDir = argv[++i];
     else if (tok === "--out" && argv[i + 1]) args.out = argv[++i];
     else if (tok === "--export-class" && argv[i + 1]) args.exportClass = argv[++i];
@@ -2249,7 +2434,7 @@ export async function runCli(argv = process.argv.slice(2)) {
   const args = parseCliArgs(argv);
   if (args.help || !args.labResult) {
     console.error(
-      "Usage: node scripts/run_psr2_compiler_oracle.mjs --lab-result <lab-result.json> [--lab-audit <path>] [--observatory-run <path>] [--unit-manifest <path>] [--oracle-module <predicate.mjs>] [--output-dir <dir> | --out <path>]",
+      "Usage: node scripts/run_psr2_compiler_oracle.mjs --lab-result <lab-result.json> [--lab-audit <path>] [--observatory-run <path>] [--unit-manifest <path>] [--replay-spec <replay-spec.json>] [--oracle-module <predicate.mjs>] [--output-dir <dir> | --out <path>]",
     );
     return args.help ? 0 : 2;
   }
@@ -2258,6 +2443,7 @@ export async function runCli(argv = process.argv.slice(2)) {
   const labAudit = args.labAudit ? parseJsonOrJsonl(args.labAudit) : null;
   const observatoryRun = args.observatoryRun ? parseJsonOrJsonl(args.observatoryRun) : null;
   const unitManifest = args.unitManifest ? parseJsonOrJsonl(args.unitManifest) : null;
+  const replaySpec = args.replaySpec ? parseJsonOrJsonl(args.replaySpec) : null;
 
   let oraclePredicate = null;
   if (args.oracleModule) {
@@ -2273,18 +2459,53 @@ export async function runCli(argv = process.argv.slice(2)) {
     oraclePredicate = fn;
   }
 
-  const output = runPsr2CompilerOracle({
-    lab_result: labResult,
-    lab_audit: labAudit,
-    observatory_run: observatoryRun,
-    unit_manifest: unitManifest,
-    oracle_predicate: oraclePredicate,
-    export_class: args.exportClass,
-    max_oracle_calls: args.maxOracleCalls,
-    recorded_at: args.recordedAt,
-    compile_id: args.compileId || undefined,
-    title: args.title || undefined,
-  });
+  let output;
+  if (replaySpec) {
+    const sourceFilenames = [
+      args.labResult,
+      args.labAudit,
+      args.observatoryRun,
+      args.unitManifest,
+      args.replaySpec,
+      args.outputDir,
+      args.out,
+    ].filter(Boolean);
+    const origConsoleLog = console.log;
+    console.log = (...msgArgs) => console.error(...msgArgs);
+    try {
+      output = await runCanonicalTsCompilerOracle({
+        lab_result: labResult,
+        lab_audit: labAudit,
+        observatory_run: observatoryRun,
+        unit_manifest: unitManifest,
+        replay_spec: {
+          ...replaySpec,
+          source_filenames: sourceFilenames,
+        },
+        oracle_predicate: oraclePredicate,
+        export_class: args.exportClass,
+        max_oracle_calls: args.maxOracleCalls,
+        recorded_at: args.recordedAt,
+        compile_id: args.compileId || undefined,
+        title: args.title || undefined,
+      });
+    } finally {
+      console.log = origConsoleLog;
+    }
+  } else {
+    output = runPsr2CompilerOracle({
+      lab_result: labResult,
+      lab_audit: labAudit,
+      observatory_run: observatoryRun,
+      unit_manifest: unitManifest,
+      oracle_predicate: oraclePredicate,
+      export_class: args.exportClass,
+      max_oracle_calls: args.maxOracleCalls,
+      recorded_at: args.recordedAt,
+      compile_id: args.compileId || undefined,
+      title: args.title || undefined,
+    });
+  }
 
   const targetOutDir = args.outputDir || (args.out && !args.out.endsWith(".json") ? args.out : null);
   if (targetOutDir) {

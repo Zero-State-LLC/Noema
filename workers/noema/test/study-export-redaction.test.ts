@@ -1254,4 +1254,134 @@ describe("STUDY export world scope (#1021 F2)", () => {
     expect(wrong.status).toBe(403);
     expect(JSON.stringify(await wrong.json())).not.toContain("world_state");
   });
+
+  it("M6: allows safe in-world player.*/org.* owner_id & new M5 fields while failing closed on unsafe owner_id", async () => {
+    const source: StudyWorldSource = {
+      world_id: "study.m6.owner-policy",
+      sequence: 12,
+      cycle: 4,
+      world_state: {
+        world_id: "study.m6.owner-policy",
+        world_name: "M6 Policy World",
+        cycle: 4,
+        sequence: 12,
+        entry_room_id: "room.hub",
+        rooms: {
+          "room.hub": {
+            room_id: "room.hub",
+            name: "Hub",
+            description: "Hub with built workshop",
+            exits: [],
+            entities: [
+              {
+                entity_id: "entity.workshop-1",
+                label: "workshop",
+                entity_type: "INFRASTRUCTURE",
+                infra_type: "workshop",
+                owner_id: "org.reach",
+                creator_id: "player.alice",
+                condition: 100,
+                last_work_cycle: 4,
+              },
+            ],
+          },
+        },
+        items: {
+          "item.stabilizer-1": {
+            item_id: "item.stabilizer-1",
+            archetype: "stabilizer_kit",
+            label: "Stabilizer Kit",
+            category: "CONSUMABLE",
+            owner_id: "player.alice",
+            creator_id: "player.alice",
+            forged_cycle: 3,
+            condition: 100,
+            max_condition: 100,
+            bulk: 1,
+            equipped_bulk: 1,
+          },
+        },
+        agreements: {
+          "agr.1": {
+            agreement_id: "agr.1",
+            agreement_type: "RESOURCE_COMMITMENT",
+            status: "ACTIVE",
+            party_ids: ["player.alice", "player.bob"],
+            breach_id: "breach.none",
+            influence_delta: 2,
+            influence_applied: true,
+            influence_delta_by_party: { "player.alice": 1, "player.bob": 1 },
+            commitment_progress: { "clause.0": { amount: 2 } },
+            terms: {
+              machine: {
+                release_commitments: [{ from_id: "player.alice", to_id: "player.bob", resource: "energy", amount: 1 }],
+              },
+            },
+          },
+        },
+        players: {
+          "player.alice": {
+            player_id: "player.alice",
+            handle: "alice",
+            room_id: "room.hub",
+            entered: true,
+            flags: ["active"],
+            counterparties: ["player.bob"],
+            latent_progress: 3,
+            danger_memory: {
+              at: { "room.hub": 2 },
+              severity: { "room.hub": 1 },
+            },
+            operator_owner_id: "player.alice",
+            raw_owner_id: "player.alice",
+            supabase_owner_id: "player.alice",
+          },
+        },
+      },
+      events: [
+        {
+          event_id: "ev.1",
+          event_type: "ENTITY_CREATE",
+          sequence: 12,
+          cycle: 4,
+          player_id: "player.alice",
+          payload: {
+            entity_id: "entity.workshop-1",
+            owner_id: "player.alice",
+          },
+        },
+      ],
+    };
+
+    const bundle = await buildRedactedStudyBundle("study.m6.owner-policy", source);
+    expect(bundle.redaction_summary.dropped_unknown_keys).toEqual([]);
+    const validation = validateStudyRedaction(bundle);
+    expect(validation.violations).toEqual([]);
+    expect(validation.ok).toBe(true);
+
+    // Safe in-world owner_id preserved; forbidden operator/raw/supabase owner_id stripped
+    const ws = bundle.world_state as Record<string, unknown>;
+    const hub = (ws.rooms as Record<string, { entities: Array<Record<string, unknown>> }>)["room.hub"];
+    expect(hub.entities[0].owner_id).toBe("org.reach");
+    expect((ws.items as Record<string, Record<string, unknown>>)["item.stabilizer-1"].owner_id).toBe("player.alice");
+    const alice = (ws.players as Record<string, Record<string, unknown>>)["player.alice"];
+    expect(alice.operator_owner_id).toBeUndefined();
+    expect(alice.raw_owner_id).toBeUndefined();
+    expect(alice.supabase_owner_id).toBeUndefined();
+
+    // Unsafe owner_id values (email / raw UUID / token-like) MUST fail closed in validateStudyRedaction!
+    for (const badOwner of [
+      "user@example.com",
+      "123e4567-e89b-12d3-a456-426614174000",
+      "player.123e4567-e89b-12d3-a456-426614174000",
+      "usr_raw_owner_999",
+      "org.nma_secret123456",
+    ]) {
+      const poisoned = structuredClone(bundle);
+      const pHub = (poisoned.world_state.rooms as Record<string, { entities: Array<Record<string, unknown>> }>)["room.hub"];
+      pHub.entities[0].owner_id = badOwner;
+      const check = validateStudyRedaction(poisoned);
+      expect(check.ok, `unsafe owner_id "${badOwner}" must fail closed`).toBe(false);
+    }
+  });
 });
