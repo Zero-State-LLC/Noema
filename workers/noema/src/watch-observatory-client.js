@@ -564,10 +564,11 @@ export function renderInstitutions(container, live, callbacks = {}) {
 
 /**
  * 3. Level 6 — Consequential History Timeline, Filter Pills, Causal Jump, & Historical Replay Scrubber.
+ * Preserves the <input type="range"> scrubber element in place across live & scrub updates so
+ * dragging or keyboard-stepping never detaches or loses focus.
  */
 export function renderTimeline(container, opts = {}, callbacks = {}) {
   if (!container || !container.replaceChildren) return;
-  container.replaceChildren();
 
   const live = opts.live || null;
   const rooms = live && Array.isArray(live.rooms) ? live.rooms : [];
@@ -583,10 +584,73 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
   const replaySeq = Number.isSafeInteger(opts.replaySeq) ? opts.replaySeq : null;
   const highlightSeq = Number.isSafeInteger(opts.highlightSeq) ? opts.highlightSeq : null;
 
-  // Filter pills toolbar (44px touch targets)
-  const bar = h("div", "obs-filter-bar");
-  bar.setAttribute("role", "toolbar");
-  bar.setAttribute("aria-label", "History timeline filters");
+  // Persistent shell so <input type="range"> stays mounted across onScrub updates.
+  let shell = container._obsTimelineShell;
+  if (!shell || !container.contains || !container.contains(shell.root)) {
+    container.replaceChildren();
+    const root = h("div", "obs-timeline-root");
+    const filterSlot = h("div", "obs-filter-bar");
+    filterSlot.setAttribute("role", "toolbar");
+    filterSlot.setAttribute("aria-label", "History timeline filters");
+
+    const scrubWrap = h("div", "obs-scrubber");
+    const scrubHead = h("div", "obs-scrubber-head");
+    const ctrlRow = h("div", "obs-scrubber-ctrls");
+
+    const prevBtn = h("button", "obs-pill", "← Earlier");
+    prevBtn.type = "button";
+    prevBtn.addEventListener("click", () => {
+      const st = container._obsTimelineState;
+      if (!st || !st.sortedAsc.length) return;
+      const target = st.sortedAsc[Math.max(0, st.curIdx - 1)];
+      if (target && st.callbacks.onScrub) st.callbacks.onScrub(target.sequence, target);
+    });
+
+    const slider = document.createElement("input");
+    slider.type = "range";
+    slider.className = "obs-range";
+    slider.setAttribute("aria-label", "Scrub historical public sequence");
+    slider.addEventListener("input", () => {
+      const st = container._obsTimelineState;
+      if (!st || !st.sortedAsc.length) return;
+      const idx = Math.max(0, Math.min(st.sortedAsc.length - 1, Number(slider.value) || 0));
+      const target = st.sortedAsc[idx];
+      if (target && st.callbacks.onScrub) st.callbacks.onScrub(target.sequence, target);
+    });
+
+    const nextBtn = h("button", "obs-pill", "Later →");
+    nextBtn.type = "button";
+    nextBtn.addEventListener("click", () => {
+      const st = container._obsTimelineState;
+      if (!st || !st.sortedAsc.length) return;
+      if (st.curIdx + 1 >= st.sortedAsc.length - 1) {
+        if (st.callbacks.onReturnToLive) st.callbacks.onReturnToLive();
+      } else {
+        const target = st.sortedAsc[st.curIdx + 1];
+        if (target && st.callbacks.onScrub) st.callbacks.onScrub(target.sequence, target);
+      }
+    });
+
+    ctrlRow.append(prevBtn, slider, nextBtn);
+    const replayCardSlot = h("div", "obs-replay-slot");
+    scrubWrap.append(scrubHead, ctrlRow, replayCardSlot);
+
+    const listSlot = h("div", "obs-timeline-list-slot");
+    root.append(filterSlot, scrubWrap, listSlot);
+    container.append(root);
+    shell = { root, filterSlot, scrubHead, ctrlRow, prevBtn, slider, nextBtn, replayCardSlot, listSlot };
+    container._obsTimelineShell = shell;
+  }
+
+  let curIdx = sortedAsc.length > 0 ? sortedAsc.length - 1 : 0;
+  if (replaySeq !== null && sortedAsc.length > 0) {
+    const found = sortedAsc.findIndex((e) => e.sequence >= replaySeq);
+    curIdx = found >= 0 ? found : sortedAsc.length - 1;
+  }
+  container._obsTimelineState = { sortedAsc, curIdx, callbacks };
+
+  // Update filter pills
+  shell.filterSlot.replaceChildren();
   const pills = [
     ["all", "All"],
     ["notable", "Major & Notable"],
@@ -598,74 +662,39 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
     b.type = "button";
     b.setAttribute("aria-pressed", filter === key ? "true" : "false");
     b.addEventListener("click", () => { if (callbacks.onFilter) callbacks.onFilter(key); });
-    bar.append(b);
+    shell.filterSlot.append(b);
   }
   if (callbacks.onLoadFiltered) {
     const loadBtn = h("button", "obs-pill obs-pill-action", "Fetch filtered history");
     loadBtn.type = "button";
     loadBtn.disabled = !!opts.loading;
     loadBtn.addEventListener("click", () => callbacks.onLoadFiltered(filter));
-    bar.append(loadBtn);
+    shell.filterSlot.append(loadBtn);
   }
-  container.append(bar);
 
-  // Replay scrubber (pause & scrub historical mode)
-  const scrubWrap = h("div", "obs-scrubber");
-  const scrubHead = h("div", "obs-scrubber-head");
+  // Update scrubber header & in-place slider bounds/value
+  shell.scrubHead.replaceChildren();
   const span = live && live.history_span ? live.history_span : null;
   const spanLabel = span && Number.isSafeInteger(span.min_sequence) && Number.isSafeInteger(span.max_sequence)
     ? `Public span: seq ${span.min_sequence}–${span.max_sequence} (cycles ${span.min_cycle}–${span.max_cycle})`
     : `Loaded ${sortedAsc.length} public events`;
-  scrubHead.append(h("span", "obs-scrubber-meta", spanLabel));
+  shell.scrubHead.append(h("span", "obs-scrubber-meta", spanLabel));
 
   if (replaySeq !== null) {
     const retBtn = h("button", "btn obs-return-live", "Return to Live");
     retBtn.type = "button";
     retBtn.addEventListener("click", () => { if (callbacks.onReturnToLive) callbacks.onReturnToLive(); });
-    scrubHead.append(retBtn);
+    shell.scrubHead.append(retBtn);
   }
-  scrubWrap.append(scrubHead);
 
+  shell.ctrlRow.hidden = sortedAsc.length === 0;
+  shell.replayCardSlot.replaceChildren();
   if (sortedAsc.length > 0) {
-    const curIdx = replaySeq !== null
-      ? Math.max(0, sortedAsc.findIndex((e) => e.sequence >= replaySeq))
-      : sortedAsc.length - 1;
-    const ctrlRow = h("div", "obs-scrubber-ctrls");
-    const prevBtn = h("button", "obs-pill", "← Earlier");
-    prevBtn.type = "button";
-    prevBtn.disabled = curIdx <= 0;
-    prevBtn.addEventListener("click", () => {
-      const target = sortedAsc[Math.max(0, curIdx - 1)];
-      if (target && callbacks.onScrub) callbacks.onScrub(target.sequence, target);
-    });
-
-    const slider = document.createElement("input");
-    slider.type = "range";
-    slider.className = "obs-range";
-    slider.min = "0";
-    slider.max = String(Math.max(0, sortedAsc.length - 1));
-    slider.value = String(curIdx);
-    slider.setAttribute("aria-label", "Scrub historical public sequence");
-    slider.addEventListener("input", () => {
-      const idx = Math.max(0, Math.min(sortedAsc.length - 1, Number(slider.value) || 0));
-      const target = sortedAsc[idx];
-      if (target && callbacks.onScrub) callbacks.onScrub(target.sequence, target);
-    });
-
-    const nextBtn = h("button", "obs-pill", "Later →");
-    nextBtn.type = "button";
-    nextBtn.disabled = replaySeq === null || curIdx >= sortedAsc.length - 1;
-    nextBtn.addEventListener("click", () => {
-      if (curIdx + 1 >= sortedAsc.length - 1) {
-        if (callbacks.onReturnToLive) callbacks.onReturnToLive();
-      } else {
-        const target = sortedAsc[curIdx + 1];
-        if (target && callbacks.onScrub) callbacks.onScrub(target.sequence, target);
-      }
-    });
-
-    ctrlRow.append(prevBtn, slider, nextBtn);
-    scrubWrap.append(ctrlRow);
+    shell.prevBtn.disabled = curIdx <= 0;
+    shell.nextBtn.disabled = replaySeq === null || curIdx >= sortedAsc.length - 1;
+    shell.slider.min = "0";
+    shell.slider.max = String(Math.max(0, sortedAsc.length - 1));
+    shell.slider.value = String(curIdx);
 
     if (replaySeq !== null) {
       const snapEv = sortedAsc[curIdx];
@@ -678,13 +707,13 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
         if (snapEv.room_id && rNames.has(snapEv.room_id)) bits.push(`Site: ${rNames.get(snapEv.room_id)}`);
         if (snapEv.consequence) bits.push(`Consequence: ${safeText(snapEv.consequence, 140)}`);
         if (bits.length) card.append(h("p", "obs-replay-facts", bits.join(" · ")));
-        scrubWrap.append(card);
+        shell.replayCardSlot.append(card);
       }
     }
   }
-  container.append(scrubWrap);
 
   // Filter events for timeline list
+  shell.listSlot.replaceChildren();
   const filtered = sortedDesc.filter((ev) => {
     if (replaySeq !== null && ev.sequence > replaySeq) return false;
     if (filter === "notable") return ev.tier === "MAJOR" || ev.tier === "NOTABLE";
@@ -704,7 +733,7 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
       : filter === "site" && !focusRoomId
         ? "Select a public site on the map to filter this timeline."
         : "No public events match this filter yet.";
-    container.append(h("p", "obs-empty", emptyMsg));
+    shell.listSlot.append(h("p", "obs-empty", emptyMsg));
     return;
   }
 
@@ -733,7 +762,13 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
     const cause = safeText(ev.caused_by || ev.cause_text || ev.cause, 80, true);
     if (cause) {
       const causeSum = safeText(ev.cause_summary, 120);
-      const causeBtn = h("button", "watch-cause obs-cause-btn", causeSum ? `Cause: ${causeSum}` : `Cause: ${cause}`);
+      const isRawEventRef = /^event\.\d+$/i.test(cause);
+      const visibleCauseLabel = causeSum
+        ? `Cause: ${causeSum}`
+        : isRawEventRef
+          ? "Cause: Linked prior public event"
+          : `Cause: ${cause}`;
+      const causeBtn = h("button", "watch-cause obs-cause-btn", visibleCauseLabel);
       causeBtn.type = "button";
       causeBtn.setAttribute("data-cause", cause);
       causeBtn.addEventListener("click", () => {
@@ -745,7 +780,7 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
 
     list.append(li);
   }
-  container.append(list);
+  shell.listSlot.append(list);
 }
 
 window.NoemaWatchObservatory = {

@@ -431,7 +431,7 @@ export class NoemaWorldDO {
   private watchLastPushedSequence: number | null = null;
   private watchPushTimer: ReturnType<typeof setTimeout> | null = null;
   /** M4 WS hygiene: per-socket pause & poll throttle metadata (hibernation-safe via attachment). */
-  private watchSocketMeta = new WeakMap<WebSocket, { paused?: boolean; lastPollAt?: number }>();
+  private watchSocketMeta = new WeakMap<WebSocket, { paused?: boolean; lastPollAt?: number; lastResumeAt?: number }>();
 
   constructor(state: DurableObjectState, env: Env) {
     this.state = state;
@@ -571,13 +571,13 @@ export class NoemaWorldDO {
   private async watchHistorySnapshot(
     beforeSequence: number,
     limit?: number,
-    filters?: { tier?: "MAJOR" | "NOTABLE"; room_id?: string; cycle?: number },
+    filters?: { tier?: Array<"MAJOR" | "NOTABLE">; room_id?: string; cycle?: number },
   ) {
     await this.load();
     if (!(await this.verifyCommandProjection())) throw new CommandProjectionUnavailable();
     const digestEvents = (await this.state.storage.get<DigestEvent[]>("digest_events")) || [];
     const players = this.toWatchPlayers();
-    const hasFilters = Boolean(filters?.tier || filters?.room_id || filters?.cycle !== undefined);
+    const hasFilters = Boolean((filters?.tier && filters.tier.length) || filters?.room_id || filters?.cycle !== undefined);
     // Keep full window (bounded at 400) when filtering so older MAJOR/room/cycle events remain reachable,
     // and include full parent lookup window so cause_summary can resolve explicit public parents.
     const candidateWindow = hasFilters ? digestEvents.slice(-400) : digestEvents.slice(-160);
@@ -845,12 +845,22 @@ export class NoemaWorldDO {
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
-    const text = (typeof message === "string" ? message : "").trim().toLowerCase();
+    if (typeof message !== "string") return;
+    const text = message.trim().toLowerCase();
     if (text === "pause") {
       this.setWatchSocketPaused(ws, true);
       return;
     }
+    if (text !== "poll" && text !== "resume") {
+      // Ignore unknown control frames cleanly without triggering snapshot builds.
+      return;
+    }
     const isResume = text === "resume";
+    const wasPaused = this.isWatchSocketPaused(ws);
+    if (!isResume && wasPaused) {
+      // Honor paused state: ignore poll frames while paused.
+      return;
+    }
     if (isResume) {
       this.setWatchSocketPaused(ws, false);
     }
@@ -858,15 +868,21 @@ export class NoemaWorldDO {
       if (!(await this.watchSocketAdmitted(ws))) {
         throw new Error("isolated WATCH socket binding unavailable");
       }
-      if (!isResume && text === "poll") {
-        const now = Date.now();
-        const meta = this.watchSocketMeta.get(ws) || {};
+      const now = Date.now();
+      const meta = this.watchSocketMeta.get(ws) || {};
+      if (isResume && wasPaused) {
+        if (typeof meta.lastResumeAt === "number" && now - meta.lastResumeAt < WATCH_POLL_MIN_INTERVAL_MS) {
+          return;
+        }
+        meta.lastResumeAt = now;
+        meta.lastPollAt = now;
+      } else {
         if (typeof meta.lastPollAt === "number" && now - meta.lastPollAt < WATCH_POLL_MIN_INTERVAL_MS) {
           return;
         }
         meta.lastPollAt = now;
-        this.watchSocketMeta.set(ws, meta);
       }
+      this.watchSocketMeta.set(ws, meta);
       const payload = JSON.stringify(await this.watchSnapshot());
       try {
         ws.send(payload);
@@ -1272,16 +1288,16 @@ export class NoemaWorldDO {
           limit = parsedLimit;
         }
         const tierParam = url.searchParams.get("tier");
-        let tier: "MAJOR" | "NOTABLE" | undefined;
+        let tier: Array<"MAJOR" | "NOTABLE"> | undefined;
         if (tierParam !== null && tierParam !== "") {
-          const upper = tierParam.trim().toUpperCase();
-          if (upper !== "MAJOR" && upper !== "NOTABLE") {
+          const parts = tierParam.split(",").map((p) => p.trim().toUpperCase()).filter(Boolean);
+          if (!parts.length || parts.some((p) => p !== "MAJOR" && p !== "NOTABLE")) {
             return Response.json(
-              { error: { code: "INVALID_REQUEST", message: "tier must be MAJOR or NOTABLE" } },
+              { error: { code: "INVALID_REQUEST", message: "tier must be MAJOR, NOTABLE, or MAJOR,NOTABLE" } },
               { status: 400 },
             );
           }
-          tier = upper;
+          tier = Array.from(new Set(parts)) as Array<"MAJOR" | "NOTABLE">;
         }
         const roomIdParam = url.searchParams.get("room_id");
         const room_id = roomIdParam !== null && roomIdParam.trim() ? roomIdParam.trim().slice(0, 96) : undefined;

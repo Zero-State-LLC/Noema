@@ -381,7 +381,7 @@ export function publicOccupantLabel(
   rooms?: Iterable<OccupantRoomRef>,
 ): string | null {
   const label = publicHandle(p);
-  if (!label || isRoomNameOccupantLabel(label, rooms)) return null;
+  if (!label || isRoomNameOccupantLabel(label, rooms) || containsPublicLeak(label)) return null;
   return label;
 }
 
@@ -393,7 +393,7 @@ export function occupantLabelsFrom(
   const out: string[] = [];
   for (const raw of labels) {
     const label = String(raw || "").trim();
-    if (!label || isRoomNameOccupantLabel(label, rooms)) continue;
+    if (!label || isRoomNameOccupantLabel(label, rooms) || containsPublicLeak(label)) continue;
     if (out.includes(label)) continue;
     out.push(label.slice(0, 32));
   }
@@ -1078,7 +1078,7 @@ function sourceToWatchEvent(
     rawCause &&
     causeViews !== null &&
     causeViews !== "OVERSIZED" &&
-    !causeViews.some((view) => /\b(?:player|ctrl|controller|device|sess)\./i.test(view)) &&
+    !causeViews.some((view) => /\b(?:player|room|entity|org|agreement|ctrl|controller|device|sess)\./i.test(view)) &&
     !hasSecretOrEmail(rawCause)
       ? rawCause.slice(0, 80)
       : undefined;
@@ -2132,17 +2132,25 @@ export function buildWatchLive(input: {
     (a) => a.status === "ACTIVE" && String(a.visibility || "").toUpperCase() === "PUBLIC",
   );
   const publicHandleByPlayerId = new Map<string, string>();
+  const blockedPlayerIds = new Set<string>();
   for (const p of input.players || []) {
     if (!p?.player_id) continue;
-    if (p.actor_kind === "system" || RESERVED_SYSTEM_PLAYER_RE.test(p.player_id)) continue;
-    if (p.controller_type === "human" || p.controller_type === "hybrid") continue;
+    if (
+      p.actor_kind === "system" ||
+      RESERVED_SYSTEM_PLAYER_RE.test(p.player_id) ||
+      p.controller_type === "human" ||
+      p.controller_type === "hybrid"
+    ) {
+      blockedPlayerIds.add(p.player_id);
+      continue;
+    }
     const lbl = publicOccupantLabel(p, roomRefs);
-    if (lbl) publicHandleByPlayerId.set(p.player_id, lbl);
+    if (lbl && !containsPublicLeak(lbl)) publicHandleByPlayerId.set(p.player_id, lbl);
   }
   for (const [pid, rawHandle] of Object.entries(handles)) {
-    if (!pid || publicHandleByPlayerId.has(pid) || RESERVED_SYSTEM_PLAYER_RE.test(pid)) continue;
+    if (!pid || blockedPlayerIds.has(pid) || publicHandleByPlayerId.has(pid) || RESERVED_SYSTEM_PLAYER_RE.test(pid)) continue;
     const lbl = publicOccupantLabel({ player_id: pid, handle: rawHandle }, roomRefs);
-    if (lbl) publicHandleByPlayerId.set(pid, lbl);
+    if (lbl && !containsPublicLeak(lbl)) publicHandleByPlayerId.set(pid, lbl);
   }
 
   const officeByPlayerId = new Map<string, string>();
@@ -2453,11 +2461,23 @@ export function computePublicHistorySpan(input: {
   };
 }
 
+export function parseHistoryTierFilter(raw: string | string[] | undefined): Set<"MAJOR" | "NOTABLE"> | undefined {
+  if (raw === undefined) return undefined;
+  const tokens = Array.isArray(raw) ? raw : String(raw).split(",");
+  const allowed = new Set<"MAJOR" | "NOTABLE">();
+  for (const tok of tokens) {
+    const up = String(tok || "").trim().toUpperCase();
+    if (!up) continue;
+    if (up === "MAJOR" || up === "NOTABLE") allowed.add(up);
+  }
+  return allowed.size > 0 ? allowed : undefined;
+}
+
 /**
  * Bounded read-only history cursor projection (`?before_sequence=<N>`), applying the identical
  * public-room, public-event, and redaction filters as `buildWatchLive`.
- * Safe filters: `tier` ("MAJOR"|"NOTABLE"), `room_id` (fails closed for hidden/unknown rooms),
- * and `cycle` (exact cycle match).
+ * Safe filters: `tier` ("MAJOR", "NOTABLE", or comma-separated "MAJOR,NOTABLE"),
+ * `room_id` (fails closed for hidden/unknown rooms), and `filter_cycle` (exact cycle match).
  */
 export function projectPublicWatchHistory(input: {
   world_id: string;
@@ -2468,7 +2488,7 @@ export function projectPublicWatchHistory(input: {
   events: WatchSourceEvent[];
   before_sequence: number;
   limit?: number;
-  tier?: "MAJOR" | "NOTABLE";
+  tier?: "MAJOR" | "NOTABLE" | Array<"MAJOR" | "NOTABLE"> | string;
   room_id?: string;
   filter_cycle?: number;
   now?: number;
@@ -2509,7 +2529,7 @@ export function projectPublicWatchHistory(input: {
       note: "Spectator projection is never world truth and never mutates the ledger.",
     };
   }
-  const filterTier = input.tier === "MAJOR" || input.tier === "NOTABLE" ? input.tier : undefined;
+  const filterTiers = parseHistoryTierFilter(input.tier);
   const filterCycle =
     typeof input.filter_cycle === "number" && Number.isSafeInteger(input.filter_cycle) && input.filter_cycle >= 0
       ? input.filter_cycle
@@ -2527,7 +2547,7 @@ export function projectPublicWatchHistory(input: {
   }
   const eligible = allPublic
     .filter((ev) => ev.sequence < input.before_sequence)
-    .filter((ev) => (!filterTier ? true : ev.tier === filterTier))
+    .filter((ev) => (!filterTiers ? true : filterTiers.has(ev.tier as "MAJOR" | "NOTABLE")))
     .filter((ev) => (!filterRoomId ? true : ev.room_id === filterRoomId))
     .filter((ev) => (filterCycle === undefined ? true : ev.cycle === filterCycle))
     .sort((a, b) => b.sequence - a.sequence);

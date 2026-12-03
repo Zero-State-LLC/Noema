@@ -622,6 +622,14 @@ describe("M4 DOM Verification (Provenance, Civ Health, Modal Focus Trap, Unified
       // Shift+Tab from first focusable wraps inside modal; Escape exits and restores focus
       d.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true }));
       expect(d.getElementById("watch-room-overlay")?.contains(d.activeElement)).toBe(true);
+
+      // Identical poll while Room Overlay is open MUST NOT rebuild #watch-room-exits buttons
+      const firstExitBtn = d.querySelector("#watch-room-exits button");
+      expect(firstExitBtn).not.toBeNull();
+      d.getElementById("watch-refresh")?.click();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(d.querySelector("#watch-room-exits button")).toBe(firstExitBtn);
+
       d.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       expect(d.getElementById("watch-room-overlay")?.hidden).toBe(true);
       expect(d.activeElement).toBe(placeSel);
@@ -692,27 +700,200 @@ describe("M4 DOM Verification (Provenance, Civ Health, Modal Focus Trap, Unified
 
       let scrubbedSeq: number | null = null;
       let returnedLive = false;
+      let jumpedSeq: number | null = null;
+      // Include a caused_by event WITHOUT cause_summary to prove raw event.<N> never leaks into visible text
+      const eventsForTl = [
+        { sequence: 10, cycle: 4, tier: "NOTABLE", line: "East Relay was disrupted at Civic Exchange", room_id: "room.hub" },
+        { sequence: 12, cycle: 5, tier: "NORMAL", line: "Nacre repaired East Relay", room_id: "room.hub", actor_label: "Nacre", caused_by: "event.10" },
+      ];
       obs.renderTimeline(
         tlHost,
-        { live: snap, events: snap.recent_events, filter: "all", replaySeq: 12 },
+        { live: snap, events: eventsForTl, filter: "all", replaySeq: 12 },
+        {
+          onScrub: (seq: number) => { scrubbedSeq = seq; },
+          onReturnToLive: () => { returnedLive = true; },
+          onJumpToSequence: (seq: number) => { jumpedSeq = seq; },
+        },
+      );
+      expect(tlHost.querySelector(".obs-replay-card")?.textContent).toContain("HISTORICAL");
+      const causeBtn = tlHost.querySelector("button.obs-cause-btn");
+      expect(causeBtn?.textContent).toBe("Cause: Linked prior public event");
+      expect(tlHost.textContent).not.toContain("event.10");
+      causeBtn.click();
+      expect(jumpedSeq).toBe(10);
+
+      // Preserve the exact <input type="range"> node reference across onScrub & high replaySeq (findIndex === -1)
+      const rangeBefore = tlHost.querySelector("input.obs-range");
+      obs.renderTimeline(
+        tlHost,
+        { live: snap, events: eventsForTl, filter: "all", replaySeq: 999 },
         {
           onScrub: (seq: number) => { scrubbedSeq = seq; },
           onReturnToLive: () => { returnedLive = true; },
         },
       );
-      expect(tlHost.querySelector(".obs-replay-card")?.textContent).toContain("HISTORICAL");
+      const rangeAfter = tlHost.querySelector("input.obs-range");
+      expect(rangeAfter).toBe(rangeBefore);
+      expect(rangeAfter.value).toBe("1");
+
       tlHost.querySelector(".obs-return-live").click();
       expect(returnedLive).toBe(true);
       tlHost.querySelector("button.obs-pill").click();
-      const range = tlHost.querySelector("input.obs-range");
-      range.value = "0";
-      range.dispatchEvent(new winAny.Event("input", { bubbles: true }));
+      rangeAfter.value = "0";
+      rangeAfter.dispatchEvent(new winAny.Event("input", { bubbles: true }));
       expect(scrubbedSeq).toBe(10);
-      expect(tlHost.textContent).not.toMatch(/\b(?:room|player|entity|org|agreement)\./i);
+      expect(tlHost.textContent).not.toMatch(/\b(?:room|player|entity|org|agreement|event)\./i);
     } finally {
       g.document = prevDoc;
       g.window = prevWin;
       dom.window.close();
     }
+  });
+
+  it("enforces adversarial security & throttle regressions: blockedPlayerIds, caused_by IDs, office leak rejection, tier=MAJOR,NOTABLE, and WS non-poll throttle", async () => {
+    // 1. blockedPlayerIds (human/hybrid/system) & leak handles never bypass via input.handles
+    const snap = buildWatchLive({
+      world_id: "world.sec",
+      world_status: "ACTIVE",
+      cycle: 6,
+      sequence: 30,
+      rooms: sampleRooms(),
+      players: [
+        ...samplePlayers(),
+        { player_id: "player.human01", handle: "HumanAdmin", room_id: "room.hub", entered: true, last_seen_ms: NOW, actor_kind: "live", controller_type: "human" },
+        { player_id: "player.sys01", handle: "SysDaemon", room_id: "room.hub", entered: true, last_seen_ms: NOW, actor_kind: "system" },
+        { player_id: "player.email01", handle: "leak@example.com", room_id: "room.hub", entered: true, last_seen_ms: NOW, actor_kind: "live" },
+      ],
+      handles: {
+        "player.human01": "HumanAdmin",
+        "player.sys01": "SysDaemon",
+        "player.email01": "leak@example.com",
+        "player.aaaaaaaaaaaa": "Nacre",
+      },
+      events: [
+        {
+          event_type: "INFRASTRUCTURE_DISRUPTED",
+          sequence: 25,
+          cycle: 6,
+          at: NOW - 3000,
+          payload: { entity_id: "entity.pump1", condition_before: 40, condition_after: 5, room_id: "room.hub", caused_by: "room.vault" },
+        },
+        {
+          event_type: "INFRASTRUCTURE_DISRUPTED",
+          sequence: 26,
+          cycle: 6,
+          at: NOW - 2000,
+          payload: { entity_id: "entity.relay1", condition_before: 80, condition_after: 40, room_id: "room.hub", caused_by: "agreement.secret1" },
+        },
+        {
+          event_type: "MOVE",
+          sequence: 27,
+          cycle: 6,
+          handle: "Nacre",
+          player_id: "player.aaaaaaaaaaaa",
+          at: NOW - 1000,
+          payload: { to: "room.hub", caused_by: "org.stewards" },
+        },
+      ],
+      organizations: [
+        {
+          org_id: "org.stewards",
+          name: "Civic Stewards",
+          status: "ACTIVE",
+          offices: {
+            "office.h": { display_name: "Human Seat", status: "OCCUPIED", holder_player_id: "player.human01" },
+            "office.s": { display_name: "Sys Seat", status: "OCCUPIED", holder_player_id: "player.sys01" },
+            "office.e": { display_name: "Mail Seat", status: "OCCUPIED", holder_player_id: "player.email01" },
+          },
+        },
+      ],
+      agreements: [
+        { status: "ACTIVE", visibility: "PUBLIC", agreement_type: "TRADE", party_ids: ["org.stewards", "player.human01"] },
+        { status: "ACTIVE", visibility: "PUBLIC", agreement_type: "TRADE", party_ids: ["org.stewards", "player.sys01"] },
+        { status: "ACTIVE", visibility: "PUBLIC", agreement_type: "TRADE", party_ids: ["org.stewards", "player.email01"] },
+      ],
+      now: NOW,
+    });
+    const wire = JSON.stringify(snap);
+    expect(wire).not.toContain("HumanAdmin");
+    expect(wire).not.toContain("SysDaemon");
+    expect(wire).not.toContain("leak@example.com");
+    expect(snap.public_agreements).toEqual([]);
+    const recent = snap.recent_events as Array<{ sequence: number; caused_by?: string }>;
+    expect(recent.find((e) => e.sequence === 25)?.caused_by).toBeUndefined();
+    expect(recent.find((e) => e.sequence === 26)?.caused_by).toBeUndefined();
+    expect(recent.find((e) => e.sequence === 27)?.caused_by).toBeUndefined();
+
+    // 2. Comma-separated tier=MAJOR,NOTABLE returns both MAJOR (seq 25) and NOTABLE (seq 26) and excludes NORMAL (seq 27)
+    const majorAndNotable = projectPublicWatchHistory({
+      world_id: "world.sec",
+      cycle: 6,
+      sequence: 30,
+      rooms: sampleRooms(),
+      players: samplePlayers(),
+      events: [
+        { event_type: "INFRASTRUCTURE_DISRUPTED", sequence: 25, cycle: 6, payload: { entity_id: "entity.pump1", condition_before: 40, condition_after: 5, room_id: "room.hub" } },
+        { event_type: "INFRASTRUCTURE_DISRUPTED", sequence: 26, cycle: 6, payload: { entity_id: "entity.relay1", condition_before: 80, condition_after: 40, room_id: "room.hub" } },
+        { event_type: "MOVE", sequence: 27, cycle: 6, handle: "Nacre", player_id: "player.aaaaaaaaaaaa", payload: { to: "room.hub" } },
+      ],
+      before_sequence: 30,
+      tier: "MAJOR,NOTABLE",
+      now: NOW,
+    });
+    expect(majorAndNotable.recent_events.map((e) => e.sequence)).toEqual([26, 25]);
+
+    // 3. Client ag.office rejects raw org./agreement. IDs without falling back to raw string
+    const taintedPayload = {
+      projection: "public",
+      world_id: "world.taint",
+      cycle: 1,
+      sequence: 2,
+      freshness: "live",
+      players_present: 1,
+      rooms: [{ room_id: "room.hub", name: "Civic Exchange", entities: [], exits: [], public_player_labels: ["Nacre"] }],
+      agents: [{ label: "Nacre", room_id: "room.hub", room_name: "Civic Exchange", office: "org.secret-office", last_action: "Active", active: true }],
+      recent_events: [],
+    };
+    const { dom, w } = await bootM4(taintedPayload);
+    try {
+      const d = w.document;
+      expect(d.getElementById("watch-live-agents")?.textContent).not.toContain("org.secret-office");
+      d.querySelector("#watch-live-agents button")?.click();
+      expect(d.getElementById("watch-summary")?.textContent).not.toContain("org.secret-office");
+    } finally {
+      dom.window.close();
+    }
+
+    // 4. WS ignores binary & unknown frames, ignores poll while paused, and throttles repeated resume / pause->resume spam
+    let attachment: unknown = undefined;
+    const sent: unknown[] = [];
+    const ws = {
+      deserializeAttachment: () => attachment,
+      serializeAttachment: (v: unknown) => { attachment = v; },
+      send: (msg: string) => sent.push(JSON.parse(msg)),
+      close: () => {},
+    } as unknown as WebSocket;
+    const state = {
+      storage: { async get() { return undefined; }, async put() {} },
+      getWebSockets: () => [ws],
+    } as unknown as DurableObjectState;
+    const obj = new NoemaWorldDO(state, { NOEMA_ENV: "test", DEFAULT_WORLD_ID: "world.ws2" } as Env);
+
+    await obj.webSocketMessage(ws, new ArrayBuffer(8));
+    await obj.webSocketMessage(ws, "unknown-frame");
+    expect(sent).toHaveLength(0);
+
+    await obj.webSocketMessage(ws, "poll");
+    expect(sent).toHaveLength(1);
+    await obj.webSocketMessage(ws, "resume"); // unpaused repeated resume -> throttled
+    expect(sent).toHaveLength(1);
+    await obj.webSocketMessage(ws, "pause");
+    await obj.webSocketMessage(ws, "poll"); // poll while paused -> ignored
+    expect(sent).toHaveLength(1);
+    await obj.webSocketMessage(ws, "resume"); // first pause->resume -> sends fresh snapshot
+    expect(sent).toHaveLength(2);
+    await obj.webSocketMessage(ws, "pause");
+    await obj.webSocketMessage(ws, "resume"); // second pause->resume within 2s -> throttled!
+    expect(sent).toHaveLength(2);
   });
 });

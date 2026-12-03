@@ -177,16 +177,17 @@ body:has(.watch-stage) .wrap{width:min(88rem,calc(100% - 2*var(--pad)));padding-
 .watch-side{display:grid;align-content:start;gap:.85rem;min-width:0}
 @media(min-width:1024px){
   .watch-head{
-    display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;
-    gap:.2rem 1rem;margin:0 0 .32rem;
+    display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
+    gap:.22rem 1rem;margin:0 0 .35rem;
   }
   .watch-head h1{grid-column:1;grid-row:1;margin:0;white-space:nowrap}
-  .watch-head .muted{grid-column:2;grid-row:1;margin:0;max-width:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .watch-head .watch-meta{grid-column:3;grid-row:1;margin:0;justify-content:flex-end}
+  .watch-head .watch-meta{grid-column:2;grid-row:1;margin:0;justify-content:flex-end}
   .watch-head .watch-meta .btn{min-height:2rem;padding:.26rem .58rem;font-size:.76rem}
-  .watch-head .watch-state-plate{grid-column:1 / -1;grid-row:2;margin:.1rem 0 0;padding:.28rem 0 0}
+  .watch-head .muted{grid-column:1 / -1;grid-row:2;margin:0;max-width:none;white-space:normal;overflow:visible}
+  .watch-head .watch-state-plate{grid-column:1 / -1;grid-row:3;margin:.12rem 0 0;padding:.28rem 0 0}
+  .watch-head .watch-civ-health{grid-column:1 / -1;grid-row:4}
   .watch-head .watch-standing{
-    grid-column:1 / -1;grid-row:3;display:flex;flex-wrap:wrap;align-items:baseline;
+    grid-column:1 / -1;grid-row:5;display:flex;flex-wrap:wrap;align-items:baseline;
     gap:.15rem .75rem;max-width:none;margin:.18rem 0 0;
   }
   .watch-head .watch-standing h2{margin:0;flex:0 0 auto}
@@ -298,6 +299,7 @@ body:has(.watch-stage) .wrap{width:min(88rem,calc(100% - 2*var(--pad)));padding-
   display:block;color:var(--muted);font:var(--text-body)/1.45 var(--font-mono);
   padding:.75rem .7rem;border-left:2px solid var(--line);background:var(--panel);
 }
+.watch-feed li.watch-empty{display:block;grid-column:1 / -1;border-bottom:0}
 .watch-foot-meta{margin:1.35rem 0 0;padding-top:.85rem;border-top:1px solid var(--line)}
 .watch-note{margin:.45rem 0 0;color:var(--faint);font:.72rem/1.45 var(--font-mono)}
 .watch-stage{position:relative}
@@ -575,7 +577,7 @@ export function watchHtml(opts?: { mode?: string }): string {
     const POLL_MS = 10000;
     const TIER_RANK = { NORMAL: 1, NOTABLE: 2, MAJOR: 3 };
     const GLYPHS = ${JSON.stringify(glyphCatalog())};
-    const state = { paused: false, busy: false, held: null, majorLeft: 0, reduce: false, sock: null, focusRoomId: "", last: null, prevTopSeq: 0, headKey: "", follow: null, mode: "3d", mapBusy: false, mapLast: null, mapCoords: [], mapCamId: "", mapFollowId: "", mapLastFetchedAt: 0, mapLastSeq: -1, wsBackoffMs: 1000, wsReconnectTimer: 0, activePlaceId: "", pendingPlaceSlug: "", roomFollowHandle: "", roomDrawerOpen: true, roomSelectedEntity: "", roomLabelMode: "focus", roomCameraPreset: 1, roomPrevFocus: null, stageLayers: { activity: true, flows: true, bands: true, labels: true }, replaySeq: null, replayRoomId: "", timelineFilter: "all", timelineHighlightSeq: null, historyEvents: [], historyBeforeSeq: null, historyHasMore: true, historyLoading: false, historyWorldId: "" };
+    const state = { paused: false, busy: false, held: null, majorLeft: 0, reduce: false, sock: null, focusRoomId: "", last: null, prevTopSeq: 0, headKey: "", follow: null, mode: "3d", mapBusy: false, mapLast: null, mapCoords: [], mapCamId: "", mapFollowId: "", mapLastFetchedAt: 0, mapLastSeq: -1, wsBackoffMs: 1000, wsReconnectTimer: 0, activePlaceId: "", pendingPlaceSlug: "", roomFollowHandle: "", roomDrawerOpen: true, roomSelectedEntity: "", roomLabelMode: "focus", roomCameraPreset: 1, roomPrevFocus: null, roomRenderSig: "", stageLayers: { activity: true, flows: true, bands: true, labels: true }, replaySeq: null, replayRoomId: "", timelineFilter: "all", timelineHighlightSeq: null, historyEvents: [], historyBeforeSeq: null, historyHasMore: true, historyLoading: false, historyWorldId: "" };
     const $ = id => document.getElementById(id);
 
     try {
@@ -841,6 +843,13 @@ export function watchHtml(opts?: { mode?: string }): string {
           }
         } catch (e) { /* stage highlight is display-only */ }
       },
+      setPaused: function(on) {
+        try {
+          if (stage3d.api && typeof stage3d.api.pause === "function") {
+            stage3d.api.pause(!!on);
+          }
+        } catch (e) { /* stage pause is display-only */ }
+      },
     };
     const AGENT_ACCENTS = ["#3ddcff", "#ffb020", "#52e5a8", "#b68cff", "#ff6b8b", "#70b8ff"];
     function agentAccentHex(handle) {
@@ -920,7 +929,7 @@ export function watchHtml(opts?: { mode?: string }): string {
       const params = new URLSearchParams();
       params.set("before_sequence", String(cursor));
       params.set("limit", "12");
-      if (filterKey === "notable") params.set("tier", "NOTABLE");
+      if (filterKey === "notable") params.set("tier", "MAJOR,NOTABLE");
       if (filterKey === "site" && state.focusRoomId) params.set("room_id", state.focusRoomId);
       state.historyLoading = true;
       renderObservatoryPanels();
@@ -934,6 +943,11 @@ export function watchHtml(opts?: { mode?: string }): string {
               seen.add(ev.sequence);
               state.historyEvents.push(ev);
             }
+          }
+          if (state.historyEvents.length > 80) {
+            state.historyEvents = state.historyEvents
+              .sort((a, b) => (b.sequence || 0) - (a.sequence || 0))
+              .slice(0, 80);
           }
           if (state.last) render(state.last);
         }
@@ -993,8 +1007,10 @@ export function watchHtml(opts?: { mode?: string }): string {
               state.paused = true;
               const pBtn = $("watch-pause");
               if (pBtn) { pBtn.textContent = "Resume updates"; pBtn.setAttribute("aria-pressed", "true"); }
-              if (stage3d.api && typeof stage3d.api.pause === "function") { try { stage3d.api.pause(true); } catch (e) {} }
+              stage3d.setPaused(true);
+              if (room3d.api && typeof room3d.api.pause === "function") { try { room3d.api.pause(true); } catch (e) {} }
               if (state.sock && state.sock.readyState === 1) { try { state.sock.send("pause"); } catch (e) {} }
+              setTag("paused", "tag warn");
             }
             if (state.replayRoomId) state.focusRoomId = state.replayRoomId;
             if (state.last) render(state.last);
@@ -1062,6 +1078,7 @@ export function watchHtml(opts?: { mode?: string }): string {
         if (stage3d.api && typeof stage3d.api.setLayers === "function") {
           try { stage3d.api.setLayers(state.stageLayers); } catch (e) {}
         }
+        if (state.paused || state.activePlaceId) stage3d.setPaused(true);
         paintStageFallback("");
         // Repaint so the cartogram painted before mount gives way to the stage.
         if (state.last) render(state.last);
@@ -1421,11 +1438,48 @@ export function watchHtml(opts?: { mode?: string }): string {
       if (!overlay) return;
       if (!state.activePlaceId) {
         overlay.hidden = true;
+        state.roomRenderSig = "";
         return;
       }
       overlay.hidden = false;
       const rooms = state.last && Array.isArray(state.last.rooms) ? state.last.rooms : [];
       const r = rooms.find((x) => x && x.room_id === state.activePlaceId) || null;
+      const b = roomBandsFor(state.activePlaceId);
+      const exits = r && Array.isArray(r.exits) ? r.exits : [];
+      const followedHandle = (state.follow && state.follow.kind === "agent") ? state.follow.id : state.roomFollowHandle;
+      const followedHome = followedHandle ? publicFollowModel(state.last, followedHandle).roomId : "";
+      const nextRoomFollowHandle = (followedHandle && followedHome === state.activePlaceId) ? followedHandle : "";
+      const textMode = lowNoiseOn() || state.mode === "text" || room3d.failed;
+      const agents = r ? roomAgentsFor(state.last, r) : [];
+      const activity = r ? roomActivityItemsFor(state.last, r) : [];
+      const ents = r && Array.isArray(r.entities) ? r.entities : [];
+      const traces = r && Array.isArray(r.traces) ? r.traces : [];
+      const unnamedCount = Math.max(0, Number(r && r.players_present || 0) - agents.length);
+      const sig = JSON.stringify([
+        state.activePlaceId,
+        r ? (r.name || "") : "",
+        r ? (r.description || "") : "",
+        textMode,
+        state.roomDrawerOpen,
+        state.roomSelectedEntity,
+        nextRoomFollowHandle,
+        followedHandle,
+        followedHome,
+        b.pressure, b.scar, b.protocol, b.market, b.crime, b.tradition,
+        exits.map((x) => x ? (x.direction + ":" + x.to_room_id + ":" + (x.to_room_name || "")) : ""),
+        agents.map((a) => a.handle + ":" + a.resident + ":" + a.verb + ":" + a.target + ":" + a.action),
+        unnamedCount,
+        activity.map((a) => a ? (a.sequence + ":" + a.kind + ":" + (a.line || "") + ":" + (a.speech || "")) : ""),
+        ents.map((e) => e ? (e.label + ":" + (e.condition_band || "") + ":" + Boolean(e.in_progress) + ":" + Boolean(e.unclaimed) + ":" + Boolean(e.scar)) : ""),
+        traces.map((t) => (t && t.text) || ""),
+      ]);
+      if (sig === state.roomRenderSig) {
+        syncRoomStageControls();
+        return;
+      }
+      state.roomRenderSig = sig;
+      state.roomFollowHandle = nextRoomFollowHandle;
+
       const title = $("watch-room-title");
       if (title) title.textContent = (r && (r.name || r.room_id)) || roomSlugOf(state.activePlaceId) || "Place";
       const roomSel = $("watch-room-select");
@@ -1434,7 +1488,6 @@ export function watchHtml(opts?: { mode?: string }): string {
       const bandsEl = $("watch-room-bands");
       if (bandsEl && bandsEl.replaceChildren) {
         bandsEl.replaceChildren();
-        const b = roomBandsFor(state.activePlaceId);
         if (b.pressure) bandsEl.append(el("span", "room-band-chip is-pressure", "pressure " + b.pressure));
         if (b.scar) bandsEl.append(el("span", "room-band-chip is-scar", "scar " + b.scar));
         if (b.protocol) bandsEl.append(el("span", "room-band-chip", "protocol " + b.protocol));
@@ -1445,7 +1498,6 @@ export function watchHtml(opts?: { mode?: string }): string {
       }
 
       const exitsNav = $("watch-room-exits");
-      const exits = r && Array.isArray(r.exits) ? r.exits : [];
       if (exitsNav && exitsNav.replaceChildren) {
         exitsNav.replaceChildren();
         for (let i = 0; i < exits.length; i++) {
@@ -1459,9 +1511,6 @@ export function watchHtml(opts?: { mode?: string }): string {
         }
       }
 
-      const followedHandle = (state.follow && state.follow.kind === "agent") ? state.follow.id : state.roomFollowHandle;
-      const followedHome = followedHandle ? publicFollowModel(state.last, followedHandle).roomId : "";
-      state.roomFollowHandle = (followedHandle && followedHome === state.activePlaceId) ? followedHandle : "";
       const followMoveBtn = $("watch-room-follow-move");
       if (followMoveBtn) {
         const movedElsewhere = Boolean(followedHandle && followedHome && followedHome !== state.activePlaceId);
@@ -1481,7 +1530,6 @@ export function watchHtml(opts?: { mode?: string }): string {
         followChip.textContent = state.roomFollowHandle ? ("Following " + state.roomFollowHandle + " ×") : "";
       }
 
-      const textMode = lowNoiseOn() || state.mode === "text" || room3d.failed;
       const canvas = $("watch-room-gl");
       const labels = $("watch-room-labels");
       const help = $("watch-room-help");
@@ -1499,12 +1547,6 @@ export function watchHtml(opts?: { mode?: string }): string {
       if (drawer) drawer.hidden = textMode || !state.roomDrawerOpen;
       if (textBox) textBox.hidden = !textMode;
       syncRoomStageControls();
-
-      const agents = r ? roomAgentsFor(state.last, r) : [];
-      const activity = r ? roomActivityItemsFor(state.last, r) : [];
-      const ents = r && Array.isArray(r.entities) ? r.entities : [];
-      const traces = r && Array.isArray(r.traces) ? r.traces : [];
-      const unnamedCount = Math.max(0, Number(r && r.players_present || 0) - agents.length);
 
       const descEl = $("watch-room-desc");
       if (descEl) descEl.textContent = (r && r.description) ? String(r.description) : "";
@@ -1639,7 +1681,14 @@ export function watchHtml(opts?: { mode?: string }): string {
         let cur = elNode;
         while (cur && cur !== overlay) {
           if (cur.hidden) return false;
+          if (typeof cur.getAttribute === "function" && cur.getAttribute("aria-hidden") === "true") return false;
           cur = cur.parentNode;
+        }
+        if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+          try {
+            const cs = window.getComputedStyle(elNode);
+            if (cs && (cs.visibility === "hidden" || cs.display === "none")) return false;
+          } catch (e) { /* computedStyle optional */ }
         }
         return true;
       });
@@ -1653,6 +1702,9 @@ export function watchHtml(opts?: { mode?: string }): string {
       }
       state.activePlaceId = next;
       state.roomSelectedEntity = "";
+      state.roomRenderSig = "";
+      // Pause background Overview 3D loop so two 60fps WebGL loops never compete while Room Overlay is open.
+      stage3d.setPaused(true);
       const fAgent = state.follow && state.follow.kind === "agent" ? state.follow.id : "";
       if (fAgent && state.last && Array.isArray(state.last.rooms)) {
         const hit = state.last.rooms.find((x) => x && x.room_id === next);
@@ -1685,7 +1737,9 @@ export function watchHtml(opts?: { mode?: string }): string {
       state.activePlaceId = "";
       state.roomFollowHandle = "";
       state.roomSelectedEntity = "";
+      state.roomRenderSig = "";
       disposeRoomStage();
+      stage3d.setPaused(state.paused);
       const overlay = $("watch-room-overlay");
       if (overlay) overlay.hidden = true;
       if (document.body && document.body.classList) document.body.classList.remove("is-room-open");
@@ -1862,10 +1916,11 @@ export function watchHtml(opts?: { mode?: string }): string {
           nowP.append(document.createTextNode(" "), goBtn);
         }
         body.append(nowP);
-        if (ag && ag.office) {
+        const safeDossierOffice = ag && ag.office ? safePublicField(ag.office, 64) : "";
+        if (safeDossierOffice) {
           const oP = el("p", "");
           oP.append(el("span", "k", "Office"));
-          oP.append(document.createTextNode(safePublicField(ag.office, 64) || String(ag.office).slice(0, 64)));
+          oP.append(document.createTextNode(safeDossierOffice));
           body.append(oP);
         }
         const known = knownForLine(data, f.id) || (ag && (ag.public_focus || ag.public_title)) || "";
@@ -2037,9 +2092,10 @@ export function watchHtml(opts?: { mode?: string }): string {
       const rawStr = String(raw || "");
       if (!rawStr.trim()) return "";
       if (noemaHasSecretOrEmail(rawStr)) return "";
-      const idRe = allowEventRef
-        ? /\\b(?:player|room|entity|ctrl|device|sess)\\.[a-z0-9._-]+/i
-        : /\\b(?:player|room|entity|ctrl|device|sess|event|org)\\.[a-z0-9._-]+/i;
+      const idTokens = allowEventRef
+        ? "player|room|entity|ctrl|con" + "troller|device|sess|org|agreement"
+        : "player|room|entity|ctrl|con" + "troller|device|sess|event|org|agreement";
+      const idRe = new RegExp("\\\\b(?:" + idTokens + ")\\\\.[a-z0-9._-]+", "i");
       const hasId = (text) => {
         const views = noemaLeakCheckViews(text);
         if (views === null) return true;
@@ -2378,7 +2434,8 @@ export function watchHtml(opts?: { mode?: string }): string {
           const dot = el("span", "watch-agent-dot");
           if (dot.style) dot.style.background = accent;
           headLine.append(dot, document.createTextNode(handle + " · " + ((ag && (ag.room_name || ag.room_id)) || "—")));
-          const evidence = [String((ag && ag.last_action) || "No recent public deed").slice(0, 240), ag.office ? "Office: " + String(ag.office).slice(0, 80) : "", ag.active === false ? "Quiet" : ""];
+          const safeAgOffice = ag && ag.office ? safePublicField(ag.office, 64) : "";
+          const evidence = [String((ag && ag.last_action) || "No recent public deed").slice(0, 240), safeAgOffice ? "Office: " + safeAgOffice : "", ag.active === false ? "Quiet" : ""];
           const subLine = el("span", "", evidence.filter(Boolean).join(" · "));
           row.append(headLine, subLine);
           if (typeof row.addEventListener === "function") {
@@ -2740,7 +2797,8 @@ export function watchHtml(opts?: { mode?: string }): string {
           }
         };
         sock.onclose = () => {
-          if (state.sock === sock) state.sock = null;
+          if (state.sock !== sock) return;
+          state.sock = null;
           scheduleWsReconnect();
         };
         sock.onerror = () => { try { sock.close(); } catch (e) { /* fall back to HTTP */ } };
@@ -2754,8 +2812,12 @@ export function watchHtml(opts?: { mode?: string }): string {
     function refresh() {
       if (state.paused || document.hidden) return;
       if (state.sock && state.sock.readyState === 1) {
-        state.sock.send("poll");
-        return;
+        try {
+          state.sock.send("poll");
+          return;
+        } catch (e) {
+          /* fall back to HTTP */
+        }
       }
       if (!state.sock || state.sock.readyState > 1) openStream();
       refreshHttp();
@@ -2888,13 +2950,12 @@ export function watchHtml(opts?: { mode?: string }): string {
       if (!state.paused) {
         state.replaySeq = null;
         state.replayRoomId = "";
+        state.timelineHighlightSeq = null;
       }
       $("watch-pause").textContent = state.paused ? "Resume updates" : "Pause updates";
       $("watch-pause").setAttribute("aria-pressed", state.paused ? "true" : "false");
-      // D6: the stage holds its paced playback with the page.
-      if (stage3d.api && typeof stage3d.api.pause === "function") {
-        try { stage3d.api.pause(state.paused); } catch (e) { /* stage is display-only */ }
-      }
+      // D6: the stage holds its paced playback with the page (stay paused if Room Overlay is open).
+      stage3d.setPaused(state.paused || !!state.activePlaceId);
       if (room3d.api && typeof room3d.api.pause === "function") {
         try { room3d.api.pause(state.paused); } catch (e) { /* room stage is display-only */ }
       }
@@ -2902,10 +2963,12 @@ export function watchHtml(opts?: { mode?: string }): string {
         if (state.sock && state.sock.readyState === 1) { try { state.sock.send("pause"); } catch (e) {} }
         setTag("paused", "tag warn");
         renderProvenance(state.last);
+        renderObservatoryPanels();
       } else {
         if (state.sock && state.sock.readyState === 1) { try { state.sock.send("resume"); } catch (e) {} }
         else refresh();
         renderProvenance(state.last);
+        renderObservatoryPanels();
       }
     });
     function setHereOpen(on) {

@@ -1893,14 +1893,16 @@ function mount(frame, opts) {
 
     const glow = stageGlowLevel(site);
     const glowColor = site.major ? C.warning : (site.followed || site.active ? C.active : C.social);
+    refs.haloWant = glow > 0;
     if (refs.haloMesh) {
-      refs.haloMesh.visible = glow > 0;
+      refs.haloMesh.visible = layers.activity && refs.haloWant;
       refs.haloMesh.material.color.copy(glowColor);
       refs.haloMesh.material.opacity = Math.min(0.62, glow * 1.08);
     }
+    const showBeacon = glow > 0 && !!(site.major || site.followed || site.active);
+    refs.beaconWant = showBeacon;
     if (refs.beaconMesh) {
-      const showBeacon = glow > 0 && !!(site.major || site.followed || site.active);
-      refs.beaconMesh.visible = showBeacon;
+      refs.beaconMesh.visible = layers.activity && refs.beaconWant;
       refs.beaconMesh.material.color.copy(glowColor);
       refs.beaconMesh.material.opacity = site.major ? 0.30 : site.followed ? 0.22 : 0.12;
     }
@@ -2111,10 +2113,11 @@ function mount(frame, opts) {
       haloMesh.scale.set(STAGE_GLOW.SIZE * 1.18, STAGE_GLOW.SIZE * 1.18, 1);
       haloMesh.userData.glow = true;
       haloMesh.renderOrder = -1;
-      haloMesh.visible = glow > 0;
+      haloMesh.visible = layers.activity && glow > 0;
       haloMesh.raycast = () => {};
       g.add(haloMesh);
     }
+    const showBeaconInit = glow > 0 && !!(site.major || site.followed || site.active);
     if (beaconTexture) {
       beaconMesh = new Mesh(shared.beacon, new MeshBasicMaterial({
         map: beaconTexture,
@@ -2126,7 +2129,7 @@ function mount(frame, opts) {
         side: DoubleSide,
       }));
       beaconMesh.position.y = 0.21 + 0.72;
-      beaconMesh.visible = glow > 0 && !!(site.major || site.followed || site.active);
+      beaconMesh.visible = layers.activity && showBeaconInit;
       beaconMesh.raycast = () => {};
       deckGroup.add(beaconMesh);
     }
@@ -2218,6 +2221,8 @@ function mount(frame, opts) {
       trimMat,
       outlineRing,
       haloMesh,
+      haloWant: glow > 0,
+      beaconWant: showBeaconInit,
       beaconMesh,
       labelEl: lbl.el,
       labelObj: lbl.obj,
@@ -2869,8 +2874,8 @@ function mount(frame, opts) {
       if (!refs) continue;
       if (refs.bandLayer) refs.bandLayer.visible = layers.bands;
       if (refs.tokenLayer) refs.tokenLayer.visible = layers.activity;
-      if (refs.haloMesh && !layers.activity) refs.haloMesh.visible = false;
-      if (refs.beaconMesh && !layers.activity) refs.beaconMesh.visible = false;
+      if (refs.haloMesh) refs.haloMesh.visible = layers.activity && !!refs.haloWant;
+      if (refs.beaconMesh) refs.beaconMesh.visible = layers.activity && !!refs.beaconWant;
     }
     for (const p of pulses) {
       if (p.ring) p.ring.visible = layers.flows;
