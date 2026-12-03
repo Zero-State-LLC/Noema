@@ -181,7 +181,7 @@ it("shows the followed resident's three latest public room entries including rep
 it("applies camera resize immediately to the room label viewport", () => {
   const dom = new JSDOM(watchHtml({ mode: "text" }));
   try {
-    const w = dom.window;
+    const w: any = dom.window;
     const labels = w.document.getElementById("watch-room-labels")!;
     expect(w.getComputedStyle(labels).transitionProperty).toBe("none");
   } finally { dom.window.close(); }
