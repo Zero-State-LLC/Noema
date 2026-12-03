@@ -20,6 +20,7 @@ import {
   clientIp,
 } from "./admin-auth";
 import {
+  enforcePrincipalWorldScope,
   err,
   json,
   mintControllerToken,
@@ -28,17 +29,20 @@ import {
   resolvePrincipal,
   requireAgentPlayer,
 } from "./auth";
+import { resolvePlayWorld } from "./command-world";
 import { connectHtml, enrollHtml } from "./connect";
 import { applyCors } from "./cors";
 import { durableRevocationStore, isControllerRevoked } from "./controller-revocation";
 import {
   approveDevice,
   approveDeviceReview,
+  approveTestWorldDevice,
   reviewDevicePage,
   denyDevice,
   denyDeviceReview,
   deviceReviewEmailReady,
   durableDeviceStore,
+  isTestWorldAutoApproveEnabled,
   pollDeviceToken,
   previewDevice,
   startDeviceEnrollment,
@@ -80,10 +84,16 @@ import {
 import {
   ADMIN_SESSION_LIMIT,
   ADMIN_SESSION_WINDOW_MS,
+  DEVICE_DECISION_LIMIT,
+  DEVICE_DECISION_WINDOW_MS,
+  DEVICE_TOKEN_LIMIT,
+  DEVICE_TOKEN_WINDOW_MS,
   adminSessionThrottle,
   allowThrottled,
   commandThrottle,
+  deviceDecisionThrottle,
   deviceThrottle,
+  deviceTokenThrottle,
 } from "./rate-limit";
 import { getWorldHead, summarizeCanonicalHead } from "./settle";
 import { NoemaWorldDO } from "./world-do";
@@ -618,28 +628,123 @@ export default {
         return cors(await startDeviceEnrollment(env, request, body, { store: durableDeviceStore(env) }));
       }
       if (request.method === "GET" && path === "/v1/auth/device/review") {
+        if (
+          !(await allowThrottled(
+            deviceDecisionThrottle,
+            env,
+            `device-review-ip:${clientIp(request)}`,
+            DEVICE_DECISION_LIMIT,
+            DEVICE_DECISION_WINDOW_MS,
+          ))
+        ) {
+          return cors(err("RATE_LIMITED", "too many device review requests", 429, true));
+        }
         return cors(await reviewDevicePage(env, request, { store: durableDeviceStore(env) }));
       }
       if (request.method === "POST" && path === "/v1/auth/device/review/approve") {
+        if (
+          !(await allowThrottled(
+            deviceDecisionThrottle,
+            env,
+            `device-review-approve-ip:${clientIp(request)}`,
+            DEVICE_DECISION_LIMIT,
+            DEVICE_DECISION_WINDOW_MS,
+          ))
+        ) {
+          return cors(err("RATE_LIMITED", "too many device approval requests", 429, true));
+        }
         return cors(await approveDeviceReview(env, request, { store: durableDeviceStore(env) }));
       }
       if (request.method === "POST" && path === "/v1/auth/device/review/deny") {
+        if (
+          !(await allowThrottled(
+            deviceDecisionThrottle,
+            env,
+            `device-review-deny-ip:${clientIp(request)}`,
+            DEVICE_DECISION_LIMIT,
+            DEVICE_DECISION_WINDOW_MS,
+          ))
+        ) {
+          return cors(err("RATE_LIMITED", "too many device deny requests", 429, true));
+        }
         return cors(await denyDeviceReview(env, request, { store: durableDeviceStore(env) }));
       }
       if (request.method === "GET" && path === "/v1/auth/device/preview") {
+        if (
+          !(await allowThrottled(
+            deviceDecisionThrottle,
+            env,
+            `device-preview-ip:${clientIp(request)}`,
+            DEVICE_DECISION_LIMIT,
+            DEVICE_DECISION_WINDOW_MS,
+          ))
+        ) {
+          return cors(err("RATE_LIMITED", "too many device preview requests", 429, true));
+        }
         return cors(await previewDevice(env, request, { store: durableDeviceStore(env) }));
       }
       if (request.method === "POST" && path === "/v1/auth/device/approve") {
+        if (
+          !(await allowThrottled(
+            deviceDecisionThrottle,
+            env,
+            `device-approve-ip:${clientIp(request)}`,
+            DEVICE_DECISION_LIMIT,
+            DEVICE_DECISION_WINDOW_MS,
+          ))
+        ) {
+          return cors(err("RATE_LIMITED", "too many device approval requests", 429, true));
+        }
         const body = (await request.json().catch(() => ({}))) as { user_code?: string };
         return cors(await approveDevice(env, request, body, { store: durableDeviceStore(env) }));
       }
       if (request.method === "POST" && path === "/v1/auth/device/deny") {
+        if (
+          !(await allowThrottled(
+            deviceDecisionThrottle,
+            env,
+            `device-deny-ip:${clientIp(request)}`,
+            DEVICE_DECISION_LIMIT,
+            DEVICE_DECISION_WINDOW_MS,
+          ))
+        ) {
+          return cors(err("RATE_LIMITED", "too many device deny requests", 429, true));
+        }
         const body = (await request.json().catch(() => ({}))) as { user_code?: string };
         return cors(await denyDevice(env, request, body, { store: durableDeviceStore(env) }));
       }
       if (request.method === "POST" && path === "/v1/auth/device/token") {
+        if (
+          !(await allowThrottled(
+            deviceTokenThrottle,
+            env,
+            `device-token-ip:${clientIp(request)}`,
+            DEVICE_TOKEN_LIMIT,
+            DEVICE_TOKEN_WINDOW_MS,
+          ))
+        ) {
+          return cors(err("RATE_LIMITED", "too many device token polls", 429, true));
+        }
         const body = (await request.json().catch(() => ({}))) as { device_code?: string };
         return cors(await pollDeviceToken(env, request, body, { store: durableDeviceStore(env) }));
+      }
+      if (request.method === "POST" && path === "/v1/test/device/approve") {
+        if (!isTestWorldAutoApproveEnabled(env)) {
+          return cors(err("NOT_FOUND", "not found", 404));
+        }
+        if (
+          !(await allowThrottled(
+            deviceDecisionThrottle,
+            env,
+            `test-device-approve-ip:${clientIp(request)}`,
+            DEVICE_DECISION_LIMIT,
+            DEVICE_DECISION_WINDOW_MS,
+          ))
+        ) {
+          return cors(err("RATE_LIMITED", "too many device approval requests", 429, true));
+        }
+        const body = (await request.json().catch(() => ({}))) as { user_code?: string; world_id?: string };
+        return cors(await approveTestWorldDevice(env, request, body, { store: durableDeviceStore(env) }));
       }
       if (request.method === "POST" && path === "/v1/auth/controller/revoke") {
         const principal = await resolvePrincipal(request, env);
@@ -698,6 +803,8 @@ export default {
           issuedByAdmin: agent.issued_by === "admin",
           operatorId: agent.operator_id,
           amr: agent.amr && ATTESTATION_AMRS.has(agent.amr) ? agent.amr : "rotate",
+          ...(agent.world_id ? { worldId: agent.world_id } : {}),
+          ...(agent.provenance ? { provenance: agent.provenance } : {}),
         });
         return cors(json({ ...minted, rotated: true }));
       }
@@ -1176,6 +1283,8 @@ export default {
         const body = (await request.json().catch(() => ({}))) as CommandEnvelope & { world_id?: string };
         const admitted = admitTestWorldId(body.world_id, env.DEFAULT_WORLD_ID);
         if (!admitted.ok) return cors(err(admitted.code, admitted.message, 403));
+        const scopeDenied = enforcePrincipalWorldScope(agent, admitted.world_id, body.world_id);
+        if (scopeDenied) return cors(scopeDenied);
         if (!body.command || !body.request_id) {
           return cors(err("INVALID_REQUEST", "command and request_id required", 400));
         }
@@ -1210,6 +1319,8 @@ export default {
         const body = (await request.json().catch(() => ({}))) as { world_id?: string; action?: string; reason?: string };
         const admitted = admitTestWorldId(body.world_id, env.DEFAULT_WORLD_ID);
         if (!admitted.ok) return cors(err(admitted.code, admitted.message, 403));
+        const scopeDenied = enforcePrincipalWorldScope(agent, admitted.world_id, body.world_id);
+        if (scopeDenied) return cors(scopeDenied);
         const action = String(body.action || "").toLowerCase();
         if (action !== "recover") {
           return cors(err("INVALID_REQUEST", "action must be recover", 400));
@@ -1245,6 +1356,8 @@ export default {
         if (!worldId || worldId !== env.ISOLATED_WATCH_WORLD_ID) {
           return cors(err("WORLD_FORBIDDEN", "test world not configured", 403));
         }
+        const scopeDenied = enforcePrincipalWorldScope(agent, worldId, body.world_id);
+        if (scopeDenied) return cors(scopeDenied);
         if (body.action !== "probe" && body.action !== "evict") {
           return cors(err("INVALID_REQUEST", "action must be probe or evict", 400));
         }
@@ -1275,6 +1388,8 @@ export default {
         if (typeof raw !== "string") return cors(err("WORLD_FORBIDDEN", "world_id must be a string", 403));
         const admitted = admitTestWorldId(raw, env.DEFAULT_WORLD_ID);
         if (!admitted.ok) return cors(err(admitted.code, admitted.message, 403));
+        const scopeDenied = enforcePrincipalWorldScope(agent, admitted.world_id, raw);
+        if (scopeDenied) return cors(scopeDenied);
         if (admitted.world_id !== env.ISOLATED_WATCH_WORLD_ID) {
           return cors(err("WORLD_FORBIDDEN", "test world not configured", 403));
         }
@@ -1300,6 +1415,8 @@ export default {
         const body = (await request.json().catch(() => ({}))) as { world_id?: string; aliases?: Record<string, string> };
         const admitted = admitTestWorldId(body.world_id, env.DEFAULT_WORLD_ID);
         if (!admitted.ok) return cors(err(admitted.code, admitted.message, 403));
+        const scopeDenied = enforcePrincipalWorldScope(agent, admitted.world_id, body.world_id);
+        if (scopeDenied) return cors(scopeDenied);
         if (admitted.world_id !== env.ISOLATED_WATCH_WORLD_ID) {
           return cors(err("WORLD_FORBIDDEN", "test world not configured", 403));
         }
@@ -1319,7 +1436,8 @@ export default {
         const body = (await request.json()) as {
           type?: string;
           request_id?: string;
-          body?: { access_token?: string; token?: string };
+          world_id?: string;
+          body?: { access_token?: string; token?: string; world_id?: string };
         };
         if (body.type === "HELLO") {
           const hello = protocolHello(body as { type?: string; request_id?: string; body?: Record<string, unknown> }, env);
@@ -1339,6 +1457,11 @@ export default {
           if (principal instanceof Response) return cors(principal);
           const agent = requireAgentPlayer(principal);
           if (agent instanceof Response) return cors(agent);
+          const requestedWorldId = String(body.world_id || body.body?.world_id || "");
+          const targetWorld = resolvePlayWorld(requestedWorldId, env.DEFAULT_WORLD_ID);
+          if (targetWorld.kind === "deny") return cors(err(targetWorld.code, targetWorld.message, 403));
+          const worldScopeDenied = enforcePrincipalWorldScope(agent, targetWorld.world_id, requestedWorldId);
+          if (worldScopeDenied) return cors(worldScopeDenied);
           const rawAttestation =
             typeof (body.body as { operator_attestation?: unknown } | undefined)?.operator_attestation === "string"
               ? String((body.body as { operator_attestation?: string }).operator_attestation).trim()
@@ -1355,7 +1478,7 @@ export default {
           const sealRawStr = rawSeal?.prompt_version_hash ?? rawSeal?.prompt_version;
           const sealed = checkLiveAgentSeal({
             controllerType: agent.controller_type,
-            worldKind: "default",
+            worldKind: targetWorld.kind,
             rawPresented: sealRawStr == null ? null : String(sealRawStr),
             presented: parseSeal(sealRawStr) || attestPromptHash,
             attested,
