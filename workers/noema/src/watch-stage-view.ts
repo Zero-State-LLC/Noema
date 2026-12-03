@@ -601,7 +601,7 @@ body.is-room-open{overflow:hidden}
 .room3d-speech-meta{
   display:block;margin-bottom:2px;color:var(--muted);font:600 .6rem/1.2 var(--font-mono);letter-spacing:.03em;
 }
-/* Collapsible Room Activity & Details Drawer: docked on desktop (>=1024px), floating on narrower viewports */
+/* Reserve space for Activity so it never covers the followed resident. */
 .room-drawer{
   position:static;flex:0 0 21rem;width:21rem;height:100%;z-index:3;
   display:flex;flex-direction:column;
@@ -706,14 +706,13 @@ body.is-room-open{overflow:hidden}
   .room-bar-center{flex:1 1 100%;order:3;flex-wrap:wrap;overflow-x:visible}
   .room-bands,.room-exits{flex-wrap:wrap}
 }
-@media(max-width:1023px){
-  .room-drawer{
-    position:absolute;top:.65rem;right:.65rem;bottom:.65rem;height:auto;flex:none;
-    width:min(21rem,calc(100vw - 1.3rem));
-    border:1px solid color-mix(in srgb,var(--line-hot) 56%,var(--line));border-radius:var(--r-lg,12px);
-    background:color-mix(in srgb,var(--void) 88%,var(--panel));backdrop-filter:blur(12px);
-    box-shadow:inset 0 1px 0 color-mix(in srgb,var(--ink) 7%,transparent),0 22px 48px -20px rgb(0 0 0/.92);
-  }
+@media(max-width:1023px) and (orientation:landscape){
+  .room-drawer{flex-basis:min(40%,21rem);width:min(40%,21rem);min-width:0}
+  .room3d-help{display:none}
+}
+@media(max-width:1023px) and (orientation:portrait){
+  .room-body{flex-direction:column}
+  .room-drawer{flex:0 0 46%;width:100%;height:auto;min-height:0;border-left:0;border-top:1px solid var(--line)}
 }
 @media(max-width:860px){
   .room-bar{padding:.35rem .5rem;gap:.35rem .45rem}
@@ -722,11 +721,12 @@ body.is-room-open{overflow:hidden}
   .room-bar-right{flex:0 0 auto;justify-content:flex-end}
   .room-place-select{flex:0 1 11.5rem;max-width:12rem;min-width:8.5rem}
   .room3d-help{display:none}
-  .room-drawer{left:.5rem;right:.5rem;top:auto;bottom:.5rem;width:auto;max-height:54vh}
-  @media (orientation:portrait){
-    .room-body{flex-direction:column}
-    .room-drawer{position:relative;inset:auto;flex:0 0 46%;min-height:0;max-height:none;border-radius:0}
-  }
+}
+@media(min-width:561px) and (max-width:666px) and (orientation:landscape){
+  .room-bar-left{flex-basis:14rem}
+  .room-place-select{min-width:0}
+  .room-bar .btn{padding-inline:.45rem}
+  .room-drawer-inner{padding:.5rem}
 }
 @media(max-width:560px){
   .room-bar-left{width:100%;justify-content:space-between}
