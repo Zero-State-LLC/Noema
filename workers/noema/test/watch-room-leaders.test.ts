@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { crossesLabel, residentStem } from "../src/watch-room-leaders.js";
+import { crossesLabel, crossesStem, residentStem } from "../src/watch-room-leaders.js";
 
 const chip = { left: 40, right: 100, top: 30, bottom: 50 };
 it("ends on the nearest capsule edge without covering the resident", () => {
@@ -24,4 +24,10 @@ it("detects occluded stems without rejecting clear diagonal or parallel paths", 
   expect(crossesLabel(10, 10, 10, 90, chip)).toBe(false);
   expect(crossesLabel(10, 10, 45, 90, chip)).toBe(false);
   expect(crossesLabel(70, 55, 70, 90, chip)).toBe(false);
+});
+
+it("avoids crossed leader paths but permits parallel and shared endpoints", () => {
+  expect(crossesStem(0, 0, 20, 20, 20, 0, 0, 20)).toBe(true);
+  expect(crossesStem(0, 0, 20, 20, 10, 0, 30, 20)).toBe(false);
+  expect(crossesStem(0, 0, 20, 20, 20, 20, 20, 0)).toBe(false);
 });

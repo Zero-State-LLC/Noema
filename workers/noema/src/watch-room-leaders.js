@@ -33,3 +33,11 @@ export function crossesLabel(x, y, endX, endY, box) {
   }
   return true;
 }
+
+// A proper intersection swaps the apparent order of two names. Collinear
+// or touching endpoints do not count as a crossing.
+export function crossesStem(ax, ay, bx, by, cx, cy, dx, dy) {
+  const side = (x, y, u, v, p, q) => (u - x) * (q - y) - (v - y) * (p - x);
+  return side(ax, ay, bx, by, cx, cy) * side(ax, ay, bx, by, dx, dy) < 0 &&
+    side(cx, cy, dx, dy, ax, ay) * side(cx, cy, dx, dy, bx, by) < 0;
+}

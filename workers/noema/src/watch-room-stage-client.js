@@ -1,4 +1,4 @@
-import { crossesLabel, residentStem } from "./watch-room-leaders.js";
+import { crossesLabel, crossesStem, residentStem } from "./watch-room-leaders.js";
 import { craneTruss, gateApproach, markerHeight } from "./watch-edge-architecture.js";
 import { arrivalPose, roomPositions } from "./watch-room-blocking.js";
 /**
@@ -3264,9 +3264,11 @@ function mount(frame, opts) {
       return [ox, oy];
     };
     const offsets = [
-      [0, 0], [0, -34], [0, 34], [-54, -26], [54, -26], [0, -68], [0, 68],
+      [0, 0], [0, -34], [0, 34], [-54, 0], [54, 0], [-54, -26], [54, -26], [0, -68], [0, 68],
       [-92, -36], [92, -36], [-115, 0], [115, 0], [0, -104], [-96, -78], [96, -78],
       [-145, -48], [145, -48], [0, 102], [-150, 26], [150, 26],
+      [-54, 48], [54, 48], [-64, 84], [64, 84], [-32, -102], [32, -102],
+      [-32, 102], [32, 102], [0, -130], [0, 130],
     ];
 
     for (const el of els) {
@@ -3288,7 +3290,9 @@ function mount(frame, opts) {
         const x = fr.left + anchor.x, y = fr.top + anchor.y;
         const bx = (candidate.left + candidate.right) / 2;
         const by = (candidate.top + candidate.bottom) / 2;
-        return placed.some(p => !p.resident && crossesLabel(x, y, bx, by, p));
+        if (placed.some(p => !p.resident && crossesLabel(x, y, bx, by, p))) return true;
+        const line = residentStem(x, y, candidate, fr.right, fr.bottom);
+        return line && stems.some(([a, b, c, d]) => crossesStem(...line, a, b, c, d));
       };
       let clear = !placed.some((p) => overlaps(box, p)) && !obstructed(box);
       let bestOx = ox;
