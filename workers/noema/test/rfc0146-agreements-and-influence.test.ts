@@ -166,6 +166,7 @@ describe("RFC-0146: AGREEMENT_BROKEN party_ids, influence debit, and social memo
       operation: "CONTEST_DECLARE",
       contest_form: "INFRASTRUCTURE_DISRUPTION",
       target: { kind: "ENTITY", entity_id: "entity.infra-1" },
+      defender_id: b.player_id,
       stake: { energy: 12, influence: 8, compute: 4 },
     });
     expect(declared.ok).toBe(true);
