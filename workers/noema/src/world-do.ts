@@ -25,7 +25,7 @@ import { publicCulturePulses } from "./culture";
 import { adminPressureView, publicPressurePulses } from "./pressure";
 import { publicRumorPulses } from "./rumor";
 import { publicEmergencyPulseRoom, publicEmergencyPulses, WATCH_EMERGENCY_PULSE } from "./emergency";
-import { requireAgentPlayer } from "./auth";
+import { enforcePrincipalWorldScope, requireAgentPlayer } from "./auth";
 import {
   applyControllingSession,
   applyWorldLifecycle,
@@ -54,7 +54,13 @@ import {
   type DigestEvent,
   type OperatorDigest,
 } from "./operator-digests";
-import type { DeviceRecord } from "./device-enrollment";
+import {
+  DEVICE_PRUNE_GRACE_MS,
+  hashDeviceSecret,
+  pruneExpiredDeviceRecords,
+  sanitizeDeviceRecord,
+  type DeviceRecord,
+} from "./device-enrollment";
 import type { EnrollmentRecord } from "./enrollment";
 import type { RevocationRecord } from "./controller-revocation";
 import { runIncidentRecover } from "./incident-recover";
@@ -374,6 +380,14 @@ export class NoemaWorldDO {
   private serializeCommand<T>(operation: () => Promise<T>): Promise<T> {
     const pending = this.commandQueue.then(operation);
     this.commandQueue = pending.then(() => undefined, () => undefined);
+    return pending;
+  }
+
+  private deviceOpQueue: Promise<unknown> = Promise.resolve();
+
+  private serializeDeviceOp<T>(operation: () => Promise<T>): Promise<T> {
+    const pending = this.deviceOpQueue.then(operation);
+    this.deviceOpQueue = pending.then(() => undefined, () => undefined);
     return pending;
   }
 
@@ -1087,33 +1101,183 @@ export class NoemaWorldDO {
       return new Response("method not allowed", { status: 405 });
     }
 
+    if (path.endsWith("/device/redeem") || path === "/device/redeem") {
+      if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
+      const body = (await request.json().catch(() => ({}))) as {
+        device_code_hash?: string;
+        device_code?: string;
+        now?: number;
+      };
+      const hash =
+        typeof body.device_code_hash === "string" && body.device_code_hash.trim()
+          ? body.device_code_hash.trim()
+          : typeof body.device_code === "string" && body.device_code
+            ? await hashDeviceSecret(body.device_code)
+            : "";
+      if (!hash) return Response.json({ error: "device_code_hash required" }, { status: 400 });
+      const now = typeof body.now === "number" && Number.isFinite(body.now) ? body.now : Date.now();
+      return this.serializeDeviceOp(async () => {
+        type StoredDevice = DeviceRecord & { device_code?: string; access_token?: unknown };
+        const bag = (await this.state.storage.get<Record<string, StoredDevice>>("devices")) || {};
+        let matchedKey: string | null = null;
+        let matchedRaw: StoredDevice | null = null;
+        if (bag[hash]) {
+          matchedKey = hash;
+          matchedRaw = bag[hash];
+        } else {
+          // One-TTL dual-read migration: locate legacy records keyed by raw device_code.
+          for (const [key, entry] of Object.entries(bag)) {
+            if (!entry || typeof entry !== "object") continue;
+            const byField = typeof entry.device_code_hash === "string" && entry.device_code_hash === hash;
+            const byRawField =
+              !byField && typeof entry.device_code === "string" && (await hashDeviceSecret(entry.device_code)) === hash;
+            const byRawKey =
+              !byField && !byRawField && key !== entry.device_code_hash && (await hashDeviceSecret(key)) === hash;
+            if (byField || byRawField || byRawKey) {
+              matchedKey = key;
+              matchedRaw = entry;
+              break;
+            }
+          }
+        }
+        if (!matchedKey || !matchedRaw) {
+          return Response.json({ outcome: "not_found" }, { status: 404 });
+        }
+        const rec = sanitizeDeviceRecord({ ...matchedRaw, device_code_hash: hash });
+        const exp = Date.parse(rec.expires_at);
+        const isExpired = Number.isFinite(exp) && exp <= now;
+        if (rec.status === "pending") {
+          if (isExpired) {
+            const expiredRec = sanitizeDeviceRecord({ ...rec, status: "expired" });
+            if (matchedKey !== hash) delete bag[matchedKey];
+            bag[hash] = expiredRec;
+            pruneExpiredDeviceRecords(bag, now, DEVICE_PRUNE_GRACE_MS, hash);
+            await this.state.storage.put("devices", bag);
+            return Response.json({ outcome: "expired", record: expiredRec }, { status: 409 });
+          }
+          return Response.json({ outcome: "pending", record: rec }, { status: 200 });
+        }
+        if (rec.status === "expired") {
+          return Response.json({ outcome: "expired", record: rec }, { status: 409 });
+        }
+        if (rec.status === "denied") {
+          return Response.json({ outcome: "denied", record: rec }, { status: 409 });
+        }
+        if (rec.status === "redeemed") {
+          return Response.json({ outcome: "already_redeemed", code: "ALREADY_REDEEMED", record: rec }, { status: 409 });
+        }
+        if (rec.status === "approved") {
+          if (isExpired) {
+            const expiredRec = sanitizeDeviceRecord({ ...rec, status: "expired" });
+            if (matchedKey !== hash) delete bag[matchedKey];
+            bag[hash] = expiredRec;
+            pruneExpiredDeviceRecords(bag, now, DEVICE_PRUNE_GRACE_MS, hash);
+            await this.state.storage.put("devices", bag);
+            return Response.json({ outcome: "expired", record: expiredRec }, { status: 409 });
+          }
+          if (!rec.player_id || !rec.controller_id) {
+            return Response.json({ outcome: "missing_binding", record: rec }, { status: 409 });
+          }
+          const redeemed = sanitizeDeviceRecord({ ...rec, status: "redeemed" });
+          if (matchedKey !== hash) delete bag[matchedKey];
+          bag[hash] = redeemed;
+          pruneExpiredDeviceRecords(bag, now, DEVICE_PRUNE_GRACE_MS, hash);
+          await this.state.storage.put("devices", bag);
+          return Response.json({ outcome: "redeemed", record: redeemed }, { status: 200 });
+        }
+        return Response.json({ outcome: "already_redeemed", code: "ALREADY_REDEEMED", record: rec }, { status: 409 });
+      });
+    }
+
     if (path.endsWith("/device") || path === "/device") {
-      const bag = (await this.state.storage.get<Record<string, DeviceRecord>>("devices")) || {};
+      type StoredDevice = DeviceRecord & { device_code?: string; access_token?: unknown };
       if (request.method === "PUT") {
-        const rec = (await request.json()) as DeviceRecord;
-        if (!rec?.device_code) return Response.json({ error: "device_code required" }, { status: 400 });
-        bag[rec.device_code] = rec;
-        await this.state.storage.put("devices", bag);
-        return Response.json({ ok: true });
+        const incoming = (await request.json()) as StoredDevice;
+        const hash =
+          typeof incoming?.device_code_hash === "string" && incoming.device_code_hash.trim()
+            ? incoming.device_code_hash.trim()
+            : "";
+        if (!hash) return Response.json({ error: "device_code_hash required" }, { status: 400 });
+        const nowParam = Number(url.searchParams.get("now"));
+        const now = Number.isFinite(nowParam) && nowParam > 0 ? nowParam : Date.now();
+        return this.serializeDeviceOp(async () => {
+          const bag = (await this.state.storage.get<Record<string, StoredDevice>>("devices")) || {};
+          // Locate any existing hash-keyed or legacy raw-keyed entry for this device_code_hash.
+          let existing: StoredDevice | null = bag[hash] || null;
+          const legacyKeys: string[] = [];
+          for (const [key, entry] of Object.entries(bag)) {
+            if (key === hash || !entry || typeof entry !== "object") continue;
+            const sameHash = entry.device_code_hash === hash;
+            const sameRaw =
+              !sameHash &&
+              ((typeof entry.device_code === "string" && (await hashDeviceSecret(entry.device_code)) === hash) ||
+                (await hashDeviceSecret(key)) === hash);
+            if (sameHash || sameRaw) {
+              if (!existing) existing = entry;
+              legacyKeys.push(key);
+            }
+          }
+          // Monotonic state guard: once a record leaves "pending", PUT must never overwrite it.
+          if (existing && existing.status !== "pending") {
+            return Response.json(
+              {
+                error: { code: "INVALID_STATE", message: `device enrollment is ${existing.status}` },
+                status: existing.status,
+              },
+              { status: 409 },
+            );
+          }
+          for (const key of legacyKeys) delete bag[key];
+          const clean = sanitizeDeviceRecord({ ...incoming, device_code_hash: hash });
+          bag[hash] = clean;
+          pruneExpiredDeviceRecords(bag, now, DEVICE_PRUNE_GRACE_MS, hash);
+          await this.state.storage.put("devices", bag);
+          return Response.json({ ok: true });
+        });
       }
       if (request.method === "GET") {
-        const deviceCode = url.searchParams.get("device_code");
+        const bag = (await this.state.storage.get<Record<string, StoredDevice>>("devices")) || {};
+        const deviceCodeHashParam = (url.searchParams.get("device_code_hash") || "").trim();
+        const rawDeviceCodeParam = url.searchParams.get("device_code") || "";
+        const lookupHash = deviceCodeHashParam || (rawDeviceCodeParam ? await hashDeviceSecret(rawDeviceCodeParam) : "");
         const userCode = (url.searchParams.get("user_code") || "").replace(/[^a-fA-F0-9]/g, "").toUpperCase();
         const reviewTokenHash = url.searchParams.get("review_token_hash") || "";
-        if (deviceCode) {
-          const rec = bag[deviceCode];
-          if (!rec) return new Response("{}", { status: 404 });
-          return Response.json(rec);
+        const hydrate = async (key: string, entry: StoredDevice): Promise<DeviceRecord> => {
+          const h =
+            typeof entry.device_code_hash === "string" && entry.device_code_hash
+              ? entry.device_code_hash
+              : await hashDeviceSecret(typeof entry.device_code === "string" && entry.device_code ? entry.device_code : key);
+          return sanitizeDeviceRecord({ ...entry, device_code_hash: h });
+        };
+        if (lookupHash) {
+          if (bag[lookupHash]) {
+            return Response.json(await hydrate(lookupHash, bag[lookupHash]));
+          }
+          // One-TTL dual-read migration: fall back to legacy raw-keyed entries.
+          for (const [key, entry] of Object.entries(bag)) {
+            if (!entry || typeof entry !== "object") continue;
+            const byField = typeof entry.device_code_hash === "string" && entry.device_code_hash === lookupHash;
+            const byRawField =
+              !byField && typeof entry.device_code === "string" && (await hashDeviceSecret(entry.device_code)) === lookupHash;
+            const byRawKey =
+              !byField && !byRawField && key !== entry.device_code_hash && (await hashDeviceSecret(key)) === lookupHash;
+            if (byField || byRawField || byRawKey) {
+              return Response.json(sanitizeDeviceRecord({ ...entry, device_code_hash: lookupHash }));
+            }
+          }
+          return new Response("{}", { status: 404 });
         }
         if (userCode) {
-          const rec = Object.values(bag).find((r) => r.user_code.replace(/-/g, "") === userCode);
-          if (!rec) return new Response("{}", { status: 404 });
-          return Response.json(rec);
+          const found = Object.entries(bag).find(
+            ([, r]) => typeof r?.user_code === "string" && r.user_code.replace(/-/g, "").toUpperCase() === userCode,
+          );
+          if (!found) return new Response("{}", { status: 404 });
+          return Response.json(await hydrate(found[0], found[1]));
         }
         if (reviewTokenHash) {
-          const rec = Object.values(bag).find((r) => r.review_token_hash === reviewTokenHash);
-          if (!rec) return new Response("{}", { status: 404 });
-          return Response.json(rec);
+          const found = Object.entries(bag).find(([, r]) => r?.review_token_hash === reviewTokenHash);
+          if (!found) return new Response("{}", { status: 404 });
+          return Response.json(await hydrate(found[0], found[1]));
         }
         // No resolvable lookup key — same as unknown id (do not list the bag).
         return new Response("{}", { status: 404 });
@@ -1809,6 +1973,9 @@ export class NoemaWorldDO {
 
     const headerWorld = url.searchParams.get("world_id") || request.headers.get("x-noema-world-id");
     const requested = String(body.world_id || headerWorld || "").trim();
+    const targetForScope = requested || String(this.env.DEFAULT_WORLD_ID || "world-01").trim() || "world-01";
+    const scopeDenied = enforcePrincipalWorldScope(body.principal, targetForScope, body.envelope?.world_id);
+    if (scopeDenied) return scopeDenied;
     const admitted = admitTestWorldId(requested, this.env.DEFAULT_WORLD_ID);
     const previousRequestedWorldId = this.requestedWorldId;
     this.requestedWorldId = admitted.ok ? admitted.world_id : null;
@@ -1840,6 +2007,12 @@ export class NoemaWorldDO {
     // from DEFAULT_WORLD_ID and commit events under the wrong world.
     try {
       await this.load();
+      const loadedScopeDenied = enforcePrincipalWorldScope(
+        body.principal,
+        this.world?.world_id || targetForScope,
+        body.envelope?.world_id,
+      );
+      if (loadedScopeDenied) return loadedScopeDenied;
       // Production's legacy DO may carry a stored successor id distinct from
       // DEFAULT_WORLD_ID; only an explicitly admitted isolate is identity-pinned.
       if (admitted.ok && this.world?.world_id !== admitted.world_id) {

@@ -4,6 +4,8 @@ import type { ControllerType, Env, HumanPrincipal, PlayerPrincipal, Principal } 
 import { isAgentPlayerPrincipal, isHumanPrincipal } from "./types";
 import { durableRevocationStore, isControllerRevoked } from "./controller-revocation";
 
+export const INTERNAL_TEST_WORLD_PROVENANCE = "internal_test_world";
+
 const DEFAULT_SCOPES = [
   "noema.player.read",
   "noema.world.observe",
@@ -127,6 +129,9 @@ export async function resolvePrincipal(req: Request, env: Env): Promise<Principa
         operator_id: parseOperatorId(claims.operator_id),
         amr: claims.amr ? String(claims.amr) : undefined,
         jti: claims.jti ? String(claims.jti) : undefined,
+        world_id: typeof claims.world_id === "string" && claims.world_id.trim() ? claims.world_id.trim() : undefined,
+        provenance:
+          typeof claims.provenance === "string" && claims.provenance.trim() ? claims.provenance.trim() : undefined,
         scopes: scopes.length ? scopes : [...DEFAULT_SCOPES],
         protocol_version: env.NOEMA_PROTOCOL_VERSION || "1",
         authentication_context: "controller_token",
@@ -226,6 +231,10 @@ export type MintControllerOptions = {
   amr?: string;
   /** Stable Controller id. Device enroll supplies this; do not take it from the client. */
   controllerId?: string;
+  /** Optional world scope restriction (e.g. `test.*` for test-world enrolled tokens). */
+  worldId?: string;
+  /** Optional enrollment provenance (e.g. `internal_test_world`). */
+  provenance?: string;
 };
 
 /**
@@ -358,6 +367,8 @@ export async function mintControllerToken(
   }
   if (opts.amr) claims.amr = opts.amr;
   if (opts.issuedByAdmin) claims.issued_by = "admin";
+  if (opts.worldId) claims.world_id = opts.worldId;
+  if (opts.provenance) claims.provenance = opts.provenance;
   const operatorId = opts.issuedByAdmin ? parseOperatorId(opts.operatorId) : undefined;
   if (operatorId) claims.operator_id = operatorId;
   const access_token = await mintHs256(claims, signing);
@@ -392,6 +403,42 @@ export async function mintDevControllerToken(
 export function requireScope(principal: PlayerPrincipal, scope: string): Response | null {
   if (principal.scopes.length && !principal.scopes.includes(scope)) {
     return err("NOT_AUTHORIZED", `missing scope ${scope}`, 403);
+  }
+  return null;
+}
+
+/**
+ * Enforce that tokens carrying `provenance === "internal_test_world"` or a `test.*`
+ * `world_id` scope are strictly rejected (403) on `world.perihelion-reach-3` or any
+ * non-`test.` world (and on mismatched `test.*` worlds).
+ */
+export function enforcePrincipalWorldScope(
+  principal: Pick<PlayerPrincipal, "world_id" | "provenance"> | null | undefined,
+  targetWorldId: string,
+  requestedWorldId?: string | null,
+): Response | null {
+  if (!principal) return null;
+  const target = String(targetWorldId || "").trim();
+  const requested = typeof requestedWorldId === "string" ? requestedWorldId.trim() : "";
+  const scopedWorld = typeof principal.world_id === "string" ? principal.world_id.trim() : "";
+  const isTestWorldToken =
+    principal.provenance === INTERNAL_TEST_WORLD_PROVENANCE || scopedWorld.startsWith("test.");
+
+  if (!isTestWorldToken) {
+    if (scopedWorld && scopedWorld !== target) {
+      return err("WORLD_FORBIDDEN", "token is not authorized for this world", 403);
+    }
+    return null;
+  }
+
+  if (requested && (!requested.startsWith("test.") || requested.toLowerCase().startsWith("world."))) {
+    return err("WORLD_FORBIDDEN", "internal_test_world token is forbidden on non-test worlds", 403);
+  }
+  if (!target.startsWith("test.") || target.toLowerCase().startsWith("world.")) {
+    return err("WORLD_FORBIDDEN", "internal_test_world token is forbidden on non-test worlds", 403);
+  }
+  if (scopedWorld && (scopedWorld !== target || (requested && scopedWorld !== requested))) {
+    return err("WORLD_FORBIDDEN", "token world_id scope does not match target world", 403);
   }
   return null;
 }
