@@ -89,7 +89,17 @@ export type DeepTimeSlice = {
     deep_time?: DeepTimeBlob;
     [key: string]: unknown;
   };
-  rooms?: Record<string, { entities?: Array<{ entity_id: string; regen_rate?: number; stock_resource?: string }> }>;
+  rooms?: Record<
+    string,
+    {
+      entities?: Array<{
+        entity_id: string;
+        regen_rate?: number;
+        base_regen_rate?: number;
+        stock_resource?: string;
+      }>;
+    }
+  >;
   cycle?: number;
   players?: Record<string, { inherited?: InheritedHistory | undefined }>;
 };
@@ -133,12 +143,77 @@ export function persistDeepTime(w: DeepTimeSlice): void {
   };
 }
 
+function activeEconomicScarStrength(scars: ScarRecord[] | undefined, roomId: string): number {
+  let maxStrength = 0;
+  for (const s of scars || []) {
+    if (s.domain === "economic" && s.room_id === roomId && s.strength >= 0.05) {
+      if (s.strength > maxStrength) maxStrength = s.strength;
+    }
+  }
+  return clamp01(maxStrength);
+}
+
+/**
+ * Snapshot unmodified base_regen_rate before mutating scars or co-evolution modifiers.
+ * Handles legacy/fixture entities that already had regen_mod < 1 or active scars without base_regen_rate.
+ */
+export function captureBaseRegenRates(w: DeepTimeSlice, roomId?: string): void {
+  const entries = roomId
+    ? w.rooms?.[roomId]
+      ? [[roomId, w.rooms[roomId]] as const]
+      : []
+    : Object.entries(w.rooms || {});
+  for (const [rid, room] of entries) {
+    if (!room) continue;
+    const scarStrength = activeEconomicScarStrength(w.scars, rid);
+    const scarMod = scarStrength > 0 ? 1 - scarStrength * 0.15 : 1.0;
+    for (const e of room.entities || []) {
+      if (!e.stock_resource) continue;
+      if (typeof e.base_regen_rate === "number" && e.base_regen_rate > 0) continue;
+      if (typeof e.regen_rate !== "number" || e.regen_rate <= 0) continue;
+      const coevoMod = Math.max(0.3, Math.min(1.0, w.co_evolution?.regen_mod?.[e.entity_id] ?? 1.0));
+      const combined = Math.max(0.1, coevoMod * scarMod);
+      e.base_regen_rate = Math.round((e.regen_rate / combined) * 10000) / 10000;
+    }
+  }
+}
+
+/**
+ * Recompute effective regen_rate cleanly from base_regen_rate * coevoMod * scarMod.
+ * Eliminates destructive in-place exponential compounding so decay/remediation restores regen.
+ */
+export function recomputeEffectiveRegen(w: DeepTimeSlice, roomId?: string): void {
+  const entries = roomId
+    ? w.rooms?.[roomId]
+      ? [[roomId, w.rooms[roomId]] as const]
+      : []
+    : Object.entries(w.rooms || {});
+  for (const [rid, room] of entries) {
+    if (!room) continue;
+    const scarStrength = activeEconomicScarStrength(w.scars, rid);
+    const scarMod = scarStrength > 0 ? 1 - scarStrength * 0.15 : 1.0;
+    for (const e of room.entities || []) {
+      if (!e.stock_resource) continue;
+      if (typeof e.base_regen_rate !== "number" || e.base_regen_rate <= 0) {
+        if (typeof e.regen_rate === "number" && e.regen_rate > 0) {
+          e.base_regen_rate = e.regen_rate;
+        } else {
+          continue;
+        }
+      }
+      const coevoMod = Math.max(0.3, Math.min(1.0, w.co_evolution?.regen_mod?.[e.entity_id] ?? 1.0));
+      e.regen_rate = Math.max(0.05, Math.round(e.base_regen_rate * coevoMod * scarMod * 10000) / 10000);
+    }
+  }
+}
+
 export function noteHarvestTrajectory(w: DeepTimeSlice, roomId: string, entityId: string, cycle: number): TrajectoryDigest {
   ensureDeepTime(w);
   const prev = w.trajectory_digest![roomId] || { room_id: roomId, harvest_count: 0, last_cycle: cycle };
   const next = { room_id: roomId, harvest_count: prev.harvest_count + 1, last_cycle: cycle };
   w.trajectory_digest![roomId] = next;
   if (next.harvest_count >= 3) {
+    captureBaseRegenRates(w, roomId);
     const existing = (w.scars || []).find((s) => s.domain === "economic" && s.room_id === roomId && !s.fossilized);
     const strength = clamp01(next.harvest_count / 8);
     if (!existing) {
@@ -165,16 +240,7 @@ export function noteHarvestTrajectory(w: DeepTimeSlice, roomId: string, entityId
 }
 
 function applyScarToRegen(w: DeepTimeSlice, roomId: string): void {
-  const scar = (w.scars || []).find((s) => s.domain === "economic" && s.room_id === roomId);
-  if (!scar) return;
-  const room = w.rooms?.[roomId];
-  if (!room) return;
-  for (const e of room.entities || []) {
-    if (e.stock_resource) {
-      const base = typeof e.regen_rate === "number" && e.regen_rate > 0 ? e.regen_rate : 1;
-      e.regen_rate = Math.max(0.05, base * (1 - scar.strength * 0.15));
-    }
-  }
+  recomputeEffectiveRegen(w, roomId);
 }
 
 export function pushEvidenceFragment(
@@ -205,6 +271,7 @@ export function pushEvidenceFragment(
 /** Slow phase: decay scars; fossilize long-lived ones. Call on cycle % 5 === 0. */
 export function deepTimeCoEvolve(w: DeepTimeSlice): void {
   ensureDeepTime(w);
+  captureBaseRegenRates(w);
   const cycle = w.cycle || 0;
   for (const s of w.scars || []) {
     if (s.fossilized) continue;
@@ -212,9 +279,7 @@ export function deepTimeCoEvolve(w: DeepTimeSlice): void {
     if (cycle - s.cycle_born >= 40 && s.strength > 0.3) s.fossilized = true;
   }
   w.scars = (w.scars || []).filter((s) => s.fossilized || s.strength >= 0.05);
-  for (const s of w.scars) {
-    if (s.domain === "economic" && s.room_id) applyScarToRegen(w, s.room_id);
-  }
+  recomputeEffectiveRegen(w);
   // RFC-0123: quiet norms relax — one step per slow pass after ≥10 cycles
   // without reinforcement. Floor 0; established_cycle and hits preserved.
   const org = w.norm_ratchets?.org_create;
@@ -250,18 +315,40 @@ export function weakenScarsForReconstruction(
   controllerCount: number = 1,  // Gate B: multi-controller (3+) strengthens weakening + confidence
 ): number {
   if (fidelity < 0.5) return 0;
+  let subjectRoomId: string | undefined;
+  if (w.rooms) {
+    if (w.rooms[subject]) {
+      subjectRoomId = subject;
+    } else {
+      for (const [rid, room] of Object.entries(w.rooms)) {
+        if ((room.entities || []).some((e) => e.entity_id === subject)) {
+          subjectRoomId = rid;
+          break;
+        }
+      }
+    }
+  }
+  const affectedRooms = new Set<string>();
+  for (const s of w.scars || []) {
+    if (s.fossilized) continue;
+    if (s.entity_id === subject || (subjectRoomId !== undefined && s.room_id === subjectRoomId)) {
+      if (s.room_id) affectedRooms.add(s.room_id);
+    }
+  }
+  for (const rid of affectedRooms) captureBaseRegenRates(w, rid);
   let n = 0;
   // Gate B deepen (graft-driven from weakenScars + reconstructionFidelity): scale effect by controllers
   const weakenDelta = 0.2 * Math.min(2, controllerCount);
   const confBoost = fidelity * (1 + Math.min(0.5, (controllerCount - 1) * 0.15));
   for (const s of w.scars || []) {
     if (s.fossilized) continue;
-    if (s.entity_id === subject || s.room_id && subject.startsWith("entity.")) {
+    if (s.entity_id === subject || (subjectRoomId !== undefined && s.room_id === subjectRoomId)) {
       s.strength = clamp01(s.strength - weakenDelta);
       s.reconstruction_confidence = clamp01(Math.max(s.reconstruction_confidence, confBoost));
       n += 1;
     }
   }
+  for (const rid of affectedRooms) recomputeEffectiveRegen(w, rid);
   persistDeepTime(w);
   return n;
 }

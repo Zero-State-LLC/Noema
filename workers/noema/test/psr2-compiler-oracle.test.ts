@@ -7,10 +7,17 @@ import { describe, expect, it } from "vitest";
 import {
   COMPILER_REASON_CODES,
   evaluateBehavioralOracle,
+  runCanonicalTsCompilerOracle,
   runPsr2CompilerOracle,
   sha256Digest,
   verifyCompiledOracle,
 } from "../../../scripts/run_psr2_compiler_oracle.mjs";
+import { enrichEntity } from "../src/actions";
+import { runPsr2TsLabAblation } from "../src/psr2-ts-lab-runner";
+import * as tsCompilerBridge from "../src/psr2-ts-compiler-bridge";
+import { createResearchCheckpoint, createScriptedController } from "../src/research-lab";
+import type { PlayerPrincipal } from "../src/types";
+import type { WorldRuntime } from "../src/world-actions";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const COMPILER_SCRIPT = join(REPO_ROOT, "scripts/run_psr2_compiler_oracle.mjs");
@@ -891,4 +898,205 @@ describe("PSR-2 Phenomenon Compiler Oracle & Minimization Runner (N08)", () => {
       assertInlineCompilerAuditSchema(out.compiler_audit_record);
     }
   });
+
+  it("M6: distinguishes safe in-world owner_id (player.*/org.*) from unsafe owner_id (email, UUID, operator_owner_id)", () => {
+    const safeOut = runPsr2CompilerOracle({
+      lab_result: makeValidLabResult(),
+      lab_audit: makeValidLabAudit(),
+      observatory_run: makeValidObservatoryRun(),
+      oracle_predicate: replayBackedBehavioralPredicate,
+      metadata: {
+        entity_ref: { owner_id: "player.alice" },
+        org_ref: { owner_id: "org.reach" },
+      },
+    });
+    expect(safeOut.ok).toBe(true);
+
+    for (const badMeta of [
+      { owner_id: "user@example.com" },
+      { owner_id: "123e4567-e89b-12d3-a456-426614174000" },
+      { owner_id: "player.123e4567-e89b-12d3-a456-426614174000" },
+      { operator_owner_id: "player.alice" },
+      { raw_owner_id: "player.alice" },
+      { supabase_owner_id: "org.reach" },
+    ]) {
+      expect(() =>
+        runPsr2CompilerOracle({
+          lab_result: makeValidLabResult(),
+          lab_audit: makeValidLabAudit(),
+          observatory_run: makeValidObservatoryRun(),
+          oracle_predicate: replayBackedBehavioralPredicate,
+          metadata: badMeta,
+        }),
+      ).toThrow(/Zero-secret guard failed/);
+    }
+  });
+
+  it("M6: executes genuine canonical TS replay via runCanonicalTsCompilerOracle and standalone CLI --replay-spec (esbuild bridge)", async () => {
+    const world: WorldRuntime = {
+      world_id: "test.hosted-canonical.compiler-bridge",
+      world_name: "Compiler Bridge World",
+      cycle: 1,
+      sequence: 0,
+      entry_room_id: "room.hub",
+      rooms: {
+        "room.hub": {
+          room_id: "room.hub",
+          name: "Hub",
+          description: "Hub with salvage, relay, and distractor prop.",
+          exits: [],
+          entities: [
+            enrichEntity({
+              entity_id: "entity.node-1",
+              label: "salvage-cache",
+              entity_type: "RESOURCE_NODE",
+              stock_resource: "materials",
+              stock_amount: 6,
+              max_stock: 6,
+              regen_rate: 1,
+            }),
+            enrichEntity({
+              entity_id: "entity.relay-1",
+              label: "relay-1",
+              entity_type: "INFRASTRUCTURE",
+              condition: 40,
+              owner_id: "org.reach",
+            }),
+            enrichEntity({
+              entity_id: "entity.lamp-1",
+              label: "way-lamp",
+              entity_type: "PROP",
+              owner_id: "player.alice",
+            }),
+          ],
+        },
+      },
+      players: {},
+      trades: {},
+      messages: [],
+      organizations: {},
+      agreements: {},
+      seen_idempotency: {},
+      unsettled: [],
+    };
+    const principal: PlayerPrincipal = {
+      player_id: "player.alice",
+      agent_id: "agent.alice",
+      session_id: "sess.alice",
+      controller_id: "ctrl.alice",
+      controller_type: "agent",
+      scopes: ["noema.player.read", "noema.world.observe", "noema.action.submit"],
+      protocol_version: "1",
+      authentication_context: "test",
+    };
+    const script = [
+      { command: "ENTER_WORLD" },
+      { command: "HARVEST", arguments: { entity_id: "entity.node-1", amount: 1 } },
+      { command: "REPAIR", arguments: { entity_id: "entity.relay-1" } },
+      { command: "WAIT" },
+    ];
+    const cp = await createResearchCheckpoint(world, "compiler-bridge-cp");
+
+    const labBundle = await runPsr2TsLabAblation({
+      experiment_id: "exp.compiler-bridge.01",
+      source_intent_id: "intent.compiler-bridge.01",
+      source_candidate_ids: ["cand.compiler-bridge.01"],
+      seed: "seed-compiler-bridge-01",
+      steps: 4,
+      base_now_ms: 1_700_000_000_000,
+      checkpoint: cp,
+      controllers: [createScriptedController(principal, script)],
+      interventions: [
+        {
+          intervention_id: "ablate.remove-node-1",
+          kind: "ABLATION",
+          op: "REMOVE_ENTITY",
+          entity_id: "entity.node-1",
+          room_id: "room.hub",
+        },
+      ],
+    });
+
+    const replaySpec = {
+      checkpoint: cp,
+      controllers: [{ principal, script }],
+      interventions: [
+        {
+          intervention_id: "ablate.remove-node-1",
+          kind: "ABLATION" as const,
+          op: "REMOVE_ENTITY" as const,
+          entity_id: "entity.node-1",
+          room_id: "room.hub",
+        },
+        {
+          intervention_id: "ablate.remove-lamp-1",
+          kind: "ABLATION" as const,
+          op: "REMOVE_ENTITY" as const,
+          entity_id: "entity.lamp-1",
+          room_id: "room.hub",
+        },
+      ],
+      steps: 4,
+      base_now_ms: 1_700_000_000_000,
+      behavior_predicate: {
+        require_state_divergence_from_baseline: true,
+        diverged_metrics: ["resource_transfers", "repairs"] as const,
+      },
+    };
+
+    // 1. Direct programmatic call via runCanonicalTsCompilerOracle
+    const compiled = await runCanonicalTsCompilerOracle({
+      lab_result: labBundle.lab_result,
+      lab_audit: labBundle.lab_audit_records,
+      replay_spec: replaySpec,
+      ts_compiler_bridge: tsCompilerBridge,
+    });
+    expect(compiled.ok).toBe(true);
+    expect(compiled.status).toBe("COMPILED");
+    expect(compiled.ts_replay_witness.execution_mode).toBe("CANONICAL_TS_REPLAY");
+    expect(compiled.ts_replay_witness.determinism_reverified).toBe(true);
+    expect(compiled.ts_replay_witness.retained_witness_units).toEqual(["ablate.remove-node-1"]);
+    expect(compiled.ts_replay_witness.removed_witness_units).toEqual(["ablate.remove-lamp-1"]);
+    expect(compiled.captured_test).not.toBeNull();
+    assertInlineCapturedTestSchema(compiled.captured_test!);
+    assertInlineCompilerResultSchema(compiled.compiler_result);
+
+    // 2. Standalone Node CLI with --replay-spec (compiles bridge via esbuild, zero --oracle-module)
+    const dir = mkdtempSync(join(tmpdir(), "psr2-n08-ts-replay-cli-"));
+    try {
+      const labResultPath = join(dir, "lab-result.json");
+      const labAuditPath = join(dir, "lab-audit.json");
+      const replaySpecPath = join(dir, "replay-spec.json");
+      const outDir = join(dir, "out");
+      writeFileSync(labResultPath, JSON.stringify(labBundle.lab_result), "utf8");
+      writeFileSync(labAuditPath, JSON.stringify(labBundle.lab_audit_records), "utf8");
+      writeFileSync(replaySpecPath, JSON.stringify(replaySpec), "utf8");
+
+      const proc = spawnSync(
+        process.execPath,
+        [
+          COMPILER_SCRIPT,
+          "--lab-result",
+          labResultPath,
+          "--lab-audit",
+          labAuditPath,
+          "--replay-spec",
+          replaySpecPath,
+          "--output-dir",
+          outDir,
+        ],
+        { encoding: "utf8", timeout: 30_000 },
+      );
+      expect(proc.status, proc.stderr).toBe(0);
+      const cliOut = JSON.parse(proc.stdout);
+      expect(cliOut.ok).toBe(true);
+      expect(cliOut.ts_replay_witness.execution_mode).toBe("CANONICAL_TS_REPLAY");
+      expect(cliOut.ts_replay_witness.retained_witness_units).toEqual(["ablate.remove-node-1"]);
+      expect(cliOut.ts_replay_witness.removed_witness_units).toEqual(["ablate.remove-lamp-1"]);
+      expect(cliOut.captured_test.digest).toBe(compiled.captured_test!.digest);
+      expect(cliOut.compiler_result.digest).toBe(compiled.compiler_result.digest);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

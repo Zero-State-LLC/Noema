@@ -165,13 +165,17 @@ export interface LabTrajectoryMetrics {
   event_chain_digest: string | null;
 }
 
+export type LabCommittedEvent = NonNullable<CommandResult["events"]>[number] & {
+  cycle: number;
+};
+
 export interface LabArmResult {
   arm_id: string;
   role: LabArmRole;
   applied_interventions: string[];
   final_cycle: number;
   final_sequence: number;
-  committed_events: NonNullable<CommandResult["events"]>;
+  committed_events: LabCommittedEvent[];
   action_results: Array<{
     step: number;
     player_id: string;
@@ -270,6 +274,10 @@ export async function createResearchCheckpoint(
   note?: string,
 ): Promise<ResearchCheckpoint> {
   const cloned = structuredClone(world);
+  // Strip process-local DO delivery/retry caches from the isolated checkpoint clone
+  // (excluded from canonicalWorldView) so counterfactual forks stay fast and O(world_state).
+  cloned.seen_idempotency = {};
+  cloned.unsettled = [];
   const cp = createCheckpoint(cloned, note);
   const { state_digest } = await canonicalStateMaterial(cloned);
   return {
@@ -433,6 +441,8 @@ async function executeArmReplay(input: {
   admission: ApplyWorldCommandOptions["admission"];
 }): Promise<LabArmResult> {
   const forkWorld = structuredClone(input.sourceWorld);
+  forkWorld.seen_idempotency = {};
+  forkWorld.unsettled = [];
 
   const resumePatch = input.interventions.find(
     (iv): iv is Extract<LabIntervention, { op: "RESUME_PATCH" }> => iv.op === "RESUME_PATCH",
@@ -461,7 +471,7 @@ async function executeArmReplay(input: {
     initialAgreementStatus[aid] = agr.status;
   }
 
-  const committedEvents: NonNullable<CommandResult["events"]> = [];
+  const committedEvents: LabCommittedEvent[] = [];
   const seenEventIds = new Set<string>();
   const actionResults: LabArmResult["action_results"] = [];
   let attempted = 0;
@@ -508,10 +518,16 @@ async function executeArmReplay(input: {
           ok: res.ok,
           ...(res.error?.code ? { error_code: res.error.code } : {}),
         });
+        const commitCycle = forkWorld.cycle;
         for (const ev of canonicalEventsForCommit(res.events)) {
           if (seenEventIds.has(ev.event_id)) continue;
           seenEventIds.add(ev.event_id);
-          committedEvents.push(structuredClone(ev));
+          const rawCycle = (ev as unknown as { cycle?: unknown }).cycle;
+          const evCycle = typeof rawCycle === "number" ? rawCycle : commitCycle;
+          committedEvents.push({
+            ...structuredClone(ev),
+            cycle: evCycle,
+          });
           // Record initial entry endowment so ENTER_WORLD starting budget isn't
           // miscounted as earned influence during the trajectory.
           if (ev.event_type === "AGENT_ENTERED_WORLD") {
@@ -539,7 +555,7 @@ async function executeArmReplay(input: {
     chainDigest = await canonicalEventDigest({
       world_id: forkWorld.world_id,
       sequence: ev.sequence,
-      cycle: forkWorld.cycle,
+      cycle: typeof ev.cycle === "number" ? ev.cycle : forkWorld.cycle,
       event_id: ev.event_id,
       event_type: ev.event_type,
       payload: ev.payload || {},

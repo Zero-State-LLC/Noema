@@ -159,6 +159,62 @@ export type GovernanceDecisionRecord = {
   concurring: number;
 };
 
+export type GovernanceConcurrence = {
+  rule_id: string;
+  target_key: string;
+  office_id: string;
+  holder_player_id: string;
+  recorded_cycle: number;
+};
+
+export function governanceTargetKey(target: { object_id?: string; room_id?: string; member_id?: string } | undefined): string {
+  return String(target?.object_id || target?.room_id || target?.member_id || "").trim();
+}
+
+/**
+ * Server-verified quorum count for GC4-S8 governance decisions.
+ * Never trusts a caller-supplied `concurring` integer to exceed the number of
+ * distinct currently occupied deciding offices that have actually concurred
+ * (the caller's own deciding offices plus server-recorded concurrences from
+ * other currently seated deciding officeholders on the same rule + target).
+ */
+export function verifiedGovernanceConcurring(input: {
+  rule: GovernanceRule | undefined;
+  org: { offices?: Record<string, OfficeRecord> } | undefined;
+  actingOffices: string[];
+  target: { object_id?: string; room_id?: string; member_id?: string };
+  storedConcurrences?: GovernanceConcurrence[];
+  requestedConcurring?: number;
+}): { count: number; offices: string[] } {
+  if (!input.rule) return { count: 0, offices: [] };
+  if (input.requestedConcurring !== undefined && Number(input.requestedConcurring) <= 0) {
+    return { count: 0, offices: [] };
+  }
+  const deciding = new Set(input.rule.decision?.offices || []);
+  const officesMap = input.org?.offices || {};
+  const verified = new Set<string>();
+  for (const officeId of input.actingOffices || []) {
+    if (!deciding.has(officeId)) continue;
+    const rec = officesMap[officeId];
+    if (rec && rec.status === "OCCUPIED") {
+      verified.add(officeId);
+    }
+  }
+  const targetKey = governanceTargetKey(input.target);
+  if (targetKey) {
+    for (const c of input.storedConcurrences || []) {
+      if (c.rule_id !== input.rule.rule_id || c.target_key !== targetKey) continue;
+      if (!deciding.has(c.office_id)) continue;
+      const rec = officesMap[c.office_id];
+      if (rec && rec.status === "OCCUPIED" && rec.holder_player_id === c.holder_player_id) {
+        verified.add(c.office_id);
+      }
+    }
+  }
+  const list = [...verified].sort();
+  return { count: list.length, offices: list };
+}
+
 /**
  * Parse a submitted rule. Returns the rule or the dimension that is missing —
  * a rule that cannot be parsed is never stored half-formed.

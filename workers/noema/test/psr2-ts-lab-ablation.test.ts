@@ -429,6 +429,61 @@ describe("PSR-2 Non-Mocked TypeScript Lab Counterfactual Ablation Runner (Slice 
         world_state: world,
         controllers: [controller],
         interventions,
+        metadata: { owner_id: "user@example.com" },
+      }),
+    ).rejects.toThrow(/zero-secret guard/i);
+
+    await expect(
+      runPsr2TsLabAblation({
+        world_state: world,
+        controllers: [controller],
+        interventions,
+        metadata: { owner_id: "123e4567-e89b-12d3-a456-426614174000" },
+      }),
+    ).rejects.toThrow(/zero-secret guard/i);
+
+    await expect(
+      runPsr2TsLabAblation({
+        world_state: world,
+        controllers: [controller],
+        interventions,
+        metadata: { operator_owner_id: "player.alice" },
+      }),
+    ).rejects.toThrow(/zero-secret guard/i);
+
+    // Real civilization world with built entity & crafted item (`owner_id: "player.alice"` / `"org.reach"`) passes cleanly!
+    const ownedWorld = makeCanonicalWorld();
+    ownedWorld.rooms["room.hub"].entities[1].owner_id = "org.reach";
+    ownedWorld.items = {
+      "item.test-1": {
+        item_id: "item.test-1",
+        archetype: "stabilizer_kit",
+        label: "Stabilizer Kit",
+        category: "CONSUMABLE",
+        quality: "STANDARD",
+        condition: 100,
+        max_condition: 100,
+        bulk: 1,
+        equipped_bulk: 1,
+        location: { kind: "ROOM", room_id: "room.hub" },
+        owner_id: "player.alice",
+        creator_id: "player.alice",
+        forged_cycle: 1,
+      },
+    };
+    const safeOwnedRes = await runPsr2TsLabAblation({
+      world_state: ownedWorld,
+      controllers: [controller],
+      interventions,
+    });
+    expect(safeOwnedRes.execution_mode).toBe("CANONICAL_TS_REPLAY");
+    expect(safeOwnedRes.lab_result.execution_status).toBe("COMPLETE");
+
+    await expect(
+      runPsr2TsLabAblation({
+        world_state: world,
+        controllers: [controller],
+        interventions,
         metadata: { note: "sk-live-secretapikey1234567890" },
       }),
     ).rejects.toThrow(/zero-secret guard/i);

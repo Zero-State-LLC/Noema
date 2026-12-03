@@ -31,6 +31,7 @@ import {
   type ResearchCheckpoint,
 } from "./research-lab";
 import type { Checkpoint, PlayerPrincipal } from "./types";
+import { isSafeInWorldOwnerId } from "./study-export-policy";
 import { resumeFromCheckpoint, type ApplyWorldCommandOptions, type WorldRuntime } from "./world-actions";
 
 export const LAB_RESULT_SCHEMA_VERSION = "lab-result/0.4" as const;
@@ -43,11 +44,14 @@ const ALLOWED_EMAIL_DOMAINS = new Set<string>(["example.com", "users.noreply.git
 const EMAIL_RE = new RegExp(`\\b${EMAIL_SOURCE}\\b`, "g");
 const HOST_PATH_RE = /(?:^|[\s"'(=])(?:\/(?:home|Users|var|etc)\/\S+|[A-Za-z]:\\Users\\\S+)/;
 const EXTRA_INLINE_SECRET_RE =
-  /\b(?:owner_id|credential|credentials|authorization)\s*[:=]\s*(?!["']?\[REDACTED\]["']?(?=$|[\s,;}\]]))[^\s,;}\]]+/i;
+  /\b(?:operator_owner_id|raw_owner_id|supabase_owner_id|account_owner_id|credential|credentials|authorization)\s*[:=]\s*(?!["']?\[REDACTED\]["']?(?=$|[\s,;}\]]))[^\s,;}\]]+/i;
+const INLINE_OWNER_ID_ASSIGN_RE = /\bowner_id\s*[:=]\s*["']?([^\s"',;}\]]+)/gi;
 
 const FORBIDDEN_SECRET_KEYS = new Set<string>([
   "owner_id",
+  "operator_owner_id",
   "raw_owner_id",
+  "supabase_owner_id",
   "owner_email",
   "raw_email",
   "operator_email",
@@ -266,6 +270,17 @@ function hasDisallowedEmail(text: string): boolean {
   return false;
 }
 
+function hasUnsafeInlineOwnerId(view: string): boolean {
+  INLINE_OWNER_ID_ASSIGN_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = INLINE_OWNER_ID_ASSIGN_RE.exec(view)) !== null) {
+    const val = m[1];
+    if (val === "[REDACTED]") continue;
+    if (!isSafeInWorldOwnerId(val)) return true;
+  }
+  return false;
+}
+
 export function containsSensitiveLabPattern(text: string, allowHostPath = false): boolean {
   if (!text) return false;
   if (hasSecretPattern(text) || hasDisallowedEmail(text)) return true;
@@ -274,6 +289,7 @@ export function containsSensitiveLabPattern(text: string, allowHostPath = false)
   if (views === null) return false;
   for (const view of views) {
     if (EXTRA_INLINE_SECRET_RE.test(view)) return true;
+    if (hasUnsafeInlineOwnerId(view)) return true;
     if (!allowHostPath && HOST_PATH_RE.test(view)) return true;
   }
   return false;
@@ -312,7 +328,8 @@ export function assertZeroSecretsInLab(value: unknown, contextLabel = "lab_paylo
             `PSR-2 TS Lab zero-secret guard failed (${contextLabel}): sensitive key pattern detected at ${path}.[redacted_key]`,
           );
         }
-        if (isForbiddenSecretKey(k) && !isRedactedPlaceholder(v)) {
+        const safeInWorldOwner = k === "owner_id" && isSafeInWorldOwnerId(v);
+        if (isForbiddenSecretKey(k) && !isRedactedPlaceholder(v) && !safeInWorldOwner) {
           throw new Error(
             `PSR-2 TS Lab zero-secret guard failed (${contextLabel}): forbidden field "${k}" detected at ${childPath}`,
           );
@@ -474,10 +491,14 @@ export async function runPsr2TsLabAblation(spec: TsLabAblationSpec): Promise<TsL
   // 1. Fail-closed zero-secret scan across all inputs, filenames, metadata, world_state, and interventions.
   if (Array.isArray(spec.source_filenames)) {
     for (const fp of spec.source_filenames) {
+      if (typeof fp !== "string") {
+        throw new Error("PSR-2 TS Lab zero-secret guard failed (source_filename): filename must be a string");
+      }
       assertSafeLabFilename(fp, "source_filename");
     }
   }
-  assertZeroSecretsInLab(spec, "ts_lab_input");
+  const { source_filenames: _checkedFilenames, ...specPayload } = spec;
+  assertZeroSecretsInLab(specPayload, "ts_lab_input");
 
   const controllers = resolveControllers(spec.controllers);
   const steps = Math.max(1, Math.floor(spec.steps ?? 4));

@@ -218,7 +218,7 @@ export interface ObservationAffordance {
   direction?: string;
   acting_for?: string;
   office_id?: string;
-  resource?: "energy" | "storage";
+  resource?: "energy" | "storage" | "influence";
   agent_id?: string;
   display_name?: string;
   profile?: string;

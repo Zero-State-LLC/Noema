@@ -52,6 +52,8 @@ export type OpenContest = {
   expires_cycle: number;
   seed_stream_id: string;
   status: "OPEN" | "CLOSED";
+  /** Recorded at CONTEST_DECLARE when an active NON_AGGRESSION pact was breached. */
+  violated_non_aggression?: boolean;
 };
 
 export function contestOfficeProfile(

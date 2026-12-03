@@ -114,6 +114,7 @@ describe("Diplomacy S2 live effects", () => {
     const declared = await run(w, a, "CONTEST_DECLARE", {
       contest_form: "INFRASTRUCTURE_DISRUPTION",
       target: { kind: "ENTITY", entity_id: "entity.relay-7" },
+      defender_id: b.player_id,
       stake: { energy: 12, influence: 8, compute: 4 },
     });
     expect(declared.ok).toBe(true);
