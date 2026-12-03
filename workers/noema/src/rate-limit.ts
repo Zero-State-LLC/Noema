@@ -44,6 +44,16 @@ export const commandThrottle = new SlidingWindowThrottle(120, 60_000);
 /** Device enrollment start: 20 per hour per client IP. */
 export const deviceThrottle = new SlidingWindowThrottle(20, 3_600_000);
 
+/** Device token polling: 120 per minute per client IP (supports normal 5s polling). */
+export const DEVICE_TOKEN_LIMIT = 120;
+export const DEVICE_TOKEN_WINDOW_MS = 60_000;
+export const deviceTokenThrottle = new SlidingWindowThrottle(DEVICE_TOKEN_LIMIT, DEVICE_TOKEN_WINDOW_MS);
+
+/** Device preview/approve/deny/review endpoints: 60 per hour per client IP. */
+export const DEVICE_DECISION_LIMIT = 60;
+export const DEVICE_DECISION_WINDOW_MS = 3_600_000;
+export const deviceDecisionThrottle = new SlidingWindowThrottle(DEVICE_DECISION_LIMIT, DEVICE_DECISION_WINDOW_MS);
+
 /** Admin operator-token mint: 30 per hour per client IP. */
 export const adminSessionThrottle = new SlidingWindowThrottle(30, 3_600_000);
 

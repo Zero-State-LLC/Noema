@@ -1,7 +1,16 @@
 /** Agent Protocol v1 WebSocket. Same Player principal as HTTP. */
 
 import { mintHs256, verifyHs256 } from "./jwt";
-import { err, json, requireScope, resolvePrincipal, isExplicitLocalDev, requireAgentPlayer, requireLivePlayer } from "./auth";
+import {
+  enforcePrincipalWorldScope,
+  err,
+  json,
+  requireScope,
+  resolvePrincipal,
+  isExplicitLocalDev,
+  requireAgentPlayer,
+  requireLivePlayer,
+} from "./auth";
 import { durableRevocationStore, isControllerRevoked } from "./controller-revocation";
 import { resolveSignedAdminHeader } from "./admin-auth";
 import { hasAuthPrivateCognition, hasPrivateCognition } from "./cognition";
@@ -115,6 +124,8 @@ export async function mintResumeToken(
       ...(principal.operator_id ? { operator_id: principal.operator_id } : {}),
       ...(principal.issued_by ? { issued_by: principal.issued_by } : {}),
       ...(principal.amr ? { amr: principal.amr } : {}),
+      ...(principal.world_id ? { world_id: principal.world_id } : {}),
+      ...(principal.provenance ? { provenance: principal.provenance } : {}),
       iat: now,
       exp: now + 3600,
     },
@@ -143,6 +154,10 @@ export async function principalFromResume(
       ...(opId ? { operator_id: opId } : {}),
       ...(claims.issued_by === "admin" ? { issued_by: "admin" } : {}),
       ...(claims.amr ? { amr: String(claims.amr) } : {}),
+      ...(typeof claims.world_id === "string" && claims.world_id.trim() ? { world_id: claims.world_id.trim() } : {}),
+      ...(typeof claims.provenance === "string" && claims.provenance.trim()
+        ? { provenance: claims.provenance.trim() }
+        : {}),
       scopes: ["noema.player.read", "noema.world.observe", "noema.action.submit"],
       protocol_version: "1",
       authentication_context: "resume",
@@ -203,6 +218,8 @@ export async function applyPlayerCommand(
   }
   const target = resolvePlayWorld(envelope.world_id, env.DEFAULT_WORLD_ID);
   if (target.kind === "deny") return err(target.code, target.message, 403);
+  const worldScopeDenied = enforcePrincipalWorldScope(liveAgent, target.world_id, envelope.world_id);
+  if (worldScopeDenied) return worldScopeDenied;
   const rawSeal = request.headers.get(SEAL_HEADER);
   const attest = await resolveAttestationContext(
     env,
@@ -315,7 +332,20 @@ export async function handleProtocolFrame(
         state,
       };
     }
-    const worldKind = resolvePlayWorld(msg.world_id || msg.body?.world_id, env.DEFAULT_WORLD_ID).kind;
+    const requestedWorldId = String(msg.world_id || msg.body?.world_id || "");
+    const targetWorld = resolvePlayWorld(requestedWorldId, env.DEFAULT_WORLD_ID);
+    if (targetWorld.kind === "deny") {
+      return { reply: protoErr(msg.request_id, targetWorld.code, targetWorld.message, 403), state };
+    }
+    const worldScopeDenied = enforcePrincipalWorldScope(agent, targetWorld.world_id, requestedWorldId);
+    if (worldScopeDenied) {
+      const body = (await worldScopeDenied.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
+      return {
+        reply: protoErr(msg.request_id, body.error?.code || "WORLD_FORBIDDEN", body.error?.message || "world forbidden", 403),
+        state,
+      };
+    }
+    const worldKind = targetWorld.kind;
     const rawAttestation =
       typeof msg.body?.operator_attestation === "string"
         ? msg.body.operator_attestation

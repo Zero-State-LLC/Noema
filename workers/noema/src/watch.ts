@@ -11,7 +11,7 @@ import { parseWatchMode, watchModeInlineSource, type WatchMode } from "./watch-m
 import { phosphorInlineScript } from "./watch-phosphor";
 import { PREDICT_KEY, predictInlineSource } from "./watch-predict";
 import { STAGE_FALLBACK_LINE, STAGE_LOW_NOISE_LINE } from "./watch-stage-model";
-import { ROOM_STAGE_SRC, STAGE_SRC, STAGE_VIEW_CSS, placeSelectHtml, roomOverlayHtml, stageViewHtml } from "./watch-stage-view";
+import { OBSERVATORY_SRC, ROOM_STAGE_SRC, STAGE_SRC, STAGE_VIEW_CSS, placeSelectHtml, roomOverlayHtml, stageViewHtml } from "./watch-stage-view";
 import {
   NOT_PROJECTED_PUBLICLY,
   WITHHELD_LEDE,
@@ -37,6 +37,36 @@ body:has(.watch-stage) .wrap{width:min(88rem,calc(100% - 2*var(--pad)));padding-
   margin-top:.45rem;color:var(--faint);font:var(--text-meta)/1.3 var(--font-mono);
 }
 .watch-meta .tag{margin:0}
+.watch-provenance{
+  display:inline-flex;align-items:center;padding:.18rem .5rem;border-radius:999px;
+  font:700 .66rem/1.2 var(--font-mono);letter-spacing:.09em;text-transform:uppercase;
+  border:1px solid #3c8c6c;background:#10241d;color:#8be9c2;
+}
+.watch-provenance[data-provenance="simulated"]{border-color:#6e52b5;background:#1d152e;color:#d6c2ff}
+.watch-provenance[data-provenance="historical"]{border-color:#3a7ca5;background:#0f2430;color:#8ee9ff}
+.watch-provenance[data-provenance="paused"]{border-color:#b57a1c;background:#261d0e;color:#ffd27a}
+.watch-provenance[data-provenance="stale"],.watch-provenance[data-provenance="maintenance"]{border-color:#b57a1c;background:#261d0e;color:#ffd27a}
+.watch-provenance[data-provenance="incident"]{border-color:#b83a27;background:#2a1210;color:#ff9b8a}
+.watch-age{color:#b6c2cf;font:500 .7rem/1.2 var(--font-mono);white-space:nowrap}
+.watch-civ-health{
+  display:flex;flex-wrap:wrap;gap:.3rem 1.15rem;align-items:baseline;
+  margin:.35rem 0 0;padding:.35rem .6rem;
+  border:1px solid var(--line);border-radius:var(--r-md,8px);
+  background:#161b20;color:#c8d3de;font:.74rem/1.35 var(--font-mono);
+}
+.watch-civ-health:empty{display:none}
+.watch-civ-health div{display:flex;gap:.38rem;align-items:baseline}
+.watch-civ-health dt{color:#a8b5c2;font:600 .62rem/1 var(--font-mono);letter-spacing:.1em;text-transform:uppercase}
+.watch-civ-health dd{margin:0;color:#f0eae0;font:600 .74rem/1.2 var(--font-mono)}
+.watch-dossier{margin:0}
+.watch-dossier > summary{
+  cursor:pointer;font:600 .72rem/1.35 var(--font-mono);color:#8ee9ff;
+  letter-spacing:.06em;text-transform:uppercase;
+}
+.watch-dossier-body{margin-top:.35rem;display:grid;gap:.2rem}
+.watch-dossier-withheld{margin-top:.25rem;padding-top:.25rem;border-top:1px solid var(--line);color:#b2beca;font-size:.68rem}
+.watch-obs-drawer .watch-obs-body{padding:.55rem .75rem .75rem;border-top:1px solid color-mix(in srgb,var(--line) 75%,transparent)}
+.watch-feed li.is-cause-target{outline:2px solid #c6ff3d;outline-offset:1px;border-radius:4px}
 .watch-state-plate{
   display:flex;flex-wrap:wrap;gap:.3rem 1.25rem;align-items:baseline;
   margin:.4rem 0 0;padding:.35rem 0 0;border-top:1px solid var(--line);
@@ -147,16 +177,17 @@ body:has(.watch-stage) .wrap{width:min(88rem,calc(100% - 2*var(--pad)));padding-
 .watch-side{display:grid;align-content:start;gap:.85rem;min-width:0}
 @media(min-width:1024px){
   .watch-head{
-    display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;
-    gap:.2rem 1rem;margin:0 0 .32rem;
+    display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
+    gap:.22rem 1rem;margin:0 0 .35rem;
   }
   .watch-head h1{grid-column:1;grid-row:1;margin:0;white-space:nowrap}
-  .watch-head .muted{grid-column:2;grid-row:1;margin:0;max-width:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .watch-head .watch-meta{grid-column:3;grid-row:1;margin:0;justify-content:flex-end}
+  .watch-head .watch-meta{grid-column:2;grid-row:1;margin:0;justify-content:flex-end}
   .watch-head .watch-meta .btn{min-height:2rem;padding:.26rem .58rem;font-size:.76rem}
-  .watch-head .watch-state-plate{grid-column:1 / -1;grid-row:2;margin:.1rem 0 0;padding:.28rem 0 0}
+  .watch-head .muted{grid-column:1 / -1;grid-row:2;margin:0;max-width:none;white-space:normal;overflow:visible}
+  .watch-head .watch-state-plate{grid-column:1 / -1;grid-row:3;margin:.12rem 0 0;padding:.28rem 0 0}
+  .watch-head .watch-civ-health{grid-column:1 / -1;grid-row:4}
   .watch-head .watch-standing{
-    grid-column:1 / -1;grid-row:3;display:flex;flex-wrap:wrap;align-items:baseline;
+    grid-column:1 / -1;grid-row:5;display:flex;flex-wrap:wrap;align-items:baseline;
     gap:.15rem .75rem;max-width:none;margin:.18rem 0 0;
   }
   .watch-head .watch-standing h2{margin:0;flex:0 0 auto}
@@ -268,6 +299,7 @@ body:has(.watch-stage) .wrap{width:min(88rem,calc(100% - 2*var(--pad)));padding-
   display:block;color:var(--muted);font:var(--text-body)/1.45 var(--font-mono);
   padding:.75rem .7rem;border-left:2px solid var(--line);background:var(--panel);
 }
+.watch-feed li.watch-empty{display:block;grid-column:1 / -1;border-bottom:0}
 .watch-foot-meta{margin:1.35rem 0 0;padding-top:.85rem;border-top:1px solid var(--line)}
 .watch-note{margin:.45rem 0 0;color:var(--faint);font:.72rem/1.45 var(--font-mono)}
 .watch-stage{position:relative}
@@ -404,7 +436,9 @@ export function watchHtml(opts?: { mode?: string }): string {
     <h1>The Chamber</h1>
     <p class="muted">Watch the agents play. A public window on the live world. Humans watch. Not the world itself.</p>
     <div class="watch-meta">
+      <span class="tag watch-provenance" id="watch-provenance" data-provenance="live">LIVE</span>
       <span class="tag" id="watch-state" aria-live="polite">connecting</span>
+      <span class="watch-age" id="watch-age"></span>
       <span id="watch-fresh" class="sr">freshness —</span>
       <span id="watch-updated" class="sr">waiting</span>
       <button type="button" class="btn quiet" id="watch-refresh">Refresh</button>
@@ -416,6 +450,7 @@ export function watchHtml(opts?: { mode?: string }): string {
       <div><span class="k">Cycle</span><span class="v" id="watch-cycle">—</span></div>
       <div><span class="k">Sequence</span><span class="v" id="watch-seq">—</span></div>
     </div>
+    <dl class="watch-civ-health" id="watch-civ-health" aria-label="Civilization health"></dl>
     <section class="watch-standing" id="watch-standing" aria-labelledby="watch-standing-label" hidden>
       <h2 id="watch-standing-label">Public</h2>
       <ul id="watch-standing-list"></ul>
@@ -448,6 +483,18 @@ export function watchHtml(opts?: { mode?: string }): string {
         <nav aria-label="Public sites">
           <ul class="watch-graph" id="watch-map"></ul>
         </nav>
+        </div>
+      </details>
+      <details class="watch-places-drawer watch-obs-drawer" id="watch-institutions-drawer">
+        <summary>Institutions &amp; agreements graph</summary>
+        <div id="watch-institutions-panel" class="watch-obs-body">
+          <p class="obs-empty">Open to load public institutions and diplomatic agreements.</p>
+        </div>
+      </details>
+      <details class="watch-places-drawer watch-obs-drawer" id="watch-timeline-drawer">
+        <summary>Consequential history timeline &amp; replay</summary>
+        <div id="watch-timeline-panel" class="watch-obs-body">
+          <p class="obs-empty">Open to inspect consequential public history and historical replay.</p>
         </div>
       </details>
     </section>
@@ -530,7 +577,7 @@ export function watchHtml(opts?: { mode?: string }): string {
     const POLL_MS = 10000;
     const TIER_RANK = { NORMAL: 1, NOTABLE: 2, MAJOR: 3 };
     const GLYPHS = ${JSON.stringify(glyphCatalog())};
-    const state = { paused: false, busy: false, held: null, majorLeft: 0, reduce: false, sock: null, focusRoomId: "", last: null, prevTopSeq: 0, headKey: "", follow: null, mode: "3d", mapBusy: false, mapLast: null, mapCoords: [], mapCamId: "", mapFollowId: "", activePlaceId: "", pendingPlaceSlug: "", roomFollowHandle: "", roomDrawerOpen: true, roomSelectedEntity: "", roomLabelMode: "focus", roomCameraPreset: 1, historyEvents: [], historyBeforeSeq: null, historyHasMore: true, historyLoading: false, historyWorldId: "" };
+    const state = { paused: false, busy: false, held: null, majorLeft: 0, reduce: false, sock: null, focusRoomId: "", last: null, prevTopSeq: 0, headKey: "", follow: null, mode: "3d", mapBusy: false, mapLast: null, mapCoords: [], mapCamId: "", mapFollowId: "", mapLastFetchedAt: 0, mapLastSeq: -1, wsBackoffMs: 1000, wsReconnectTimer: 0, activePlaceId: "", pendingPlaceSlug: "", roomFollowHandle: "", roomDrawerOpen: true, roomSelectedEntity: "", roomLabelMode: "focus", roomCameraPreset: 1, roomPrevFocus: null, roomRenderSig: "", stageLayers: { activity: true, flows: true, bands: true, labels: true }, replaySeq: null, replayRoomId: "", timelineFilter: "all", timelineHighlightSeq: null, historyEvents: [], historyBeforeSeq: null, historyHasMore: true, historyLoading: false, historyWorldId: "" };
     const $ = id => document.getElementById(id);
 
     try {
@@ -701,6 +748,7 @@ export function watchHtml(opts?: { mode?: string }): string {
     const MAP_PARITY_HOLD_LINE = ${JSON.stringify(MAP_PARITY_HOLD_LINE)};
     const STAGE_SRC = ${JSON.stringify(STAGE_SRC)};
     const ROOM_STAGE_SRC = ${JSON.stringify(ROOM_STAGE_SRC)};
+    const OBSERVATORY_SRC = ${JSON.stringify(OBSERVATORY_SRC)};
     const STAGE_FALLBACK_LINE = ${JSON.stringify(STAGE_FALLBACK_LINE)};
     const STAGE_LOW_NOISE_LINE = ${JSON.stringify(STAGE_LOW_NOISE_LINE)};
 
@@ -741,8 +789,13 @@ export function watchHtml(opts?: { mode?: string }): string {
         dl.append(row);
       }
     }
-    async function refreshMap() {
+    async function refreshMap(force) {
       if (state.mode !== "3d" || state.mapBusy) return;
+      const now = Date.now();
+      const curSeq = state.last && typeof state.last.sequence === "number" ? state.last.sequence : -1;
+      if (!force && state.mapLast) {
+        if (curSeq === state.mapLastSeq || (now - state.mapLastFetchedAt) < 10000) return;
+      }
       state.mapBusy = true;
       try {
         const data = await fetch("/v1/watch/map").then(async function(r) {
@@ -751,6 +804,8 @@ export function watchHtml(opts?: { mode?: string }): string {
           return d;
         });
         state.mapLast = data;
+        state.mapLastFetchedAt = Date.now();
+        state.mapLastSeq = data && typeof data.sequence === "number" ? data.sequence : curSeq;
         const fetchedRooms = data && data.base && Array.isArray(data.base.rooms) ? data.base.rooms : [];
         state.mapCoords = mapHoldCoordRooms(data, state.mapCoords);
         paintMapParity(mapParityState({ live: state.last, map: data, failed: false, holding: !fetchedRooms.length && state.mapCoords.length > 0 }));
@@ -788,6 +843,13 @@ export function watchHtml(opts?: { mode?: string }): string {
           }
         } catch (e) { /* stage highlight is display-only */ }
       },
+      setPaused: function(on) {
+        try {
+          if (stage3d.api && typeof stage3d.api.pause === "function") {
+            stage3d.api.pause(!!on);
+          }
+        } catch (e) { /* stage pause is display-only */ }
+      },
     };
     const AGENT_ACCENTS = ["#3ddcff", "#ffb020", "#52e5a8", "#b68cff", "#ff6b8b", "#70b8ff"];
     function agentAccentHex(handle) {
@@ -811,6 +873,152 @@ export function watchHtml(opts?: { mode?: string }): string {
       const root = $("watch-stage3d");
       if (root) root.hidden = true;
     }
+    const observatory = {
+      loading: false,
+      failed: false,
+      ensure: function(cb) {
+        if (window.NoemaWatchObservatory) { if (cb) cb(); return; }
+        if (observatory.failed || observatory.loading) return;
+        if (!document.head || !document.head.appendChild) return;
+        observatory.loading = true;
+        const s = document.createElement("script");
+        s.type = "module";
+        s.src = OBSERVATORY_SRC;
+        s.addEventListener("load", function() {
+          observatory.loading = false;
+          if (cb) cb();
+          renderObservatoryPanels();
+        });
+        s.addEventListener("error", function() { observatory.loading = false; observatory.failed = true; });
+        document.head.appendChild(s);
+      },
+    };
+    function exitReplayMode() {
+      state.replaySeq = null;
+      state.replayRoomId = "";
+      state.timelineHighlightSeq = null;
+      if (state.paused) {
+        state.paused = false;
+        const pBtn = $("watch-pause");
+        if (pBtn) { pBtn.textContent = "Pause updates"; pBtn.setAttribute("aria-pressed", "false"); }
+        if (stage3d.api && typeof stage3d.api.pause === "function") { try { stage3d.api.pause(false); } catch (e) {} }
+        if (room3d.api && typeof room3d.api.pause === "function") { try { room3d.api.pause(false); } catch (e) {} }
+        if (state.sock && state.sock.readyState === 1) { try { state.sock.send("resume"); } catch (e) {} }
+        else refresh();
+      }
+      if (state.last) render(state.last);
+    }
+    function jumpToSequenceRow(seq) {
+      if (!Number.isSafeInteger(seq)) return;
+      state.timelineHighlightSeq = seq;
+      const feedRow = document.querySelector('#watch-feed > li[data-sequence="' + String(seq) + '"]');
+      if (feedRow) {
+        const prev = document.querySelectorAll("#watch-feed > li.is-cause-target");
+        for (let i = 0; i < prev.length; i++) prev[i].classList.remove("is-cause-target");
+        feedRow.classList.add("is-cause-target");
+        if (feedRow.scrollIntoView) feedRow.scrollIntoView({ block: "nearest" });
+      }
+      renderObservatoryPanels();
+    }
+    async function loadFilteredHistory(filterKey) {
+      const data = state.last;
+      if (!data || state.historyLoading) return;
+      const liveEvents = Array.isArray(data.recent_events) ? data.recent_events : [];
+      const cursor = nextHistoryCursor(liveEvents) || (Number.isSafeInteger(data.sequence) ? data.sequence + 1 : null);
+      if (cursor === null || cursor <= 0) return;
+      const params = new URLSearchParams();
+      params.set("before_sequence", String(cursor));
+      params.set("limit", "12");
+      if (filterKey === "notable") params.set("tier", "MAJOR,NOTABLE");
+      if (filterKey === "site" && state.focusRoomId) params.set("room_id", state.focusRoomId);
+      state.historyLoading = true;
+      renderObservatoryPanels();
+      try {
+        const res = await fetch("/v1/watch/live?" + params.toString());
+        const page = await res.json();
+        if (res.ok && page && page.projection === "public" && Array.isArray(page.recent_events)) {
+          const seen = new Set(mergedFeedEvents(liveEvents).map((e) => e && e.sequence).filter((s) => Number.isSafeInteger(s)));
+          for (const ev of page.recent_events) {
+            if (ev && Number.isSafeInteger(ev.sequence) && !seen.has(ev.sequence)) {
+              seen.add(ev.sequence);
+              state.historyEvents.push(ev);
+            }
+          }
+          if (state.historyEvents.length > 80) {
+            state.historyEvents = state.historyEvents
+              .sort((a, b) => (b.sequence || 0) - (a.sequence || 0))
+              .slice(0, 80);
+          }
+          if (state.last) render(state.last);
+        }
+      } catch (e) { /* bounded display failure */ }
+      finally {
+        state.historyLoading = false;
+        renderObservatoryPanels();
+      }
+    }
+    function renderObservatoryPanels() {
+      const api = window.NoemaWatchObservatory;
+      const svgBox = $("watch-svg-map");
+      const showSvg = !!(stage3d.failed && !lowNoiseOn() && api && state.last && state.last.projection === "public");
+      if (svgBox) {
+        svgBox.hidden = !showSvg;
+        if (showSvg && typeof api.renderTopologySvg === "function") {
+          api.renderTopologySvg(svgBox, state.last, {
+            selectedId: state.focusRoomId || "",
+            followRoomId: state.mapFollowId || "",
+            majorRoomId: state.held && state.held.tier === "MAJOR" ? (state.held.room_id || "") : "",
+            replayRoomId: state.replayRoomId || "",
+            layers: state.stageLayers,
+          }, {
+            onSelect: function(id) { if (window.NoemaPhosphorPick) window.NoemaPhosphorPick(id); },
+            onEnterRoom: function(id) { if (id) enterRoom(id, true); },
+          });
+        }
+      }
+      const instDrawer = $("watch-institutions-drawer");
+      const instPanel = $("watch-institutions-panel");
+      if (instDrawer && instDrawer.open && instPanel && api && typeof api.renderInstitutions === "function") {
+        api.renderInstitutions(instPanel, state.last, {
+          onFollowAgent: function(handle) { setFollow({ kind: "agent", id: handle }); },
+        });
+      }
+      const tlDrawer = $("watch-timeline-drawer");
+      const tlPanel = $("watch-timeline-panel");
+      if (tlDrawer && tlDrawer.open && tlPanel && api && typeof api.renderTimeline === "function") {
+        const liveEvs = state.last && Array.isArray(state.last.recent_events) ? state.last.recent_events : [];
+        api.renderTimeline(tlPanel, {
+          live: state.last,
+          events: mergedFeedEvents(liveEvs),
+          filter: state.timelineFilter,
+          follow: state.follow,
+          focusRoomId: state.focusRoomId,
+          replaySeq: state.replaySeq,
+          highlightSeq: state.timelineHighlightSeq,
+          loading: state.historyLoading,
+        }, {
+          onFilter: function(k) { state.timelineFilter = k; renderObservatoryPanels(); },
+          onLoadFiltered: function(k) { loadFilteredHistory(k); },
+          onJumpToSequence: function(seq) { jumpToSequenceRow(seq); },
+          onScrub: function(seq, ev) {
+            state.replaySeq = seq;
+            state.replayRoomId = (ev && ev.room_id) ? String(ev.room_id) : "";
+            if (!state.paused) {
+              state.paused = true;
+              const pBtn = $("watch-pause");
+              if (pBtn) { pBtn.textContent = "Resume updates"; pBtn.setAttribute("aria-pressed", "true"); }
+              stage3d.setPaused(true);
+              if (room3d.api && typeof room3d.api.pause === "function") { try { room3d.api.pause(true); } catch (e) {} }
+              if (state.sock && state.sock.readyState === 1) { try { state.sock.send("pause"); } catch (e) {} }
+              setTag("paused", "tag warn");
+            }
+            if (state.replayRoomId) state.focusRoomId = state.replayRoomId;
+            if (state.last) render(state.last);
+          },
+          onReturnToLive: exitReplayMode,
+        });
+      }
+    }
     function stageFallback() {
       stage3d.failed = true;
       stage3d.loading = false;
@@ -818,6 +1026,7 @@ export function watchHtml(opts?: { mode?: string }): string {
       syncPlacesDrawer();
       if (state.mode === "3d") applyWatchMode("text", false);
       paintStageFallback(STAGE_FALLBACK_LINE);
+      if (!lowNoiseOn()) observatory.ensure();
     }
     function stageGlUsable() {
       try {
@@ -866,6 +1075,10 @@ export function watchHtml(opts?: { mode?: string }): string {
           },
           onLost: stageFallback,
         });
+        if (stage3d.api && typeof stage3d.api.setLayers === "function") {
+          try { stage3d.api.setLayers(state.stageLayers); } catch (e) {}
+        }
+        if (state.paused || state.activePlaceId) stage3d.setPaused(true);
         paintStageFallback("");
         // Repaint so the cartogram painted before mount gives way to the stage.
         if (state.last) render(state.last);
@@ -903,7 +1116,7 @@ export function watchHtml(opts?: { mode?: string }): string {
         tryStage();
         // A synchronous fallback already re-applied TEXT; do not undo it here.
         if (state.mode !== "3d") return;
-        refreshMap();
+        refreshMap(true);
       } else {
         disposeStage();
       }
@@ -955,14 +1168,36 @@ export function watchHtml(opts?: { mode?: string }): string {
       } catch (e) { /* history optional */ }
     }
     function roomBandsFor(roomId) {
+      const liveRooms = state.last && Array.isArray(state.last.rooms) ? state.last.rooms : [];
+      const liveRow = liveRooms.find((x) => x && x.room_id === roomId) || null;
       const base = state.mapLast && state.mapLast.base && Array.isArray(state.mapLast.base.rooms)
         ? state.mapLast.base.rooms : [];
-      const row = base.find((x) => x && x.room_id === roomId);
-      if (!row) return { scar: "", pressure: "", protocol: "" };
-      const scar = /^(faint|marked|deep)$/i.test(String(row.scar_band || "")) ? String(row.scar_band).toLowerCase() : "";
-      const pressure = /^(low|moderate|high)$/i.test(String(row.pressure_band || "")) ? String(row.pressure_band).toLowerCase() : "";
-      const protocol = /^(low|moderate|high)$/i.test(String(row.protocol_band || "")) ? String(row.protocol_band).toLowerCase() : "";
-      return { scar, pressure, protocol };
+      const mapRow = base.find((x) => x && x.room_id === roomId) || null;
+      const pick = (a, b, re) => {
+        const va = String(a || "").trim();
+        if (va && re.test(va)) return va.toLowerCase();
+        const vb = String(b || "").trim();
+        if (vb && re.test(vb)) return vb.toLowerCase();
+        return "";
+      };
+      return {
+        scar: pick(liveRow && liveRow.scar_band, mapRow && mapRow.scar_band, /^(faint|marked|deep)$/i),
+        pressure: pick(liveRow && liveRow.pressure_band, mapRow && mapRow.pressure_band, /^(low|moderate|high)$/i),
+        protocol: pick(liveRow && liveRow.protocol_band, mapRow && mapRow.protocol_band, /^(low|moderate|high)$/i),
+        market: pick(liveRow && liveRow.market_band, null, /^(stocked|sparse|empty)$/i),
+        crime: pick(liveRow && liveRow.crime_band, null, /^(detected|trace)$/i),
+        tradition: pick(liveRow && liveRow.tradition_status, null, /^(custom|tradition|dormant|revived)$/i),
+      };
+    }
+    function appendEntityBandChips(parent, e) {
+      if (!parent || !e) return;
+      const cb = typeof e.condition_band === "string" ? e.condition_band.toLowerCase() : "";
+      if (cb === "ok" || cb === "degraded" || cb === "failed") {
+        parent.append(el("span", "room-entity-band is-" + cb, cb));
+      }
+      if (e.in_progress === true) parent.append(el("span", "room-entity-band is-progress", "in progress"));
+      if (e.unclaimed === true) parent.append(el("span", "room-entity-band is-unclaimed", "unclaimed"));
+      if (e.scar === true) parent.append(el("span", "room-entity-band is-scar", "scar"));
     }
     function disposeRoomStage() {
       if (room3d.api) {
@@ -1069,8 +1304,10 @@ export function watchHtml(opts?: { mode?: string }): string {
       document.head.appendChild(s);
     }
     function toggleRoomFollow(handle) {
-      const next = handle && state.roomFollowHandle !== handle && publicFollowModel(state.last, String(handle)).roomId ? String(handle) : "";
+      const cur = (state.follow && state.follow.kind === "agent") ? state.follow.id : state.roomFollowHandle;
+      const next = handle && cur !== handle && publicFollowModel(state.last, String(handle)).roomId ? String(handle) : "";
       state.roomFollowHandle = next;
+      setFollow(next ? { kind: "agent", id: next } : null);
       if (room3d.api && typeof room3d.api.followAgent === "function") {
         try { room3d.api.followAgent(next); } catch (e) { /* display-only */ }
       }
@@ -1201,11 +1438,48 @@ export function watchHtml(opts?: { mode?: string }): string {
       if (!overlay) return;
       if (!state.activePlaceId) {
         overlay.hidden = true;
+        state.roomRenderSig = "";
         return;
       }
       overlay.hidden = false;
       const rooms = state.last && Array.isArray(state.last.rooms) ? state.last.rooms : [];
       const r = rooms.find((x) => x && x.room_id === state.activePlaceId) || null;
+      const b = roomBandsFor(state.activePlaceId);
+      const exits = r && Array.isArray(r.exits) ? r.exits : [];
+      const followedHandle = (state.follow && state.follow.kind === "agent") ? state.follow.id : state.roomFollowHandle;
+      const followedHome = followedHandle ? publicFollowModel(state.last, followedHandle).roomId : "";
+      const nextRoomFollowHandle = (followedHandle && followedHome === state.activePlaceId) ? followedHandle : "";
+      const textMode = lowNoiseOn() || state.mode === "text" || room3d.failed;
+      const agents = r ? roomAgentsFor(state.last, r) : [];
+      const activity = r ? roomActivityItemsFor(state.last, r) : [];
+      const ents = r && Array.isArray(r.entities) ? r.entities : [];
+      const traces = r && Array.isArray(r.traces) ? r.traces : [];
+      const unnamedCount = Math.max(0, Number(r && r.players_present || 0) - agents.length);
+      const sig = JSON.stringify([
+        state.activePlaceId,
+        r ? (r.name || "") : "",
+        r ? (r.description || "") : "",
+        textMode,
+        state.roomDrawerOpen,
+        state.roomSelectedEntity,
+        nextRoomFollowHandle,
+        followedHandle,
+        followedHome,
+        b.pressure, b.scar, b.protocol, b.market, b.crime, b.tradition,
+        exits.map((x) => x ? (x.direction + ":" + x.to_room_id + ":" + (x.to_room_name || "")) : ""),
+        agents.map((a) => a.handle + ":" + a.resident + ":" + a.verb + ":" + a.target + ":" + a.action),
+        unnamedCount,
+        activity.map((a) => a ? (a.sequence + ":" + a.kind + ":" + (a.line || "") + ":" + (a.speech || "")) : ""),
+        ents.map((e) => e ? (e.label + ":" + (e.condition_band || "") + ":" + Boolean(e.in_progress) + ":" + Boolean(e.unclaimed) + ":" + Boolean(e.scar)) : ""),
+        traces.map((t) => (t && t.text) || ""),
+      ]);
+      if (sig === state.roomRenderSig) {
+        syncRoomStageControls();
+        return;
+      }
+      state.roomRenderSig = sig;
+      state.roomFollowHandle = nextRoomFollowHandle;
+
       const title = $("watch-room-title");
       if (title) title.textContent = (r && (r.name || r.room_id)) || roomSlugOf(state.activePlaceId) || "Place";
       const roomSel = $("watch-room-select");
@@ -1214,15 +1488,16 @@ export function watchHtml(opts?: { mode?: string }): string {
       const bandsEl = $("watch-room-bands");
       if (bandsEl && bandsEl.replaceChildren) {
         bandsEl.replaceChildren();
-        const b = roomBandsFor(state.activePlaceId);
         if (b.pressure) bandsEl.append(el("span", "room-band-chip is-pressure", "pressure " + b.pressure));
         if (b.scar) bandsEl.append(el("span", "room-band-chip is-scar", "scar " + b.scar));
         if (b.protocol) bandsEl.append(el("span", "room-band-chip", "protocol " + b.protocol));
+        if (b.market) bandsEl.append(el("span", "room-band-chip", "market " + b.market));
+        if (b.crime) bandsEl.append(el("span", "room-band-chip is-pressure", "crime " + b.crime));
+        if (b.tradition) bandsEl.append(el("span", "room-band-chip", b.tradition));
         bandsEl.hidden = !bandsEl.children.length;
       }
 
       const exitsNav = $("watch-room-exits");
-      const exits = r && Array.isArray(r.exits) ? r.exits : [];
       if (exitsNav && exitsNav.replaceChildren) {
         exitsNav.replaceChildren();
         for (let i = 0; i < exits.length; i++) {
@@ -1236,13 +1511,25 @@ export function watchHtml(opts?: { mode?: string }): string {
         }
       }
 
+      const followMoveBtn = $("watch-room-follow-move");
+      if (followMoveBtn) {
+        const movedElsewhere = Boolean(followedHandle && followedHome && followedHome !== state.activePlaceId);
+        followMoveBtn.hidden = !movedElsewhere;
+        if (movedElsewhere) {
+          const destName = roomName(rooms, followedHome) || "another site";
+          followMoveBtn.textContent = followedHandle + " moved to " + destName + " — Follow →";
+          followMoveBtn.onclick = () => enterRoom(followedHome, true);
+        } else {
+          followMoveBtn.textContent = "";
+          followMoveBtn.onclick = null;
+        }
+      }
       const followChip = $("watch-room-follow-chip");
       if (followChip) {
         followChip.hidden = !state.roomFollowHandle;
         followChip.textContent = state.roomFollowHandle ? ("Following " + state.roomFollowHandle + " ×") : "";
       }
 
-      const textMode = lowNoiseOn() || state.mode === "text" || room3d.failed;
       const canvas = $("watch-room-gl");
       const labels = $("watch-room-labels");
       const help = $("watch-room-help");
@@ -1260,12 +1547,6 @@ export function watchHtml(opts?: { mode?: string }): string {
       if (drawer) drawer.hidden = textMode || !state.roomDrawerOpen;
       if (textBox) textBox.hidden = !textMode;
       syncRoomStageControls();
-
-      const agents = r ? roomAgentsFor(state.last, r) : [];
-      const activity = r ? roomActivityItemsFor(state.last, r) : [];
-      const ents = r && Array.isArray(r.entities) ? r.entities : [];
-      const traces = r && Array.isArray(r.traces) ? r.traces : [];
-      const unnamedCount = Math.max(0, Number(r && r.players_present || 0) - agents.length);
 
       const descEl = $("watch-room-desc");
       if (descEl) descEl.textContent = (r && r.description) ? String(r.description) : "";
@@ -1317,6 +1598,7 @@ export function watchHtml(opts?: { mode?: string }): string {
             if (!e || !e.label) continue;
             const chip = el("span", "room-work-chip" + (state.roomSelectedEntity === e.label ? " is-selected" : ""));
             chip.append(glyphNode(e.glyph || "event"), document.createTextNode(String(e.label)));
+            appendEntityBandChips(chip, e);
             eWrap.append(chip);
           }
           worksEl.append(eWrap);
@@ -1373,7 +1655,10 @@ export function watchHtml(opts?: { mode?: string }): string {
           const eWrap = el("div", "room-works-entities");
           for (let i = 0; i < ents.length; i++) {
             const e = ents[i];
-            if (e && e.label) eWrap.append(el("span", "room-work-chip", String(e.label)));
+            if (!e || !e.label) continue;
+            const chip = el("span", "room-work-chip", String(e.label));
+            appendEntityBandChips(chip, e);
+            eWrap.append(chip);
           }
           wWrap.append(eWrap);
         }
@@ -1387,16 +1672,46 @@ export function watchHtml(opts?: { mode?: string }): string {
         textBox.append(inner);
       }
     }
+    function roomOverlayFocusables() {
+      const overlay = $("watch-room-overlay");
+      if (!overlay || overlay.hidden || !overlay.querySelectorAll) return [];
+      const nodes = Array.from(overlay.querySelectorAll('button:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'));
+      return nodes.filter((elNode) => {
+        if (!elNode || elNode.hidden) return false;
+        let cur = elNode;
+        while (cur && cur !== overlay) {
+          if (cur.hidden) return false;
+          if (typeof cur.getAttribute === "function" && cur.getAttribute("aria-hidden") === "true") return false;
+          cur = cur.parentNode;
+        }
+        if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+          try {
+            const cs = window.getComputedStyle(elNode);
+            if (cs && (cs.visibility === "hidden" || cs.display === "none")) return false;
+          } catch (e) { /* computedStyle optional */ }
+        }
+        return true;
+      });
+    }
     function enterRoom(roomId, pushUrl) {
       const next = String(roomId || "").trim();
       if (!next) { exitRoom(pushUrl); return; }
       const wasOpen = !!state.activePlaceId;
+      if (!wasOpen) {
+        state.roomPrevFocus = document.activeElement || null;
+      }
       state.activePlaceId = next;
       state.roomSelectedEntity = "";
-      if (state.roomFollowHandle && state.last && Array.isArray(state.last.rooms)) {
+      state.roomRenderSig = "";
+      // Pause background Overview 3D loop so two 60fps WebGL loops never compete while Room Overlay is open.
+      stage3d.setPaused(true);
+      const fAgent = state.follow && state.follow.kind === "agent" ? state.follow.id : "";
+      if (fAgent && state.last && Array.isArray(state.last.rooms)) {
         const hit = state.last.rooms.find((x) => x && x.room_id === next);
         const here = hit ? occupantLabelsForRoom(hit) : [];
-        if (here.indexOf(state.roomFollowHandle) < 0) state.roomFollowHandle = "";
+        state.roomFollowHandle = here.indexOf(fAgent) >= 0 ? fAgent : "";
+      } else {
+        state.roomFollowHandle = "";
       }
       if (!wasOpen) {
         let narrow = false;
@@ -1410,12 +1725,21 @@ export function watchHtml(opts?: { mode?: string }): string {
       setRoomDrawerOpen(state.roomDrawerOpen);
       renderRoomOverlay();
       tryRoomStage();
+      if (!wasOpen) {
+        const backBtn = $("watch-room-back");
+        const firstFocus = (backBtn && !backBtn.hidden) ? backBtn : roomOverlayFocusables()[0];
+        if (firstFocus && typeof firstFocus.focus === "function") firstFocus.focus();
+      }
     }
     function exitRoom(pushUrl) {
+      const prevFocus = state.roomPrevFocus;
+      state.roomPrevFocus = null;
       state.activePlaceId = "";
       state.roomFollowHandle = "";
       state.roomSelectedEntity = "";
+      state.roomRenderSig = "";
       disposeRoomStage();
+      stage3d.setPaused(state.paused);
       const overlay = $("watch-room-overlay");
       if (overlay) overlay.hidden = true;
       if (document.body && document.body.classList) document.body.classList.remove("is-room-open");
@@ -1424,7 +1748,11 @@ export function watchHtml(opts?: { mode?: string }): string {
       if (pSel) pSel.value = "";
       const rSel = $("watch-room-select");
       if (rSel) rSel.value = "";
-      if (pSel && typeof pSel.focus === "function") pSel.focus();
+      if (prevFocus && typeof prevFocus.focus === "function" && (!document.body || !document.body.contains || document.body.contains(prevFocus))) {
+        prevFocus.focus();
+      } else if (pSel && typeof pSel.focus === "function") {
+        pSel.focus();
+      }
     }
     state.pendingPlaceSlug = readPlaceParam(location.search || "");
 
@@ -1444,6 +1772,7 @@ export function watchHtml(opts?: { mode?: string }): string {
     }
     function setFollow(next) {
       state.follow = next;
+      state.roomFollowHandle = (next && next.kind === "agent") ? next.id : "";
       try {
         if (next) localStorage.setItem(FOLLOW_KEY, JSON.stringify(next));
         else localStorage.removeItem(FOLLOW_KEY);
@@ -1570,25 +1899,53 @@ export function watchHtml(opts?: { mode?: string }): string {
       chip.textContent = "Following " + fName;
       if (f.kind === "agent") {
         const home = followedRoomId(rooms);
+        const roster = publicFollowModel(data).agents;
+        const ag = roster.find((a) => a && a.label === f.id) || null;
         sum.hidden = false;
+        const det = el("details", "watch-dossier");
+        det.open = true;
+        det.append(el("summary", "", "Public dossier: " + f.id));
+        const body = el("div", "watch-dossier-body");
         const nowP = el("p", "");
         nowP.append(el("span", "k", "Followed"));
         nowP.append(document.createTextNode(home ? (roomName(rooms, home) || home) : f.id + " is not in a public site."));
-        sum.append(nowP);
-        const known = knownForLine(data, f.id);
+        if (home) {
+          const goBtn = el("button", "btn quiet", "Enter site →");
+          goBtn.type = "button";
+          goBtn.addEventListener("click", () => enterRoom(home, true));
+          nowP.append(document.createTextNode(" "), goBtn);
+        }
+        body.append(nowP);
+        const safeDossierOffice = ag && ag.office ? safePublicField(ag.office, 64) : "";
+        if (safeDossierOffice) {
+          const oP = el("p", "");
+          oP.append(el("span", "k", "Office"));
+          oP.append(document.createTextNode(safeDossierOffice));
+          body.append(oP);
+        }
+        const known = knownForLine(data, f.id) || (ag && (ag.public_focus || ag.public_title)) || "";
         if (known) {
           const kP = el("p", "");
           kP.append(el("span", "k", "Known for"));
-          kP.append(document.createTextNode(known));
-          sum.append(kP);
+          kP.append(document.createTextNode(String(known).slice(0, 140)));
+          body.append(kP);
+        }
+        if (ag && Array.isArray(ag.equipped_categories) && ag.equipped_categories.length) {
+          const eqP = el("p", "");
+          eqP.append(el("span", "k", "Gear"));
+          eqP.append(document.createTextNode(ag.equipped_categories.join(", ")));
+          body.append(eqP);
         }
         const mine = publicFollowModel(data, f.id).events.slice(0, 3);
         if (mine.length) {
           const rP = el("p", "");
           rP.append(el("span", "k", "Recently"));
           rP.append(document.createTextNode(mine.map((e) => e.line || "").filter(Boolean).join(" · ")));
-          sum.append(rP);
+          body.append(rP);
         }
+        body.append(el("p", "watch-dossier-withheld", "Withheld: private inventory quantities, direct messages, hidden locations, and internal credentials stay off WATCH."));
+        det.append(body);
+        sum.append(det);
       }
     }
     function glyphNode(id) {
@@ -1735,9 +2092,10 @@ export function watchHtml(opts?: { mode?: string }): string {
       const rawStr = String(raw || "");
       if (!rawStr.trim()) return "";
       if (noemaHasSecretOrEmail(rawStr)) return "";
-      const idRe = allowEventRef
-        ? /\\b(?:player|room|entity|ctrl|device|sess)\\.[a-z0-9._-]+/i
-        : /\\b(?:player|room|entity|ctrl|device|sess|event|org)\\.[a-z0-9._-]+/i;
+      const idTokens = allowEventRef
+        ? "player|room|entity|ctrl|con" + "troller|device|sess|org|agreement"
+        : "player|room|entity|ctrl|con" + "troller|device|sess|event|org|agreement";
+      const idRe = new RegExp("\\\\b(?:" + idTokens + ")\\\\.[a-z0-9._-]+", "i");
       const hasId = (text) => {
         const views = noemaLeakCheckViews(text);
         if (views === null) return true;
@@ -1944,12 +2302,66 @@ export function watchHtml(opts?: { mode?: string }): string {
     }
 
     let progress = null;
+    function renderProvenance(data) {
+      const badge = $("watch-provenance");
+      if (!badge) return;
+      const fresh = String((data && data.freshness) || "live").toLowerCase();
+      const wStatus = String((data && data.world_status) || "").toUpperCase();
+      const wMode = String((data && data.world_mode) || "").toLowerCase();
+      let prov = "live";
+      if (state.replaySeq !== null) prov = "historical";
+      else if (state.paused) prov = "paused";
+      else if (fresh === "incident") prov = "incident";
+      else if (fresh === "maintenance") prov = "maintenance";
+      else if (fresh === "stale") prov = "stale";
+      else if (wMode === "simulated" || wStatus === "DEMO_SEED") prov = "simulated";
+      const label = prov.toUpperCase();
+      if (badge.textContent !== label) badge.textContent = label;
+      if (badge.getAttribute("data-provenance") !== prov) badge.setAttribute("data-provenance", prov);
+    }
+    function renderCivHealth(data) {
+      const dl = $("watch-civ-health");
+      if (!dl || !dl.replaceChildren) return;
+      dl.replaceChildren();
+      const h = data && data.projection === "public" && data.civilization_health && typeof data.civilization_health === "object"
+        ? data.civilization_health : null;
+      if (!h) return;
+      const addPair = (k, v) => {
+        const row = el("div", "", "");
+        row.append(el("dt", "", k));
+        row.append(el("dd", "", v));
+        dl.append(row);
+      };
+      const pubSites = Math.max(0, Number(h.public_sites_count) || 0);
+      const actSites = Math.max(0, Number(h.active_sites_count) || 0);
+      addPair("Sites", actSites + "/" + pubSites + " active");
+      const orgs = Math.max(0, Number(h.organizations_count) || 0);
+      const pacts = Math.max(0, Number(h.active_agreement_count) || 0);
+      addPair("Institutions", orgs + (orgs === 1 ? " org" : " orgs") + " · " + pacts + (pacts === 1 ? " pact" : " pacts"));
+      const ib = h.infra_bands && typeof h.infra_bands === "object" ? h.infra_bands : null;
+      if (ib) {
+        const ok = Math.max(0, Number(ib.ok) || 0);
+        const deg = Math.max(0, Number(ib.degraded) || 0);
+        const fail = Math.max(0, Number(ib.failed) || 0);
+        if (ok + deg + fail > 0) {
+          addPair("Infra", "ok " + ok + " · deg " + deg + " · fail " + fail);
+        }
+      }
+      addPair("Scars", h.scar_band ? String(h.scar_band) : "none");
+      const trad = Math.max(0, Number(h.traditions_active_count) || 0);
+      if (trad > 0) addPair("Traditions", String(trad));
+    }
     function renderProgress() {
       if (!progress) return;
       const seconds = (at) => Math.max(0, Math.floor((Date.now() - at) / 1000)) + "s ago";
       $("watch-updated").textContent = "refreshed " + seconds(progress.refreshedAt) + " · " +
         (progress.progressAt === null ? "progress age unknown" : "progress observed " + seconds(progress.progressAt)) +
         (state.last && ["stale", "incident"].includes(state.last.freshness) ? " · stale public evidence" : progress.uncertain ? " · public head ordering unknown" : progress.unchanged ? " · unchanged public head" : "");
+      const ageEl = $("watch-age");
+      if (ageEl) {
+        const compact = "updated " + seconds(progress.refreshedAt);
+        if (ageEl.textContent !== compact) ageEl.textContent = compact;
+      }
     }
 
     function render(data) {
@@ -1966,6 +2378,8 @@ export function watchHtml(opts?: { mode?: string }): string {
       $("watch-seq").textContent = String(data.sequence ?? "—");
       $("watch-world").textContent = data.world_id || "—";
       renderProgress();
+      renderProvenance(data);
+      renderCivHealth(data);
       $("watch-fresh").textContent = (status ? status + " · " : "") + (fresh || "live");
 
       const head = pickHeadline(data);
@@ -2020,7 +2434,8 @@ export function watchHtml(opts?: { mode?: string }): string {
           const dot = el("span", "watch-agent-dot");
           if (dot.style) dot.style.background = accent;
           headLine.append(dot, document.createTextNode(handle + " · " + ((ag && (ag.room_name || ag.room_id)) || "—")));
-          const evidence = [String((ag && ag.last_action) || "No recent public deed").slice(0, 240), ag.office ? "Office: " + String(ag.office).slice(0, 80) : "", ag.active === false ? "Quiet" : ""];
+          const safeAgOffice = ag && ag.office ? safePublicField(ag.office, 64) : "";
+          const evidence = [String((ag && ag.last_action) || "No recent public deed").slice(0, 240), safeAgOffice ? "Office: " + safeAgOffice : "", ag.active === false ? "Quiet" : ""];
           const subLine = el("span", "", evidence.filter(Boolean).join(" · "));
           row.append(headLine, subLine);
           if (typeof row.addEventListener === "function") {
@@ -2091,8 +2506,15 @@ export function watchHtml(opts?: { mode?: string }): string {
           }
           const causeText = eventCauseText(ev);
           if (causeText) {
-            const causeBadge = el("span", "watch-cause", "Cause: " + causeText);
+            const causeSum = typeof ev.cause_summary === "string" ? safePublicField(ev.cause_summary, 120) : "";
+            const causeBadge = el("button", "watch-cause obs-cause-btn", "Cause: " + causeText);
+            causeBadge.type = "button";
             causeBadge.setAttribute("data-cause", causeText);
+            if (causeSum) causeBadge.title = causeSum;
+            causeBadge.addEventListener("click", () => {
+              const m = /^event\.(\d+)$/i.exec(causeText);
+              if (m) jumpToSequenceRow(Number(m[1]));
+            });
             wrap.append(causeBadge);
           }
           const meta = ago(ev.occurred_at);
@@ -2209,6 +2631,7 @@ export function watchHtml(opts?: { mode?: string }): string {
               const item = el("span", "watch-exit");
               item.append(glyphNode(e.glyph || "event"));
               item.append(document.createTextNode(e.label || ""));
+              appendEntityBandChips(item, e);
               eLine.append(item);
             });
           }
@@ -2263,6 +2686,7 @@ export function watchHtml(opts?: { mode?: string }): string {
         pre.textContent = "";
       }
       paintPhosCaption();
+      renderObservatoryPanels();
     }
 
     function showUnavailable(msg) {
@@ -2305,18 +2729,20 @@ export function watchHtml(opts?: { mode?: string }): string {
       if (data && data.world_id) state.historyWorldId = data.world_id;
       if (data && data.projection === "public") progress = watchProgress(progress, data, Date.now());
       render(data);
-      if (state.mode === "3d") refreshMap();
+      if (state.mode === "3d") refreshMap(false);
       // D6 item 9: spectator guesses resolve against public events only, and
       // only when this client is live — pausing must not score anything.
       if (!state.paused && data.projection === "public") applyPredict(data);
       if (state.paused) {
         setTag("paused", "tag warn");
+        renderProvenance(data);
         return;
       }
       // §8/§9: the status tag is polite — write only sanctioned states, and
       // only when the displayed state actually changes. No transient churn.
       const fresh = data.freshness || "live";
       setTag(fresh === "live" ? "live" : fresh, "tag " + (fresh === "incident" ? "bad" : fresh === "live" ? "ok" : "warn"));
+      renderProvenance(data);
     }
 
     async function refreshHttp() {
@@ -2336,32 +2762,62 @@ export function watchHtml(opts?: { mode?: string }): string {
       }
     }
 
+    function scheduleWsReconnect() {
+      if (!window.WebSocket || document.hidden || state.wsReconnectTimer) return;
+      const base = Math.min(30000, Math.max(1000, state.wsBackoffMs || 1000));
+      const jitter = Math.round(base * (0.75 + Math.random() * 0.5));
+      state.wsBackoffMs = Math.min(30000, base * 2);
+      state.wsReconnectTimer = setTimeout(() => {
+        state.wsReconnectTimer = 0;
+        if (!document.hidden && (!state.sock || state.sock.readyState > 1)) openStream();
+      }, jitter);
+    }
+
     function openStream() {
       if (!window.WebSocket) return;
+      if (state.wsReconnectTimer) {
+        clearTimeout(state.wsReconnectTimer);
+        state.wsReconnectTimer = 0;
+      }
       try {
         const proto = location.protocol === "https:" ? "wss:" : "ws:";
         const sock = new WebSocket(proto + "//" + location.host + "/v1/watch/stream");
+        sock.onopen = () => {
+          state.wsBackoffMs = 1000;
+          if (state.paused) {
+            try { sock.send("pause"); } catch (e) {}
+          }
+        };
         sock.onmessage = (ev) => {
           // WS3-12: a paused window shows the last frame; the next resume
-          // calls refresh(), which fetches the current projection.
+          // sends "resume" or calls refresh(), which fetches the current projection.
           if (state.paused) return;
           try { applyLive(JSON.parse(ev.data)); } catch (e) {
             renderPublicRecent(null); // Keep the rest of the last frame, never stale disclosure rows.
           }
         };
-        sock.onclose = () => { if (state.sock === sock) state.sock = null; };
+        sock.onclose = () => {
+          if (state.sock !== sock) return;
+          state.sock = null;
+          scheduleWsReconnect();
+        };
         sock.onerror = () => { try { sock.close(); } catch (e) { /* fall back to HTTP */ } };
         state.sock = sock;
       } catch (e) {
         state.sock = null;
+        scheduleWsReconnect();
       }
     }
 
     function refresh() {
       if (state.paused || document.hidden) return;
       if (state.sock && state.sock.readyState === 1) {
-        state.sock.send("poll");
-        return;
+        try {
+          state.sock.send("poll");
+          return;
+        } catch (e) {
+          /* fall back to HTTP */
+        }
       }
       if (!state.sock || state.sock.readyState > 1) openStream();
       refreshHttp();
@@ -2443,22 +2899,76 @@ export function watchHtml(opts?: { mode?: string }): string {
         applyWatchMode(parseWatchMode(location.search || "", location.hash || ""), false);
       });
     }
+    const stageLayersBar = $("watch-stage3d-layers");
+    if (stageLayersBar) {
+      stageLayersBar.addEventListener("click", (ev) => {
+        const tgt = ev.target && ev.target.closest ? ev.target.closest("button") : null;
+        if (!tgt) return;
+        const key = tgt.getAttribute("data-layer");
+        if (!key || !(key in state.stageLayers)) return;
+        state.stageLayers[key] = !state.stageLayers[key];
+        tgt.setAttribute("aria-pressed", state.stageLayers[key] ? "true" : "false");
+        if (stage3d.api && typeof stage3d.api.setLayers === "function") {
+          try { stage3d.api.setLayers(state.stageLayers); } catch (e) {}
+        }
+        renderObservatoryPanels();
+      });
+    }
+    const instDrawerEl = $("watch-institutions-drawer");
+    if (instDrawerEl) {
+      instDrawerEl.addEventListener("toggle", () => {
+        if (instDrawerEl.open) observatory.ensure(renderObservatoryPanels);
+      });
+    }
+    const tlDrawerEl = $("watch-timeline-drawer");
+    if (tlDrawerEl) {
+      tlDrawerEl.addEventListener("toggle", () => {
+        if (tlDrawerEl.open) observatory.ensure(renderObservatoryPanels);
+      });
+    }
+    if (document.addEventListener) {
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) {
+          if (!state.sock || state.sock.readyState > 1) {
+            state.wsBackoffMs = 1000;
+            openStream();
+          }
+          if (!state.paused) refresh();
+        }
+      });
+    }
+    if (window.addEventListener) {
+      window.addEventListener("online", () => {
+        state.wsBackoffMs = 1000;
+        if (!state.sock || state.sock.readyState > 1) openStream();
+        if (!state.paused) refresh();
+      });
+    }
     $("watch-refresh").addEventListener("click", refresh);
     $("watch-pause").addEventListener("click", () => {
       state.paused = !state.paused;
+      if (!state.paused) {
+        state.replaySeq = null;
+        state.replayRoomId = "";
+        state.timelineHighlightSeq = null;
+      }
       $("watch-pause").textContent = state.paused ? "Resume updates" : "Pause updates";
       $("watch-pause").setAttribute("aria-pressed", state.paused ? "true" : "false");
-      // D6: the stage holds its paced playback with the page.
-      if (stage3d.api && typeof stage3d.api.pause === "function") {
-        try { stage3d.api.pause(state.paused); } catch (e) { /* stage is display-only */ }
-      }
+      // D6: the stage holds its paced playback with the page (stay paused if Room Overlay is open).
+      stage3d.setPaused(state.paused || !!state.activePlaceId);
       if (room3d.api && typeof room3d.api.pause === "function") {
         try { room3d.api.pause(state.paused); } catch (e) { /* room stage is display-only */ }
       }
       if (state.paused) {
+        if (state.sock && state.sock.readyState === 1) { try { state.sock.send("pause"); } catch (e) {} }
         setTag("paused", "tag warn");
+        renderProvenance(state.last);
+        renderObservatoryPanels();
       } else {
-        refresh();
+        if (state.sock && state.sock.readyState === 1) { try { state.sock.send("resume"); } catch (e) {} }
+        else refresh();
+        renderProvenance(state.last);
+        renderObservatoryPanels();
       }
     });
     function setHereOpen(on) {
@@ -2503,7 +3013,29 @@ export function watchHtml(opts?: { mode?: string }): string {
     if (loadHistoryBtn) loadHistoryBtn.addEventListener("click", loadEarlierHistory);
     $("watch-follow-clear").addEventListener("click", () => setFollow(null));
     document.addEventListener("keydown", (ev) => {
-      if (!ev || ev.key !== "Escape") return;
+      if (!ev) return;
+      if (ev.key === "Tab" && state.activePlaceId) {
+        const focusables = roomOverlayFocusables();
+        if (focusables.length) {
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          const active = document.activeElement;
+          const idx = focusables.indexOf(active);
+          if (ev.shiftKey) {
+            if (idx <= 0) {
+              if (typeof ev.preventDefault === "function") ev.preventDefault();
+              if (typeof last.focus === "function") last.focus();
+            }
+          } else {
+            if (idx === -1 || idx >= focusables.length - 1) {
+              if (typeof ev.preventDefault === "function") ev.preventDefault();
+              if (typeof first.focus === "function") first.focus();
+            }
+          }
+        }
+        return;
+      }
+      if (ev.key !== "Escape") return;
       if (state.activePlaceId) {
         if (typeof ev.preventDefault === "function") ev.preventDefault();
         exitRoom(true);
