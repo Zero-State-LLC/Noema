@@ -115,6 +115,7 @@ export function roomOverlayHtml(): string {
       </div>
       <aside class="room-drawer" id="watch-room-drawer" aria-label="Room activity and details">
         <div class="room-drawer-inner">
+          <div id="watch-room-focus-log" hidden></div>
           <p class="room-drawer-desc" id="watch-room-desc"></p>
           <section class="room-drawer-sec" aria-labelledby="watch-room-agents-label">
             <h3 id="watch-room-agents-label">Present here</h3>
@@ -617,6 +618,9 @@ body.is-room-open{overflow:hidden}
   margin:0 0 .4rem;color:var(--faint);font:600 .64rem/1.2 var(--font-mono);
   letter-spacing:.12em;text-transform:uppercase;
 }
+.room-focus-log{padding:.65rem;border-radius:10px;border:1px solid var(--line-hot);background:var(--panel)}
+.room-focus-log h3{color:var(--ink);overflow-wrap:anywhere}
+.room-focus-log li,.room-focus-log .room-activity-meta span{overflow-wrap:anywhere;min-width:0}
 .room-agents-list{display:flex;flex-direction:column;gap:.35rem}
 .room-agent-card{
   width:100%;text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:.18rem;
@@ -716,6 +720,10 @@ body.is-room-open{overflow:hidden}
   .room-place-select{flex:0 1 11.5rem;max-width:12rem;min-width:8.5rem}
   .room3d-help{display:none}
   .room-drawer{left:.5rem;right:.5rem;top:auto;bottom:.5rem;width:auto;max-height:54vh}
+  @media (orientation:portrait){
+    .room-body{flex-direction:column}
+    .room-drawer{position:relative;inset:auto;flex:0 0 46%;min-height:0;max-height:none;border-radius:0}
+  }
 }
 @media(max-width:560px){
   .room-bar-left{width:100%;justify-content:space-between}

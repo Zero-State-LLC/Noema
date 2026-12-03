@@ -3224,6 +3224,9 @@ function mount(frame, opts) {
     );
     els.sort((a, b) => Number(b.dataset.priority || 0) - Number(a.dataset.priority || 0));
     const fr = frame.getBoundingClientRect();
+    const toolbar = frame.querySelector(".room-stage-ctrls")?.getBoundingClientRect();
+    const labelBottom = toolbar?.height && fr.height > toolbar.height + 90
+      ? Math.min(fr.bottom, toolbar.top) : fr.bottom;
     if (leaderSvg && fr.width > 10 && fr.height > 10) {
       leaderSvg.setAttribute("viewBox", `0 0 ${Math.round(fr.width)} ${Math.round(fr.height)}`);
     }
@@ -3233,7 +3236,10 @@ function mount(frame, opts) {
     if (labelMode !== "clean") {
       for (const st of agentStates.values()) {
         const head = new Vector3(0, 1.42, 0).applyMatrix4(st.root.matrixWorld).project(camera);
-        if (Math.abs(head.z) > 1 || Math.abs(head.x) > 1 || Math.abs(head.y) > 1) continue;
+        const outside = Math.abs(head.z) > 1 || Math.abs(head.x) > 1 || Math.abs(head.y) > 1;
+        // In close-up, avoid clamping unseen neighbors into a stack of edge labels.
+        st.labelEl.style.visibility = outside && followHandle && labelMode === "focus" ? "hidden" : "";
+        if (outside) continue;
         const x = (head.x + 1) * fr.width / 2;
         const y = (1 - head.y) * fr.height / 2;
         anchors.set(st.labelEl, { x, y, accent: hexCss(st.accent) });
@@ -3267,7 +3273,7 @@ function mount(frame, opts) {
         const minOx = (fr.left + 8) - base.left;
         const maxOx = (fr.right - 8) - base.right;
         const minOy = (fr.top + 8) - base.top;
-        const maxOy = (fr.bottom - 8) - base.bottom;
+        const maxOy = (labelBottom - 8) - base.bottom;
         if (minOx <= maxOx) ox = Math.max(minOx, Math.min(maxOx, ox));
         if (minOy <= maxOy) oy = Math.max(minOy, Math.min(maxOy, oy));
       }
@@ -3287,6 +3293,7 @@ function mount(frame, opts) {
       el.style.marginLeft = "";
       el.style.marginTop = "";
       const isSpeech = el.classList.contains("room3d-speech");
+      if (el.style.visibility === "hidden") continue;
       if (labelMode === "clean" && !isSpeech) continue;
       const base = el.getBoundingClientRect();
       if (base.width <= 0 || base.height <= 0) continue;

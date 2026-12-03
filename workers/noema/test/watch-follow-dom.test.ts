@@ -144,3 +144,36 @@ describe("WATCH follow in unsupported WebGL TEXT", () => {
     } finally { c.dom.window.close(); }
   }, 20000);
 });
+
+it("shows the followed resident's three latest public room entries including replies in text mode", async () => {
+  const c = await boot();
+  try {
+    const d = c.w.document;
+    const room_activity = [
+      { sequence: 2, actor_label: "Rivet", line: "Older entry" },
+      { sequence: 4, actor_label: "Rivet", line: "Fixed the pump" },
+      { sequence: 6, actor_label: "Sage", line: "Other activity" },
+      { sequence: 5, actor_label: "Sage", listener_label: "Rivet", kind: "speech", speech: "Thank you", occurred_at: 100000 },
+      { sequence: 3, actor_label: "Rivet", line: "Inspected the pump" },
+    ];
+    const update = async (items: any[], sequence: number) => {
+      c.setData({ ...frame(), sequence, rooms: [{ ...frame().rooms[0], room_activity: items }] });
+      await c.refresh();
+    };
+    await update(room_activity, 6);
+    d.querySelector("#watch-live-agents button").click();
+    const select = d.getElementById("watch-place-select");
+    select.value = "room.a";
+    select.dispatchEvent(new c.w.Event("change"));
+    const log = () => d.querySelector("#watch-room-text .room-focus-log");
+    expect(log().querySelectorAll("li")).toHaveLength(3);
+    expect(log().textContent).toContain("00:01:40 UTC");
+    expect(log().textContent).toMatch(/Thank you.*Fixed the pump.*Inspected the pump/);
+    expect(log().textContent).not.toMatch(/Other activity|Older entry/);
+    expect(d.querySelector("#watch-room-text").textContent).toContain("Other activity");
+    await update(room_activity.map(a => ({ ...a, actor_label: "Sage", listener_label: "" })), 7);
+    expect(log().textContent).toContain("No recent public activity for Rivet");
+    d.getElementById("watch-room-follow-chip").click();
+    expect(log()).toBeNull();
+  } finally { c.dom.window.close(); }
+}, 20000);
