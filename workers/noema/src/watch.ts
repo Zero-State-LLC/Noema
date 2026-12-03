@@ -913,6 +913,7 @@ export function watchHtml(opts?: { mode?: string }): string {
       if (root) root.hidden = true;
     }
     const observatory = {
+      retries: 0,
       loading: false,
       failed: false,
       ensure: function(cb) {
@@ -922,7 +923,7 @@ export function watchHtml(opts?: { mode?: string }): string {
         observatory.loading = true;
         const s = document.createElement("script");
         s.type = "module";
-        s.src = OBSERVATORY_SRC;
+        s.src = OBSERVATORY_SRC + (observatory.retries ? "&retry=" + observatory.retries : "");
         s.addEventListener("load", function() {
           observatory.loading = false;
           if (cb) cb();
@@ -3041,6 +3042,7 @@ export function watchHtml(opts?: { mode?: string }): string {
     const retryTools = $("watch-retry-tools");
     if (retryTools) retryTools.addEventListener("click", () => {
       if (!observatory.failed) return;
+      observatory.retries++;
       observatory.failed = false;
       $("watch-inspection-error").hidden = true;
       observatory.ensure();

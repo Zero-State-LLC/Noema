@@ -334,3 +334,31 @@ it("discards a late history page after resuming the same world", async () => {
     expect(byId("load-history").disabled).toBe(false);
   } finally { dom.window.close(); }
 });
+
+it("uses a distinct version-preserving module URL on each explicit inspection retry", async () => {
+  const { dom, w } = await bootWatch(async () => ({
+    ok: true, json: async () => ({
+      projection: "public", world_id: "world.test", sequence: 12, cycle: 3, freshness: "live",
+      rooms: [], players_present: 0, agents: [], organizations: [], recent_events: [],
+    }),
+  }));
+  try {
+    const d = w.document;
+    const drawer = d.getElementById("watch-timeline-drawer");
+    drawer.open = true;
+    drawer.dispatchEvent(new w.Event("toggle"));
+    const scripts = () => d.querySelectorAll('script[src*="watch-observatory.js"]');
+    const original = scripts()[0].src;
+    expect(original).toMatch(/watch-observatory\.js\?v=[a-f0-9]+$/);
+    for (let i = 1; i <= 2; i++) {
+      scripts()[i-1].dispatchEvent(new w.Event("error"));
+      expect(d.getElementById("watch-inspection-error").hidden).toBe(false);
+      d.getElementById("watch-retry-tools").click();
+      expect(scripts()[i].src).toBe(original + "&retry=" + i);
+      expect(d.getElementById("watch-inspection-error").hidden).toBe(true);
+    }
+    w.NoemaWatchObservatory = { renderTimeline: (host: HTMLElement) => { host.textContent = "Recovered"; } };
+    scripts()[2].dispatchEvent(new w.Event("load"));
+    expect(d.getElementById("watch-timeline-panel").textContent).toBe("Recovered");
+  } finally { dom.window.close(); }
+});
