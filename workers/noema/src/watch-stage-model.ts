@@ -25,6 +25,8 @@ export const STAGE_VENDOR_GZIP_BUDGET = 150 * 1024;
 export const STAGE_OVERVIEW_GZIP_BUDGET = 40 * 1024;
 /** D5 (amended): Full-Screen Place View chunk stays at or under 120 KiB gzip. */
 export const STAGE_ROOM_GZIP_BUDGET = 120 * 1024;
+/** M4: 4th lazy-loaded zero-Three.js Observatory chunk stays at or under 24 KiB gzip. */
+export const STAGE_OBSERVATORY_GZIP_BUDGET = 24 * 1024;
 /** World units per Phosphor layout grid step. */
 export const STAGE_SPACING = 4;
 /** D4: orbit stays between 20° and 70° from vertical. */
@@ -132,6 +134,15 @@ type LiveRoom = PhosphorRoom & {
   traces?: Array<{ text?: unknown } | null>;
   public_title_lines?: unknown[];
   public_focus_lines?: unknown[];
+  scar_band?: unknown;
+  scar_fossilized?: unknown;
+  pressure_band?: unknown;
+  protocol_band?: unknown;
+  market_band?: unknown;
+  crime_band?: unknown;
+  tradition_status?: unknown;
+  lore_state?: unknown;
+  entities?: Array<{ condition_band?: unknown; scar?: unknown } | null>;
 };
 
 /** A public event with the optional public text fields D6 reads. */
@@ -160,14 +171,64 @@ export type StageContext = {
 
 export type ScarBand = "" | "faint" | "marked" | "deep";
 export type LoadBand = "" | "low" | "moderate" | "high";
+export type MarketBand = "" | "stocked" | "sparse" | "empty";
+export type CrimeBand = "" | "detected" | "trace";
+export type TraditionBand = "" | "CUSTOM" | "TRADITION" | "DORMANT" | "REVIVED";
+export type LoreStateBand = "" | "forming" | "crystallized";
+export type InfraAlertBand = "" | "degraded" | "failed";
 export type StageBands = { scar: ScarBand; pressure: LoadBand; protocol: LoadBand };
 
 const SCAR_BANDS: ScarBand[] = ["faint", "marked", "deep"];
 const LOAD_BANDS: LoadBand[] = ["low", "moderate", "high"];
+const MARKET_BANDS: MarketBand[] = ["stocked", "sparse", "empty"];
+const CRIME_BANDS: CrimeBand[] = ["detected", "trace"];
+const LORE_STATES: LoreStateBand[] = ["forming", "crystallized"];
+const TRADITION_STATES: TraditionBand[] = ["CUSTOM", "TRADITION", "DORMANT", "REVIVED"];
 
 function bandOf<T extends string>(value: unknown, allowed: T[]): T | "" {
   const v = String(value ?? "").trim().toLowerCase();
   return (allowed as string[]).includes(v) ? (v as T) : "";
+}
+
+function upperBandOf<T extends string>(value: unknown, allowed: T[]): T | "" {
+  const v = String(value ?? "").trim().toUpperCase();
+  return (allowed as string[]).includes(v) ? (v as T) : "";
+}
+
+function infraAlertFromRoom(room: LiveRoom): InfraAlertBand {
+  const ents = Array.isArray(room.entities) ? room.entities : [];
+  let hasDegraded = false;
+  for (const e of ents) {
+    if (!e || e.scar === true) continue;
+    const cb = String(e.condition_band ?? "").trim().toLowerCase();
+    if (cb === "failed") return "failed";
+    if (cb === "degraded") hasDegraded = true;
+  }
+  return hasDegraded ? "degraded" : "";
+}
+
+export type StagePulseKind = "move" | "economic" | "disruption" | "other";
+
+export function stagePulseKind(projectionId?: string): StagePulseKind {
+  const pid = String(projectionId || "").trim().toLowerCase();
+  if (pid === "agent_move") return "move";
+  if (pid === "trade" || pid === "harvest" || pid === "production" || pid === "resource_change" || pid === "market_shift") {
+    return "economic";
+  }
+  if (
+    pid === "infrastructure_disrupted" ||
+    pid === "infrastructure" ||
+    pid === "contest_declared" ||
+    pid === "contest_resolved" ||
+    pid === "shortage" ||
+    pid === "world_pressure" ||
+    pid === "frontier_pressure" ||
+    pid === "crime_detected" ||
+    pid === "communication_disrupted"
+  ) {
+    return "disruption";
+  }
+  return "other";
 }
 
 /**
@@ -222,6 +283,12 @@ export type StageSite = {
   followed: boolean;
   major: boolean;
   bands: StageBands;
+  marketBand: MarketBand;
+  crimeBand: CrimeBand;
+  traditionStatus: TraditionBand;
+  loreState: LoreStateBand;
+  scarFossilized: boolean;
+  infraAlert: InfraAlertBand;
 };
 
 /**
@@ -354,6 +421,12 @@ export function buildStageModel(live: StageLive | null | undefined, ctx: StageCo
     const players = Math.max(0, Number(room.players_present) || 0);
     const handles = stageHandles(room);
     const tokens = handles.slice(0, 6).map((handle) => ({ handle, line: tokenLineFor(room, handle) }));
+    const mapBands = bandsById[n.room_id] || noBands;
+    const roomBands: StageBands = {
+      scar: bandOf(room.scar_band, SCAR_BANDS) || mapBands.scar,
+      pressure: bandOf(room.pressure_band, LOAD_BANDS) || mapBands.pressure,
+      protocol: bandOf(room.protocol_band, LOAD_BANDS) || mapBands.protocol,
+    };
     sites.push({
       id: n.room_id,
       name,
@@ -370,7 +443,13 @@ export function buildStageModel(live: StageLive | null | undefined, ctx: StageCo
       selected: !!ctx.selectedId && ctx.selectedId === n.room_id,
       followed: !!ctx.followRoomId && ctx.followRoomId === n.room_id,
       major: !!ctx.majorRoomId && ctx.majorRoomId === n.room_id,
-      bands: bandsById[n.room_id] || noBands,
+      bands: roomBands,
+      marketBand: bandOf(room.market_band, MARKET_BANDS),
+      crimeBand: bandOf(room.crime_band, CRIME_BANDS),
+      traditionStatus: upperBandOf(room.tradition_status, TRADITION_STATES),
+      loreState: bandOf(room.lore_state, LORE_STATES),
+      scarFossilized: room.scar_fossilized === true,
+      infraAlert: infraAlertFromRoom(room),
     });
   }
 

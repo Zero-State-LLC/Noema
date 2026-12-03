@@ -91,6 +91,6 @@ describe("WATCH Pass 4D: shaft feathering, edge-clamped labels, and compact Room
   it("clamps non-overlapping room labels inside the stage frame and keeps Room bar compact down to 560px", () => {
     expect(roomSrc).toContain("let [ox, oy] = clamp(base, 0, 0, maxShift);");
     expect(viewSrc).toContain("@media(max-width:560px)");
-    expect(viewSrc).toContain(".room-place-select{min-height:36px;height:36px;");
+    expect(viewSrc).toContain(".room-place-select{min-height:38px;height:38px;");
   });
 });

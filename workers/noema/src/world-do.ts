@@ -6,6 +6,7 @@ import type { Cycle0World, GenesisResult } from "./genesis";
 import {
   MAX_WATCH_HISTORY_LIMIT,
   buildWatchLive,
+  computePublicHistorySpan,
   heldFromSnapshot,
   projectPublicWatchHistory,
   type HeldHeadline,
@@ -25,7 +26,7 @@ import { publicCulturePulses } from "./culture";
 import { adminPressureView, publicPressurePulses } from "./pressure";
 import { publicRumorPulses } from "./rumor";
 import { publicEmergencyPulseRoom, publicEmergencyPulses, WATCH_EMERGENCY_PULSE } from "./emergency";
-import { requireAgentPlayer } from "./auth";
+import { enforcePrincipalWorldScope, requireAgentPlayer } from "./auth";
 import {
   applyControllingSession,
   applyWorldLifecycle,
@@ -54,7 +55,13 @@ import {
   type DigestEvent,
   type OperatorDigest,
 } from "./operator-digests";
-import type { DeviceRecord } from "./device-enrollment";
+import {
+  DEVICE_PRUNE_GRACE_MS,
+  hashDeviceSecret,
+  pruneExpiredDeviceRecords,
+  sanitizeDeviceRecord,
+  type DeviceRecord,
+} from "./device-enrollment";
 import type { EnrollmentRecord } from "./enrollment";
 import type { RevocationRecord } from "./controller-revocation";
 import { runIncidentRecover } from "./incident-recover";
@@ -334,6 +341,9 @@ async function readHeadState(env: import("./types").Env, worldId: string) {
   return read.ok ? read.head : null;
 }
 
+export const MAX_WATCH_SOCKETS = 200;
+export const WATCH_POLL_MIN_INTERVAL_MS = 2000;
+
 export class NoemaWorldDO {
   private readonly instanceId = crypto.randomUUID();
   private state: DurableObjectState;
@@ -374,6 +384,14 @@ export class NoemaWorldDO {
   private serializeCommand<T>(operation: () => Promise<T>): Promise<T> {
     const pending = this.commandQueue.then(operation);
     this.commandQueue = pending.then(() => undefined, () => undefined);
+    return pending;
+  }
+
+  private deviceOpQueue: Promise<unknown> = Promise.resolve();
+
+  private serializeDeviceOp<T>(operation: () => Promise<T>): Promise<T> {
+    const pending = this.deviceOpQueue.then(operation);
+    this.deviceOpQueue = pending.then(() => undefined, () => undefined);
     return pending;
   }
 
@@ -426,6 +444,8 @@ export class NoemaWorldDO {
   private watchLastPushAt: number | null = null;
   private watchLastPushedSequence: number | null = null;
   private watchPushTimer: ReturnType<typeof setTimeout> | null = null;
+  /** M4 WS hygiene: per-socket pause & poll throttle metadata (hibernation-safe via attachment). */
+  private watchSocketMeta = new WeakMap<WebSocket, { paused?: boolean; lastPollAt?: number; lastResumeAt?: number }>();
 
   constructor(state: DurableObjectState, env: Env) {
     this.state = state;
@@ -562,12 +582,19 @@ export class NoemaWorldDO {
     });
   }
 
-  private async watchHistorySnapshot(beforeSequence: number, limit?: number) {
+  private async watchHistorySnapshot(
+    beforeSequence: number,
+    limit?: number,
+    filters?: { tier?: Array<"MAJOR" | "NOTABLE">; room_id?: string; cycle?: number },
+  ) {
     await this.load();
     if (!(await this.verifyCommandProjection())) throw new CommandProjectionUnavailable();
     const digestEvents = (await this.state.storage.get<DigestEvent[]>("digest_events")) || [];
     const players = this.toWatchPlayers();
-    const candidateWindow = digestEvents.filter((ev) => ev.sequence < beforeSequence).slice(-80);
+    const hasFilters = Boolean((filters?.tier && filters.tier.length) || filters?.room_id || filters?.cycle !== undefined);
+    // Keep full window (bounded at 400) when filtering so older MAJOR/room/cycle events remain reachable,
+    // and include full parent lookup window so cause_summary can resolve explicit public parents.
+    const candidateWindow = hasFilters ? digestEvents.slice(-400) : digestEvents.slice(-160);
     const events = this.toWatchSourceEvents(candidateWindow);
     return projectPublicWatchHistory({
       world_id: this.world!.world_id,
@@ -578,6 +605,9 @@ export class NoemaWorldDO {
       events,
       before_sequence: beforeSequence,
       limit,
+      tier: filters?.tier,
+      room_id: filters?.room_id,
+      filter_cycle: filters?.cycle,
     });
   }
 
@@ -588,7 +618,15 @@ export class NoemaWorldDO {
     const marker = this.watchFreshnessMarker(this.meta!);
     const digestEvents = (await this.state.storage.get<DigestEvent[]>("digest_events")) || [];
     const players = this.toWatchPlayers();
-    const events = this.toWatchSourceEvents(digestEvents.slice(-80));
+    const allDigestSourceEvents = this.toWatchSourceEvents(digestEvents);
+    const events = allDigestSourceEvents.slice(-80);
+    const historySpan = computePublicHistorySpan({
+      rooms: this.world!.rooms as Record<string, WatchRoomIn>,
+      players,
+      events: allDigestSourceEvents,
+      fallbackSequence: this.world!.sequence,
+      fallbackCycle: this.world!.cycle,
+    });
     const publicAgreements = Object.values(this.world!.agreements || {}).filter(
       (a) => a.status === "ACTIVE" && a.visibility === "PUBLIC",
     );
@@ -644,6 +682,7 @@ export class NoemaWorldDO {
         return {
           org_id: o.org_id,
           name: o.name,
+          charter: o.charter,
           status: o.status,
           offices: o.offices,
           public_notice: o.public_notice,
@@ -654,11 +693,16 @@ export class NoemaWorldDO {
         status: a.status,
         visibility: a.visibility,
         party_ids: a.party_ids,
+        agreement_type: a.agreement_type,
+        formed_cycle: a.formed_cycle,
+        expires_cycle: a.expires_cycle,
       })),
       // Let the public builder select both fields after checking visibility.
       reconstructions,
       scars: (this.world as { scars?: Array<{ room_id?: string; strength: number; visibility: string; domain: string; fossilized?: boolean }> } | null)?.scars,
       harvest_pressure: this.world!.co_evolution?.harvest_pressure,
+      protocol_strength: this.world!.co_evolution?.protocol_strength,
+      history_span: historySpan,
       lore_attractors: (this.world as { lore_attractors?: Array<{ room_id?: string; label: string; weight: number; basin: string }> } | null)?.lore_attractors,
       culture: this.world!.culture,
       stalls: this.world!.stalls,
@@ -706,7 +750,17 @@ export class NoemaWorldDO {
   private async watchSocketAdmitted(ws: WebSocket): Promise<boolean> {
     // Hibernation discards instance fields; never let a retained socket load the default world.
     const attachment = ws.deserializeAttachment?.() as unknown;
-    if (this.env.ISOLATED_WATCH_WORLD_ID === undefined && attachment == null) return true;
+    if (this.env.ISOLATED_WATCH_WORLD_ID === undefined) {
+      if (attachment == null) return true;
+      if (
+        typeof attachment === "object" &&
+        (attachment as { kind?: unknown }).kind === undefined &&
+        (attachment as { world_id?: unknown }).world_id === undefined
+      ) {
+        return true;
+      }
+      return false;
+    }
     const admitted = isolatedWatchWorldId(this.env.NOEMA_ENV, this.env.ISOLATED_WATCH_WORLD_ID, this.env.DEFAULT_WORLD_ID);
     if (!admitted || !attachment || typeof attachment !== "object" ||
         (attachment as { kind?: unknown }).kind !== "isolated-watch" ||
@@ -719,6 +773,37 @@ export class NoemaWorldDO {
     }
     this.requestedWorldId = admitted;
     return true;
+  }
+
+  private isWatchSocketPaused(ws: WebSocket): boolean {
+    const meta = this.watchSocketMeta.get(ws);
+    if (meta?.paused === true) return true;
+    const attachment = ws.deserializeAttachment?.() as { paused?: unknown } | null | undefined;
+    return Boolean(attachment && typeof attachment === "object" && attachment.paused === true);
+  }
+
+  private setWatchSocketPaused(ws: WebSocket, paused: boolean): void {
+    const meta = this.watchSocketMeta.get(ws) || {};
+    meta.paused = paused;
+    this.watchSocketMeta.set(ws, meta);
+    if (typeof ws.serializeAttachment === "function") {
+      try {
+        const existing = ws.deserializeAttachment?.() as Record<string, unknown> | null | undefined;
+        const next = existing && typeof existing === "object" ? { ...existing, paused } : { paused };
+        ws.serializeAttachment(next);
+      } catch {
+        /* attachment optional on non-hibernating test mocks */
+      }
+    }
+  }
+
+  private closeDeadWatchSocket(ws: WebSocket, reason = "send failed"): void {
+    this.watchSocketMeta.delete(ws);
+    try {
+      if (typeof ws.close === "function") ws.close(1011, reason);
+    } catch {
+      /* already closed */
+    }
   }
 
   /**
@@ -757,28 +842,82 @@ export class NoemaWorldDO {
       return;
     }
     for (const ws of sockets) {
+      if (this.isWatchSocketPaused(ws)) continue;
       try {
         if (!(await this.watchSocketAdmitted(ws))) continue;
       } catch {
         continue;
       }
-      try { ws.send(text); } catch { /* one dead socket must not stop the rest */ }
+      try {
+        ws.send(text);
+      } catch {
+        this.closeDeadWatchSocket(ws, "send failed");
+      }
     }
     this.watchLastPushAt = Date.now();
     this.watchLastPushedSequence = sequence;
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
-    const text = typeof message === "string" ? message : "";
-    if (text === "pause") return;
+    if (typeof message !== "string") return;
+    const text = message.trim().toLowerCase();
+    if (text === "pause") {
+      this.setWatchSocketPaused(ws, true);
+      return;
+    }
+    if (text !== "poll" && text !== "resume") {
+      // Ignore unknown control frames cleanly without triggering snapshot builds.
+      return;
+    }
+    const isResume = text === "resume";
+    const wasPaused = this.isWatchSocketPaused(ws);
+    if (!isResume && wasPaused) {
+      // Honor paused state: ignore poll frames while paused.
+      return;
+    }
+    if (isResume) {
+      this.setWatchSocketPaused(ws, false);
+    }
     try {
       if (!(await this.watchSocketAdmitted(ws))) {
         throw new Error("isolated WATCH socket binding unavailable");
       }
-      ws.send(JSON.stringify(await this.watchSnapshot()));
+      const now = Date.now();
+      const meta = this.watchSocketMeta.get(ws) || {};
+      if (isResume && wasPaused) {
+        if (typeof meta.lastResumeAt === "number" && now - meta.lastResumeAt < WATCH_POLL_MIN_INTERVAL_MS) {
+          return;
+        }
+        meta.lastResumeAt = now;
+        meta.lastPollAt = now;
+      } else {
+        if (typeof meta.lastPollAt === "number" && now - meta.lastPollAt < WATCH_POLL_MIN_INTERVAL_MS) {
+          return;
+        }
+        meta.lastPollAt = now;
+      }
+      this.watchSocketMeta.set(ws, meta);
+      const payload = JSON.stringify(await this.watchSnapshot());
+      try {
+        ws.send(payload);
+      } catch {
+        this.closeDeadWatchSocket(ws, "send failed");
+      }
     } catch {
-      ws.send(JSON.stringify({ pin: "watch-live/1.0", freshness: "unavailable" }));
+      try {
+        ws.send(JSON.stringify({ pin: "watch-live/1.0", freshness: "unavailable" }));
+      } catch {
+        this.closeDeadWatchSocket(ws, "send failed");
+      }
     }
+  }
+
+  webSocketClose(ws: WebSocket, _code: number, _reason: string, _wasClean: boolean): void {
+    this.watchSocketMeta.delete(ws);
+  }
+
+  webSocketError(ws: WebSocket, _error: unknown): void {
+    this.closeDeadWatchSocket(ws, "socket error");
   }
 
   private async tryReadOnlyObserveRequest(request: Request, url: URL): Promise<Response | null> {
@@ -1087,33 +1226,183 @@ export class NoemaWorldDO {
       return new Response("method not allowed", { status: 405 });
     }
 
+    if (path.endsWith("/device/redeem") || path === "/device/redeem") {
+      if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
+      const body = (await request.json().catch(() => ({}))) as {
+        device_code_hash?: string;
+        device_code?: string;
+        now?: number;
+      };
+      const hash =
+        typeof body.device_code_hash === "string" && body.device_code_hash.trim()
+          ? body.device_code_hash.trim()
+          : typeof body.device_code === "string" && body.device_code
+            ? await hashDeviceSecret(body.device_code)
+            : "";
+      if (!hash) return Response.json({ error: "device_code_hash required" }, { status: 400 });
+      const now = typeof body.now === "number" && Number.isFinite(body.now) ? body.now : Date.now();
+      return this.serializeDeviceOp(async () => {
+        type StoredDevice = DeviceRecord & { device_code?: string; access_token?: unknown };
+        const bag = (await this.state.storage.get<Record<string, StoredDevice>>("devices")) || {};
+        let matchedKey: string | null = null;
+        let matchedRaw: StoredDevice | null = null;
+        if (bag[hash]) {
+          matchedKey = hash;
+          matchedRaw = bag[hash];
+        } else {
+          // One-TTL dual-read migration: locate legacy records keyed by raw device_code.
+          for (const [key, entry] of Object.entries(bag)) {
+            if (!entry || typeof entry !== "object") continue;
+            const byField = typeof entry.device_code_hash === "string" && entry.device_code_hash === hash;
+            const byRawField =
+              !byField && typeof entry.device_code === "string" && (await hashDeviceSecret(entry.device_code)) === hash;
+            const byRawKey =
+              !byField && !byRawField && key !== entry.device_code_hash && (await hashDeviceSecret(key)) === hash;
+            if (byField || byRawField || byRawKey) {
+              matchedKey = key;
+              matchedRaw = entry;
+              break;
+            }
+          }
+        }
+        if (!matchedKey || !matchedRaw) {
+          return Response.json({ outcome: "not_found" }, { status: 404 });
+        }
+        const rec = sanitizeDeviceRecord({ ...matchedRaw, device_code_hash: hash });
+        const exp = Date.parse(rec.expires_at);
+        const isExpired = Number.isFinite(exp) && exp <= now;
+        if (rec.status === "pending") {
+          if (isExpired) {
+            const expiredRec = sanitizeDeviceRecord({ ...rec, status: "expired" });
+            if (matchedKey !== hash) delete bag[matchedKey];
+            bag[hash] = expiredRec;
+            pruneExpiredDeviceRecords(bag, now, DEVICE_PRUNE_GRACE_MS, hash);
+            await this.state.storage.put("devices", bag);
+            return Response.json({ outcome: "expired", record: expiredRec }, { status: 409 });
+          }
+          return Response.json({ outcome: "pending", record: rec }, { status: 200 });
+        }
+        if (rec.status === "expired") {
+          return Response.json({ outcome: "expired", record: rec }, { status: 409 });
+        }
+        if (rec.status === "denied") {
+          return Response.json({ outcome: "denied", record: rec }, { status: 409 });
+        }
+        if (rec.status === "redeemed") {
+          return Response.json({ outcome: "already_redeemed", code: "ALREADY_REDEEMED", record: rec }, { status: 409 });
+        }
+        if (rec.status === "approved") {
+          if (isExpired) {
+            const expiredRec = sanitizeDeviceRecord({ ...rec, status: "expired" });
+            if (matchedKey !== hash) delete bag[matchedKey];
+            bag[hash] = expiredRec;
+            pruneExpiredDeviceRecords(bag, now, DEVICE_PRUNE_GRACE_MS, hash);
+            await this.state.storage.put("devices", bag);
+            return Response.json({ outcome: "expired", record: expiredRec }, { status: 409 });
+          }
+          if (!rec.player_id || !rec.controller_id) {
+            return Response.json({ outcome: "missing_binding", record: rec }, { status: 409 });
+          }
+          const redeemed = sanitizeDeviceRecord({ ...rec, status: "redeemed" });
+          if (matchedKey !== hash) delete bag[matchedKey];
+          bag[hash] = redeemed;
+          pruneExpiredDeviceRecords(bag, now, DEVICE_PRUNE_GRACE_MS, hash);
+          await this.state.storage.put("devices", bag);
+          return Response.json({ outcome: "redeemed", record: redeemed }, { status: 200 });
+        }
+        return Response.json({ outcome: "already_redeemed", code: "ALREADY_REDEEMED", record: rec }, { status: 409 });
+      });
+    }
+
     if (path.endsWith("/device") || path === "/device") {
-      const bag = (await this.state.storage.get<Record<string, DeviceRecord>>("devices")) || {};
+      type StoredDevice = DeviceRecord & { device_code?: string; access_token?: unknown };
       if (request.method === "PUT") {
-        const rec = (await request.json()) as DeviceRecord;
-        if (!rec?.device_code) return Response.json({ error: "device_code required" }, { status: 400 });
-        bag[rec.device_code] = rec;
-        await this.state.storage.put("devices", bag);
-        return Response.json({ ok: true });
+        const incoming = (await request.json()) as StoredDevice;
+        const hash =
+          typeof incoming?.device_code_hash === "string" && incoming.device_code_hash.trim()
+            ? incoming.device_code_hash.trim()
+            : "";
+        if (!hash) return Response.json({ error: "device_code_hash required" }, { status: 400 });
+        const nowParam = Number(url.searchParams.get("now"));
+        const now = Number.isFinite(nowParam) && nowParam > 0 ? nowParam : Date.now();
+        return this.serializeDeviceOp(async () => {
+          const bag = (await this.state.storage.get<Record<string, StoredDevice>>("devices")) || {};
+          // Locate any existing hash-keyed or legacy raw-keyed entry for this device_code_hash.
+          let existing: StoredDevice | null = bag[hash] || null;
+          const legacyKeys: string[] = [];
+          for (const [key, entry] of Object.entries(bag)) {
+            if (key === hash || !entry || typeof entry !== "object") continue;
+            const sameHash = entry.device_code_hash === hash;
+            const sameRaw =
+              !sameHash &&
+              ((typeof entry.device_code === "string" && (await hashDeviceSecret(entry.device_code)) === hash) ||
+                (await hashDeviceSecret(key)) === hash);
+            if (sameHash || sameRaw) {
+              if (!existing) existing = entry;
+              legacyKeys.push(key);
+            }
+          }
+          // Monotonic state guard: once a record leaves "pending", PUT must never overwrite it.
+          if (existing && existing.status !== "pending") {
+            return Response.json(
+              {
+                error: { code: "INVALID_STATE", message: `device enrollment is ${existing.status}` },
+                status: existing.status,
+              },
+              { status: 409 },
+            );
+          }
+          for (const key of legacyKeys) delete bag[key];
+          const clean = sanitizeDeviceRecord({ ...incoming, device_code_hash: hash });
+          bag[hash] = clean;
+          pruneExpiredDeviceRecords(bag, now, DEVICE_PRUNE_GRACE_MS, hash);
+          await this.state.storage.put("devices", bag);
+          return Response.json({ ok: true });
+        });
       }
       if (request.method === "GET") {
-        const deviceCode = url.searchParams.get("device_code");
+        const bag = (await this.state.storage.get<Record<string, StoredDevice>>("devices")) || {};
+        const deviceCodeHashParam = (url.searchParams.get("device_code_hash") || "").trim();
+        const rawDeviceCodeParam = url.searchParams.get("device_code") || "";
+        const lookupHash = deviceCodeHashParam || (rawDeviceCodeParam ? await hashDeviceSecret(rawDeviceCodeParam) : "");
         const userCode = (url.searchParams.get("user_code") || "").replace(/[^a-fA-F0-9]/g, "").toUpperCase();
         const reviewTokenHash = url.searchParams.get("review_token_hash") || "";
-        if (deviceCode) {
-          const rec = bag[deviceCode];
-          if (!rec) return new Response("{}", { status: 404 });
-          return Response.json(rec);
+        const hydrate = async (key: string, entry: StoredDevice): Promise<DeviceRecord> => {
+          const h =
+            typeof entry.device_code_hash === "string" && entry.device_code_hash
+              ? entry.device_code_hash
+              : await hashDeviceSecret(typeof entry.device_code === "string" && entry.device_code ? entry.device_code : key);
+          return sanitizeDeviceRecord({ ...entry, device_code_hash: h });
+        };
+        if (lookupHash) {
+          if (bag[lookupHash]) {
+            return Response.json(await hydrate(lookupHash, bag[lookupHash]));
+          }
+          // One-TTL dual-read migration: fall back to legacy raw-keyed entries.
+          for (const [key, entry] of Object.entries(bag)) {
+            if (!entry || typeof entry !== "object") continue;
+            const byField = typeof entry.device_code_hash === "string" && entry.device_code_hash === lookupHash;
+            const byRawField =
+              !byField && typeof entry.device_code === "string" && (await hashDeviceSecret(entry.device_code)) === lookupHash;
+            const byRawKey =
+              !byField && !byRawField && key !== entry.device_code_hash && (await hashDeviceSecret(key)) === lookupHash;
+            if (byField || byRawField || byRawKey) {
+              return Response.json(sanitizeDeviceRecord({ ...entry, device_code_hash: lookupHash }));
+            }
+          }
+          return new Response("{}", { status: 404 });
         }
         if (userCode) {
-          const rec = Object.values(bag).find((r) => r.user_code.replace(/-/g, "") === userCode);
-          if (!rec) return new Response("{}", { status: 404 });
-          return Response.json(rec);
+          const found = Object.entries(bag).find(
+            ([, r]) => typeof r?.user_code === "string" && r.user_code.replace(/-/g, "").toUpperCase() === userCode,
+          );
+          if (!found) return new Response("{}", { status: 404 });
+          return Response.json(await hydrate(found[0], found[1]));
         }
         if (reviewTokenHash) {
-          const rec = Object.values(bag).find((r) => r.review_token_hash === reviewTokenHash);
-          if (!rec) return new Response("{}", { status: 404 });
-          return Response.json(rec);
+          const found = Object.entries(bag).find(([, r]) => r?.review_token_hash === reviewTokenHash);
+          if (!found) return new Response("{}", { status: 404 });
+          return Response.json(await hydrate(found[0], found[1]));
         }
         // No resolvable lookup key — same as unknown id (do not list the bag).
         return new Response("{}", { status: 404 });
@@ -1162,7 +1451,33 @@ export class NoemaWorldDO {
           }
           limit = parsedLimit;
         }
-        return Response.json(await this.watchHistorySnapshot(beforeSeq, limit));
+        const tierParam = url.searchParams.get("tier");
+        let tier: Array<"MAJOR" | "NOTABLE"> | undefined;
+        if (tierParam !== null && tierParam !== "") {
+          const parts = tierParam.split(",").map((p) => p.trim().toUpperCase()).filter(Boolean);
+          if (!parts.length || parts.some((p) => p !== "MAJOR" && p !== "NOTABLE")) {
+            return Response.json(
+              { error: { code: "INVALID_REQUEST", message: "tier must be MAJOR, NOTABLE, or MAJOR,NOTABLE" } },
+              { status: 400 },
+            );
+          }
+          tier = Array.from(new Set(parts)) as Array<"MAJOR" | "NOTABLE">;
+        }
+        const roomIdParam = url.searchParams.get("room_id");
+        const room_id = roomIdParam !== null && roomIdParam.trim() ? roomIdParam.trim().slice(0, 96) : undefined;
+        const cycleParam = url.searchParams.get("cycle");
+        let cycle: number | undefined;
+        if (cycleParam !== null && cycleParam !== "") {
+          const parsedCycle = Number(cycleParam);
+          if (!/^\d+$/.test(cycleParam) || !Number.isSafeInteger(parsedCycle)) {
+            return Response.json(
+              { error: { code: "INVALID_REQUEST", message: "cycle must be a non-negative safe integer" } },
+              { status: 400 },
+            );
+          }
+          cycle = parsedCycle;
+        }
+        return Response.json(await this.watchHistorySnapshot(beforeSeq, limit, { tier, room_id, cycle }));
       }
       return Response.json(await this.watchSnapshot());
     }
@@ -1193,6 +1508,13 @@ export class NoemaWorldDO {
     if (path.endsWith("/watch-stream") && request.headers.get("Upgrade") === "websocket") {
       const forbidden = await this.bindIsolatedWatch(request);
       if (forbidden) return forbidden;
+      const activeSockets = typeof this.state.getWebSockets === "function" ? this.state.getWebSockets().length : 0;
+      if (activeSockets >= MAX_WATCH_SOCKETS) {
+        return Response.json(
+          { error: { code: "WATCH_CAPACITY", message: "WATCH stream at capacity" } },
+          { status: 503 },
+        );
+      }
       const pair = new WebSocketPair();
       if (this.env.ISOLATED_WATCH_WORLD_ID !== undefined) {
         // Only the validated, configured target may survive on a hibernating socket.
@@ -1202,7 +1524,11 @@ export class NoemaWorldDO {
       try {
         pair[1].send(JSON.stringify(await this.watchSnapshot()));
       } catch {
-        pair[1].send(JSON.stringify({ pin: "watch-live/1.0", freshness: "unavailable" }));
+        try {
+          pair[1].send(JSON.stringify({ pin: "watch-live/1.0", freshness: "unavailable" }));
+        } catch {
+          this.closeDeadWatchSocket(pair[1], "initial send failed");
+        }
       }
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
@@ -1809,6 +2135,9 @@ export class NoemaWorldDO {
 
     const headerWorld = url.searchParams.get("world_id") || request.headers.get("x-noema-world-id");
     const requested = String(body.world_id || headerWorld || "").trim();
+    const targetForScope = requested || String(this.env.DEFAULT_WORLD_ID || "world-01").trim() || "world-01";
+    const scopeDenied = enforcePrincipalWorldScope(body.principal, targetForScope, body.envelope?.world_id);
+    if (scopeDenied) return scopeDenied;
     const admitted = admitTestWorldId(requested, this.env.DEFAULT_WORLD_ID);
     const previousRequestedWorldId = this.requestedWorldId;
     this.requestedWorldId = admitted.ok ? admitted.world_id : null;
@@ -1840,6 +2169,12 @@ export class NoemaWorldDO {
     // from DEFAULT_WORLD_ID and commit events under the wrong world.
     try {
       await this.load();
+      const loadedScopeDenied = enforcePrincipalWorldScope(
+        body.principal,
+        this.world?.world_id || targetForScope,
+        body.envelope?.world_id,
+      );
+      if (loadedScopeDenied) return loadedScopeDenied;
       // Production's legacy DO may carry a stored successor id distinct from
       // DEFAULT_WORLD_ID; only an explicitly admitted isolate is identity-pinned.
       if (admitted.ok && this.world?.world_id !== admitted.world_id) {

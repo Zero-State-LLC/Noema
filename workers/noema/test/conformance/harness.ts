@@ -52,20 +52,102 @@ export function mockWorldDo(calls: DoCall[], watchBody?: Record<string, unknown>
               headers: { "content-type": "application/json" },
             });
           }
+          if (path.includes("/device/redeem")) {
+            const reqBody = init?.body ? (JSON.parse(String(init.body)) as { device_code_hash?: string; now?: number }) : {};
+            const hash = String(reqBody.device_code_hash || "");
+            const now = typeof reqBody.now === "number" ? reqBody.now : Date.now();
+            const rec = hash ? devices.get(hash) : undefined;
+            if (!rec) {
+              return new Response(JSON.stringify({ outcome: "not_found" }), {
+                status: 404,
+                headers: { "content-type": "application/json" },
+              });
+            }
+            const status = String(rec.status || "");
+            const exp = Date.parse(String(rec.expires_at || ""));
+            const isExpired = Number.isFinite(exp) && exp <= now;
+            if (status === "pending") {
+              if (isExpired) {
+                const next = { ...rec, status: "expired" };
+                devices.set(hash, next);
+                return new Response(JSON.stringify({ outcome: "expired", record: next }), {
+                  status: 409,
+                  headers: { "content-type": "application/json" },
+                });
+              }
+              return new Response(JSON.stringify({ outcome: "pending", record: rec }), {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              });
+            }
+            if (status === "expired" || (status === "approved" && isExpired)) {
+              const next = { ...rec, status: "expired" };
+              devices.set(hash, next);
+              return new Response(JSON.stringify({ outcome: "expired", record: next }), {
+                status: 409,
+                headers: { "content-type": "application/json" },
+              });
+            }
+            if (status === "denied") {
+              return new Response(JSON.stringify({ outcome: "denied", record: rec }), {
+                status: 409,
+                headers: { "content-type": "application/json" },
+              });
+            }
+            if (status === "redeemed") {
+              return new Response(JSON.stringify({ outcome: "already_redeemed", code: "ALREADY_REDEEMED", record: rec }), {
+                status: 409,
+                headers: { "content-type": "application/json" },
+              });
+            }
+            if (status === "approved") {
+              if (!rec.player_id || !rec.controller_id) {
+                return new Response(JSON.stringify({ outcome: "missing_binding", record: rec }), {
+                  status: 409,
+                  headers: { "content-type": "application/json" },
+                });
+              }
+              const next = { ...rec, status: "redeemed" };
+              devices.set(hash, next);
+              return new Response(JSON.stringify({ outcome: "redeemed", record: next }), {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              });
+            }
+            return new Response(JSON.stringify({ outcome: "already_redeemed", record: rec }), {
+              status: 409,
+              headers: { "content-type": "application/json" },
+            });
+          }
           if (path.includes("/device")) {
             const parsed = new URL(path, "https://do.local");
             if (method === "PUT" && init?.body) {
-              const rec = JSON.parse(String(init.body)) as { device_code?: string };
-              if (rec.device_code) devices.set(rec.device_code, rec as Record<string, unknown>);
+              const rec = JSON.parse(String(init.body)) as { device_code_hash?: string; status?: string };
+              if (rec.device_code_hash) {
+                const existing = devices.get(rec.device_code_hash);
+                if (existing && existing.status !== "pending") {
+                  return new Response(
+                    JSON.stringify({
+                      error: { code: "INVALID_STATE", message: `device enrollment is ${existing.status}` },
+                      status: existing.status,
+                    }),
+                    {
+                      status: 409,
+                      headers: { "content-type": "application/json" },
+                    },
+                  );
+                }
+                devices.set(rec.device_code_hash, rec as Record<string, unknown>);
+              }
               return new Response(JSON.stringify({ ok: true }), {
                 status: 200,
                 headers: { "content-type": "application/json" },
               });
             }
-            const deviceCode = parsed.searchParams.get("device_code");
+            const deviceCodeHash = parsed.searchParams.get("device_code_hash");
             const userCode = (parsed.searchParams.get("user_code") || "").replace(/[^a-fA-F0-9]/g, "").toUpperCase();
-            const rec = deviceCode
-              ? devices.get(deviceCode)
+            const rec = deviceCodeHash
+              ? devices.get(deviceCodeHash)
               : [...devices.values()].find(
                   (row) => String(row.user_code || "").replace(/-/g, "").toUpperCase() === userCode,
                 );
