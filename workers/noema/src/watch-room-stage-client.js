@@ -1,3 +1,4 @@
+import { arrivalPose, roomPositions } from "./watch-room-blocking.js";
 /**
  * WATCH Full-Screen Cutaway 3D Room Diorama Renderer (Noema-Specs specify/watch-single-3d-stage.md D7).
  * Lazy-loaded as /assets/watch-room-stage.js (sharing /assets/three-vendor.js) ONLY when a spectator
@@ -665,7 +666,6 @@ function mount(frame, opts) {
   // Live animation collections
   let roomAnimProps = [];
   let entityPositions = new Map();
-  let portalPositions = [];
   const agentStates = new Map(); // handle -> { root, x, z, tx, tz, yaw, tyaw, rig, labelObj, speechObj, vfx, accent }
   let activeVfx = [];
   let unnamedRigs = [];
@@ -831,7 +831,6 @@ function mount(frame, opts) {
     scene.add(roomGroup);
     roomAnimProps = [];
     entityPositions.clear();
-    portalPositions = [];
   }
 
   function clearDynamic() {
@@ -1845,7 +1844,6 @@ function mount(frame, opts) {
         pg.add(chip);
 
         g.add(pg);
-        portalPositions.push({ x: px, z: pz, edge });
       });
     }
   }
@@ -2833,7 +2831,7 @@ function mount(frame, opts) {
   }
 
   /** Sync live agents, smooth walking targets, nameplates, speech bubbles, and verb VFX. */
-  function syncAgentsAndActivity(live, room) {
+  function syncAgentsAndActivity(live, room, animateArrivals = false) {
     // Dispose transient VFX from previous update; preserve persistent agent positions for smooth walking!
     for (const v of activeVfx) {
       disposeGroup(v.group);
@@ -2883,15 +2881,13 @@ function mount(frame, opts) {
       }
     }
 
-    // Curated scenic standing spots inside the room (generously spaced >= 4.2 units so rigs & speech bubbles never crowd)
-    const plazaSpots = [
-      [-2.8, 2.6], [2.8, 1.4], [0.2, 4.4], [-4.4, 4.0],
-      [4.3, 3.8], [-3.2, -1.2], [3.4, -1.2], [0.0, 0.8],
-    ];
+    const reserve = roomPositions(entityPositions.values());
+    const ordered = [...agentStates.keys(), ...activeHandles.filter(h => !agentStates.has(h))];
+    let arrivalRank = 0;
     let speechRank = 0;
 
     // First pass: resolve target positions & build/update rigs
-    activeHandles.forEach((handle, idx) => {
+    ordered.forEach((handle, idx) => {
       const info = byHandle.get(handle) || {};
       const act = latestActByActor.get(handle) || null;
       const speechAct = latestSpeechByActor.get(handle) || null;
@@ -2899,24 +2895,10 @@ function mount(frame, opts) {
       const effTargetLabel = (act && act.target_label) || "";
       const targetEnt = effTargetLabel ? entityPositions.get(normKey(effTargetLabel)) : null;
 
-      let tx;
-      let tz;
-      let lookX = 0;
-      let lookZ = -1.6;
-      if (targetEnt) {
-        // Stand facing the target workstation from the camera-friendly side
-        const ang = (idx % 2 === 0 ? 0.65 : -0.65);
-        tx = Math.max(-HALF_W + 1.3, Math.min(HALF_W - 1.3, targetEnt.x + Math.sin(ang) * 1.35));
-        tz = Math.max(-HALF_D + 1.3, Math.min(HALF_D - 1.3, targetEnt.z + Math.cos(ang) * 1.35));
-        lookX = targetEnt.x;
-        lookZ = targetEnt.z;
-      } else {
-        const sp = plazaSpots[idx % plazaSpots.length];
-        tx = sp[0];
-        tz = sp[1];
-      }
-
       let st = agentStates.get(handle);
+      const [tx, tz] = reserve(targetEnt, st);
+      const lookX = targetEnt ? targetEnt.x : 0;
+      const lookZ = targetEnt ? targetEnt.z : -1.6;
       const isFollowed = !!followHandle && followHandle === handle;
       const eqCats = Array.isArray(info.equipped_categories) ? info.equipped_categories : [];
       if (!st) {
@@ -2926,10 +2908,7 @@ function mount(frame, opts) {
           rig.equipProps.weapon.visible = eqCats.includes("weapon");
           rig.equipProps.rig.visible = eqCats.includes("rig");
         }
-        // If newly arriving in an already-framed room, walk in smoothly from a portal edge!
-        const spawnPortal = framed && !reduce && portalPositions.length ? portalPositions[idx % portalPositions.length] : null;
-        const sx = spawnPortal ? spawnPortal.x * 0.85 : tx;
-        const sz = spawnPortal ? spawnPortal.z * 0.85 : tz;
+        const [sx, sz] = arrivalPose(tx, tz, animateArrivals, arrivalRank++);
         rig.root.position.set(sx, 0, sz);
         dynamicGroup.add(rig.root);
 
@@ -3072,7 +3051,7 @@ function mount(frame, opts) {
     unnamedRigs = [];
     const unnamed = Math.max(0, (room.players_present || 0) - activeHandles.length);
     for (let u = 0; u < Math.min(unnamed, 4); u++) {
-      const sp = plazaSpots[(activeHandles.length + u) % plazaSpots.length];
+      const sp = reserve(null, null);
       const rig = buildAutomatonRig("", false);
       rig.root.position.set(sp[0], 0, sp[1]);
       rig.root.rotation.y = Math.atan2(-sp[0], -1.6 - sp[1]);
@@ -3377,10 +3356,10 @@ function mount(frame, opts) {
         const dz = st.tz - st.z;
         const dist = Math.hypot(dx, dz);
         let walking = false;
-        if (dist > 0.04) {
+        if (dist > 0.0001) {
           walking = true;
           anyWalking = true;
-          const step = Math.min(dist, dt * 2.6);
+          const step = Math.min(dist, dt * Math.min(2.6, 0.48 + dist * 3.6));
           st.x += (dx / dist) * step;
           st.z += (dz / dist) * step;
           st.root.position.set(st.x, 0, st.z);
@@ -3532,7 +3511,7 @@ function mount(frame, opts) {
       shadowsDirty = true;
     }
 
-    syncAgentsAndActivity(live, room);
+    syncAgentsAndActivity(live, room, framed && !roomChanged && !reduce && !paused && live?.freshness === "live");
     shadowsDirty = true;
     declutterDirty = true;
 
