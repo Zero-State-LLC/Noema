@@ -468,6 +468,9 @@ body.is-room-open{overflow:hidden}
 .room-frame:focus-visible{outline:2px solid var(--color-border-focus,var(--color-state-active));outline-offset:-2px}
 .room-frame canvas{position:absolute;inset:0;display:block;width:100%;height:100%;touch-action:none}
 .room3d-labels{position:absolute;inset:0;z-index:2;pointer-events:none;overflow:hidden}
+/* CSS2D sets the overlay size in pixels. Never interpolate that size against
+   the new SVG viewBox, even for the shell's short reduced-motion transition. */
+.room3d-labels{transition-property:none}
 .room3d-leaders{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
 .room3d-help{
   position:absolute;left:.75rem;bottom:.75rem;z-index:3;margin:0;padding:.24rem .6rem;
