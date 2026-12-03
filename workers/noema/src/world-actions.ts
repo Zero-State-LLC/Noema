@@ -73,6 +73,7 @@ import {
   AGREEMENT_TERMINATE_COST,
   accessException,
   agreementBrokenLine,
+  agreementExpiresCycle,
   agreementTermsEqual,
   agreementWithdrawLine,
   allocateAgreementId,
@@ -83,6 +84,7 @@ import {
   expiredAgreements,
   firstMissedCommitmentClause,
   forbiddenByNonAggression,
+  hasPreferentialTrade,
   missedCommitments,
   normalizeAgreementTermsAndExpiry,
   parseAgreementReason,
@@ -205,6 +207,7 @@ import {
   signalQuarantineMessage,
 } from "./reputation";
 import {
+  captureBaseRegenRates,
   deepTimeCoEvolve,
   ensureDeepTime,
   inheritAtSuccession,
@@ -217,6 +220,7 @@ import {
   pushEvidenceFragment,
   ratchetOnAttest,
   ratchetOnOrgCreate,
+  recomputeEffectiveRegen,
   reconstructionFidelity,
   weakenScarsForReconstruction,
   type EvidenceFragment,
@@ -282,10 +286,19 @@ import {
 import {
   evaluateGovernanceDecision,
   governanceLines,
+  governanceTargetKey,
   parseGovernanceRule,
+  verifiedGovernanceConcurring,
   type GovernanceDecisionRecord,
 } from "./governance";
 import {
+  EMERGENCY_DURATION,
+  MAX_EMERGENCY_TEMPLATES_PER_ORG,
+  REPAIR_CONDITION_THRESHOLD,
+  TRADE_MAX_ENERGY,
+  TRADE_TREASURY_THRESHOLD,
+  WATCH_EMERGENCY_PULSE,
+  WATCH_EMERGENCY_TRADE_PULSE,
   allocateScopeId,
   canActivate,
   conditionHolds,
@@ -296,8 +309,8 @@ import {
   findEmergencyScope,
   publicEmergencyPulses,
   resolveEmergencyFor,
-  WATCH_EMERGENCY_PULSE,
   type EmergencyScope,
+  type EmergencyTemplate,
 } from "./emergency";
 import {
   activateEmergencySuccession,
@@ -406,6 +419,7 @@ import {
   REFINE_OUTPUT,
   applyItemWear,
   autoEquipIfSlotEmpty,
+  carriedItemBulk,
   computeContestEquipment,
   createCraftedItem,
   effectiveStorageCapacity,
@@ -523,17 +537,15 @@ async function coevolveAfterAction(w: WorldRuntime, principal: PlayerPrincipal, 
 
   // Co-evolve regen rates: heavy harvesting in a room slows recovery (resource depletion feedback)
   if (verb === "HARVEST" && room) {
-    const pressure = co.harvest_pressure[roomId] || 0;
-    const mod = Math.max(0.3, 1.0 - (pressure * 0.05));  // down to 30% regen under heavy use
+    captureBaseRegenRates(w, roomId);
     for (const e of room.entities || []) {
       if (e.stock_resource && typeof e.regen_rate === "number" && e.regen_rate > 0) {
         const key = e.entity_id;
         if (!co.regen_mod[key]) co.regen_mod[key] = 1.0;
         co.regen_mod[key] = Math.max(0.3, co.regen_mod[key] * 0.95);  // ratchet down
-        // Apply to entity for immediate effect on next regen tick
-        e.regen_rate = (e.regen_rate || 0) * (co.regen_mod[key] || 1.0);
       }
     }
+    recomputeEffectiveRegen(w, roomId);
   }
 
   // P1 Living Genesis: micro-genesis events triggered by sustained pressure
@@ -548,11 +560,15 @@ async function coevolveAfterAction(w: WorldRuntime, principal: PlayerPrincipal, 
         const before = e.max_stock;
         const grown = Math.min(MAX_NODE_STOCK, Math.floor(before * 1.15));
         if (grown <= before) continue;
+        captureBaseRegenRates(w, roomId);
         e.max_stock = grown;  // micro-evolution: capacity grows with demand/pressure
         e.last_evo_cycle = cycle;
         if (!co.regen_mod[e.entity_id]) co.regen_mod[e.entity_id] = 1.0;
-        // Slight regen boost as "learned" recovery (capped cleanly)
-        if (typeof e.regen_rate === "number" && Number.isFinite(e.regen_rate)) {
+        // Slight regen boost as "learned" recovery applied to base_regen_rate (capped cleanly)
+        if (typeof e.base_regen_rate === "number" && Number.isFinite(e.base_regen_rate) && e.base_regen_rate > 0) {
+          e.base_regen_rate = Math.min(MAX_NODE_STOCK, Math.round(e.base_regen_rate * 1.05 * 10000) / 10000);
+          recomputeEffectiveRegen(w, roomId);
+        } else if (typeof e.regen_rate === "number" && Number.isFinite(e.regen_rate)) {
           e.regen_rate = Math.min(MAX_NODE_STOCK, e.regen_rate * 1.05);
         }
         const lineage_id = `lineage.${e.entity_id}`;
@@ -578,10 +594,11 @@ async function coevolveAfterAction(w: WorldRuntime, principal: PlayerPrincipal, 
 
   // Slow natural recovery of pressure over cycles (co-evolution can rebound)
   if ((w.cycle || 0) % 5 === 0) {
+    captureBaseRegenRates(w);
     for (const rid of Object.keys(co.harvest_pressure)) {
       co.harvest_pressure[rid] = Math.max(0, (co.harvest_pressure[rid] || 0) * 0.8);
     }
-    // Gradual regen mod recovery
+    // Gradual regen mod recovery (effective regen_rate recomputed cleanly in deepTimeCoEvolve below)
     for (const k of Object.keys(co.regen_mod)) {
       co.regen_mod[k] = Math.min(1.0, (co.regen_mod[k] || 1.0) + 0.02);
     }
@@ -1114,7 +1131,8 @@ export function buildObservation(
       w.cycle,
     );
     const preferred = liveReliableToward(pl.trade_memory, p.player_id, w.cycle);
-    cautionToward[p.player_id] = hostile && !preferred;
+    const prefTrade = hasPreferentialTrade(w.agreements, principal.player_id, p.player_id);
+    cautionToward[p.player_id] = hostile && !preferred && !prefTrade;
   }
   // Display fallback does not establish retained physical co-location.
   const observerRoomId = existing?.entered && existing.room_id && w.rooms[existing.room_id]?.room_id === existing.room_id
@@ -1157,6 +1175,10 @@ export function buildObservation(
     stalls: w.stalls || {},
     crimeResidues: w.crime_residues,
     crimeDetections: w.crime_detections,
+    openContracts: Object.values(w.contracts || {}).filter((c) => c.status === "OPEN"),
+    scars: w.scars,
+    loreAttractors: w.lore_attractors,
+    evidenceFragments: w.evidence_fragments,
   });
   const affordances = rawAffordances.filter((a) => !isAdvisoryRuleDecisionAffordance(a));
   const available_actions = [
@@ -1653,13 +1675,17 @@ function moveTradeStorage(
   n: number,
   giverIsPack: boolean,
   receiverIsPack: boolean,
+  giverCap?: number,
+  giverItemBulk = 0,
 ): { ok: true } | { ok: false; code: "GIVER_NOT_CARRYING" | "RECEIVER_FULL" } {
   const amt = Math.max(0, Math.floor(n));
   if (amt <= 0) return { ok: true };
-  if (giverIsPack && receiverIsPack) return applyTradeStorage(giver, receiver, amt);
+  if (giverIsPack && receiverIsPack) return applyTradeStorage(giver, receiver, amt, giverCap, giverItemBulk);
   if (giverIsPack) {
-    if (!canConsumeCargo(giver.storage ?? 0, amt)) return { ok: false, code: "GIVER_NOT_CARRYING" };
-    consumeCargo(giver, amt);
+    if (!canConsumeCargo(giver.storage ?? 0, amt, 0, giverCap, giverItemBulk)) {
+      return { ok: false, code: "GIVER_NOT_CARRYING" };
+    }
+    consumeCargo(giver, amt, giverCap);
     receiver.storage = Math.max(0, Math.floor(receiver.storage ?? 0)) + amt;
     return { ok: true };
   }
@@ -2161,12 +2187,13 @@ export async function runCommittedCycleWorldOps(
     const gradesForLegacy = hasWornMaterialLots
       ? { ...(player.lot_grades || {}), storage: undefined }
       : player.lot_grades;
-    const spoiled = spoilWornLots(gradesForLegacy, player.budgets, player.lot_origins);
+    const cap = effectiveStorageCapacity(w.items, pid);
+    const pItemBulk = carriedItemBulk(w.items, pid);
+    const spoiled = spoilWornLots(gradesForLegacy, player.budgets, player.lot_origins, cap, pItemBulk);
     player.lot_grades = spoiled.grades;
     player.lot_origins = spoiled.origins;
     const extraSpoilLines: string[] = [...spoiled.lines];
     if (hasWornMaterialLots) {
-      const cap = effectiveStorageCapacity(w.items, pid);
       const matSpoil = spoilPersonalMaterialLots(player.material_lots, player.budgets, cap, false);
       player.material_lots = matSpoil.lots;
       extraSpoilLines.push(...matSpoil.lines);
@@ -3061,7 +3088,14 @@ async function applyWorldCommandOnce(
       await runCommittedCycleWorldOps(w, pushEvent, settleEv);
     }
     const locked = applyLockoutRest(pl.budgets);
-    if (!locked) applyCargoFuel(pl.budgets);
+    if (!locked) {
+      applyCargoFuel(
+        pl.budgets,
+        effectiveStorageCapacity(w.items, principal.player_id),
+        ENERGY_GRANT,
+        carriedItemBulk(w.items, principal.player_id),
+      );
+    }
     const spoilNote = (pl.spoil_lines || []).join(" ");
     const currentSpoilNote = committed ? spoilNote : "";
     const signedDelta = (delta: number) => delta < 0 ? `−${Math.abs(delta)}` : `+${delta}`;
@@ -3476,7 +3510,7 @@ async function applyWorldCommandOnce(
           held && (text === parent_claim_id || !text.trim())
             ? held.content
             : text;
-        const retell = resolveRetell(w.rumor, principal.player_id, parent_claim_id, retellText, w.cycle);
+        const retell = resolveRetell(w.rumor, principal.player_id, parent_claim_id, retellText, w.cycle, w.sequence);
         if (!retell.ok) {
           return failedAction(w, principal, request_id, "NOT_FOUND",
             "You do not hold that report.", "You do not hold that report.", "message");
@@ -3497,7 +3531,11 @@ async function applyWorldCommandOnce(
           parent_transmission_id: parentTx?.transmission_id,
         };
       } else {
-        const claim_id = allocateClaimId();
+        const normText = normalizeClaimText(text);
+        let claim_id = allocateClaimId(w.sequence, w.cycle, principal.player_id, normText);
+        for (let bump = 1; w.rumor.claims[claim_id]; bump++) {
+          claim_id = allocateClaimId(w.sequence, w.cycle, principal.player_id, `${normText}#${bump}`);
+        }
         const claim: ClaimRecord = {
           claim_id,
           originator_ref: principal.player_id,
@@ -3861,7 +3899,11 @@ async function applyWorldCommandOnce(
             stall.resources[asset.resource] += asset.amount;
             return fail(request_id, "FORBIDDEN", "Withdrawal would break 100% full reserve for open listings. Unlist first.");
           }
-          pl.budgets[asset.resource] = (pl.budgets[asset.resource] ?? 0) + asset.amount;
+          if (asset.resource === "influence") {
+            creditBoundedInfluence(pl.budgets, asset.amount, MAX_INFLUENCE);
+          } else {
+            pl.budgets[asset.resource] = (pl.budgets[asset.resource] ?? 0) + asset.amount;
+          }
           const ev = pushEvent("RESOURCE_TRANSFER", {
             transfer_id: `tx.withdraw.${w.sequence + 1}`,
             from_id: stall.stall_id,
@@ -4235,7 +4277,11 @@ async function applyWorldCommandOnce(
       // 2. Stall -> Buyer (offer_asset)
       if (listing.offer_asset.kind === "RESOURCE") {
         stall.resources[listing.offer_asset.resource] -= listing.offer_asset.amount;
-        pl.budgets[listing.offer_asset.resource] = (pl.budgets[listing.offer_asset.resource] ?? 0) + listing.offer_asset.amount;
+        if (listing.offer_asset.resource === "influence") {
+          creditBoundedInfluence(pl.budgets, listing.offer_asset.amount, MAX_INFLUENCE);
+        } else {
+          pl.budgets[listing.offer_asset.resource] = (pl.budgets[listing.offer_asset.resource] ?? 0) + listing.offer_asset.amount;
+        }
         const leg = pushEvent("RESOURCE_TRANSFER", {
           transfer_id: `tx.${tradeId}.offer`,
           from_id: stall.stall_id,
@@ -4416,8 +4462,9 @@ async function applyWorldCommandOnce(
         ? liveInstitutionReliableToward(w.organizations[actingPreview].institution_memory, counterparty_id, w.cycle)
         : liveReliableToward(pl.trade_memory, counterparty_id, w.cycle);
       const brokerKnown = brokerWaivesCaution(pl.practice, counterparty_id, w.cycle, activeFocusTrackIds(pl.focus));
-      const caution = tradeCautionCost(liveHostile, liveReliable || brokerKnown);
-      const tradeCost = { compute: caution.total_compute };
+      const prefTrade = !actingPreview && hasPreferentialTrade(w.agreements, principal.player_id, counterparty_id);
+      const caution = tradeCautionCost(liveHostile, liveReliable || brokerKnown || prefTrade);
+      const tradeCost = { compute: Math.max(0, caution.total_compute - (prefTrade ? 1 : 0)) };
       if (!canPay(pl.budgets, tradeCost)) {
         return fail(
           request_id,
@@ -4460,6 +4507,8 @@ async function applyWorldCommandOnce(
         }
       }
       const alreadyReserved = reservedCargoFor(w, principal.player_id);
+      const storageCap = effectiveStorageCapacity(w.items, principal.player_id);
+      const playerItemBulk = carriedItemBulk(w.items, principal.player_id);
       for (const [res, amt] of Object.entries(offered)) {
         if (res === "storage") {
           if (acting_for) {
@@ -4468,7 +4517,7 @@ async function applyWorldCommandOnce(
             }
             continue;
           }
-          if (!canConsumeCargo(source.storage ?? 0, amt, alreadyReserved)) {
+          if (!canConsumeCargo(source.storage ?? 0, amt, alreadyReserved, storageCap, playerItemBulk)) {
             return fail(request_id, "BUDGET_EXCEEDED", "You are not carrying that.");
           }
           continue;
@@ -4490,7 +4539,7 @@ async function applyWorldCommandOnce(
         if (key === "storage") {
           if (acting_for) {
             source.storage = (source.storage ?? 0) - amt;
-          } else if (!canConsumeCargo(source.storage ?? 0, amt, alreadyReserved)) {
+          } else if (!canConsumeCargo(source.storage ?? 0, amt, alreadyReserved, storageCap, playerItemBulk)) {
             return fail(request_id, "BUDGET_EXCEEDED", "You are not carrying that.");
           }
           reserved[res] = amt;
@@ -4552,11 +4601,11 @@ async function applyWorldCommandOnce(
         markQuarantine(w);
         return fail(request_id, "FORBIDDEN", quarantined);
       }
-      if (!canPay(pl.budgets, COSTS.TRADE)) {
-        return fail(request_id, "BUDGET_EXCEEDED", "You do not have enough compute.");
-      }
       const trade = w.trades[action.arguments.trade_id || ""];
       if (!trade || trade.status !== "OPEN") {
+        if (!canPay(pl.budgets, COSTS.TRADE)) {
+          return fail(request_id, "BUDGET_EXCEEDED", "You do not have enough compute.");
+        }
         return fail(request_id, "TRADE_FAILED", "Unknown or closed trade.");
       }
       const acceptActingFor = action.arguments.acting_for
@@ -4564,6 +4613,14 @@ async function applyWorldCommandOnce(
         : trade.counterparty_id.startsWith("org.")
           ? trade.counterparty_id
           : undefined;
+      const prefAccept =
+        !acceptActingFor &&
+        !trade.acting_for &&
+        hasPreferentialTrade(w.agreements, principal.player_id, trade.proposer_id);
+      const acceptCost = { compute: Math.max(0, (COSTS.TRADE.compute ?? 1) - (prefAccept ? 1 : 0)) };
+      if (!canPay(pl.budgets, acceptCost)) {
+        return fail(request_id, "BUDGET_EXCEEDED", "You do not have enough compute.");
+      }
       const acceptOfficeId = action.arguments.office_id ? String(action.arguments.office_id) : undefined;
       if (trade.counterparty_id.startsWith("org.")) {
         if (acceptActingFor !== trade.counterparty_id) {
@@ -4606,6 +4663,10 @@ async function applyWorldCommandOnce(
       }
       const payIsPack = !acceptActingFor;
       const propIsPack = !trade.acting_for;
+      const payCap = payIsPack ? effectiveStorageCapacity(w.items, principal.player_id) : undefined;
+      const payItemBulk = payIsPack ? carriedItemBulk(w.items, principal.player_id) : 0;
+      const propCap = propIsPack ? effectiveStorageCapacity(w.items, trade.proposer_id) : undefined;
+      const propItemBulk = propIsPack ? carriedItemBulk(w.items, trade.proposer_id) : 0;
       const previewPay = { storage: payFrom.storage };
       const previewProp = { storage: proposerDest.storage };
       if (trade.requested.storage) {
@@ -4615,27 +4676,33 @@ async function applyWorldCommandOnce(
           trade.requested.storage,
           payIsPack,
           propIsPack,
+          payCap,
+          payItemBulk,
         );
         if (!preview.ok) return tradeStorageFail(request_id, preview);
       }
       if (trade.offered.storage) {
         const preview = propIsPack
-          ? moveTradeStorage(previewProp, previewPay, trade.offered.storage, true, payIsPack)
+          ? moveTradeStorage(previewProp, previewPay, trade.offered.storage, true, payIsPack, propCap, propItemBulk)
           : creditTradeStorage(previewPay, trade.offered.storage, payIsPack);
         if (!preview.ok) return tradeStorageFail(request_id, preview);
       }
-      debit(pl.budgets, COSTS.TRADE);
+      debit(pl.budgets, acceptCost);
       for (const [res, amt] of Object.entries(trade.requested)) {
         const key = res as keyof Budgets;
         if (key === "storage") {
-          const moved = moveTradeStorage(payFrom, proposerDest, amt, payIsPack, propIsPack);
+          const moved = moveTradeStorage(payFrom, proposerDest, amt, payIsPack, propIsPack, payCap, payItemBulk);
           if (!moved.ok) return tradeStorageFail(request_id, moved);
           continue;
         }
         const incoming = !acceptActingFor ? pl.lot_grades?.[key] || "SOUND" : "SOUND";
         const incomingOrigin = !acceptActingFor ? pl.lot_origins?.[key] : undefined;
         payFrom[key] = (payFrom[key] ?? 0) - amt;
-        proposerDest[key] = (proposerDest[key] ?? 0) + amt;
+        if (key === "influence" && propIsPack) {
+          creditBoundedInfluence(proposerDest, amt, MAX_INFLUENCE);
+        } else {
+          proposerDest[key] = (proposerDest[key] ?? 0) + amt;
+        }
         if (!acceptActingFor) {
           pl.lot_grades = spendLot(pl.lot_grades, pl.budgets[key] ?? 0, key);
           pl.lot_origins = spendOrigin(pl.lot_origins, pl.budgets[key] ?? 0, key);
@@ -4650,12 +4717,16 @@ async function applyWorldCommandOnce(
         const key = res as keyof Budgets;
         if (key === "storage") {
           const moved = propIsPack
-            ? moveTradeStorage(proposerDest, receiveInto, amt, true, payIsPack)
+            ? moveTradeStorage(proposerDest, receiveInto, amt, true, payIsPack, propCap, propItemBulk)
             : creditTradeStorage(receiveInto, amt, payIsPack);
           if (!moved.ok) return tradeStorageFail(request_id, moved);
           continue;
         }
-        receiveInto[key] = (receiveInto[key] ?? 0) + amt;
+        if (key === "influence" && payIsPack) {
+          creditBoundedInfluence(receiveInto, amt, MAX_INFLUENCE);
+        } else {
+          receiveInto[key] = (receiveInto[key] ?? 0) + amt;
+        }
         if (receiveInto === pl.budgets) {
           pl.lot_grades = creditLot(
             pl.lot_grades,
@@ -5263,14 +5334,25 @@ async function applyWorldCommandOnce(
       const cost = withWorkshopStorage(COSTS.REMEDIATE, workshopStorageDiscount(roomEntities(room)));
       const cargoNeed = cost.storage || 0;
       const fuel = { ...cost, storage: undefined };
+      const storageCap = effectiveStorageCapacity(w.items, principal.player_id);
+      const playerItemBulk = carriedItemBulk(w.items, principal.player_id);
       if (!canPay(pl.budgets, fuel)) {
         return fail(request_id, "BUDGET_EXCEEDED", "You need energy 3 and compute 1 to remediate.");
       }
-      if (!canConsumeCargo(pl.budgets.storage ?? 0, cargoNeed, reservedCargoFor(w, principal.player_id))) {
+      if (!canConsumeCargo(pl.budgets.storage ?? 0, cargoNeed, reservedCargoFor(w, principal.player_id), storageCap, playerItemBulk)) {
         return fail(request_id, "BUDGET_EXCEEDED", "You do not have enough materials in hold to remediate.");
       }
       debit(pl.budgets, fuel);
-      consumeCargo(pl.budgets, cargoNeed);
+      if (cargoNeed > 0) {
+        const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
+        const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
+        pl.material_lots = consumeGenericCargoLots(reconciled, cargoNeed).lots;
+      }
+      consumeCargo(pl.budgets, cargoNeed, storageCap);
+      const remCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
+      pl.lot_grades = spendLot(pl.lot_grades, remCargo, "storage");
+      pl.lot_origins = spendOrigin(pl.lot_origins, remCargo, "storage");
+      captureBaseRegenRates(w as never, room.room_id);
       const before = scar.strength;
       scar.strength = Math.max(0, Math.round((scar.strength - 0.25) * 1000) / 1000);
       if (scar.strength < 0.05) {
@@ -5284,6 +5366,7 @@ async function applyWorldCommandOnce(
           co.regen_mod[e.entity_id] = Math.min(1.0, Math.round((curMod + 0.1) * 1000) / 1000);
         }
       }
+      recomputeEffectiveRegen(w as never, room.room_id);
       persistDeepTime(w as never);
       pushEvent("BUDGET_CONSUMED", { player_id: principal.player_id, cost_paid: cost, reason: "REMEDIATE" });
       const ev = pushEvent("ENTITY_UPDATE", {
@@ -5776,17 +5859,29 @@ async function applyWorldCommandOnce(
         });
         await settleEv(txEv);
       }
-      // Apply 8-cycle room access restriction on the crime's room.
+      // Apply 8-cycle room access restriction on the crime's room and emit canonical ACCESS_RESTRICTED.
       w.access_restrictions = w.access_restrictions || [];
       const restrictionId = deterministicId("restrict.sanction", det.detection_id, w.cycle);
+      const restrictionExpires = w.cycle + SANCTION_ROOM_RESTRICTION_CYCLES;
       w.access_restrictions.push({
         restriction_id: restrictionId,
         scope: "ROOM",
         mode: "DENY",
         applies_to: det.subject_id,
         room_id: det.room_id,
-        expires_cycle: w.cycle + SANCTION_ROOM_RESTRICTION_CYCLES,
+        expires_cycle: restrictionExpires,
       });
+      const restrictEv = pushEvent("ACCESS_RESTRICTED", {
+        restriction_id: restrictionId,
+        scope: "ROOM",
+        mode: "DENY",
+        applies_to: det.subject_id,
+        reason: "SANCTION",
+        expires_cycle: restrictionExpires,
+        authorized_by: officerOrg ? officerOrg.org_id : principal.player_id,
+        room_id: det.room_id,
+      });
+      await settleEv(restrictEv);
       // Record severity-scaled danger memory on sanctioner / institution.
       pl.danger_memory = creditDangerEvidence(pl.danger_memory, det.subject_id, det.detection_id, w.cycle, det.severity);
       if (officerOrg) {
@@ -6584,7 +6679,13 @@ async function applyWorldCommandOnce(
       }
       if (
         payFrom === pl.budgets &&
-        !canConsumeCargo(pl.budgets.storage ?? 0, cargoNeed, reservedCargoFor(w, principal.player_id), storageCap)
+        !canConsumeCargo(
+          pl.budgets.storage ?? 0,
+          cargoNeed,
+          reservedCargoFor(w, principal.player_id),
+          storageCap,
+          carriedItemBulk(w.items, principal.player_id),
+        )
       ) {
         return failedAction(w, principal, request_id, "BUDGET_EXCEEDED",
           "You do not have materials in hold.",
@@ -6767,7 +6868,11 @@ async function applyWorldCommandOnce(
       ) as keyof Budgets;
       const incoming = harvestGrade(entity.condition, Boolean(plasmaCutter));
       if (!fillsHoldOnly) {
-        pl.budgets[credited] = (pl.budgets[credited] ?? 0) + actualAmount;
+        if (credited === "influence") {
+          creditBoundedInfluence(pl.budgets, actualAmount, MAX_INFLUENCE);
+        } else {
+          pl.budgets[credited] = (pl.budgets[credited] ?? 0) + actualAmount;
+        }
       } else {
         const archetype = roomMaterialArchetype(room.room_id);
         pl.material_lots = creditMaterialLot(
@@ -6869,14 +6974,24 @@ async function applyWorldCommandOnce(
       const cost = COSTS.BUILD_CONTRIBUTE;
       const cargoNeed = cost.storage || 0;
       const fuel = { ...cost, storage: undefined };
+      const storageCap = effectiveStorageCapacity(w.items, principal.player_id);
+      const playerItemBulk = carriedItemBulk(w.items, principal.player_id);
       if (!canPay(pl.budgets, fuel)) {
         return fail(request_id, "BUDGET_EXCEEDED", "You need energy 2 and compute 1 to contribute.");
       }
-      if (!canConsumeCargo(pl.budgets.storage ?? 0, cargoNeed, reservedCargoFor(w, principal.player_id))) {
+      if (!canConsumeCargo(pl.budgets.storage ?? 0, cargoNeed, reservedCargoFor(w, principal.player_id), storageCap, playerItemBulk)) {
         return fail(request_id, "BUDGET_EXCEEDED", "You do not have materials in hold to contribute.");
       }
       debit(pl.budgets, fuel);
-      consumeCargo(pl.budgets, cargoNeed);
+      if (cargoNeed > 0) {
+        const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
+        const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
+        pl.material_lots = consumeGenericCargoLots(reconciled, cargoNeed).lots;
+      }
+      consumeCargo(pl.budgets, cargoNeed, storageCap);
+      const remCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
+      pl.lot_grades = spendLot(pl.lot_grades, remCargo, "storage");
+      pl.lot_origins = spendOrigin(pl.lot_origins, remCargo, "storage");
       const prevReady = target.ready_cycle ?? (w.cycle + 1);
       const nextReady = Math.max(w.cycle, prevReady - 1);
       target.ready_cycle = nextReady;
@@ -6952,12 +7067,14 @@ async function applyWorldCommandOnce(
       if (!canPay(pl.budgets, fuel)) {
         return fail(request_id, "BUDGET_EXCEEDED", "You do not have enough resources to construct.");
       }
+      const storageCap = effectiveStorageCapacity(w.items, principal.player_id);
+      const playerItemBulk = carriedItemBulk(w.items, principal.player_id);
       if (treasuryVault) {
         if ((treasuryVault.storage ?? 0) < cargoNeed) {
           return fail(request_id, "BUDGET_EXCEEDED", "The treasury cannot pay this build.");
         }
       } else if (
-        !canConsumeCargo(pl.budgets.storage ?? 0, cargoNeed, reservedCargoFor(w, principal.player_id))
+        !canConsumeCargo(pl.budgets.storage ?? 0, cargoNeed, reservedCargoFor(w, principal.player_id), storageCap, playerItemBulk)
       ) {
         return fail(request_id, "BUDGET_EXCEEDED", "You do not have materials in hold.");
       }
@@ -6965,14 +7082,23 @@ async function applyWorldCommandOnce(
       if (treasuryVault) {
         treasuryVault.storage = (treasuryVault.storage ?? 0) - cargoNeed;
       } else {
-        consumeCargo(pl.budgets, cargoNeed);
+        if (cargoNeed > 0) {
+          const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
+          const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
+          pl.material_lots = consumeGenericCargoLots(reconciled, cargoNeed).lots;
+        }
+        consumeCargo(pl.budgets, cargoNeed, storageCap);
       }
       if (storageNeed && !treasuryVault) {
-        const remaining = occupiedHold(pl.budgets.storage ?? 0);
+        const remaining = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
         pl.lot_grades = spendLot(pl.lot_grades, remaining, "storage");
         pl.lot_origins = spendOrigin(pl.lot_origins, remaining, "storage");
       }
-      const entity_id = allocateInfraId(classId);
+      let entity_id = allocateInfraId(classId, w.sequence, w.cycle, target.room_id);
+      const existingIds = new Set(roomEntities(target).map((e) => e.entity_id));
+      for (let bump = 1; existingIds.has(entity_id); bump++) {
+        entity_id = allocateInfraId(classId, w.sequence, w.cycle, `${target.room_id}#${bump}`);
+      }
       const label = constructLabel(classId);
       const builtOwner = treasuryOrgId ?? principal.player_id;
       const created: EntityRuntime = {
@@ -7108,7 +7234,7 @@ async function applyWorldCommandOnce(
       await settleEv(ev);
       const leaveScar = !isHiddenRoom(room) && !isInProgress(here);
       if (leaveScar) {
-        const scar = scarFromDismantle(classId);
+        const scar = scarFromDismantle(classId, w.sequence, w.cycle, here.entity_id);
         room.entities = [...roomEntities(room), scar];
         const scarEv = pushEvent("ENTITY_CREATE", {
           entity_id: scar.entity_id,
@@ -7162,16 +7288,23 @@ async function applyWorldCommandOnce(
       const cost = { ...UPGRADE_COST, storage: storageNeed || undefined };
       const cargoNeed = cost.storage || 0;
       const fuel = { ...cost, storage: undefined };
+      const storageCap = effectiveStorageCapacity(w.items, principal.player_id);
+      const playerItemBulk = carriedItemBulk(w.items, principal.player_id);
       if (!canPay(pl.budgets, fuel)) {
         return fail(request_id, "BUDGET_EXCEEDED", "You do not have enough resources to upgrade.");
       }
-      if (!canConsumeCargo(pl.budgets.storage ?? 0, cargoNeed, reservedCargoFor(w, principal.player_id))) {
+      if (!canConsumeCargo(pl.budgets.storage ?? 0, cargoNeed, reservedCargoFor(w, principal.player_id), storageCap, playerItemBulk)) {
         return fail(request_id, "BUDGET_EXCEEDED", "You do not have materials in hold.");
       }
       debit(pl.budgets, fuel);
-      consumeCargo(pl.budgets, cargoNeed);
+      if (cargoNeed > 0) {
+        const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
+        const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
+        pl.material_lots = consumeGenericCargoLots(reconciled, cargoNeed).lots;
+      }
+      consumeCargo(pl.budgets, cargoNeed, storageCap);
       if (storageNeed) {
-        const remaining = occupiedHold(pl.budgets.storage ?? 0);
+        const remaining = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
         pl.lot_grades = spendLot(pl.lot_grades, remaining, "storage");
         pl.lot_origins = spendOrigin(pl.lot_origins, remaining, "storage");
       }
@@ -7222,16 +7355,23 @@ async function applyWorldCommandOnce(
       const cost = { ...REPURPOSE_COST, storage: storageNeed || undefined };
       const cargoNeed = cost.storage || 0;
       const fuel = { ...cost, storage: undefined };
+      const storageCap = effectiveStorageCapacity(w.items, principal.player_id);
+      const playerItemBulk = carriedItemBulk(w.items, principal.player_id);
       if (!canPay(pl.budgets, fuel)) {
         return fail(request_id, "BUDGET_EXCEEDED", "You do not have enough resources to repurpose.");
       }
-      if (!canConsumeCargo(pl.budgets.storage ?? 0, cargoNeed, reservedCargoFor(w, principal.player_id))) {
+      if (!canConsumeCargo(pl.budgets.storage ?? 0, cargoNeed, reservedCargoFor(w, principal.player_id), storageCap, playerItemBulk)) {
         return fail(request_id, "BUDGET_EXCEEDED", "You do not have materials in hold.");
       }
       debit(pl.budgets, fuel);
-      consumeCargo(pl.budgets, cargoNeed);
+      if (cargoNeed > 0) {
+        const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
+        const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
+        pl.material_lots = consumeGenericCargoLots(reconciled, cargoNeed).lots;
+      }
+      consumeCargo(pl.budgets, cargoNeed, storageCap);
       if (storageNeed) {
-        const remaining = occupiedHold(pl.budgets.storage ?? 0);
+        const remaining = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
         pl.lot_grades = spendLot(pl.lot_grades, remaining, "storage");
         pl.lot_origins = spendOrigin(pl.lot_origins, remaining, "storage");
       }
@@ -7292,16 +7432,23 @@ async function applyWorldCommandOnce(
       const cost = { ...base, storage: storageNeed || undefined };
       const cargoNeed = cost.storage || 0;
       const fuel = { ...cost, storage: undefined };
+      const storageCap = effectiveStorageCapacity(w.items, principal.player_id);
+      const playerItemBulk = carriedItemBulk(w.items, principal.player_id);
       if (!canPay(pl.budgets, fuel)) {
         return fail(request_id, "BUDGET_EXCEEDED", "You do not have enough resources to restore.");
       }
-      if (!canConsumeCargo(pl.budgets.storage ?? 0, cargoNeed, reservedCargoFor(w, principal.player_id))) {
+      if (!canConsumeCargo(pl.budgets.storage ?? 0, cargoNeed, reservedCargoFor(w, principal.player_id), storageCap, playerItemBulk)) {
         return fail(request_id, "BUDGET_EXCEEDED", "You do not have materials in hold.");
       }
       debit(pl.budgets, fuel);
-      consumeCargo(pl.budgets, cargoNeed);
+      if (cargoNeed > 0) {
+        const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
+        const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
+        pl.material_lots = consumeGenericCargoLots(reconciled, cargoNeed).lots;
+      }
+      consumeCargo(pl.budgets, cargoNeed, storageCap);
       if (storageNeed) {
-        const remaining = occupiedHold(pl.budgets.storage ?? 0);
+        const remaining = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
         pl.lot_grades = spendLot(pl.lot_grades, remaining, "storage");
         pl.lot_origins = spendOrigin(pl.lot_origins, remaining, "storage");
       }
@@ -8090,7 +8237,11 @@ function releaseTradeReserve(w: WorldRuntime, trade: OpenTrade): void {
   if (dest) {
     for (const [res, amt] of Object.entries(trade.reserved || {})) {
       if (res === "storage" && !trade.acting_for) continue;
-      dest[res as keyof Budgets] = (dest[res as keyof Budgets] ?? 0) + amt;
+      if (res === "influence" && !trade.acting_for) {
+        creditBoundedInfluence(dest, amt, MAX_INFLUENCE);
+      } else {
+        dest[res as keyof Budgets] = (dest[res as keyof Budgets] ?? 0) + amt;
+      }
     }
   }
   trade.reserved = {};
@@ -8149,10 +8300,14 @@ function reserveStake(budgets: Budgets, stake: StakeMap): void {
   }
 }
 
-function releaseStake(budgets: Budgets | undefined, stake: StakeMap): void {
+function releaseStake(budgets: Budgets | undefined, stake: StakeMap, clampPlayerInfluence = true): void {
   if (!budgets) return;
   for (const [k, amt] of Object.entries(stake)) {
-    budgets[k as keyof Budgets] = (budgets[k as keyof Budgets] ?? 0) + amt;
+    if (k === "influence" && clampPlayerInfluence) {
+      creditBoundedInfluence(budgets, amt, MAX_INFLUENCE);
+    } else {
+      budgets[k as keyof Budgets] = (budgets[k as keyof Budgets] ?? 0) + amt;
+    }
   }
 }
 
@@ -8261,6 +8416,13 @@ async function applyAgreementForm(
   );
   const hasCustomTerms = args.terms !== undefined || args.expires_cycle !== undefined;
   if (offered) {
+    const offeredExp = agreementExpiresCycle(offered);
+    if (typeof offeredExp === "number" && offeredExp <= w.cycle) {
+      offered.status = "EXPIRED";
+      offered.closed_cycle = w.cycle;
+      offered.outcome_reason = "EXPIRED";
+      return fail(request_id, "FORM_FORBIDDEN", "Offer deadline has already passed.");
+    }
     if (hasCustomTerms) {
       const checkTerms = normalizeAgreementTermsAndExpiry(
         typ,
@@ -8272,13 +8434,6 @@ async function applyAgreementForm(
       if (!agreementTermsEqual(offered, checkTerms.terms, checkTerms.expires_cycle)) {
         return fail(request_id, "FORM_FORBIDDEN", "Accepted agreement terms must match the offer.");
       }
-    }
-    const offeredExp =
-      typeof offered.expires_cycle === "number"
-        ? offered.expires_cycle
-        : offered.terms?.machine?.expires_cycle;
-    if (typeof offeredExp === "number" && w.cycle > offeredExp) {
-      return fail(request_id, "FORM_FORBIDDEN", "Offer deadline has already passed.");
     }
     debit(pl.budgets, AGREEMENT_FORM_COST);
     offered.status = "ACTIVE";
@@ -8328,7 +8483,14 @@ async function applyAgreementForm(
       samePair(a.party_ids, principal.player_id, otherId),
   );
   if (existingOffer) {
-    return fail(request_id, "NOT_ADDRESSABLE", "You already offered that agreement.");
+    const existingExp = agreementExpiresCycle(existingOffer);
+    if (typeof existingExp === "number" && existingExp <= w.cycle) {
+      existingOffer.status = "EXPIRED";
+      existingOffer.closed_cycle = w.cycle;
+      existingOffer.outcome_reason = "EXPIRED";
+    } else {
+      return fail(request_id, "NOT_ADDRESSABLE", "You already offered that agreement.");
+    }
   }
   const parsedTerms = normalizeAgreementTermsAndExpiry(
     typ,
@@ -8724,17 +8886,44 @@ async function applyContestDeclare(
     seed_stream_id,
   });
   await settleEv(ev);
-  for (const agr of forbiddenByNonAggression(w.agreements, principal.player_id, form)) {
-    await emitAgreementBroken(
-      w,
-      agr,
-      principal.player_id,
-      "VIOLATION",
-      "CONTEST_VIOLATION",
-      AGREEMENT_CONTEST_BREACH_INFLUENCE_PENALTY,
-      pushEvent,
-      settleEv,
-    );
+  const declaredTargetEnt =
+    target.target.kind === "ENTITY" ? findEntity(room, target.target.entity_id) : null;
+  const declaredCounterparty =
+    args.defender_id ||
+    (target.target.kind === "HOLDING"
+      ? target.target.holder_id
+      : target.target.kind === "AGENT"
+        ? target.target.agent_id
+        : declaredTargetEnt?.owner_id);
+  const declaredCounterpartyIds = declaredCounterparty
+    ? declaredCounterparty.startsWith("org.")
+      ? (w.organizations[declaredCounterparty]?.members || [])
+          .map((m) => m.agent_id)
+          .filter((id) => id !== principal.player_id)
+      : declaredCounterparty
+    : undefined;
+  const breachedNA = declaredCounterpartyIds
+    ? forbiddenByNonAggression(
+        w.agreements,
+        principal.player_id,
+        form,
+        declaredCounterpartyIds,
+      )
+    : [];
+  if (breachedNA.length > 0) {
+    w.contests[contest_id].violated_non_aggression = true;
+    for (const agr of breachedNA) {
+      await emitAgreementBroken(
+        w,
+        agr,
+        principal.player_id,
+        "VIOLATION",
+        "CONTEST_VIOLATION",
+        AGREEMENT_CONTEST_BREACH_INFLUENCE_PENALTY,
+        pushEvent,
+        settleEv,
+      );
+    }
   }
   const result = success(
     w,
@@ -8865,6 +9054,7 @@ async function applyContestWithdraw(
     releaseStake(
       contestStakeBudgets(w, contest.defender_id, contest.defender_acting_for),
       contest.defender_stake,
+      !contest.defender_acting_for,
     );
   }
   contest.status = "CLOSED";
@@ -9174,7 +9364,81 @@ async function applyEmergencyCommand(
 ): Promise<CommandResult> {
   const op = args.operation;
   if (op === "ORG_EMERGENCY_DEFINE") {
-    return fail(request_id, "FORBIDDEN", "Use the institution's predeclared emergency templates.");
+    const org_id = String(args.org_id || "").trim();
+    const org = w.organizations[org_id];
+    if (!org || org.status !== "ACTIVE") return fail(request_id, "NOT_FOUND", "Organization not found.");
+    if (!isOrgOfficer(org, principal.player_id)) {
+      return fail(request_id, "FORBIDDEN", "Only a founder or officer may define an emergency template.");
+    }
+    org.emergency_templates = org.emergency_templates?.length ? org.emergency_templates : defaultEmergencyTemplates();
+    if (org.emergency_templates.length >= MAX_EMERGENCY_TEMPLATES_PER_ORG) {
+      return fail(request_id, "FORBIDDEN", "This institution already has the maximum number of emergency templates.");
+    }
+    const capability = args.capability === "TRADE" ? "TRADE" : "REPAIR";
+    const duration = Math.max(
+      1,
+      Math.min(EMERGENCY_DURATION, Math.floor(Number(args.duration_cycles ?? EMERGENCY_DURATION))),
+    );
+    const threshold =
+      capability === "REPAIR"
+        ? Math.max(1, Math.min(50, Math.floor(Number(args.threshold ?? REPAIR_CONDITION_THRESHOLD))))
+        : Math.max(1, Math.min(20, Math.floor(Number(args.threshold ?? TRADE_TREASURY_THRESHOLD))));
+    const rawTid = String(args.template_id || "").trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "");
+    let template_id =
+      rawTid && rawTid.startsWith("emrule.")
+        ? rawTid.slice(0, 48)
+        : deterministicId(`emrule.${capability.toLowerCase()}`, org.org_id, w.cycle, w.sequence, threshold, duration);
+    if (org.emergency_templates.some((t) => t.template_id === template_id)) {
+      return fail(request_id, "FORBIDDEN", "An emergency template with that id already exists.");
+    }
+    if (!canPay(pl.budgets, COSTS.ORG_OFFICE_ACT)) {
+      return fail(request_id, "BUDGET_EXCEEDED", "You need compute 1.");
+    }
+    debit(pl.budgets, COSTS.ORG_OFFICE_ACT);
+    const tpl: EmergencyTemplate =
+      capability === "REPAIR"
+        ? {
+            template_id,
+            source_profiles: ["GRANT_ACCESS", "OPERATE_NAMED_ASSET"],
+            capability: "REPAIR",
+            condition: { kind: "ASSET_CONDITION_LT", threshold },
+            duration_cycles: duration,
+          }
+        : {
+            template_id,
+            source_profiles: ["GRANT_ACCESS", "OPERATE_RESOURCE_ACCOUNT"],
+            capability: "TRADE",
+            condition: { kind: "TREASURY_LT", resource: "energy", threshold },
+            duration_cycles: duration,
+            max_spend: { energy: TRADE_MAX_ENERGY },
+          };
+    org.emergency_templates.push(tpl);
+    pushEvent("BUDGET_CONSUMED", {
+      player_id: principal.player_id,
+      cost_paid: COSTS.ORG_OFFICE_ACT,
+      reason: "ORG_EMERGENCY_DEFINE",
+    });
+    const ev = pushEvent("ENTITY_UPDATE", {
+      entity_id: org.org_id,
+      set: {
+        emergency_template_id: tpl.template_id,
+        emergency_capability: tpl.capability,
+        institution_id: org.org_id,
+        office_kind: "EMERGENCY_TEMPLATE",
+      },
+      unset: [],
+    });
+    await settleEv(ev);
+    const result = success(
+      w,
+      principal,
+      request_id,
+      events,
+      `Emergency template ${tpl.template_id} defined for ${org.name}.`,
+      false,
+    );
+    w.seen_idempotency[idem] = result;
+    return result;
   }
   if (op === "ORG_EMERGENCY_ACTIVATE") {
     const org_id = String(args.org_id || "").trim();
@@ -9216,8 +9480,13 @@ async function applyEmergencyCommand(
       return fail(request_id, "BUDGET_EXCEEDED", "You need compute 1.");
     }
     debit(pl.budgets, COSTS.ORG_OFFICE_ACT);
+    let scopeId = allocateScopeId(org.org_id, template.template_id, target_ref, w.cycle, w.sequence);
+    const existingScopeIds = new Set(org.emergency_scopes.map((s) => s.scope_id));
+    for (let bump = 1; existingScopeIds.has(scopeId); bump++) {
+      scopeId = allocateScopeId(org.org_id, template.template_id, `${target_ref}#${bump}`, w.cycle, w.sequence);
+    }
     const scope: EmergencyScope = {
-      scope_id: allocateScopeId(),
+      scope_id: scopeId,
       template_id: template.template_id,
       institution_id: org.org_id,
       holder_player_id: holder,
@@ -9232,7 +9501,8 @@ async function applyEmergencyCommand(
       spent: {},
     };
     org.emergency_scopes.push(scope);
-    noteInstitutionPulse(w, WATCH_EMERGENCY_PULSE, publicRoomForEntityAct(w, target_ref, pl.room_id));
+    const pulseText = scope.capability === "TRADE" ? WATCH_EMERGENCY_TRADE_PULSE : WATCH_EMERGENCY_PULSE;
+    noteInstitutionPulse(w, pulseText, publicRoomForEntityAct(w, target_ref, pl.room_id));
     pushEvent("BUDGET_CONSUMED", {
       player_id: principal.player_id,
       cost_paid: COSTS.ORG_OFFICE_ACT,
@@ -9629,6 +9899,7 @@ async function applyOfficeCommand(
       const req = args.rule_decision as {
         target?: { object_id?: string; room_id?: string; member_id?: string };
         concurring?: number;
+        concur?: boolean;
       };
       // Every office this player occupies here; the rule's decision.offices
       // decides which of them count.
@@ -9638,13 +9909,92 @@ async function applyOfficeCommand(
       const vacant = Object.values(org.offices || {})
         .filter((o) => o.status === "VACANT")
         .map((o) => o.office_id);
+      const targetObj = req?.target || {};
+      const verified = verifiedGovernanceConcurring({
+        rule: org.governance_rule,
+        org,
+        actingOffices: acting,
+        target: targetObj,
+        storedConcurrences: org.governance_concurrences,
+        requestedConcurring: req?.concurring,
+      });
+      const targetKey = governanceTargetKey(targetObj);
+      const quorumNeed = Math.max(1, Number(org.governance_rule?.decision?.quorum || 1));
+
+      // Allow a deciding officeholder to record a server-verified concurrence toward quorum > 1.
+      if (req?.concur === true && org.governance_rule?.published && verified.count < quorumNeed) {
+        const preCheck = evaluateGovernanceDecision({
+          rule: org.governance_rule,
+          org,
+          actingOffices: acting,
+          vacantOffices: vacant,
+          concurring: quorumNeed,
+          target: targetObj,
+          knownOperations: [...PROTOCOL_VERBS],
+        });
+        if (!preCheck.ok) {
+          const code = preCheck.reason === "authority_conflict" ? "AUTHORITY_CONFLICT" : "FORBIDDEN";
+          return fail(request_id, code, preCheck.message);
+        }
+        if (!canPay(pl.budgets, COSTS.ORG_OFFICE_ACT)) {
+          return fail(request_id, "BUDGET_EXCEEDED", "You need compute 1.");
+        }
+        debit(pl.budgets, COSTS.ORG_OFFICE_ACT);
+        const decidingSet = new Set(org.governance_rule.decision.offices || []);
+        const actorDeciding = acting.filter((id) => decidingSet.has(id));
+        org.governance_concurrences = (org.governance_concurrences || []).filter(
+          (c) =>
+            !(
+              c.rule_id === org.governance_rule!.rule_id &&
+              c.target_key === targetKey &&
+              actorDeciding.includes(c.office_id)
+            ),
+        );
+        for (const oid of actorDeciding) {
+          org.governance_concurrences.push({
+            rule_id: org.governance_rule.rule_id,
+            target_key: targetKey,
+            office_id: oid,
+            holder_player_id: principal.player_id,
+            recorded_cycle: w.cycle,
+          });
+        }
+        org.governance_concurrences = org.governance_concurrences.slice(-32);
+        pushEvent("BUDGET_CONSUMED", {
+          player_id: principal.player_id,
+          cost_paid: COSTS.ORG_OFFICE_ACT,
+          reason: "ORG_OFFICE_ACT",
+        });
+        const evCon = pushEvent("ENTITY_UPDATE", {
+          entity_id: org.org_id,
+          set: {
+            governance_concurrence: targetKey,
+            institution_id: org.org_id,
+            office_kind: "INSTITUTION_RULE",
+          },
+          unset: [],
+        });
+        await settleEv(evCon);
+        const okCon = success(
+          w,
+          principal,
+          request_id,
+          events,
+          `Concurrence recorded for ${targetKey}.`,
+          false,
+        );
+        w.seen_idempotency[idem] = okCon;
+        return okCon;
+      }
+
       const verdict = evaluateGovernanceDecision({
         rule: org.governance_rule,
         org,
         actingOffices: acting,
         vacantOffices: vacant,
-        concurring: Number(req?.concurring ?? 1),
-        target: req?.target || {},
+        // Honest server-verified quorum: untrusted caller-supplied concurring cannot bypass quorum > 1.
+        concurring: verified.count,
+        target: targetObj,
         // The runtime's own list of what it can carry out: a rule naming
         // anything else is unknown_enforcement, per RFC-0124.
         knownOperations: [...PROTOCOL_VERBS],
@@ -9657,15 +10007,19 @@ async function applyOfficeCommand(
         return fail(request_id, "BUDGET_EXCEEDED", "You need compute 1.");
       }
       debit(pl.budgets, COSTS.ORG_OFFICE_ACT);
-      const target =
-        req?.target?.object_id || req?.target?.room_id || req?.target?.member_id || "";
+      const target = targetKey;
+      if (org.governance_concurrences?.length) {
+        org.governance_concurrences = org.governance_concurrences.filter(
+          (c) => !(c.rule_id === org.governance_rule!.rule_id && c.target_key === targetKey),
+        );
+      }
       const record: GovernanceDecisionRecord = {
         rule_id: org.governance_rule!.rule_id,
         decided_by: principal.player_id,
         decided_cycle: w.cycle,
         operation: verdict.operation,
         target,
-        concurring: Number(req?.concurring ?? 1),
+        concurring: verified.count,
       };
       org.governance_decisions = [...(org.governance_decisions || []), record].slice(-8);
       if (org.governance_rule!.evidence.record === "PUBLIC_NOTICE") {
@@ -9734,7 +10088,11 @@ async function applyOfficeCommand(
     }
     org.public_notice = notice.slice(0, 280);
     w.rumor = ensureRumor(w.rumor);
-    const noticeClaimId = allocateClaimId();
+    const normNotice = normalizeClaimText(org.public_notice);
+    let noticeClaimId = allocateClaimId(w.sequence, w.cycle, org.org_id, normNotice);
+    for (let bump = 1; w.rumor.claims[noticeClaimId]; bump++) {
+      noticeClaimId = allocateClaimId(w.sequence, w.cycle, org.org_id, `${normNotice}#${bump}`);
+    }
     rememberClaim(
       w.rumor,
       {
@@ -9946,7 +10304,11 @@ async function applyContestSuccessFollowOns(
     });
     if (amt > 0 && holder && taker) {
       holder.budgets[resource] = available - amt;
-      taker.budgets[resource] = (taker.budgets[resource] ?? 0) + amt;
+      if (resource === "influence") {
+        creditBoundedInfluence(taker.budgets, amt, MAX_INFLUENCE);
+      } else {
+        taker.budgets[resource] = (taker.budgets[resource] ?? 0) + amt;
+      }
       const t = pushEvent("RESOURCE_TRANSFER", {
         from_id: contest.target.holder_id,
         to_id: contest.declarer_id,
@@ -10086,10 +10448,15 @@ async function resolveDueContests(
     let equipFx: ContestEquipmentEffects | undefined;
     const activelyDefended = Object.keys(contest.defender_stake || {}).length > 0;
     if (expired) {
-      releaseStake(contestStakeBudgets(w, contest.declarer_id, contest.acting_for), contest.stake);
+      releaseStake(
+        contestStakeBudgets(w, contest.declarer_id, contest.acting_for),
+        contest.stake,
+        !contest.acting_for,
+      );
       releaseStake(
         contestStakeBudgets(w, contest.defender_id, contest.defender_acting_for),
         contest.defender_stake,
+        !contest.defender_acting_for,
       );
     }
     if (!expired) {
@@ -10257,6 +10624,17 @@ async function resolveDueContests(
           for (const m of org.members || []) subjectOrgMembers.add(m.agent_id);
         }
       }
+      const victimCounterpartyIds = victimId
+        ? victimId.startsWith("org.")
+          ? (w.organizations[victimId]?.members || [])
+              .map((m) => m.agent_id)
+              .filter((id) => id !== contest.declarer_id)
+          : victimId
+        : undefined;
+      const liveBreachedNA = victimCounterpartyIds
+        ? forbiddenByNonAggression(w.agreements, contest.declarer_id, contest.contest_form, victimCounterpartyIds)
+        : [];
+      const violatedNonAggression = Boolean(contest.violated_non_aggression) || liveBreachedNA.length > 0;
       const crimeOutcome = await evaluateContestCrime({
         contest,
         sourceEventId: ev.event_id,
@@ -10265,12 +10643,10 @@ async function resolveDueContests(
         players: w.players,
         subjectOrgMemberIds: subjectOrgMembers,
         victimId,
-        violatedNonAggression: Boolean(
-          victimId && forbiddenByNonAggression(w.agreements, contest.declarer_id, victimId),
-        ),
+        violatedNonAggression,
         seizedItemId: followOn?.seizedItemId,
         targetIsBarterStall: Boolean(targetEnt && infraClassOf(targetEnt) === "barter_stall"),
-        usedBreachCharge: false,
+        usedBreachCharge: equipFx?.attackerWeapon?.archetype === "breach_charge",
         weaponAssisted: Boolean(equipFx?.attackerWeapon),
         weaponSignatureMp: equipFx?.crimeDetectionSignatureMp ?? 0,
         conditionAfter: followOn?.disruptionConditionAfter ?? targetEnt?.condition,

@@ -75,9 +75,14 @@ export function applyInspectEvidence(
     entity_type?: string;
     archive_subject_entity_id?: string;
     archive_claim?: string;
+    condition?: number;
+    scar?: boolean;
   },
 ): DiscoveryState {
-  let next = creditInspect(state, entity.entity_id, "OPERATING");
+  const isDestroyed =
+    (entity.entity_type || "").toUpperCase() === "RUIN" ||
+    (typeof entity.condition === "number" && entity.condition <= 0);
+  let next = creditInspect(state, entity.entity_id, isDestroyed ? "DESTROYED" : "OPERATING");
   const archive = explicitArchiveRecord(entity);
   if (archive) next = creditArchive(next, archive.subject_entity_id, archive.claim);
   return next;

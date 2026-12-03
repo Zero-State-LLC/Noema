@@ -4,6 +4,8 @@
  * Events stay event-catalog/0.1. No STRUCTURE_*. Chamber help does not advertise BUILD.
  */
 
+import { deterministicSuffix } from "./ids";
+
 export const CONSTRUCTION_CATALOG_ID = "construction-catalog/gc2-thaw-play";
 
 export const CONSTRUCTIBLE_CLASSES = [
@@ -203,19 +205,31 @@ export function isHiddenEntity(entity: { hidden?: boolean; tags?: string[] } | n
   return (entity.tags || []).some((t) => String(t).toLowerCase() === "hidden");
 }
 
-export function allocateInfraId(classId: ConstructibleClass): string {
-  const hex = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
+export function allocateInfraId(
+  classId: ConstructibleClass,
+  seq?: number,
+  cycle?: number,
+  roomId?: string,
+): string {
+  // ADR-008: derived from committed world facts, not an implicit random stream.
+  const hex = deterministicSuffix("infra", classId, seq, cycle, roomId);
   return `entity.${classId.replace(/_/g, "-")}.${hex}`;
 }
 
-export function scarFromDismantle(classId: ConstructibleClass): {
+export function scarFromDismantle(
+  classId: ConstructibleClass,
+  seq?: number,
+  cycle?: number,
+  entityId?: string,
+): {
   entity_id: string;
   label: string;
   entity_type: "RUIN";
   condition: number;
   scar: true;
 } {
-  const hex = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
+  // ADR-008: derived from committed world facts, not an implicit random stream.
+  const hex = deterministicSuffix("scar", classId, seq, cycle, entityId);
   return {
     entity_id: `entity.scar.${hex}`,
     label: `scarred-${classId.replace(/_/g, "-")}`,

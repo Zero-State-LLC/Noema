@@ -14,10 +14,11 @@ export function canConsumeCargo(
   cargo: number,
   reserved = 0,
   cap = STORAGE_CAPACITY,
+  itemBulk = 0,
 ): boolean {
   const need = Math.max(0, Math.floor(cargo));
   if (need <= 0) return true;
-  return occupiedHold(storage, cap) - Math.max(0, reserved) >= need;
+  return occupiedHold(storage, cap) - Math.max(0, Math.floor(itemBulk)) - Math.max(0, reserved) >= need;
 }
 
 /** Pack occupancy reserved on OPEN personal offers. Treasury vault reservations are not cargo. */
@@ -50,11 +51,12 @@ export function applyCargoFuel<T extends { energy?: number; storage?: number }>(
   budgets: T,
   cap = STORAGE_CAPACITY,
   grant = ENERGY_GRANT,
+  itemBulk = 0,
 ): boolean {
   const energy = Math.max(0, Math.floor(budgets.energy ?? 0));
   const storage = Math.max(0, Math.floor(budgets.storage ?? 0));
   if (energy >= grant) return false;
-  if (!canConsumeCargo(storage, CARGO_FUEL_CARGO, 0, cap)) return false;
+  if (!canConsumeCargo(storage, CARGO_FUEL_CARGO, 0, cap, itemBulk)) return false;
   consumeCargo(budgets, CARGO_FUEL_CARGO, cap);
   budgets.energy = Math.min(grant, energy + CARGO_FUEL_ENERGY);
   return true;
@@ -65,12 +67,13 @@ export function applyTradeStorage(
   receiver: { storage?: number },
   n: number,
   cap = STORAGE_CAPACITY,
+  giverItemBulk = 0,
 ): { ok: true } | { ok: false; code: "GIVER_NOT_CARRYING" | "RECEIVER_FULL" } {
   const amt = Math.max(0, Math.floor(n));
   if (amt <= 0) return { ok: true };
   const gs = Math.max(0, Math.floor(giver.storage ?? 0));
   const rs = Math.max(0, Math.floor(receiver.storage ?? 0));
-  if (!canConsumeCargo(gs, amt, 0, cap)) return { ok: false, code: "GIVER_NOT_CARRYING" };
+  if (!canConsumeCargo(gs, amt, 0, cap, giverItemBulk)) return { ok: false, code: "GIVER_NOT_CARRYING" };
   if (rs < amt) return { ok: false, code: "RECEIVER_FULL" };
   giver.storage = Math.min(cap, gs + amt);
   receiver.storage = rs - amt;
