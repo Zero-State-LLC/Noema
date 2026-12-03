@@ -598,6 +598,24 @@ describe("PSR-2 Observatory Dossier Builder (Slice N06)", () => {
     (ownerIdBundle.meta as Record<string, unknown>).owner_id = "usr_raw_owner_999";
     expect(() => runObservatoryDossier(ownerIdBundle)).toThrow(/zero-secret guard/i);
 
+    const emailOwnerBundle = makeQualifyingStudyBundle();
+    (emailOwnerBundle.meta as Record<string, unknown>).owner_id = "user@example.com";
+    expect(() => runObservatoryDossier(emailOwnerBundle)).toThrow(/zero-secret guard/i);
+
+    const uuidOwnerBundle = makeQualifyingStudyBundle();
+    (uuidOwnerBundle.meta as Record<string, unknown>).owner_id = "123e4567-e89b-12d3-a456-426614174000";
+    expect(() => runObservatoryDossier(uuidOwnerBundle)).toThrow(/zero-secret guard/i);
+
+    const operatorOwnerBundle = makeQualifyingStudyBundle();
+    (operatorOwnerBundle.meta as Record<string, unknown>).operator_owner_id = "player.alice";
+    expect(() => runObservatoryDossier(operatorOwnerBundle)).toThrow(/zero-secret guard/i);
+
+    // Safe in-world public entity/item owner_id (`player.*` / `org.*`) MUST pass cleanly!
+    const safeOwnerBundle = makeQualifyingStudyBundle();
+    (safeOwnerBundle.events[0].payload as Record<string, unknown>).owner_id = "player.alice";
+    (safeOwnerBundle.events[1].payload as Record<string, unknown>).owner_id = "org.reach";
+    expect(() => runObservatoryDossier(safeOwnerBundle)).not.toThrow();
+
     const emailBundle = makeQualifyingStudyBundle();
     (emailBundle.meta as Record<string, unknown>).contact = "operator@realcompany.io";
     expect(() => runObservatoryDossier(emailBundle)).toThrow(/zero-secret guard/i);

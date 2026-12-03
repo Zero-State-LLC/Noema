@@ -17,6 +17,9 @@ export const FORBIDDEN_STUDY_KEYS = new Set<string>([
   "device_code",
   "email",
   "owner_email",
+  "operator_owner_id",
+  "raw_owner_id",
+  "supabase_owner_id",
   "prompt_text",
   "private_cognition",
   "cognition",
@@ -98,6 +101,22 @@ function compactKey(key: string): string {
 
 const FORBIDDEN_COMPACT_KEYS = new Set<string>(Array.from(FORBIDDEN_STUDY_KEYS, compactKey));
 
+/**
+ * Safe in-world public entity/item ownership id pattern (`player.*` / `org.*`).
+ * Explicitly excludes emails, raw UUIDs, and arbitrary auth-principal strings.
+ */
+export const SAFE_IN_WORLD_OWNER_ID_RE = /^(?:player|org)\.[a-z0-9._-]+$/i;
+const UUID_SUBSTRING_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+/** True only when `value` is a safe in-world public `player.*` / `org.*` identifier. */
+export function isSafeInWorldOwnerId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    SAFE_IN_WORLD_OWNER_ID_RE.test(value) &&
+    !UUID_SUBSTRING_RE.test(value)
+  );
+}
+
 /** True when the key (any casing/separator style) is a forbidden private or credential field. */
 export function isForbiddenStudyKey(key: string): boolean {
   const normalized = key.trim().toLowerCase();
@@ -118,7 +137,7 @@ export const STUDY_EXPORT_ALLOWED_FIELDS: ReadonlySet<string> = new Set<string>(
   "applies_to", "appointment", "archetype", "archetype_id", "archive_claim",
   "archive_subject_entity_id", "archives", "ask_asset", "ask_summary", "at", "at_ms",
   "attention", "attester_id", "attractor_id", "author_player_id", "authority_profile",
-  "authorized_by", "authorizer", "available", "basin", "board", "board_lines", "breach_type",
+  "authorized_by", "authorizer", "available", "basin", "board", "board_lines", "breach_id", "breach_type",
   "broken_by", "budgets", "bulk", "by", "by_cycle", "candidate_id", "cannot", "capability",
   "cascading_risk", "catalog_id", "category", "cause", "caution", "channel", "channel_lines",
   "charter", "claim", "claim_id", "claims", "class", "class_activations", "clause_id",
@@ -129,7 +148,7 @@ export const STUDY_EXPORT_ALLOWED_FIELDS: ReadonlySet<string> = new Set<string>(
   "condition_before", "conduct_toward", "config_frozen", "consents", "consequence",
   "container_entity_id", "contest_form", "contest_id", "contest_veterancy", "contests",
   "contract_id", "contracts", "contributors", "controller_id", "controller_type",
-  "convert_mode", "cost_paid", "cost_payer_id", "count", "counterparty_id", "created_cycle",
+  "convert_mode", "cost_paid", "cost_payer_id", "count", "counterparties", "counterparty_id", "created_cycle",
   "creator_id", "crime_detections", "crime_residues", "culture", "culture_lines", "cycle",
   "cycle0_digest", "cycle_born", "cycle_committed", "cycles", "danger", "danger_at",
   "danger_memory", "decay_rate", "deceptive_memory", "decided_by", "decided_cycle", "decision",
@@ -145,7 +164,7 @@ export const STUDY_EXPORT_ALLOWED_FIELDS: ReadonlySet<string> = new Set<string>(
   "entry_room_id", "epistemic", "equip_ops_count", "equip_ops_cycle", "equip_slot",
   "equipment", "equipped_bulk", "equipped_slot", "established_cycle", "event_id", "event_type",
   "events", "evidence", "evidence_fragments", "evidence_refs", "exit_id", "exits",
-  "expires_cycle", "extent", "failure", "fidelity", "field", "fills_remaining", "focus",
+  "expires_cycle", "extent", "failure", "fidelity", "field", "fills_remaining", "flags", "focus",
   "focus_lines", "forbidden_contest_forms", "forged_cycle", "formed_cycle", "fossilized",
   "fragment_id", "fragments", "from", "from_class", "from_id", "fulfilled_by",
   "fulfilled_cycle", "fulfillment_ledger", "genesis_evolutions", "genesis_id", "genesis_seeds",
@@ -153,7 +172,8 @@ export const STUDY_EXPORT_ALLOWED_FIELDS: ReadonlySet<string> = new Set<string>(
   "governance_target", "grade", "grounding", "handle", "harvest_count", "harvest_pressure",
   "harvestable", "hidden", "historical_context", "history", "hits", "holder_handle",
   "holder_id", "holder_player_id", "holders", "image_score", "in_progress", "in_world",
-  "influence", "infra_type", "infrastructure_failure", "inherited", "inherited_lines",
+  "influence", "influence_applied", "influence_delta", "influence_delta_by_party",
+  "infra_type", "infrastructure_failure", "inherited", "inherited_lines",
   "initial_beliefs", "inspect_restricted_until", "inspects", "institution_id",
   "institution_memory", "institution_notice", "institution_pulse_sites", "institution_pulses",
   "inventory", "invited_player_ids", "issued_by", "item_id", "item_ids", "items",
@@ -161,9 +181,9 @@ export const STUDY_EXPORT_ALLOWED_FIELDS: ReadonlySet<string> = new Set<string>(
   "last_evo_cycle", "last_hit_cycle", "last_listing_id", "last_observed_cycle",
   "last_quarantine_cycle", "last_ratchet", "last_recharge_cycle", "last_refine_cycle",
   "last_repair_cycle", "last_repair_handle", "last_report", "last_steward_cycle",
-  "last_used_sequence", "ledger", "leg", "lifecycle_status", "line", "lineage_id", "lines",
+  "last_used_sequence", "last_work_cycle", "latent_progress", "ledger", "leg", "lifecycle_status", "line", "lineage_id", "lines",
   "listing_id", "listing_kind", "listings", "local_clearing_tape", "location", "location_name",
-  "lore_attractors", "lore_seeds", "lot_grades", "lot_lines", "lot_origins", "makeshift",
+  "lore_attractors", "lore_seeds", "lot_grades", "lot_lines", "lot_origins", "machine", "makeshift",
   "material", "material_lots", "max_condition", "max_fills", "max_spend", "max_stock",
   "mechanism", "member_id", "members", "message_id", "min_condition", "min_quality", "mode",
   "mode_audit", "my_role", "name", "norm_ratchets", "notable_history", "notice_lines",
@@ -187,7 +207,7 @@ export const STUDY_EXPORT_ALLOWED_FIELDS: ReadonlySet<string> = new Set<string>(
   "reason", "received_cycle", "recipe_id", "recipient_id", "recipient_ref", "recognition",
   "reconstruction_confidence", "reconstruction_id", "reconstruction_kind",
   "reconstruction_lines", "reconstruction_status", "reconstruction_visibility",
-  "reconstructions", "refined_material", "regen_mod", "regen_rate", "repair_cycles",
+  "reconstructions", "refined_material", "regen_mod", "regen_rate", "release_commitments", "repair_cycles",
   "repair_ids", "repairable", "repairs", "report_lines", "reputation_summary", "requested",
   "requires", "requires_track", "reserved", "residue_id", "resolution_digest", "resolved",
   "resolved_by", "resource", "resource_commitments", "resource_scarcity", "resources",
@@ -237,12 +257,12 @@ export const STUDY_EXPORT_FREE_TEXT_FIELDS: ReadonlySet<string> = new Set<string
  * The child keys are data, not field names; the child values are still policy-checked.
  */
 export const STUDY_EXPORT_ID_KEYED_FIELDS: ReadonlySet<string> = new Set<string>([
-  "agreements", "archives", "claims", "conduct_toward", "contests", "contracts", "danger",
-  "danger_at", "defender_stake", "edges", "harvest_pressure", "holders", "initial_beliefs",
+  "agreements", "archives", "at", "claims", "commitment_progress", "conduct_toward", "contests", "contracts", "danger",
+  "danger_at", "defender_stake", "edges", "harvest_pressure", "holders", "influence_delta_by_party", "initial_beliefs",
   "inspects", "institution_pulse_sites", "items", "last_used_sequence", "members",
   "norm_ratchets", "observation_digests", "offered", "offices", "organizations", "players",
   "protocol_strength", "protocol_tokens", "recognition", "reconstructions", "regen_mod",
-  "requested", "requires", "reserved", "rooms", "signaling_styles", "sites", "stake", "stalls",
+  "requested", "requires", "reserved", "rooms", "severity", "signaling_styles", "sites", "stake", "stalls",
   "tracks", "trade_at", "trades", "trajectory_digest",
 ]);
 
