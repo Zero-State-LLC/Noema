@@ -1465,7 +1465,21 @@ export function watchHtml(opts?: { mode?: string }): string {
         kind: "deed",
       }));
     }
-    function buildActivityNodes(items) {
+    function residentLog(items, handle) {
+      const recent = items.filter((a) => a && (a.actor_label === handle || a.listener_label === handle))
+        .sort((a, b) => (b.sequence || 0) - (a.sequence || 0)).slice(0, 3);
+      const section = el("section", "room-drawer-sec room-focus-log");
+      section.append(el("h3", "", handle + " · Recent activity here"));
+      if (recent.length) {
+        const list = el("ol", "room-activity-list");
+        list.append(...buildActivityNodes(recent, true));
+        section.append(list);
+      } else {
+        section.append(el("p", "room-empty-note", "No recent public activity for " + handle + " in this room."));
+      }
+      return section;
+    }
+    function buildActivityNodes(items, absoluteTime) {
       const nodes = [];
       if (!items.length) {
         nodes.push(el("li", "room-empty-note", "Quiet in this place right now."));
@@ -1491,7 +1505,9 @@ export function watchHtml(opts?: { mode?: string }): string {
         }
         if (item.verb) meta.append(el("span", "room-verb-tag", String(item.verb)));
         if (item.target_label) meta.append(el("span", "room-target-chip", String(item.target_label)));
-        const when = ago(item.occurred_at);
+        const stamp = absoluteTime && Number.isFinite(item.occurred_at) ? new Date(item.occurred_at) : null;
+        const when = !absoluteTime ? ago(item.occurred_at) : stamp && Number.isFinite(stamp.getTime())
+          ? stamp.toISOString().slice(0, 19).replace("T", " ") + " UTC" : "";
         if (when) meta.append(el("span", "", when));
         if (meta.children.length) li.append(meta);
         if (kind === "speech" && item.speech) {
@@ -1555,7 +1571,7 @@ export function watchHtml(opts?: { mode?: string }): string {
         exits.map((x) => x ? (x.direction + ":" + x.to_room_id + ":" + (x.to_room_name || "")) : ""),
         agents.map((a) => a.handle + ":" + a.resident + ":" + a.verb + ":" + a.target + ":" + a.action),
         unnamedCount,
-        activity.map((a) => a ? (a.sequence + ":" + a.kind + ":" + (a.line || "") + ":" + (a.speech || "")) : ""),
+        activity.map((a) => a && [a.sequence, a.kind, a.actor_label, a.listener_label, a.verb, a.target_label, a.occurred_at, a.line, a.speech]),
         ents.map((e) => e ? (e.label + ":" + (e.condition_band || "") + ":" + Boolean(e.in_progress) + ":" + Boolean(e.unclaimed) + ":" + Boolean(e.scar)) : ""),
         traces.map((t) => (t && t.text) || ""),
       ]);
@@ -1637,8 +1653,16 @@ export function watchHtml(opts?: { mode?: string }): string {
       const descEl = $("watch-room-desc");
       if (descEl) descEl.textContent = (r && r.description) ? String(r.description) : "";
 
+      const focusLog = $("watch-room-focus-log");
+      if (focusLog && focusLog.replaceChildren) {
+        focusLog.hidden = !nextRoomFollowHandle || textMode;
+        focusLog.replaceChildren();
+        if (!focusLog.hidden) focusLog.append(residentLog(activity, nextRoomFollowHandle));
+      }
       const agentsEl = $("watch-room-agents");
       if (agentsEl && agentsEl.replaceChildren) {
+        const focusedCard = document.activeElement;
+        const restoreHandle = focusedCard && focusedCard.parentNode === agentsEl ? focusedCard.getAttribute("data-handle") : null;
         agentsEl.replaceChildren();
         if (!agents.length && unnamedCount <= 0) {
           agentsEl.append(el("p", "room-empty-note", "No agents currently visible here."));
@@ -1648,6 +1672,8 @@ export function watchHtml(opts?: { mode?: string }): string {
             const accent = agentAccentHex(ag.handle);
             const card = el("button", "room-agent-card" + (state.roomFollowHandle === ag.handle ? " is-followed" : ""));
             card.type = "button";
+            card.setAttribute("data-handle", ag.handle);
+            card.setAttribute("aria-pressed", String(state.roomFollowHandle === ag.handle));
             if (card.style && typeof card.style.setProperty === "function") {
               card.style.setProperty("--agent-accent", accent);
             }
@@ -1660,8 +1686,16 @@ export function watchHtml(opts?: { mode?: string }): string {
             card.append(head);
             const detail = ag.target ? (ag.action + " · " + ag.target) : ag.action;
             card.append(el("span", "room-agent-card-sub", detail));
-            card.addEventListener("click", () => toggleRoomFollow(ag.handle));
+            card.addEventListener("click", () => {
+              toggleRoomFollow(ag.handle);
+              if (focusLog && !focusLog.hidden) {
+                focusLog.tabIndex = -1;
+                focusLog.focus({ preventScroll: true });
+                focusLog.parentElement.scrollTop = 0;
+              }
+            });
             agentsEl.append(card);
+            if (restoreHandle === ag.handle) card.focus({ preventScroll: true });
           }
           if (unnamedCount > 0) {
             agentsEl.append(el("p", "room-empty-note", unnamedCount === 1 ? "+ 1 unnamed agent present" : "+ " + unnamedCount + " unnamed agents present"));
@@ -1704,6 +1738,7 @@ export function watchHtml(opts?: { mode?: string }): string {
         const reason = lowNoiseOn() ? STAGE_LOW_NOISE_LINE : state.mode === "text" ? "Text mode active — showing full room index." : STAGE_FALLBACK_LINE;
         inner.append(el("p", "room-text-note", reason));
         if (r && r.description) inner.append(el("p", "room-drawer-desc", String(r.description)));
+        if (nextRoomFollowHandle) inner.append(residentLog(activity, nextRoomFollowHandle));
         const agSec = el("section", "room-drawer-sec");
         agSec.append(el("h3", "", "Present here"));
         const agList = el("div", "room-agents-list");
