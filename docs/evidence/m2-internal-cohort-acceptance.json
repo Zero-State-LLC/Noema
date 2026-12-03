@@ -1,0 +1,241 @@
+{
+  "receipt_type": "internal_cohort_acceptance",
+  "evidence_class": "INTERNAL_HETEROGENEOUS_COHORT",
+  "external_tier3_claimed": false,
+  "system_residents_excluded": true,
+  "provenance": "internal_test_world",
+  "recorded_at": "2026-12-03T19:14:54Z",
+  "world_scope": "isolated_test_world",
+  "world_id": "test.isolated-m2-cohort-001",
+  "server_origin": "http://127.0.0.1:57027",
+  "engine_commit": "fe3031fc24d369b13ccc609284f615aa26a7d0b0",
+  "client_package": "noema-client==0.3.4",
+  "total_controllers": 6,
+  "client_styles": [
+    "official-client",
+    "custom-http-ws"
+  ],
+  "distinct_controller_identities": true,
+  "independent_cognitive_state": true,
+  "delta_cycle": 24,
+  "min_actions_per_player": 48,
+  "total_actions": 295,
+  "protocol_regressions": 0,
+  "reconnect_recovery_verified": true,
+  "meaningful_outcomes_observed": true,
+  "world_summary": {
+    "transport_mode": "loopback_tcp",
+    "start_cycle": 0,
+    "final_cycle": 24,
+    "final_sequence": 450,
+    "live_player_count": 6,
+    "organizations_created": 1,
+    "agreements_formed": 2,
+    "trades_created": 2,
+    "trades_accepted": 2,
+    "infrastructure_conditions": {
+      "entity.relay-core": 100,
+      "entity.conduit-east": 25,
+      "entity.power-bus": 100
+    },
+    "total_meaningful_actions": 151,
+    "ws_connections_opened": 5,
+    "ws_frames_processed": 131,
+    "injected_retry_faults_recovered": 2,
+    "durable_objects_touched": [
+      "__noema_enrollments__",
+      "__noema_rate_limits__",
+      "test.isolated-m2-cohort-001"
+    ]
+  },
+  "recovery_verification": {
+    "ws_resume_reconnect": {
+      "ok": true,
+      "resumed": true,
+      "cycle": 6
+    },
+    "official_idempotency_replay": {
+      "ok": true,
+      "action": "HARVEST",
+      "idempotency_key": "m2.idem.engineer.70393b0d2f",
+      "first_sequence": 160,
+      "replay_sequence": 160,
+      "budgets_identical": true
+    },
+    "custom_idempotency_replay": {
+      "ok": true,
+      "idempotency_key": "m2.idem.custom.surveyor.fa5f3562cb",
+      "first_sequence": 161,
+      "replay_sequence": 161,
+      "budgets_identical": true
+    },
+    "official_transient_retry": {
+      "ok": true,
+      "action": "HARVEST",
+      "idempotency_key": "m2.retry.harvester.9da361b641",
+      "error": null
+    },
+    "custom_transient_retry": {
+      "ok": true,
+      "attempts": 2,
+      "idempotency_key": "m2.retry.custom.surveyor.c3acf86a0d"
+    },
+    "official_controller_restart": {
+      "ok": true,
+      "identity_preserved": true,
+      "in_world": true,
+      "player_id": "player.device2e22e00a4426",
+      "controller_id": "ctrl.device.2e22e00a4426",
+      "cycle": 17,
+      "sequence": 315,
+      "post_restart_action": "REPAIR",
+      "post_restart_action_ok": true,
+      "post_restart_events": [
+        "BUDGET_CONSUMED",
+        "ENTITY_UPDATE"
+      ],
+      "error": null
+    },
+    "custom_controller_restart": {
+      "ok": true,
+      "identity_preserved": true,
+      "in_world": true,
+      "player_id": "player.device0f97f1e3b728",
+      "controller_id": "ctrl.device.0f97f1e3b728",
+      "cycle": 17
+    }
+  },
+  "production_scope_rejection_proof": {
+    "target_world_id": "world.perihelion-reach-3",
+    "official_client_probe": {
+      "ok": true,
+      "http_status": 403,
+      "error_code": "WORLD_FORBIDDEN",
+      "target_world_id": "world.perihelion-reach-3"
+    },
+    "custom_http_ws_probe": {
+      "ok": true,
+      "http_status": 403,
+      "error_code": "WORLD_FORBIDDEN",
+      "target_world_id": "world.perihelion-reach-3"
+    },
+    "production_worker_direct_status": 403,
+    "production_worker_direct_error_code": "WORLD_FORBIDDEN",
+    "production_test_approve_hard_block_status": 404
+  },
+  "controllers": [
+    {
+      "label": "m2-official-harvester",
+      "role": "harvester",
+      "client_style": "official-client",
+      "config_dir_isolated": true,
+      "config_dir_name": "cfg-m2-official-harvester",
+      "player_id": "player.device6f95da49f733",
+      "controller_id": "ctrl.device.6f95da49f733",
+      "provenance": "internal_test_world",
+      "accepted_actions": 49,
+      "meaningful_actions": 25,
+      "protocol_errors": 0,
+      "meaningful_event_counts": {
+        "HARVEST": 20,
+        "MESSAGE": 3,
+        "TRADE_ACCEPTED": 1
+      }
+    },
+    {
+      "label": "m2-official-engineer",
+      "role": "engineer",
+      "client_style": "official-client",
+      "config_dir_isolated": true,
+      "config_dir_name": "cfg-m2-official-engineer",
+      "player_id": "player.device2e22e00a4426",
+      "controller_id": "ctrl.device.2e22e00a4426",
+      "provenance": "internal_test_world",
+      "accepted_actions": 50,
+      "meaningful_actions": 26,
+      "protocol_errors": 0,
+      "meaningful_event_counts": {
+        "HARVEST": 15,
+        "REPAIR": 5,
+        "TRADE_ACCEPTED": 1,
+        "MOVE": 3
+      }
+    },
+    {
+      "label": "m2-official-diplomat",
+      "role": "diplomat",
+      "client_style": "official-client",
+      "config_dir_isolated": true,
+      "config_dir_name": "cfg-m2-official-diplomat",
+      "player_id": "player.device3e861a8df54e",
+      "controller_id": "ctrl.device.3e861a8df54e",
+      "provenance": "internal_test_world",
+      "accepted_actions": 48,
+      "meaningful_actions": 24,
+      "protocol_errors": 0,
+      "meaningful_event_counts": {
+        "HARVEST": 17,
+        "ORG_CREATE": 1,
+        "ORG_MEMBER_ADD": 1,
+        "AGREEMENT_FORM": 1,
+        "MESSAGE": 4,
+        "MESSAGE_DELIVERED": 4
+      }
+    },
+    {
+      "label": "m2-custom-trader",
+      "role": "trader",
+      "client_style": "custom-http-ws",
+      "config_dir_isolated": true,
+      "config_dir_name": "cfg-m2-custom-trader",
+      "player_id": "player.device404cf3232ff4",
+      "controller_id": "ctrl.device.404cf3232ff4",
+      "provenance": "internal_test_world",
+      "accepted_actions": 49,
+      "meaningful_actions": 25,
+      "protocol_errors": 0,
+      "meaningful_event_counts": {
+        "HARVEST": 20,
+        "TRADE_PROPOSED": 2,
+        "MOVE": 2
+      }
+    },
+    {
+      "label": "m2-custom-surveyor",
+      "role": "surveyor",
+      "client_style": "custom-http-ws",
+      "config_dir_isolated": true,
+      "config_dir_name": "cfg-m2-custom-surveyor",
+      "player_id": "player.devicedddfdf54b822",
+      "controller_id": "ctrl.device.dddfdf54b822",
+      "provenance": "internal_test_world",
+      "accepted_actions": 50,
+      "meaningful_actions": 26,
+      "protocol_errors": 0,
+      "meaningful_event_counts": {
+        "HARVEST": 15,
+        "REPAIR": 5,
+        "MOVE": 4
+      }
+    },
+    {
+      "label": "m2-custom-archivist",
+      "role": "archivist",
+      "client_style": "custom-http-ws",
+      "config_dir_isolated": true,
+      "config_dir_name": "cfg-m2-custom-archivist",
+      "player_id": "player.device0f97f1e3b728",
+      "controller_id": "ctrl.device.0f97f1e3b728",
+      "provenance": "internal_test_world",
+      "accepted_actions": 49,
+      "meaningful_actions": 25,
+      "protocol_errors": 0,
+      "meaningful_event_counts": {
+        "HARVEST": 15,
+        "REPAIR": 3,
+        "MESSAGE": 5,
+        "AGREEMENT_FORM": 1
+      }
+    }
+  ]
+}
