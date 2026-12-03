@@ -393,7 +393,10 @@ describe("play login HTML", () => {
     expect(connect).toContain('new BroadcastChannel("noema-play-auth:" + authFlow)');
     expect(connect).not.toContain('new BroadcastChannel("noema-play-auth")');
     expect(connect).toContain('crypto.randomUUID().replace(/-/g, "").toLowerCase()');
-    expect(connect).toContain('Signed in on another tab. You can now approve this agent.');
+    expect(connect).toContain("Signed in on another tab.");
+    expect(connect).toContain("Approve the code on this page when its status is pending. If the link opened in another browser, approve on that browser's Connect page.");
+    expect(connect).toContain("This page kept the code in the address bar.");
+    expect(connect).not.toContain("You can now approve this agent.");
     expect(connect).not.toContain('localStorage.setItem("noema.play.token"');
   });
   it("CONNECT asks before using a saved short code", () => {
@@ -409,7 +412,7 @@ describe("play login HTML", () => {
     expect(connect).toContain("Sign in is required before approval. Use the email field below, then return here to Approve.");
     expect(connect).toContain('if (approveButton) approveButton.textContent = tok ? "Approve" : "Sign in to approve"');
     expect(connect).toMatch(/function syncPlaySession\(\)[\s\S]{0,180}approveButton\.textContent = tok \? "Approve" : "Sign in to approve"/);
-    expect(connect).toContain('dNotice.textContent = "Approval was not sent. Sign in first, then click Approve again."');
+    expect(connect).toContain('dNotice.textContent = "Approval was not sent. Sign in first, then click Approve again. If you already signed in in another browser, approve on that browser\'s Connect page."');
     expect(connect).toContain('need.scrollIntoView({ behavior: "smooth", block: "center" })');
     expect(connect).not.toContain("Sign up above, then Approve.");
     const task = connectHtml(false, "AB12-CD34");
