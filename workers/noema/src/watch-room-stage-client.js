@@ -3247,7 +3247,9 @@ function mount(frame, opts) {
         const head = new Vector3(0, 1.42, 0).applyMatrix4(st.root.matrixWorld).project(camera);
         const outside = Math.abs(head.z) > 1 || Math.abs(head.x) > 1 || Math.abs(head.y) > 1;
         // In close-up, avoid clamping unseen neighbors into a stack of edge labels.
-        st.labelEl.style.visibility = outside && followHandle && labelMode === "focus" ? "hidden" : "";
+        const clipped = outside && !!followHandle && labelMode === "focus";
+        st.labelEl.inert = clipped;
+        st.labelEl.style.opacity = clipped ? "0" : "";
         if (outside) continue;
         const x = (head.x + 1) * fr.width / 2;
         const y = (1 - head.y) * fr.height / 2;
@@ -3302,7 +3304,7 @@ function mount(frame, opts) {
       el.style.marginLeft = "";
       el.style.marginTop = "";
       const isSpeech = el.classList.contains("room3d-speech");
-      if (el.style.visibility === "hidden") continue;
+      if (el.inert) continue;
       if (labelMode === "clean" && !isSpeech) continue;
       const base = el.getBoundingClientRect();
       if (base.width <= 0 || base.height <= 0) continue;
