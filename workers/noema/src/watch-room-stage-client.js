@@ -3092,7 +3092,11 @@ function mount(frame, opts) {
       // Center the projected cutaway, including the near deck lip and highest aerial.
       // At 36° vertical FOV its 22-unit diagonal needs ~36 units at square aspect.
       target.set(1.1, 1.02, 1.03);
-      offset = new Vector3(13.2, 11.0, 14.0).setLength(Math.max(27.5, 36 / aspect));
+      // Tilt up toward a plan view on tall screens to separate the near and far rows.
+      const portrait = Math.max(0, Math.min(1, (1 - aspect) / 0.4));
+      offset = new Vector3(13.2, 11 + 6 * portrait, 14).setLength(
+        Math.max(27.5, (36 - 5.5 * portrait) / aspect),
+      );
     }
     return { target, position: target.clone().add(offset) };
   }
@@ -3269,6 +3273,8 @@ function mount(frame, opts) {
       [-145, -48], [145, -48], [0, 102], [-150, 26], [150, 26],
       [-54, 48], [54, 48], [-64, 84], [64, 84], [-32, -102], [32, -102],
       [-32, 102], [32, 102], [0, -130], [0, 130],
+      [-80, 98], [80, 98], [-50, 126], [50, 126], [-98, 68], [98, 68],
+      [-122, 45], [122, 45], [-72, 115], [72, 115], [-24, 135], [24, 135],
     ];
 
     for (const el of els) {
