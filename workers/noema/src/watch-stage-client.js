@@ -13,6 +13,8 @@ import {
   Raycaster, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, TorusGeometry, TubeGeometry, Vector2,
   Vector3, WebGLRenderer,
 } from "three";
+import { conduitRails, generatorFins, ironwork, relayTruss } from "./watch-stage-ironwork";
+import { basinUvScale, cliffProfile } from "./watch-stage-geology";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import {
@@ -214,48 +216,34 @@ function makeHorizonTexture() {
 
 /** Build a continuous sculpted dark-basalt terraced canyon rim ring around the basin. */
 function makeBasaltTerraceRing(rIn, rOut, hBase, hVar, seed, mat) {
-  const segs = 80;
-  const cols = segs + 1;
-  const rings = 4;
-  const positions = new Float32Array(cols * rings * 3);
+  const segs = 192;
+  const rings = cliffProfile(0, rIn, rOut, hBase, hVar, seed).length;
+  const positions = new Float32Array(segs * rings * 3);
+  const colors = new Float32Array(positions.length);
+  const tint = new Color();
   const indices = [];
-  for (let i = 0; i <= segs; i++) {
+  for (let i = 0; i < segs; i++) {
     const th = (i / segs) * Math.PI * 2;
     const cos = Math.cos(th);
     const sin = Math.sin(th);
-    const wave = 0.5
-      + 0.25 * Math.sin(th * 3 + seed)
-      + 0.15 * Math.cos(th * 5 - seed * 1.3)
-      + 0.08 * Math.sin(th * 8 + seed * 0.7);
-    const hy = hBase + wave * hVar;
-    const ri0 = rIn + (wave - 0.5) * 1.3;
-    const ri1 = ri0 + 1.15;
-    const ro1 = rOut - 1.2 + (wave - 0.5) * 1.6;
-    const ro0 = rOut + 0.9 + (wave - 0.5) * 1.6;
-    const prof = [
-      [ri0, -0.24],
-      [ri1, hy],
-      [ro1, hy * 0.88],
-      [ro0, -0.24],
-    ];
+    const prof = cliffProfile(th, rIn, rOut, hBase, hVar, seed);
     for (let r = 0; r < rings; r++) {
       const idx = (i * rings + r) * 3;
+      tint.setHex(prof[r][2]).toArray(colors, idx);
       positions[idx] = cos * prof[r][0];
       positions[idx + 1] = prof[r][1];
       positions[idx + 2] = sin * prof[r][0];
     }
-    if (i < segs) {
-      for (let r = 0; r < rings - 1; r++) {
-        const a = i * rings + r;
-        const b = (i + 1) * rings + r;
-        const c = (i + 1) * rings + r + 1;
-        const d = i * rings + r + 1;
-        indices.push(a, b, d, b, c, d);
-      }
+    // Share seam vertices so the normals wrap continuously.
+    for (let r = 0; r < rings - 1; r++) {
+      const a = i * rings + r;
+      const b = ((i + 1) % segs) * rings + r;
+      indices.push(a, b, a + 1, b, b + 1, a + 1);
     }
   }
   const geo = new BufferGeometry();
   geo.setAttribute("position", new BufferAttribute(positions, 3));
+  geo.setAttribute("color", new BufferAttribute(colors, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   const mesh = new Mesh(geo, mat);
@@ -275,6 +263,8 @@ function makePlanetaryTerrain(terrainTex, skyTex, haloTexture) {
     const x = posAttr.getX(i);
     const y = posAttr.getY(i);
     const dist = Math.hypot(x, y);
+    const scale = basinUvScale(dist);
+    groundGeo.attributes.uv.setXY(i, 0.5 + x * scale, 0.5 + y * scale);
     let h = 0;
     if (dist > 15.8) {
       const t = Math.min(1, (dist - 15.8) / 10.5);
@@ -293,7 +283,7 @@ function makePlanetaryTerrain(terrainTex, skyTex, haloTexture) {
     color: terrainTex ? 0xdbe6f2 : 0x101620,
     map: terrainTex ? terrainTex.map : null,
     normalMap: terrainTex ? terrainTex.normalMap : null,
-    normalScale: new Vector2(0.85, 0.85),
+    normalScale: new Vector2(0.45, 0.45),
     roughnessMap: terrainTex ? terrainTex.roughnessMap : null,
     roughness: 0.92,
     metalness: 0.2,
@@ -394,31 +384,41 @@ function makePlanetaryTerrain(terrainTex, skyTex, haloTexture) {
 
   // Sculpted continuous layered dark-basalt canyon rim terraces around r = 16.5..28
   const rimInnerMat = applyRimGlow(new MeshStandardMaterial({
-    color: 0x1c2738,
+    vertexColors: true,
     emissive: 0x0d1520,
     emissiveIntensity: 0.28,
     roughness: 0.78,
     metalness: 0.22,
-  }), 0x4ca8d8, 0.24, 3.0);
+  }), 0x4ca8d8, 0.07, 3.0);
   const rimOuterMat = applyRimGlow(new MeshStandardMaterial({
-    color: 0x243347,
+    vertexColors: true,
+    color: 0xaaaec5,
     emissive: 0x0d1520,
     emissiveIntensity: 0.26,
     roughness: 0.78,
     metalness: 0.2,
-  }), 0x56bce8, 0.28, 3.2);
+  }), 0x56bce8, 0.09, 3.2);
   grp.add(makeBasaltTerraceRing(16.8, 22.0, 0.72, 0.95, 0.4, rimInnerMat));
   grp.add(makeBasaltTerraceRing(21.4, 28.4, 1.45, 1.55, 2.1, rimOuterMat));
 
   // Instanced sculpted basalt rock outcrops & rim monoliths around the canyon terraces (1 draw call!)
   {
     const rockCount = 96;
-    const rockGeo = new OctahedronGeometry(0.55, 0);
+    // Fractured, tilted columnar basalt with one sloping break plane.
+    const rockGeo = new CylinderGeometry(0.41, 0.63, 1.2, 6, 1);
+    const vertices = rockGeo.attributes.position;
+    for (let i = 0; i < vertices.count; i++) {
+      const x = vertices.getX(i);
+      const z = vertices.getZ(i);
+      if (vertices.getY(i) > 0) vertices.setXYZ(i, x + 0.12, 0.46 + 0.43 * x - 0.26 * z, z);
+    }
+    rockGeo.computeVertexNormals();
     const rockMat = applyRimGlow(new MeshStandardMaterial({
-      color: 0x192434,
+      color: 0xffffff,
+      flatShading: true,
       roughness: 0.82,
       metalness: 0.24,
-    }), 0x489ec8, 0.22, 3.2);
+    }), 0x489ec8, 0.055, 3.2);
     const rocks = new InstancedMesh(rockGeo, rockMat, rockCount);
     const dummy = new Object3D();
     const rRand = mulberry32(4771);
@@ -433,6 +433,7 @@ function makePlanetaryTerrain(terrainTex, skyTex, haloTexture) {
       dummy.scale.set(sx, sy, sz);
       dummy.updateMatrix();
       rocks.setMatrixAt(i, dummy.matrix);
+      rocks.setColorAt(i, new Color(i % 5 === 0 ? 0x725541 : 0x303442));
     }
     rocks.instanceMatrix.needsUpdate = true;
     rocks.receiveShadow = true;
@@ -537,10 +538,10 @@ function mount(frame, opts) {
   const environment = env.grp;
   scene.add(environment);
 
-  // Chiaroscuro lighting: cool starlight-silver key + midnight hemisphere + steel-cyan rim + localized lantern hearth
+  // Chiaroscuro lighting: warm grazing key + midnight hemisphere + steel-cyan rim + localized lantern hearth
   const hemi = new HemisphereLight(0x9bb6d4, 0x101824, 1.38);
   scene.add(hemi);
-  const sun = new DirectionalLight(0xc8def4, 2.45);
+  const sun = new DirectionalLight(0xffdfb9, 2.45);
   sun.position.set(-14, 17, 11);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -831,6 +832,7 @@ function mount(frame, opts) {
     const violetGlow = new MeshStandardMaterial({ color: 0xd9c2ff, emissive: 0x9b6dff, emissiveIntensity: 1.48, roughness: 0.2 });
 
     if (sid.includes("generator")) {
+      g.add(ironwork(shared.unitBox, generatorFins()));
       // Generator Hall: reactor dais, twin armored radiator fins, amber plasma core & dual counter-rotating magnetic rings
       const dais = new Mesh(shared.dome, darkMetal);
       dais.scale.set(1.1, 0.38, 1.1);
@@ -879,6 +881,7 @@ function mount(frame, opts) {
         g.add(floorGlow);
       }
     } else if (sid.includes("relay")) {
+      g.add(ironwork(shared.unitBox, relayTruss()));
       // Relay Quarter: stepped comms base, lattice mast, rotating parabolic dish w/ cyan feed-horn, secondary antenna
       const ped = makeBox(0.76, 0.18, 0.66, darkMetal);
       ped.position.set(0.5, py + 0.09, -0.62);
@@ -2295,6 +2298,7 @@ function mount(frame, opts) {
       bed.receiveShadow = true;
       bed.position.y = -0.05;
       seg.add(bed);
+      seg.add(ironwork(shared.unitBox, conduitRails(slen)));
 
       if (dashed) {
         const count = Math.max(3, Math.floor(slen / 0.55));
@@ -2453,6 +2457,7 @@ function mount(frame, opts) {
     world.traverse((o) => {
       // Removing an ancestor does not detach CSS2D elements; do it explicitly.
       if (o.isCSS2DObject && o.element && o.element.parentNode) o.element.remove();
+      if (o.isInstancedMesh) o.dispose();
       if (o.geometry && !sharedGeos.has(o.geometry)) o.geometry.dispose();
       if (o.material && !disposedMats.has(o.material)) {
         disposedMats.add(o.material);
@@ -3195,6 +3200,7 @@ function mount(frame, opts) {
     const envGeos = new Set();
     const envMats = new Set();
     environment.traverse((o) => {
+      if (o.isInstancedMesh) o.dispose();
       if (o.geometry && !envGeos.has(o.geometry)) {
         envGeos.add(o.geometry);
         o.geometry.dispose();

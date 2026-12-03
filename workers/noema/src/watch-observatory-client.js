@@ -15,16 +15,13 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const INTERNAL_ID_RE = /\b(?:player|room|entity|ctrl|event|controller|device|org|sess|agreement)\.[a-z0-9._-]+/i;
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
 
-function safeText(raw, maxLen = 160, allowEventRef = false) {
+function safeText(raw, maxLen = 160) {
   const s = String(raw ?? "")
     .replace(/[\u0000-\u001f\u007f]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   if (!s || EMAIL_RE.test(s)) return "";
-  const re = allowEventRef
-    ? /\b(?:player|room|entity|ctrl|controller|device|org|sess|agreement)\.[a-z0-9._-]+/i
-    : INTERNAL_ID_RE;
-  if (re.test(s)) return "";
+  if (INTERNAL_ID_RE.test(s)) return "";
   return s.length > maxLen ? s.slice(0, maxLen) : s;
 }
 
@@ -573,28 +570,63 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
   const live = opts.live || null;
   const rooms = live && Array.isArray(live.rooms) ? live.rooms : [];
   const rNames = roomNameMap(rooms);
-  const allEvents = (Array.isArray(opts.events) ? opts.events : [])
-    .filter((e) => e && typeof e === "object" && Number.isSafeInteger(e.sequence) && e.sequence > 0 && safeText(e.line, 240));
-  const sortedAsc = [...allEvents].sort((a, b) => a.sequence - b.sequence);
-  const sortedDesc = [...sortedAsc].reverse();
-
   const filter = opts.filter || "all";
   const follow = opts.follow || null;
   const focusRoomId = String(opts.focusRoomId || "");
   const replaySeq = Number.isSafeInteger(opts.replaySeq) ? opts.replaySeq : null;
   const highlightSeq = Number.isSafeInteger(opts.highlightSeq) ? opts.highlightSeq : null;
 
-  // Persistent shell so <input type="range"> stays mounted across onScrub updates.
+  // Apply one predicate to the controls, comparison and rows. Ambient pulses
+  // are not ledger events and can share a sequence with a real deed.
+  const sortedAsc = (Array.isArray(opts.events) ? opts.events : []).filter((ev) => {
+    if (!ev || ev.event_source === "pulse" || ev.synthetic_id ||
+        !Number.isSafeInteger(ev.sequence) || ev.sequence <= 0 || !safeText(ev.line, 240)) return false;
+    if (filter === "notable") return ev.tier === "MAJOR" || ev.tier === "NOTABLE";
+    if (filter === "followed") {
+      if (!follow || !follow.id) return false;
+      return follow.kind === "agent" ? ev.actor_label === follow.id : ev.room_id === follow.id;
+    }
+    if (filter === "site") return Boolean(focusRoomId && ev.room_id === focusRoomId);
+    return true;
+  }).sort((a, b) => a.sequence - b.sequence);
+
+  // Keep interactive nodes mounted across polls and keyboard input.
   let shell = container._obsTimelineShell;
   if (!shell || !container.contains || !container.contains(shell.root)) {
     container.replaceChildren();
     const root = h("div", "obs-timeline-root");
     const filterSlot = h("div", "obs-filter-bar");
-    filterSlot.setAttribute("role", "toolbar");
+    filterSlot.setAttribute("role", "group");
     filterSlot.setAttribute("aria-label", "History timeline filters");
+
+    const filters = new Map();
+    for (const [key, label] of [["all", "All"], ["notable", "Major & Notable"], ["followed", "Followed"], ["site", "Current Site"]]) {
+      const b = h("button", "obs-pill", label);
+      b.type = "button";
+      b.addEventListener("click", () => container._obsTimelineState.callbacks.onFilter?.(key));
+      filters.set(key, b);
+      filterSlot.append(b);
+    }
+    const loadBtn = h("button", "obs-pill obs-pill-action", "Fetch filtered history");
+    loadBtn.type = "button";
+    loadBtn.addEventListener("click", () => {
+      const st = container._obsTimelineState;
+      if (loadBtn.getAttribute("aria-disabled") !== "true") st.callbacks.onLoadFiltered?.(st.filter);
+    });
+    filterSlot.append(loadBtn);
 
     const scrubWrap = h("div", "obs-scrubber");
     const scrubHead = h("div", "obs-scrubber-head");
+    const meta = h("span", "obs-scrubber-meta");
+    const retBtn = h("button", "btn obs-return-live", "Return to Live");
+    retBtn.type = "button";
+    retBtn.addEventListener("click", () => {
+      const st = container._obsTimelineState;
+      if (st.sortedAsc.length) slider.focus();
+      else filters.get(st.filter)?.focus();
+      st.callbacks.onReturnToLive?.();
+    });
+    scrubHead.append(meta, retBtn);
     const ctrlRow = h("div", "obs-scrubber-ctrls");
 
     const prevBtn = h("button", "obs-pill", "← Earlier");
@@ -602,7 +634,7 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
     prevBtn.addEventListener("click", () => {
       const st = container._obsTimelineState;
       if (!st || !st.sortedAsc.length) return;
-      const target = st.sortedAsc[Math.max(0, st.curIdx - 1)];
+      const target = st.sortedAsc[st.previous];
       if (target && st.callbacks.onScrub) st.callbacks.onScrub(target.sequence, target);
     });
 
@@ -623,12 +655,8 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
     nextBtn.addEventListener("click", () => {
       const st = container._obsTimelineState;
       if (!st || !st.sortedAsc.length) return;
-      if (st.curIdx + 1 >= st.sortedAsc.length - 1) {
-        if (st.callbacks.onReturnToLive) st.callbacks.onReturnToLive();
-      } else {
-        const target = st.sortedAsc[st.curIdx + 1];
-        if (target && st.callbacks.onScrub) st.callbacks.onScrub(target.sequence, target);
-      }
+      const target = st.sortedAsc[st.next];
+      if (target) st.callbacks.onScrub?.(target.sequence, target);
     });
 
     ctrlRow.append(prevBtn, slider, nextBtn);
@@ -636,71 +664,53 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
     scrubWrap.append(scrubHead, ctrlRow, replayCardSlot);
 
     const listSlot = h("div", "obs-timeline-list-slot");
-    root.append(filterSlot, scrubWrap, listSlot);
+    const evidence = h("details", "obs-evidence");
+    const comparison = h("div", "obs-comparison");
+    evidence.append(h("summary", "", "Compare public records"), comparison);
+    root.append(filterSlot, scrubWrap, evidence, listSlot);
     container.append(root);
-    shell = { root, filterSlot, scrubHead, ctrlRow, prevBtn, slider, nextBtn, replayCardSlot, listSlot };
+    shell = { root, filters, loadBtn, meta, retBtn, ctrlRow, prevBtn, slider, nextBtn, replayCardSlot, listSlot, evidence, comparison };
     container._obsTimelineShell = shell;
   }
 
-  let curIdx = sortedAsc.length > 0 ? sortedAsc.length - 1 : 0;
-  if (replaySeq !== null && sortedAsc.length > 0) {
-    const found = sortedAsc.findIndex((e) => e.sequence >= replaySeq);
-    curIdx = found >= 0 ? found : sortedAsc.length - 1;
-  }
-  container._obsTimelineState = { sortedAsc, curIdx, callbacks };
+  // A sparse filter may exclude the selected event. Never label a different
+  // record as the requested historical snapshot, or display a later deed.
+  const last = sortedAsc.length - 1;
+  const cutoff = replaySeq ?? Infinity;
+  const at = sortedAsc.findLastIndex((ev) => ev.sequence <= cutoff);
+  const exact = at >= 0 && sortedAsc[at].sequence === cutoff;
+  const previous = exact || replaySeq === null ? at - 1 : at;
+  const next = at + 1;
+  container._obsTimelineState = { sortedAsc, previous, next, callbacks, filter };
+  for (const [key, b] of shell.filters) b.setAttribute("aria-pressed", String(filter === key));
+  shell.loadBtn.hidden = !callbacks.onLoadFiltered;
+  shell.loadBtn.setAttribute("aria-disabled", String(!!opts.loading || !!opts.exhausted ||
+    (filter === "site" && !focusRoomId) || (filter === "followed" && !follow?.id)));
+  shell.loadBtn.textContent = opts.loading ? "Loading history…" : opts.exhausted ? "History limit reached" : "Fetch filtered history";
 
-  // Update filter pills
-  shell.filterSlot.replaceChildren();
-  const pills = [
-    ["all", "All"],
-    ["notable", "Major & Notable"],
-    ["followed", "Followed"],
-    ["site", "Current Site"],
-  ];
-  for (const [key, label] of pills) {
-    const b = h("button", "obs-pill", label);
-    b.type = "button";
-    b.setAttribute("aria-pressed", filter === key ? "true" : "false");
-    b.addEventListener("click", () => { if (callbacks.onFilter) callbacks.onFilter(key); });
-    shell.filterSlot.append(b);
-  }
-  if (callbacks.onLoadFiltered) {
-    const loadBtn = h("button", "obs-pill obs-pill-action", "Fetch filtered history");
-    loadBtn.type = "button";
-    loadBtn.disabled = !!opts.loading;
-    loadBtn.addEventListener("click", () => callbacks.onLoadFiltered(filter));
-    shell.filterSlot.append(loadBtn);
-  }
-
-  // Update scrubber header & in-place slider bounds/value
-  shell.scrubHead.replaceChildren();
-  const span = live && live.history_span ? live.history_span : null;
+  const span = live?.history_span;
   const spanLabel = span && Number.isSafeInteger(span.min_sequence) && Number.isSafeInteger(span.max_sequence)
-    ? `Public span: seq ${span.min_sequence}–${span.max_sequence} (cycles ${span.min_cycle}–${span.max_cycle})`
-    : `Loaded ${sortedAsc.length} public events`;
-  shell.scrubHead.append(h("span", "obs-scrubber-meta", spanLabel));
-
-  if (replaySeq !== null) {
-    const retBtn = h("button", "btn obs-return-live", "Return to Live");
-    retBtn.type = "button";
-    retBtn.addEventListener("click", () => { if (callbacks.onReturnToLive) callbacks.onReturnToLive(); });
-    shell.scrubHead.append(retBtn);
-  }
-
-  shell.ctrlRow.hidden = sortedAsc.length === 0;
+    ? `Public span: seq ${span.min_sequence}–${span.max_sequence} · ` : "";
+  shell.meta.textContent = spanLabel + `${sortedAsc.length} matching records loaded` +
+    (replaySeq !== null ? ` · Through #${replaySeq}` : "");
+  shell.retBtn.hidden = replaySeq === null;
+  shell.ctrlRow.hidden = last < 0;
   shell.replayCardSlot.replaceChildren();
-  if (sortedAsc.length > 0) {
-    shell.prevBtn.disabled = curIdx <= 0;
-    shell.nextBtn.disabled = replaySeq === null || curIdx >= sortedAsc.length - 1;
+  if (last >= 0) {
+    shell.prevBtn.disabled = previous < 0;
+    shell.nextBtn.disabled = next > last;
     shell.slider.min = "0";
     shell.slider.max = String(Math.max(0, sortedAsc.length - 1));
-    shell.slider.value = String(curIdx);
+    shell.slider.value = String(Math.max(at, 0));
+    shell.slider.setAttribute("aria-valuetext", exact || replaySeq === null
+      ? `Public sequence ${sortedAsc[at].sequence}, ${at + 1} of ${last + 1}`
+      : `No matching record at sequence ${replaySeq}`);
 
     if (replaySeq !== null) {
-      const snapEv = sortedAsc[curIdx];
+      const snapEv = exact ? sortedAsc[at] : null;
       if (snapEv) {
         const card = h("div", "obs-replay-card");
-        card.append(h("strong", "", `HISTORICAL · Cycle ${snapEv.cycle ?? "—"} · Seq ${snapEv.sequence}`));
+        card.append(h("strong", "", `HISTORICAL · Cycle ${Number.isSafeInteger(snapEv.cycle) ? snapEv.cycle : "—"} · Seq ${snapEv.sequence}`));
         card.append(h("p", "", safeText(snapEv.line, 200)));
         const bits = [];
         if (snapEv.actor_label) bits.push(`Actor: ${safeText(snapEv.actor_label, 32)}`);
@@ -712,21 +722,23 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
     }
   }
 
-  // Filter events for timeline list
+  const filtered = sortedAsc.slice(0, at + 1).reverse();
+  shell.evidence.hidden = filtered.length < 2;
+  shell.comparison.replaceChildren();
+  if (filtered.length >= 2) {
+    for (const [label, ev] of [["Earliest", sortedAsc[0]], ["Latest", sortedAsc[at]]]) {
+      const line = h("p", "");
+      line.append(h("strong", "", `${label} · #${ev.sequence} `), safeText(ev.line, 200));
+      const consequence = safeText(ev.consequence, 140);
+      if (consequence) line.append(` Consequence: ${consequence}`);
+      shell.comparison.append(line);
+    }
+    shell.comparison.append(h("p", "obs-scrubber-meta",
+      `${filtered.length} matching public records through #${sortedAsc[at].sequence}. Gaps may exist. Order alone does not establish cause.`));
+  }
+  const active = document.activeElement;
+  const focusedRow = shell.listSlot.contains(active) ? active?.closest?.("[data-sequence]") : null;
   shell.listSlot.replaceChildren();
-  const filtered = sortedDesc.filter((ev) => {
-    if (replaySeq !== null && ev.sequence > replaySeq) return false;
-    if (filter === "notable") return ev.tier === "MAJOR" || ev.tier === "NOTABLE";
-    if (filter === "followed") {
-      if (!follow) return false;
-      return follow.kind === "agent" ? ev.actor_label === follow.id : ev.room_id === follow.id;
-    }
-    if (filter === "site") {
-      return Boolean(focusRoomId && ev.room_id === focusRoomId);
-    }
-    return true;
-  });
-
   if (!filtered.length) {
     const emptyMsg = filter === "followed" && !follow
       ? "Follow an agent or site to filter this timeline."
@@ -734,6 +746,7 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
         ? "Select a public site on the map to filter this timeline."
         : "No public events match this filter yet.";
     shell.listSlot.append(h("p", "obs-empty", emptyMsg));
+    if (focusedRow) shell.filters.get(filter)?.focus();
     return;
   }
 
@@ -745,13 +758,23 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
     li.setAttribute("data-sequence", String(ev.sequence));
 
     const meta = h("div", "obs-tl-meta");
-    meta.append(h("span", `obs-tier-badge is-${tier}`, ev.tier || "NORMAL"));
-    meta.append(h("span", "", `C${ev.cycle ?? 0} · #${ev.sequence}`));
+    meta.append(h("span", `obs-tier-badge is-${tier}`, tier.toUpperCase()));
+    meta.append(h("span", "", `C${Number.isSafeInteger(ev.cycle) ? ev.cycle : "—"} · #${ev.sequence}`));
     const siteName = ev.room_id ? rNames.get(ev.room_id) : "";
     if (siteName) meta.append(h("span", "", siteName));
     if (ev.actor_label) {
       const act = safeText(ev.actor_label, 32);
       if (act) meta.append(h("span", "", act));
+    }
+    if (callbacks.onScrub) {
+      const inspect = h("button", "obs-pill obs-inspect", "Inspect");
+      inspect.type = "button";
+      inspect.setAttribute("aria-label", `Inspect public sequence ${ev.sequence}`);
+      inspect.addEventListener("click", () => {
+        shell.slider.focus();
+        callbacks.onScrub(ev.sequence, ev);
+      });
+      meta.append(inspect);
     }
     li.append(meta);
 
@@ -759,28 +782,30 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
     const conseq = safeText(ev.consequence, 180);
     if (conseq) li.append(h("p", "obs-tl-conseq", `Consequence: ${conseq}`));
 
-    const cause = safeText(ev.caused_by || ev.cause_text || ev.cause, 80, true);
-    if (cause) {
-      const causeSum = safeText(ev.cause_summary, 120);
-      const isRawEventRef = /^event\.\d+$/i.test(cause);
-      const visibleCauseLabel = causeSum
-        ? `Cause: ${causeSum}`
-        : isRawEventRef
-          ? "Cause: Linked prior public event"
-          : `Cause: ${cause}`;
-      const causeBtn = h("button", "watch-cause obs-cause-btn", visibleCauseLabel);
+    // Only an explicit prior ledger reference supports a jump. Display
+    // other public descriptions as text, without inert buttons or raw IDs.
+    const ref = /^event\.(\d+)$/i.exec(String(ev.caused_by || ""));
+    const parent = ref ? Number(ref[1]) : null;
+    const summary = safeText(ev.cause_summary, 120);
+    if (Number.isSafeInteger(parent) && parent > 0 && parent < ev.sequence && callbacks.onJumpToSequence) {
+      const causeBtn = h("button", "watch-cause obs-cause-btn", `Cause: ${summary || "Linked prior public event"}`);
       causeBtn.type = "button";
-      causeBtn.setAttribute("data-cause", cause);
-      causeBtn.addEventListener("click", () => {
-        const m = /^event\.(\d+)$/i.exec(cause);
-        if (m && callbacks.onJumpToSequence) callbacks.onJumpToSequence(Number(m[1]));
-      });
+      causeBtn.addEventListener("click", () => callbacks.onJumpToSequence(parent));
       li.append(causeBtn);
+    } else {
+      const description = summary || safeText(ev.caused_by || ev.cause_text || ev.cause, 80);
+      if (description) li.append(h("p", "obs-tl-conseq", `Cause: ${description}`));
     }
 
     list.append(li);
   }
   shell.listSlot.append(list);
+  if (focusedRow) {
+    const seq = focusedRow.getAttribute("data-sequence");
+    const selector = active.classList.contains("obs-inspect") ? ".obs-inspect" : ".obs-cause-btn";
+    const replacement = list.querySelector(`[data-sequence="${seq}"] ${selector}`);
+    (replacement || shell.slider).focus({ preventScroll: true });
+  }
 }
 
 window.NoemaWatchObservatory = {

@@ -171,6 +171,50 @@ function roomTheme(roomId) {
   return { kind: "frontier", matKind: "basalt", accent: 0x3ddcff, sec: 0x9b6dff, hearthHex: 0xffb450, hearthInt: 3.4, floorTint: 0x2a394b, wallTint: 0x233242 };
 }
 
+// Static architectural cut profiles, never occupancy, capacity or activity. The
+// repeated perimeter section identifies a district even in a close side view.
+const CORNICE = {
+  generator: [1.3, 1.3, 0.36, 1.3, 1.3, 0.36, 1.3, 1.3], // paired cooling fins
+  relay: [0.28, 0.62, 1.1, 1.86, 1.1, 0.62, 0.28], // aerial comb
+  archive: [0.72, 1.12, 1.12, 0.72, 0.72, 1.12, 1.12, 0.72], // codex banks
+  civic: [0.32, 0.58, 0.82, 1, 1.1, 1, 0.82, 0.58, 0.32], // pediment
+  transit: [0.92, 0.26, 0.26, 0.26, 0.92], // rail supports
+  foundry: [1.72, 1.72, 0.38, 0.38, 1.22, 1.22], // staggered flues
+  storage: [0.9, 0.9, 0.9, 0.38, 0.9, 0.9, 0.9], // paired bays
+  vault: [0.5, 0.5, 0.62, 0.62, 0.5, 0.5], // armored parapet
+  outer: [0.35, 0.66, 0.98, 1.3, 1.62], // sawtooth works
+  frontier: [1.6, 0.92, 0.44, 0.44, 0.92, 1.6], // gate posts
+};
+
+export function districtCornice(kind, unitBox, steel, trim) {
+  const profile = CORNICE[kind];
+  const count = 4 * profile.length;
+  const ribs = new InstancedMesh(unitBox, steel, count);
+  const crowns = new InstancedMesh(unitBox, trim, count);
+  const pose = new Object3D();
+  let index = 0;
+  for (const west of [false, true]) {
+    for (const side of [-1, 1]) {
+      const step = (west ? 2.48 : 2.94) / profile.length;
+      for (const [i, height] of profile.entries()) {
+        const along = side * ((west ? 4.3 : 5.1) + (i - (profile.length - 1) / 2) * step);
+        pose.position.set(west ? -HALF_W - WALL_T / 2 : along, WALL_H + height / 2,
+          west ? along : -HALF_D - WALL_T / 2);
+        pose.rotation.y = west ? Math.PI / 2 : 0;
+        pose.scale.set(step * 0.76, height, 0.46);
+        pose.updateMatrix();
+        ribs.setMatrixAt(index, pose.matrix);
+        pose.position.y = WALL_H + height;
+        pose.scale.set(step * 0.9, 0.065, 0.54);
+        pose.updateMatrix();
+        crowns.setMatrixAt(index++, pose.matrix);
+      }
+    }
+  }
+  ribs.raycast = crowns.raycast = () => {};
+  return [ribs, crowns];
+}
+
 function verbLabel(verb) {
   switch (normKey(verb)) {
     case "harvest": return "harvesting";
@@ -608,6 +652,7 @@ function mount(frame, opts) {
     grp.traverse((o) => {
       if (o.isCSS2DObject && o.element && o.element.parentNode) o.element.remove();
       if (o.isLight && typeof o.dispose === "function") o.dispose();
+      if (o.isInstancedMesh) o.dispose(); // Release per-instance buffers, including shared-geometry batches.
       if (o.geometry && !sharedGeos.has(o.geometry)) o.geometry.dispose();
       if (o.material && !mats.has(o.material)) {
         mats.add(o.material);
@@ -824,6 +869,7 @@ function mount(frame, opts) {
     // Instanced structural fasteners & grounded exterior basalt horizon context (Pass 4B)
     addInstancedHardware(g, brassMat);
     buildExteriorContext(g, theme);
+    g.add(...districtCornice(theme.kind, shared.unitBox, buttressMat, conduitGlow));
 
     // State-reactive Pressure Band: glowing amber recessed wall heat vents & floor warning louvers
     if (bands.pressure) {
@@ -901,6 +947,35 @@ function mount(frame, opts) {
         addHalo(g, cx, 0.025, cz, 2.6 + lvl * 0.6, 0x9b6dff, lvl === 3 ? 0.42 : 0.26);
       }
     }
+  }
+
+  // Static heat exchanger. Keep risers outside the center exit, wall plaque
+  // and pressure-vent bays. Both headers and every coupling share one draw.
+  function addHeatExchanger(g) {
+    const parts = [];
+    const pipe = 0x7594af;
+    const brass = 0xd19853;
+    for (const y of [0.3, 3.68]) {
+      parts.push([4.1, y, 4.94, 0.32, pipe, true]);
+      for (const x of [1.74, 3.4, 4.76, 6.46]) parts.push([x, y, 0.12, 0.44, brass, true]);
+    }
+    for (const x of [1.95, 2.39, 2.83, 3.98, 4.42]) {
+      parts.push([x, 1.99, 3.38, 0.26, pipe, false]);
+      for (const y of [0.6, 1.17, 2.9, 3.4]) parts.push([x, y, 0.105, 0.36, brass, false]);
+      for (let n = 0; n < 7; n++) parts.push([x, 1.46 + n * 0.2, 0.068, 0.4, 0x4d6982, false]);
+    }
+    const bank = new InstancedMesh(shared.cyl, new MeshStandardMaterial({ metalness: 0.58, roughness: 0.36 }), parts.length);
+    const pose = new Object3D();
+    parts.forEach(([x, y, length, diameter, tint, horizontal], i) => {
+      pose.position.set(x, y, -HALF_D + 0.56);
+      pose.rotation.z = horizontal ? Math.PI / 2 : 0;
+      pose.scale.set(diameter, length, diameter);
+      pose.updateMatrix();
+      bank.setMatrixAt(i, pose.matrix);
+      bank.setColorAt(i, new Color(tint));
+    });
+    bank.raycast = () => {};
+    g.add(bank);
   }
 
   /** Bespoke Architectural Centerpieces for ALL 10 Perihelion Reach Districts. */
@@ -997,6 +1072,7 @@ function mount(frame, opts) {
       }
       addHalo(g, cx, 0.57, cz, 5.2, 0xffa832, 0.32);
     } else if (theme.kind === "generator") {
+      addHeatExchanger(g);
       // Generator Hall: massive vertical glowing amber plasma turbine + dual counter-rotating cyan magnetic rings + steel catwalk gantry + coolant pipes
       const base = makeCyl(2.2, 2.5, 0.46, darkMetal, true, true);
       base.position.set(cx, 0.23, cz);
@@ -2599,8 +2675,13 @@ function mount(frame, opts) {
     const sortedActs = [...rawActivity].sort((a, b) => (b.sequence || 0) - (a.sequence || 0));
     const latestActByActor = new Map();
     const latestSpeechByActor = new Map();
+    // Only illustrate recent, timestamped public deeds. Older records stay in the log.
+    const observedAt = Date.now();
     for (const act of sortedActs) {
       if (!act || !act.actor_label) continue;
+      const age = observedAt - act.occurred_at;
+      if (!Number.isFinite(act.occurred_at) || age < 0 || age > 60000 ||
+          byHandle.get(act.actor_label)?.active === false || live?.freshness !== "live") continue;
       if (!latestActByActor.has(act.actor_label)) latestActByActor.set(act.actor_label, act);
       if (act.speech && !latestSpeechByActor.has(act.actor_label)) latestSpeechByActor.set(act.actor_label, act);
     }
@@ -2629,8 +2710,8 @@ function mount(frame, opts) {
       const info = byHandle.get(handle) || {};
       const act = latestActByActor.get(handle) || null;
       const speechAct = latestSpeechByActor.get(handle) || null;
-      const effVerb = (act && act.verb) || info.last_verb || (speechAct ? "message" : "");
-      const effTargetLabel = (act && act.target_label) || info.last_target_label || "";
+      const effVerb = (act && act.verb) || (speechAct ? "message" : "");
+      const effTargetLabel = (act && act.target_label) || "";
       const targetEnt = effTargetLabel ? entityPositions.get(normKey(effTargetLabel)) : null;
 
       let tx;
@@ -2730,7 +2811,7 @@ function mount(frame, opts) {
       st.labelEl.dataset.priority = isFollowed ? "38" : "28";
       st.rig.ringMat.opacity = isFollowed ? 0.96 : 0.62;
       const vText = verbLabel(effVerb);
-      st.verbSpan.textContent = vText ? ` · ${vText}` : "";
+      st.verbSpan.textContent = vText ? ` · replay: ${vText}` : "";
       st.verbSpan.style.display = vText ? "" : "none";
 
       // Diegetic resident speech bubble (.room3d-speech)
@@ -2822,7 +2903,12 @@ function mount(frame, opts) {
     let offset;
     if (preset === 2) offset = new Vector3(11.4, 5.8, 12.2).multiplyScalar(distScale); // Low dramatic tabletop
     else if (preset === 3) offset = new Vector3(4.2, 20.5, 6.4).multiplyScalar(distScale); // High tactical
-    else offset = new Vector3(13.2, 11.0, 14.0).multiplyScalar(distScale); // 1: Classic 3/4 isometric
+    else {
+      // Center the projected cutaway, including the near deck lip and highest aerial.
+      // At 36° vertical FOV its 22-unit diagonal needs ~36 units at square aspect.
+      target.set(1.1, 1.02, 1.03);
+      offset = new Vector3(13.2, 11.0, 14.0).setLength(Math.max(27.5, 36 / aspect));
+    }
     return { target, position: target.clone().add(offset) };
   }
 
@@ -2909,6 +2995,7 @@ function mount(frame, opts) {
     renderer.setSize(w, h, false);
     labels.setSize(w, h);
     camera.aspect = w / h;
+    controls.maxDistance = Math.max(46, 36 / Math.max(0.42, camera.aspect));
     camera.updateProjectionMatrix();
     if (framed && !spectatorMoved && !tween && !followHandle) {
       const v = defaultView();
@@ -3189,6 +3276,8 @@ function mount(frame, opts) {
       renderer.shadowMap.needsUpdate = true;
       shadowsDirty = false;
     }
+    // Portrait framing moves the camera back. Keep the same optical depth at the deck.
+    scene.fog.density = 0.011 * Math.min(1, 28 / camera.position.distanceTo(controls.target));
     renderer.render(scene, camera);
     labels.render(scene, camera);
     if (declutterDirty || tween) {
@@ -3382,4 +3471,4 @@ function mount(frame, opts) {
   return { update, followAgent, reset, setLabelMode, setCameraPreset, dispose, pause };
 }
 
-window.NoemaWatchRoomStage = { mount };
+if (typeof window !== "undefined") window.NoemaWatchRoomStage = { mount };

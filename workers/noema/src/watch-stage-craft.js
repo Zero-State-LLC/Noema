@@ -7,6 +7,7 @@
  *  - Lightweight Fresnel rim-light shader hook (onBeforeCompile)
  *  - 5 distinct procedural PBR district floor/wall material sets + overview deck/terrain PBR
  */
+import { paintMineralFans } from "./watch-stage-geology";
 import {
   BackSide,
   BoxGeometry,
@@ -325,10 +326,10 @@ export function makeOverviewTerrainPbr() {
   hctx.fillStyle = "#808080";
   hctx.fillRect(0, 0, 512, 512);
 
-  // Polished dark obsidian basin floor (lower roughness) transitioning to rough matte canyon rim
+  // Wind-scoured basin floor transitioning to a rough matte canyon rim
   const rGrad = rctx.createRadialGradient(256, 256, 20, 256, 256, 256);
-  rGrad.addColorStop(0, "#8c8c8c");
-  rGrad.addColorStop(0.42, "#b4b4b4");
+  rGrad.addColorStop(0, "#c6c6c6");
+  rGrad.addColorStop(0.42, "#d2d2d2");
   rGrad.addColorStop(0.78, "#dcdcdc");
   rGrad.addColorStop(1, "#ececec");
   rctx.fillStyle = rGrad;
@@ -368,7 +369,8 @@ export function makeOverviewTerrainPbr() {
     hctx.beginPath();
     for (let a0 = 0; a0 <= 72; a0++) {
       const th = (a0 / 72) * Math.PI * 2;
-      const wob = inBasin ? 0 : Math.sin(th * 5 + rad * 0.08) * 2.8 + Math.cos(th * 3 - rad * 0.05) * 2.0;
+      const wob = Math.sin(th * 5 + rad * 0.08) * 4.8 + Math.cos(th * 3 - rad * 0.05) * 3.0
+        + Math.sin(th * 13 + rad) * 1.4 + rand() * 1.5;
       const px = 256 + Math.cos(th) * (rad + wob);
       const py = 256 + Math.sin(th) * (rad + wob);
       if (a0 === 0) { ctx.moveTo(px, py); hctx.moveTo(px, py); }
@@ -394,6 +396,8 @@ export function makeOverviewTerrainPbr() {
     }
   }
 
+  paintMineralFans(ctx, hctx, mulberry32(1669));
+
   // Volcanic mineral micro-grain
   for (let i = 0; i < 4600; i++) {
     const x = (rand() * 512) | 0;
@@ -406,7 +410,7 @@ export function makeOverviewTerrainPbr() {
     hctx.fillRect(x, y, 2, 2);
   }
 
-  return finalizePbr(a.canvas, h.canvas, r.canvas, { normalStrength: 2.0 });
+  return finalizePbr(a.canvas, h.canvas, r.canvas, { normalStrength: 0.68 });
 }
 
 /**

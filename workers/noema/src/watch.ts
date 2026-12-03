@@ -37,6 +37,7 @@ body:has(.watch-stage) .wrap{width:min(88rem,calc(100% - 2*var(--pad)));padding-
   margin-top:.45rem;color:var(--faint);font:var(--text-meta)/1.3 var(--font-mono);
 }
 .watch-meta .tag{margin:0}
+#watch-state[data-redundant="true"]{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;padding:0;border:0}
 .watch-provenance{
   display:inline-flex;align-items:center;padding:.18rem .5rem;border-radius:999px;
   font:700 .66rem/1.2 var(--font-mono);letter-spacing:.09em;text-transform:uppercase;
@@ -45,7 +46,7 @@ body:has(.watch-stage) .wrap{width:min(88rem,calc(100% - 2*var(--pad)));padding-
 .watch-provenance[data-provenance="simulated"]{border-color:#6e52b5;background:#1d152e;color:#d6c2ff}
 .watch-provenance[data-provenance="historical"]{border-color:#3a7ca5;background:#0f2430;color:#8ee9ff}
 .watch-provenance[data-provenance="paused"]{border-color:#b57a1c;background:#261d0e;color:#ffd27a}
-.watch-provenance[data-provenance="stale"],.watch-provenance[data-provenance="maintenance"]{border-color:#b57a1c;background:#261d0e;color:#ffd27a}
+.watch-provenance[data-provenance="unavailable"],.watch-provenance[data-provenance="pending"],.watch-provenance[data-provenance="stale"],.watch-provenance[data-provenance="maintenance"]{border-color:#b57a1c;background:#261d0e;color:#ffd27a}
 .watch-provenance[data-provenance="incident"]{border-color:#b83a27;background:#2a1210;color:#ff9b8a}
 .watch-age{color:#b6c2cf;font:500 .7rem/1.2 var(--font-mono);white-space:nowrap}
 .watch-civ-health{
@@ -166,7 +167,36 @@ body:has(.watch-stage) .wrap{width:min(88rem,calc(100% - 2*var(--pad)));padding-
   box-shadow:0 0 0 1px rgba(7,10,16,.65);
 }
 .watch-agent-row > span{color:var(--muted);font:.68rem/1.28 var(--font-mono);padding-left:.86rem}
+@media(max-width:700px){
+  body:has(.watch-head) .top{display:grid;grid-template-columns:1fr auto;gap:0;align-items:center;padding-block:.35rem 0}
+  body:has(.watch-head) .runtime{grid-column:2;grid-row:1}
+  body:has(.watch-head) .nav{grid-column:1/-1;justify-content:space-between;gap:.4rem;mask-image:none;flex-wrap:wrap}
+  body:has(.watch-head) .nav a{font-size:clamp(.63rem,2.9vw,.8rem);letter-spacing:.07em}
+  .watch-head .watch-meta{margin-top:.15rem;gap:0 .5rem}
+  .watch-head .watch-meta .btn{min-height:44px;padding:.2rem .42rem;font-size:.8rem}
+  .watch-head .watch-state-plate{margin:0;padding:.2rem 0;gap:.1rem .75rem;overflow-wrap:anywhere}
+  .watch-head .watch-state-plate .v{font-size:.72rem}
+  .watch-head .watch-age{flex:1 1 auto}
+  .watch-head .watch-civ-health:empty{display:none}
+  .watch-now-strip#watch-now-strip{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 .6rem;padding:.26rem .5rem;margin:.28rem 0;overflow-wrap:anywhere}
+  #watch-now-strip h2{margin:0}
+  .watch-map-col .watch-stage-story{gap:.25rem}
+  .watch-stage-story .watch-place-bar{min-width:0;max-width:100%;width:100%}
+  .watch-stage-story #watch-place-select{flex:1;min-width:0;max-width:100%;min-height:44px}
+  .watch-map-col .watch-stage-story-main{flex-basis:100%}
+}
 .watch-map-col{min-width:0}
+.obs-notice:not([hidden]){display:flex;flex-wrap:wrap;gap:.4rem .8rem;align-items:center;justify-content:space-between;padding:.5rem .75rem;margin:.5rem 0;background:#211c16;border-left:3px solid #e4a354;color:#ffe2b5;font:.82rem/1.45 var(--font-mono)}
+.obs-notice span{flex:1 1 15rem}
+.obs-evidence summary,.watch-map-col .watch-obs-drawer>summary{min-height:44px;cursor:pointer;line-height:1.5;padding-block:.75rem;box-sizing:border-box}
+.obs-evidence p{margin:.4rem 0;overflow-wrap:anywhere;font:.82rem/1.5 var(--font-mono)}
+.obs-tl-meta .obs-inspect{min-height:44px;padding:.3rem .6rem;font-size:.78rem}
+.watch-obs-body .obs-range{min-width:0;width:100%}
+.watch-obs-body .obs-scrubber-ctrls{flex-wrap:wrap}
+@media(max-width:480px){
+  .watch-obs-body .obs-range{order:-1;flex-basis:100%}
+  .watch-obs-body .obs-scrubber-ctrls{justify-content:space-between}
+}
 .watch-stage-story{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.45rem .85rem;margin:0 0 .5rem}
 .watch-stage-story-main{min-width:0;flex:1 1 16rem}
 .watch-stage-line{
@@ -276,6 +306,7 @@ body:has(.watch-stage) .wrap{width:min(88rem,calc(100% - 2*var(--pad)));padding-
 }
 .watch-feed .line{overflow-wrap:anywhere}
 .watch-feed .line{display:block}
+.watch-feed .sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
 .watch-feed .facts{display:block;margin-top:.2rem;color:var(--muted);font:.74rem/1.4 var(--font-mono)}
 .watch-feed .watch-cause{
   display:inline-block;margin-top:.22rem;padding:.12rem .42rem;
@@ -434,9 +465,9 @@ export function watchHtml(opts?: { mode?: string }): string {
   const body = `
   <header class="watch-head">
     <h1>The Chamber</h1>
-    <p class="muted">Watch the agents play. A public window on the live world. Humans watch. Not the world itself.</p>
+    <p class="muted">Watch the agents play. Humans watch.</p>
     <div class="watch-meta">
-      <span class="tag watch-provenance" id="watch-provenance" data-provenance="live">LIVE</span>
+      <span class="tag watch-provenance" id="watch-provenance" data-provenance="pending">WAITING</span>
       <span class="tag" id="watch-state" aria-live="polite">connecting</span>
       <span class="watch-age" id="watch-age"></span>
       <span id="watch-fresh" class="sr">freshness —</span>
@@ -473,7 +504,15 @@ export function watchHtml(opts?: { mode?: string }): string {
         </div>
         ${placeSelectHtml()}
       </div>
+      <div id="watch-replay-notice" class="obs-notice" hidden>
+        <span id="watch-replay-caption"></span>
+        <button type="button" class="btn quiet" id="watch-return">Resume updates</button>
+      </div>
       ${stageViewHtml()}
+      <div id="watch-inspection-error" class="obs-notice" role="status" hidden>
+        <span>Inspection tools could not load. Places and recent public events remain available.</span>
+        <button type="button" class="btn quiet" id="watch-retry-tools">Retry</button>
+      </div>
       <details class="watch-places-drawer" id="watch-places-drawer"${mode === "text" ? " open" : ""}>
         <summary>All places (text index)</summary>
         <div id="watch-stage-places">
@@ -526,7 +565,7 @@ export function watchHtml(opts?: { mode?: string }): string {
         <p class="lede">Public movement and change. Private LOOK and MESSAGE stay off this window.</p>
         <ol class="watch-feed" id="watch-feed"></ol>
         <div class="watch-history-bar">
-          <button type="button" class="btn quiet" id="watch-load-history" aria-label="Load earlier public history" disabled>Load earlier history</button>
+          <button type="button" class="btn quiet" id="watch-load-history" aria-label="Load earlier public history" disabled>Load earlier public history</button>
           <span class="watch-history-status" id="watch-history-status" aria-live="polite"></span>
         </div>
         <details id="watch-public-recent" aria-live="off">
@@ -889,7 +928,12 @@ export function watchHtml(opts?: { mode?: string }): string {
           if (cb) cb();
           renderObservatoryPanels();
         });
-        s.addEventListener("error", function() { observatory.loading = false; observatory.failed = true; });
+        s.addEventListener("error", function() {
+          observatory.loading = false;
+          observatory.failed = true;
+          const error = $("watch-inspection-error");
+          if (error) error.hidden = false;
+        });
         document.head.appendChild(s);
       },
     };
@@ -901,7 +945,7 @@ export function watchHtml(opts?: { mode?: string }): string {
         state.paused = false;
         const pBtn = $("watch-pause");
         if (pBtn) { pBtn.textContent = "Pause updates"; pBtn.setAttribute("aria-pressed", "false"); }
-        if (stage3d.api && typeof stage3d.api.pause === "function") { try { stage3d.api.pause(false); } catch (e) {} }
+        stage3d.setPaused(!!state.activePlaceId);
         if (room3d.api && typeof room3d.api.pause === "function") { try { room3d.api.pause(false); } catch (e) {} }
         if (state.sock && state.sock.readyState === 1) { try { state.sock.send("resume"); } catch (e) {} }
         else refresh();
@@ -920,11 +964,27 @@ export function watchHtml(opts?: { mode?: string }): string {
       }
       renderObservatoryPanels();
     }
+    // Filtered pages may skip records. Never advance the unfiltered feed cursor with one.
+    const inspectorCursors = new Map();
+    function inspectorKey(filter) {
+      return filter === "site" ? "site:" + state.focusRoomId : filter;
+    }
+    function sameHistoryPage(page, data, cursor) {
+      return data && data.world_id && state.last && state.last.world_id === data.world_id &&
+        page && page.world_id === data.world_id && page.before_sequence === cursor &&
+        page.projection === "public" && Array.isArray(page.recent_events);
+    }
+    function earlierCursor(page, cursor) {
+      const next = page.next_before_sequence;
+      return page.has_more && Number.isSafeInteger(next) && next > 1 && next < cursor ? next : null;
+    }
     async function loadFilteredHistory(filterKey) {
       const data = state.last;
       if (!data || state.historyLoading) return;
       const liveEvents = Array.isArray(data.recent_events) ? data.recent_events : [];
-      const cursor = nextHistoryCursor(liveEvents) || (Number.isSafeInteger(data.sequence) ? data.sequence + 1 : null);
+      const key = inspectorKey(filterKey);
+      const cursor = inspectorCursors.has(key) ? inspectorCursors.get(key)
+        : (Number.isSafeInteger(data.sequence) ? data.sequence + 1 : nextHistoryCursor(liveEvents));
       if (cursor === null || cursor <= 0) return;
       const params = new URLSearchParams();
       params.set("before_sequence", String(cursor));
@@ -936,10 +996,11 @@ export function watchHtml(opts?: { mode?: string }): string {
       try {
         const res = await fetch("/v1/watch/live?" + params.toString());
         const page = await res.json();
-        if (res.ok && page && page.projection === "public" && Array.isArray(page.recent_events)) {
+        if (res.ok && sameHistoryPage(page, data, cursor) && key === inspectorKey(state.timelineFilter)) {
+          inspectorCursors.set(key, earlierCursor(page, cursor));
           const seen = new Set(mergedFeedEvents(liveEvents).map((e) => e && e.sequence).filter((s) => Number.isSafeInteger(s)));
           for (const ev of page.recent_events) {
-            if (ev && Number.isSafeInteger(ev.sequence) && !seen.has(ev.sequence)) {
+            if (ev && Number.isSafeInteger(ev.sequence) && ev.sequence > 0 && ev.sequence < cursor && !seen.has(ev.sequence)) {
               seen.add(ev.sequence);
               state.historyEvents.push(ev);
             }
@@ -958,6 +1019,7 @@ export function watchHtml(opts?: { mode?: string }): string {
       }
     }
     function renderObservatoryPanels() {
+      if (state.unavailable) return;
       const api = window.NoemaWatchObservatory;
       const svgBox = $("watch-svg-map");
       const showSvg = !!(stage3d.failed && !lowNoiseOn() && api && state.last && state.last.projection === "public");
@@ -996,6 +1058,7 @@ export function watchHtml(opts?: { mode?: string }): string {
           replaySeq: state.replaySeq,
           highlightSeq: state.timelineHighlightSeq,
           loading: state.historyLoading,
+          exhausted: inspectorCursors.get(inspectorKey(state.timelineFilter)) === null || state.historyEvents.length >= 80,
         }, {
           onFilter: function(k) { state.timelineFilter = k; renderObservatoryPanels(); },
           onLoadFiltered: function(k) { loadFilteredHistory(k); },
@@ -1053,6 +1116,7 @@ export function watchHtml(opts?: { mode?: string }): string {
       if (state.last && state.last.projection === "public") stage3d.api.update(state.last, stageContext());
     }
     function mountStage() {
+      if (state.unavailable) return;
       if (state.mode !== "3d" || stage3d.api || lowNoiseOn()) return;
       const api = window.NoemaWatchStage;
       if (!api || !api.mount) { stageFallback(); return; }
@@ -1504,7 +1568,7 @@ export function watchHtml(opts?: { mode?: string }): string {
           const x = exits[i];
           if (!x || !x.to_room_id) continue;
           const shortDir = formatExitDir(x.direction);
-          const btn = el("button", "room-exit-pill", (shortDir ? shortDir + " → " : "→ ") + (x.to_room_name || x.to_room_id));
+          const btn = el("button", "room-exit-pill", (shortDir ? shortDir + " → " : "→ ") + exitName(rooms, x));
           btn.type = "button";
           btn.addEventListener("click", () => enterRoom(x.to_room_id, true));
           exitsNav.append(btn);
@@ -1972,6 +2036,10 @@ export function watchHtml(opts?: { mode?: string }): string {
       wrap.append(sr);
       return wrap;
     }
+    function exitName(rooms, exit) {
+      const dest = rooms.find(r => r && r.room_id === exit.to_room_id);
+      return safePublicField(dest && dest.name, 80) || safePublicField(exit.to_room_name, 80) || "Unnamed place";
+    }
     function roomName(rooms, id) {
       const r = (rooms || []).find(x => x.room_id === id);
       return r ? (r.name || r.room_id) : "";
@@ -2041,7 +2109,7 @@ export function watchHtml(opts?: { mode?: string }): string {
     function drawPre(rooms) {
       return rooms.map(r => {
         const star = r.active || (r.players_present > 0) ? " *" : "";
-        const exits = (r.exits || []).map(x => "--" + (x.direction || "?") + "--> " + (x.to_room_name || x.to_room_id || "")).join("  ");
+        const exits = (r.exits || []).map(x => "--" + (x.direction || "?") + "--> " + exitName(rooms, x)).join("  ");
         return (r.name || r.room_id) + star + (exits ? "  " + exits : "");
       }).join("\\n");
     }
@@ -2207,14 +2275,14 @@ export function watchHtml(opts?: { mode?: string }): string {
       try {
         const res = await fetch("/v1/watch/live?before_sequence=" + encodeURIComponent(String(cursor)) + "&limit=8");
         const page = await res.json();
-        if (!res.ok || !page || page.projection !== "public" || !Array.isArray(page.recent_events)) {
+        if (!res.ok || !sameHistoryPage(page, data, cursor)) {
           throw new Error((page && page.error && page.error.message) || res.statusText || "History unavailable");
         }
         const existingSeqs = new Set(mergedFeedEvents(liveEvents).map((e) => e && e.sequence).filter((s) => Number.isSafeInteger(s)));
         let added = 0;
         for (const ev of page.recent_events) {
           if (!ev || typeof ev !== "object" || typeof ev.line !== "string" || !ev.line.trim()) continue;
-          if (!Number.isSafeInteger(ev.sequence) || existingSeqs.has(ev.sequence)) continue;
+          if (!Number.isSafeInteger(ev.sequence) || ev.sequence <= 0 || ev.sequence >= cursor || existingSeqs.has(ev.sequence)) continue;
           existingSeqs.add(ev.sequence);
           state.historyEvents.push(ev);
           added += 1;
@@ -2224,10 +2292,8 @@ export function watchHtml(opts?: { mode?: string }): string {
             .sort((a, b) => (b.sequence || 0) - (a.sequence || 0))
             .slice(0, 80);
         }
-        state.historyHasMore = Boolean(page.has_more);
-        state.historyBeforeSeq = page.has_more && Number.isSafeInteger(page.next_before_sequence)
-          ? page.next_before_sequence
-          : null;
+        state.historyBeforeSeq = earlierCursor(page, cursor);
+        state.historyHasMore = state.historyBeforeSeq !== null && state.historyEvents.length < 80;
         if (state.last) render(state.last);
         if (status) {
           setLiveText(
@@ -2305,16 +2371,25 @@ export function watchHtml(opts?: { mode?: string }): string {
     function renderProvenance(data) {
       const badge = $("watch-provenance");
       if (!badge) return;
+      const notice = $("watch-replay-notice");
+      if (notice) {
+        notice.hidden = state.replaySeq === null;
+        if (!notice.hidden) $("watch-replay-caption").textContent =
+          "History · event " + state.replaySeq + ". The map shows the paused snapshot, not a reconstruction.";
+      }
       const fresh = String((data && data.freshness) || "live").toLowerCase();
       const wStatus = String((data && data.world_status) || "").toUpperCase();
       const wMode = String((data && data.world_mode) || "").toLowerCase();
-      let prov = "live";
+      let prov = data && data.projection === "public" ? "live" : state.unavailable ? "unavailable" : "pending";
       if (state.replaySeq !== null) prov = "historical";
       else if (state.paused) prov = "paused";
       else if (fresh === "incident") prov = "incident";
       else if (fresh === "maintenance") prov = "maintenance";
       else if (fresh === "stale") prov = "stale";
       else if (wMode === "simulated" || wStatus === "DEMO_SEED") prov = "simulated";
+      const tag = $("watch-state");
+      // Keep the polite status node mounted. Avoid two visible LIVE labels.
+      if (tag && tag.setAttribute) tag.setAttribute("data-redundant", String(tag.textContent === prov || (tag.textContent === "live" && prov === "simulated")));
       const label = prov.toUpperCase();
       if (badge.textContent !== label) badge.textContent = label;
       if (badge.getAttribute("data-provenance") !== prov) badge.setAttribute("data-provenance", prov);
@@ -2501,7 +2576,7 @@ export function watchHtml(opts?: { mode?: string }): string {
           wrap.append(el("span", "line", ev.line || ""));
           const facts = joinWatchPhrases(recentFactParts(ev.actor_label, roomName(rooms, ev.room_id), ev.consequence));
           if (facts) {
-            wrap.append(document.createTextNode(" · "));
+            wrap.append(el("span", "sr", " · "));
             wrap.append(el("span", "facts", facts));
           }
           const causeText = eventCauseText(ev);
@@ -2519,7 +2594,7 @@ export function watchHtml(opts?: { mode?: string }): string {
           }
           const meta = ago(ev.occurred_at);
           if (meta) {
-            wrap.append(document.createTextNode(" · "));
+            wrap.append(el("span", "sr", " · "));
             wrap.append(el("span", "meta", meta));
           }
           li.append(wrap);
@@ -2582,7 +2657,7 @@ export function watchHtml(opts?: { mode?: string }): string {
             exits.forEach(x => {
               const item = el("span", "watch-exit");
               item.append(glyphNode(x.glyph || "threshold"));
-              item.append(document.createTextNode((x.direction || "") + " → " + (x.to_room_name || x.to_room_id || "")));
+              item.append(document.createTextNode((x.direction || "") + " → " + exitName(rooms, x)));
               exitRow.append(item);
             });
           } else {
@@ -2694,7 +2769,26 @@ export function watchHtml(opts?: { mode?: string }): string {
       renderOrganizations(null);
       const histBtn = $("watch-load-history");
       if (histBtn) histBtn.disabled = true;
-      if (state.last) state.last = { ...state.last, freshness: "stale" };
+      // A failed read is not evidence of zero residents or a current location.
+      state.unavailable = true;
+      state.last = null;
+      state.mapLast = null;
+      state.replaySeq = null;
+      state.replayRoomId = "";
+      state.timelineHighlightSeq = null;
+      if (state.activePlaceId) exitRoom(false);
+      disposeStage();
+      renderPlaceSelects([]);
+      renderCivHealth(null);
+      for (const id of ["watch-svg-map", "watch-stage3d-labels", "watch-institutions-panel", "watch-timeline-panel", "watch-banner", "watch-standing-list"]) {
+        const box = $(id);
+        if (box && box.replaceChildren) box.replaceChildren();
+      }
+      for (const id of ["watch-svg-map", "watch-standing", "watch-follow-actor", "watch-follow-site", "watch-banner"]) {
+        const box = $(id);
+        if (box) box.hidden = true;
+      }
+      $("watch-banner").className = "watch-banner";
       $("watch-live-agents").replaceChildren();
       $("watch-summary").replaceChildren(el("p", "", "Public follow unavailable. Last location is not current evidence."));
       $("watch-summary").hidden = false;
@@ -2707,7 +2801,9 @@ export function watchHtml(opts?: { mode?: string }): string {
       if (stageGone) stageGone.textContent = "Projection unavailable.";
       $("watch-copy").textContent = msg || "";
       paintPublicTheater({ line: "Projection unavailable." }, [], [], 0);
+      $("watch-players").textContent = "Agents in public sites: unknown";
       setTag("unavailable", "tag");
+      renderProvenance(state.last);
       $("watch-map").replaceChildren(el("li", "watch-empty", "Projection unavailable."));
       $("watch-feed").replaceChildren(el("li", "watch-empty", "Projection unavailable."));
       $("watch-pre").hidden = true;
@@ -2716,9 +2812,15 @@ export function watchHtml(opts?: { mode?: string }): string {
     }
 
     function applyLive(data) {
-      if (state.last && data && state.last.world_id !== data.world_id) {
+      const recovering = state.unavailable;
+      state.unavailable = false;
+      if (state.historyWorldId && data && state.historyWorldId !== data.world_id) {
         state.follow = null;
         state.roomFollowHandle = "";
+        inspectorCursors.clear();
+        state.replaySeq = null;
+        state.replayRoomId = "";
+        state.timelineHighlightSeq = null;
         state.historyEvents = [];
         state.historyBeforeSeq = null;
         state.historyHasMore = true;
@@ -2729,6 +2831,7 @@ export function watchHtml(opts?: { mode?: string }): string {
       if (data && data.world_id) state.historyWorldId = data.world_id;
       if (data && data.projection === "public") progress = watchProgress(progress, data, Date.now());
       render(data);
+      if (recovering && state.mode === "3d") tryStage();
       if (state.mode === "3d") refreshMap(false);
       // D6 item 9: spectator guesses resolve against public events only, and
       // only when this client is live — pausing must not score anything.
@@ -2914,6 +3017,18 @@ export function watchHtml(opts?: { mode?: string }): string {
         renderObservatoryPanels();
       });
     }
+    const retryTools = $("watch-retry-tools");
+    if (retryTools) retryTools.addEventListener("click", () => {
+      if (!observatory.failed) return;
+      observatory.failed = false;
+      $("watch-inspection-error").hidden = true;
+      observatory.ensure();
+    });
+    const returnButton = $("watch-return");
+    if (returnButton) returnButton.addEventListener("click", () => {
+      exitReplayMode();
+      $("watch-pause").focus();
+    });
     const instDrawerEl = $("watch-institutions-drawer");
     if (instDrawerEl) {
       instDrawerEl.addEventListener("toggle", () => {
