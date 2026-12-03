@@ -559,6 +559,45 @@ export function renderInstitutions(container, live, callbacks = {}) {
   }
 }
 
+function priorSequence(ev) {
+  const ref = /^event\.(\d+)$/i.exec(String(ev.caused_by || ""));
+  const parent = ref ? Number(ref[1]) : null;
+  return Number.isSafeInteger(parent) && parent > 0 && parent < ev.sequence ? parent : null;
+}
+
+// Follow only explicit references within this filtered public projection.
+// Strictly decreasing sequence numbers prevent loops and future disclosure.
+function appendContext(card, selected, records) {
+  const prior = [];
+  let cursor = selected;
+  let parent = priorSequence(cursor);
+  while (parent !== null && prior.length < 3) {
+    const match = records.get(parent);
+    if (!match) break;
+    cursor = match;
+    prior.unshift(cursor);
+    parent = priorSequence(cursor);
+  }
+  if (parent !== null) {
+    card.append(h("p", "obs-replay-facts", prior.length === 3
+      ? "Showing the three nearest linked records."
+      : "An earlier link could not be resolved in this view."));
+  }
+  if (prior.length) {
+    const steps = h("ol", "obs-linked-steps");
+    steps.setAttribute("aria-label", "Linked public records, oldest first");
+    for (const ev of prior) {
+      const step = h("li", "");
+      step.append(h("strong", "", "#" + ev.sequence + " "), safeText(ev.line, 200));
+      steps.append(step);
+    }
+    card.append(h("p", "obs-replay-facts", "Linked earlier events"), steps);
+  } else if (!selected.caused_by) {
+    const summary = safeText(selected.cause_summary, 120);
+    if (summary) card.append(h("p", "obs-replay-facts", "Cause: " + summary));
+  }
+}
+
 /**
  * 3. Level 6 — Consequential History Timeline, Filter Pills, Causal Jump, & Historical Replay Scrubber.
  * Preserves the <input type="range"> scrubber element in place across live & scrub updates so
@@ -678,6 +717,12 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
   const last = sortedAsc.length - 1;
   const cutoff = replaySeq ?? Infinity;
   const at = sortedAsc.findLastIndex((ev) => ev.sequence <= cutoff);
+  // A duplicate sequence is ambiguous, even if one copy arrived first.
+  const records = new Map();
+  for (let i = 0; i <= at; i++) {
+    const ev = sortedAsc[i];
+    records.set(ev.sequence, records.has(ev.sequence) ? null : ev);
+  }
   const exact = at >= 0 && sortedAsc[at].sequence === cutoff;
   const previous = exact || replaySeq === null ? at - 1 : at;
   const next = at + 1;
@@ -711,11 +756,13 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
       if (snapEv) {
         const card = h("div", "obs-replay-card");
         card.append(h("strong", "", `HISTORICAL · Cycle ${Number.isSafeInteger(snapEv.cycle) ? snapEv.cycle : "—"} · Seq ${snapEv.sequence}`));
-        card.append(h("p", "", safeText(snapEv.line, 200)));
+        appendContext(card, snapEv, records);
+        card.append(h("p", "obs-selected-event", safeText(snapEv.line, 240)));
         const bits = [];
         if (snapEv.actor_label) bits.push(`Actor: ${safeText(snapEv.actor_label, 32)}`);
         if (snapEv.room_id && rNames.has(snapEv.room_id)) bits.push(`Site: ${rNames.get(snapEv.room_id)}`);
-        if (snapEv.consequence) bits.push(`Consequence: ${safeText(snapEv.consequence, 140)}`);
+        const outcome = safeText(snapEv.consequence, 180);
+        card.append(h("p", "obs-outcome", outcome ? "Consequence: " + outcome : "No public consequence recorded."));
         if (bits.length) card.append(h("p", "obs-replay-facts", bits.join(" · ")));
         shell.replayCardSlot.append(card);
       }
@@ -784,14 +831,15 @@ export function renderTimeline(container, opts = {}, callbacks = {}) {
 
     // Only an explicit prior ledger reference supports a jump. Display
     // other public descriptions as text, without inert buttons or raw IDs.
-    const ref = /^event\.(\d+)$/i.exec(String(ev.caused_by || ""));
-    const parent = ref ? Number(ref[1]) : null;
-    const summary = safeText(ev.cause_summary, 120);
-    if (Number.isSafeInteger(parent) && parent > 0 && parent < ev.sequence && callbacks.onJumpToSequence) {
+    const parent = priorSequence(ev);
+    const summary = !ev.caused_by || records.get(parent) ? safeText(ev.cause_summary, 120) : "";
+    if (records.get(parent) && callbacks.onJumpToSequence) {
       const causeBtn = h("button", "watch-cause obs-cause-btn", `Cause: ${summary || "Linked prior public event"}`);
       causeBtn.type = "button";
       causeBtn.addEventListener("click", () => callbacks.onJumpToSequence(parent));
       li.append(causeBtn);
+    } else if (parent !== null && !records.get(parent)) {
+      li.append(h("p", "obs-tl-conseq", "Earlier link unavailable in this view."));
     } else {
       const description = summary || safeText(ev.caused_by || ev.cause_text || ev.cause, 80);
       if (description) li.append(h("p", "obs-tl-conseq", `Cause: ${description}`));

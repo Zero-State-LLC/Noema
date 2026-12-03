@@ -1017,10 +1017,10 @@ export function watchHtml(opts?: { mode?: string }): string {
         if (epoch !== historyEpoch) return;
         if (res.ok && sameHistoryPage(page, data, cursor) && key === inspectorKey(state.timelineFilter)) {
           inspectorCursors.set(key, earlierCursor(page, cursor));
-          const seen = new Set(mergedFeedEvents(liveEvents).map((e) => e && e.sequence).filter((s) => Number.isSafeInteger(s)));
-          for (const ev of page.recent_events) {
-            if (ev && Number.isSafeInteger(ev.sequence) && ev.sequence > 0 && ev.sequence < cursor && !seen.has(ev.sequence)) {
-              seen.add(ev.sequence);
+          const seen = loadedHistoryKeys(liveEvents);
+          for (const ev of inspectorEvents(page.recent_events, [])) {
+            if (ev.sequence < cursor && !seen.has(historyRecordKey(ev))) {
+              seen.add(historyRecordKey(ev));
               state.historyEvents.push(ev);
             }
           }
@@ -1073,7 +1073,7 @@ export function watchHtml(opts?: { mode?: string }): string {
         const liveEvs = state.last && Array.isArray(state.last.recent_events) ? state.last.recent_events : [];
         api.renderTimeline(tlPanel, {
           live: state.last,
-          events: mergedFeedEvents(liveEvs),
+          events: inspectorEvents(liveEvs),
           filter: state.timelineFilter,
           follow: state.follow,
           focusRoomId: state.focusRoomId,
@@ -2237,6 +2237,29 @@ export function watchHtml(opts?: { mode?: string }): string {
         list.append(el("li", "watch-empty", "No active public organizations yet."));
       }
     }
+    // Ambient pulses can share a sequence number. Ignore them before
+    // deduplication and omit conflicting records rather than choosing a cause.
+    function historyRecordKey(ev) {
+      // Cause summaries can be enriched when a wider page includes the parent.
+      return JSON.stringify([ev.sequence, ev.cycle, ev.line, ev.actor_label, ev.room_id,
+        ev.tier, ev.caused_by, ev.consequence]);
+    }
+    function loadedHistoryKeys(liveEvents) {
+      return new Set([...liveEvents, ...state.historyEvents]
+        .filter(ev => ev && ev.event_source !== "pulse" && !ev.synthetic_id)
+        .map(historyRecordKey));
+    }
+    function inspectorEvents(liveEvents, olderEvents = state.historyEvents) {
+      const bySequence = new Map();
+      for (const ev of [...liveEvents, ...olderEvents]) {
+        if (!ev || ev.event_source === "pulse" || ev.synthetic_id ||
+            !Number.isSafeInteger(ev.sequence) || ev.sequence <= 0) continue;
+        const prior = bySequence.get(ev.sequence);
+        if (prior === undefined) bySequence.set(ev.sequence, ev);
+        else if (prior && historyRecordKey(prior) !== historyRecordKey(ev)) bySequence.set(ev.sequence, null);
+      }
+      return [...bySequence.values()].filter(Boolean);
+    }
     function mergedFeedEvents(liveEvents) {
       const out = [];
       const seen = new Set();
@@ -2302,12 +2325,12 @@ export function watchHtml(opts?: { mode?: string }): string {
         if (!res.ok || !sameHistoryPage(page, data, cursor)) {
           throw new Error((page && page.error && page.error.message) || res.statusText || "History unavailable");
         }
-        const existingSeqs = new Set(mergedFeedEvents(liveEvents).map((e) => e && e.sequence).filter((s) => Number.isSafeInteger(s)));
+        const existingKeys = loadedHistoryKeys(liveEvents);
         let added = 0;
-        for (const ev of page.recent_events) {
+        for (const ev of inspectorEvents(page.recent_events, [])) {
           if (!ev || typeof ev !== "object" || typeof ev.line !== "string" || !ev.line.trim()) continue;
-          if (!Number.isSafeInteger(ev.sequence) || ev.sequence <= 0 || ev.sequence >= cursor || existingSeqs.has(ev.sequence)) continue;
-          existingSeqs.add(ev.sequence);
+          if (!Number.isSafeInteger(ev.sequence) || ev.sequence <= 0 || ev.sequence >= cursor || existingKeys.has(historyRecordKey(ev))) continue;
+          existingKeys.add(historyRecordKey(ev));
           state.historyEvents.push(ev);
           added += 1;
         }

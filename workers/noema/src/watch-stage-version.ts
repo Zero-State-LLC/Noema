@@ -2,4 +2,4 @@
 export const VENDOR_VERSION = "73691b7e9de9";
 export const STAGE_VERSION = "0daadc7fb612";
 export const ROOM_STAGE_VERSION = "07324abe56ef";
-export const OBSERVATORY_VERSION = "60440723196a";
+export const OBSERVATORY_VERSION = "7d25ca7edfa0";

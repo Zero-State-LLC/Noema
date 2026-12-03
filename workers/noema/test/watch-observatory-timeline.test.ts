@@ -99,3 +99,29 @@ it("offers jumps only for explicit earlier sequences and keeps non-ledger identi
   get(".obs-cause-btn").click();
   expect(onJumpToSequence).toHaveBeenCalledWith(10);
 });
+
+it("shows only explicit public predecessors in order and separates the outcome", () => {
+  const linked = events.map(ev => ({ ...ev, cause_summary: ev.sequence === 14 ? "Crew arrived" : undefined, caused_by: ev.sequence === 14 ? "event.12" : ev.sequence === 12 ? "event.10" : undefined }));
+  render(host, { events: linked, replaySeq: 14 });
+  expect([...host.querySelectorAll(".obs-linked-steps li")].map((li: any) => li.textContent))
+    .toEqual(["#10 Relay failed", "#12 Crew arrived"]);
+  expect(get(".obs-outcome").textContent).toBe("Consequence: East line online");
+  render(host, { events: linked, filter: "notable", replaySeq: 14 }, { onJumpToSequence: vi.fn() });
+  expect(get(".obs-cause-btn")).toBeNull();
+  expect(get(".obs-linked-steps")).toBeNull();
+  expect(get(".obs-replay-card").textContent).toContain("could not be resolved");
+  expect(host.textContent).not.toContain("Crew arrived");
+  render(host, { events: linked, replaySeq: 10 });
+  expect(get(".obs-outcome").textContent).toBe("No public consequence recorded.");
+});
+
+it("bounds the chain and refuses ambiguous, ambient and future links", () => {
+  const chain = Array.from({ length: 5 }, (_, i) => ({ sequence: i + 1, line: "Record " + (i + 1), caused_by: "event." + i }));
+  render(host, { events: chain, replaySeq: 5 });
+  expect(host.querySelectorAll(".obs-linked-steps li")).toHaveLength(3);
+  expect(get(".obs-replay-card").textContent).not.toContain("Record 1");
+  for (const records of [[...chain, chain[3]], [...chain.slice(0, 3), { ...chain[3], event_source: "pulse" }, chain[4]], [...chain.slice(0, 4), { ...chain[4], caused_by: "event.6" }]]) {
+    render(host, { events: records, replaySeq: 5 });
+    expect(get(".obs-linked-steps")).toBeNull();
+  }
+});
