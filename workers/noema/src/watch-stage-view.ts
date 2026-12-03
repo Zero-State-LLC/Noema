@@ -5,7 +5,7 @@
  * the accessible authority and carries every fact the stage draws (WS3-07, WS3-11).
  */
 
-import { ROOM_STAGE_VERSION, STAGE_VERSION, VENDOR_VERSION } from "./watch-stage-version";
+import { OBSERVATORY_VERSION, ROOM_STAGE_VERSION, STAGE_VERSION, VENDOR_VERSION } from "./watch-stage-version";
 
 /**
  * Shared Three.js vendor chunk URL (D5). Cached and reused by both the
@@ -26,6 +26,12 @@ export const STAGE_SRC = "/assets/watch-stage.js?v=" + STAGE_VERSION;
  */
 export const ROOM_STAGE_SRC = "/assets/watch-room-stage.js?v=" + ROOM_STAGE_VERSION;
 
+/**
+ * Civilization Observatory chunk URL (M4, zero Three.js). Lazy-loaded on demand
+ * for 2D SVG topology fallback, Institutions graph, and Consequential History timeline.
+ */
+export const OBSERVATORY_SRC = "/assets/watch-observatory.js?v=" + OBSERVATORY_VERSION;
+
 /** Plain-language key for every mark the stage draws (WS3-06). HTML text, not canvas. */
 export const STAGE_KEY: Array<[string, string]> = [
   ["site", "Site: a public place, labelled with its full name"],
@@ -36,6 +42,8 @@ export const STAGE_KEY: Array<[string, string]> = [
   ["moment", "Moment: a MAJOR event holds its site for a few seconds; the camera may cut to NOTABLE and MAJOR sites unless you move it"],
   ["pressure", "Pressure band: the plate warms toward amber, low to high"],
   ["scar", "Scar residue band: dashed violet outline, faint to deep"],
+  ["infra", "Infrastructure alert: amber (degraded) or crimson (failed) corner pip"],
+  ["market", "Market activity: lime-green corner pip where public barter stalls are stocked"],
   ["glow", "Glow: a soft halo under sites where agents are present; amber for MAJOR, cyan when followed"],
   ["agent", "Agent: one token per agent; named tokens carry their public handle"],
   ["nameplate", "Nameplate: a public agent handle above its token"],
@@ -43,10 +51,13 @@ export const STAGE_KEY: Array<[string, string]> = [
   ["route", "Route: solid line"],
   ["uncertain", "Uncertain route: dashed line"],
   ["oneway", "One-way route: arrow toward its destination"],
-  ["lit", "Lit route: an agent just moved through this site"],
+  ["lit", "Lit route: cyan for agent movement, lime-green for economic/resource flows, crimson/amber for disruptions"],
+  ["economic", "Economic pulse: lime-green ring for public trade, harvest, or production"],
+  ["disruption", "Disruption pulse: crimson or amber ring for contests, shortages, or infrastructure disruption"],
   ["travel", "Travel: an agent token moving along a drawn public route"],
   ["speech", "Speech pip (···): recent public dialogue at a site"],
   ["caption", "Caption: what just happened at a site, same words as Recently"],
+  ["layers", "Layer toggles: toggle Activity, Flows, Bands, and Labels independently"],
 ];
 
 export function placeSelectHtml(): string {
@@ -76,6 +87,7 @@ export function roomOverlayHtml(): string {
         <nav id="watch-room-exits" class="room-exits" aria-label="Room exits"></nav>
       </div>
       <div class="room-bar-right">
+        <button type="button" class="btn quiet room-follow-move" id="watch-room-follow-move" hidden></button>
         <button type="button" class="btn quiet room-follow-chip" id="watch-room-follow-chip" aria-label="Clear followed resident" hidden></button>
         <button type="button" class="btn quiet room-ctrl-btn" id="watch-room-reset">Reset view</button>
         <button type="button" class="btn quiet room-ctrl-btn" id="watch-room-drawer-btn" aria-expanded="true" aria-controls="watch-room-drawer">Activity</button>
@@ -131,6 +143,12 @@ export function stageViewHtml(): string {
           <canvas id="watch-stage3d-gl" aria-hidden="true"></canvas>
           <div class="stage3d-labels" id="watch-stage3d-labels" aria-hidden="true"></div>
           <button type="button" class="btn stage3d-reset" id="watch-stage3d-reset">Reset view</button>
+          <div class="stage3d-layers" id="watch-stage3d-layers" role="toolbar" aria-label="Stage layers">
+            <button type="button" class="stage3d-layer-btn" data-layer="activity" aria-pressed="true">Activity</button>
+            <button type="button" class="stage3d-layer-btn" data-layer="flows" aria-pressed="true">Flows</button>
+            <button type="button" class="stage3d-layer-btn" data-layer="bands" aria-pressed="true">Bands</button>
+            <button type="button" class="stage3d-layer-btn" data-layer="labels" aria-pressed="true">Labels</button>
+          </div>
           <p class="stage3d-help" aria-hidden="true">Drag to turn · scroll to zoom · double-click site to enter</p>
         </div>
         <dl class="stage3d-health" id="watch-stage3d-health" aria-label="World health"></dl>
@@ -141,6 +159,7 @@ export function stageViewHtml(): string {
         </details>
         <p class="stage3d-caption">A public sketch, not the world. North is up the screen in the default view.</p>
       </div>
+      <div id="watch-svg-map" class="obs-svg-wrap" hidden></div>
       <p class="map-parity" id="watch-stage3d-fallback" role="status" hidden></p>`;
 }
 
@@ -701,4 +720,86 @@ body.is-room-open{overflow:hidden}
   .room-stage-ctrls{left:.5rem;right:.5rem;bottom:.5rem;justify-content:center}
   .room-stage-pill{padding:.22rem .48rem;font-size:.62rem}
 }
+/* M4 Stage Layer Toggles, Follow-Move Chip, Entity Condition Chips & Observatory Panels */
+.stage3d-layers{
+  position:absolute;top:.6rem;left:.6rem;z-index:3;display:inline-flex;flex-wrap:wrap;
+  border:1px solid color-mix(in srgb,var(--line-hot) 56%,var(--line));border-radius:var(--r-md,8px);
+  background:color-mix(in srgb,var(--void) 86%,var(--panel));backdrop-filter:blur(8px);overflow:hidden;
+}
+.stage3d-layer-btn{
+  cursor:pointer;min-height:44px;padding:.3rem .62rem;border:0;background:transparent;
+  color:#b6c2cf;font:600 .68rem/1 var(--font-mono);letter-spacing:.04em;white-space:nowrap;
+}
+.stage3d-layer-btn + .stage3d-layer-btn{border-left:1px solid color-mix(in srgb,var(--line) 78%,transparent)}
+.stage3d-layer-btn:hover{color:#f0eae0;background:color-mix(in srgb,var(--panel) 72%,transparent)}
+.stage3d-layer-btn[aria-pressed="true"]{color:#3ddcff;background:color-mix(in srgb,#3ddcff 14%,transparent)}
+.stage3d-layer-btn:focus-visible{outline:2px solid var(--color-state-active);outline-offset:-2px}
+.room-follow-move{
+  min-height:44px;padding:.35rem .72rem;white-space:nowrap;flex:0 0 auto;
+  border:1px solid #ffb020;border-radius:var(--r-md,8px);
+  background:color-mix(in srgb,#ffb020 14%,#0e1114);color:#ffd27a;
+  font:600 .73rem/1 var(--font-interface);
+}
+.room-follow-move:hover,.room-follow-move:focus-visible{
+  background:color-mix(in srgb,#ffb020 24%,#0e1114);color:#fff2d6;
+}
+.room-entity-band{
+  display:inline-block;margin-left:.3rem;padding:1px 5px;border-radius:4px;
+  font:600 .6rem/1.2 var(--font-mono);text-transform:uppercase;letter-spacing:.04em;
+}
+.room-entity-band.is-ok{border:1px solid #3c8c6c;color:#8be9c2;background:#10241d}
+.room-entity-band.is-degraded{border:1px solid #b57a1c;color:#ffd073;background:#241b0e}
+.room-entity-band.is-failed{border:1px solid #b83a27;color:#ff9b8a;background:#2a1210}
+.room-entity-band.is-progress{border:1px solid #3a7ca5;color:#8ee4ff;background:#0e202b}
+.room-entity-band.is-scar{border:1px solid #7f59c4;color:#d2bcff;background:#1d152b}
+.room-entity-band.is-unclaimed{border:1px solid #596978;color:#c2cdd8;background:#161b20}
+.room3d-entity.is-failed{border-color:#ff4d2e;color:#ff9b8a}
+.room3d-entity.is-degraded{border-color:#ffb020;color:#ffd073}
+.room3d-entity.is-scar{border-color:#9b6dff;color:#d2bcff}
+.obs-svg-wrap{
+  margin:.5rem 0 .25rem;padding:.5rem;border:1px solid var(--line);border-radius:var(--r-md,8px);
+  background:#0e1114;
+}
+.obs-svg-map,.obs-rel-svg{display:block;width:100%;height:auto;max-height:26rem;background:#0e1114;border-radius:6px}
+.obs-site-node{cursor:pointer}
+.obs-site-node:focus-visible rect{stroke:#3ddcff;stroke-width:2.8}
+.obs-svg-legend,.obs-empty{margin:.4rem 0 0;color:#b2beca;font:.72rem/1.4 var(--font-mono)}
+.obs-table-wrap{margin:.65rem 0 0;overflow-x:auto}
+.obs-table{width:100%;border-collapse:collapse;font:.74rem/1.4 var(--font-mono);color:#e8e4dc}
+.obs-table caption{text-align:left;margin:0 0 .35rem;color:#b2beca;font-size:.7rem;text-transform:uppercase;letter-spacing:.08em}
+.obs-table th,.obs-table td{padding:.4rem .5rem;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.obs-table th{color:#b2beca;font-weight:600;background:#161b20}
+.obs-table-sub{margin-top:.2rem;color:#b2beca;font-size:.7rem}
+.obs-office-list{margin:0;padding-left:1rem}
+.obs-filter-bar{display:flex;flex-wrap:wrap;gap:.35rem;margin:.35rem 0 .5rem}
+.obs-pill{
+  cursor:pointer;min-height:44px;padding:.35rem .72rem;border:1px solid var(--line);border-radius:var(--r-md,8px);
+  background:#161b20;color:#d8dfe6;font:600 .72rem/1 var(--font-mono);
+}
+.obs-pill:hover{border-color:#3ddcff;color:#f0eae0}
+.obs-pill[aria-pressed="true"]{border-color:#3ddcff;background:#102530;color:#8ee9ff}
+.obs-pill-action{border-color:#50687d;color:#c6ff3d}
+.obs-scrubber{margin:.4rem 0 .6rem;padding:.55rem .65rem;border:1px solid var(--line);border-radius:var(--r-md,8px);background:#161b20}
+.obs-scrubber-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.4rem;margin-bottom:.4rem}
+.obs-scrubber-meta{color:#b8c4d0;font:.72rem/1.35 var(--font-mono)}
+.obs-return-live{min-height:44px;border-color:#3ddcff;color:#8ee9ff;background:#102530}
+.obs-scrubber-ctrls{display:flex;align-items:center;gap:.5rem}
+.obs-range{flex:1;min-height:44px;accent-color:#3ddcff}
+.obs-replay-card{margin-top:.45rem;padding:.45rem .6rem;border-left:3px solid #ffb020;background:#0e1114;color:#f0eae0;font:.76rem/1.4 var(--font-mono)}
+.obs-replay-card p{margin:.2rem 0 0}
+.obs-replay-facts{color:#b8c4d0;font-size:.72rem}
+.obs-timeline-list{margin:0;padding:0;list-style:none;display:grid;gap:.45rem}
+.obs-tl-row{padding:.5rem .6rem;border:1px solid var(--line);border-radius:var(--r-md,8px);background:#161b20;color:#e8e4dc;font:.76rem/1.4 var(--font-mono)}
+.obs-tl-row.is-major{border-left:3px solid #ffb020}
+.obs-tl-row.is-notable{border-left:3px solid #3ddcff}
+.obs-tl-row.is-highlight{outline:2px solid #c6ff3d;outline-offset:1px}
+.obs-tl-meta{display:flex;flex-wrap:wrap;gap:.35rem .55rem;color:#b8c4d0;font-size:.68rem;margin-bottom:.2rem}
+.obs-tier-badge{padding:1px 5px;border-radius:4px;font-weight:700;font-size:.62rem}
+.obs-tier-badge.is-major{background:#2d1f0b;color:#ffd073;border:1px solid #b57a1c}
+.obs-tier-badge.is-notable{background:#0f2630;color:#8ee9ff;border:1px solid #338da8}
+.obs-tier-badge.is-normal{background:#1b222a;color:#c2cdd8;border:1px solid #485869}
+.obs-tl-line{margin:0;color:#f0eae0}
+.obs-tl-conseq{margin:.2rem 0 0;color:#8ee9ff;font-size:.72rem}
+.obs-cause-btn{cursor:pointer;min-height:36px;background:#0e1114;color:#c8d3de}
+.obs-cause-btn:hover,.obs-cause-btn:focus-visible{border-color:#3ddcff;color:#f0eae0}
 `;

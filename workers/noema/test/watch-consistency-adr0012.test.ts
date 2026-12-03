@@ -248,6 +248,14 @@ describe("ADR-0012 (2026-12-01 amendment): WATCH consistency, attribution, pulse
         office_count: 1,
         active_agreement_count: 1,
         public_notice: "Scheduled maintenance on East Relay.",
+        charter: "Keep the conduits lit.",
+        offices: [
+          {
+            title: "Grid Warden",
+            status: "OCCUPIED",
+            holder_label: "Aphelia-Founder",
+          },
+        ],
       },
     ]);
     const serialized = JSON.stringify(live);

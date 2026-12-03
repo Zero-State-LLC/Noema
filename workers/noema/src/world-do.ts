@@ -6,6 +6,7 @@ import type { Cycle0World, GenesisResult } from "./genesis";
 import {
   MAX_WATCH_HISTORY_LIMIT,
   buildWatchLive,
+  computePublicHistorySpan,
   heldFromSnapshot,
   projectPublicWatchHistory,
   type HeldHeadline,
@@ -334,6 +335,9 @@ async function readHeadState(env: import("./types").Env, worldId: string) {
   return read.ok ? read.head : null;
 }
 
+export const MAX_WATCH_SOCKETS = 200;
+export const WATCH_POLL_MIN_INTERVAL_MS = 2000;
+
 export class NoemaWorldDO {
   private readonly instanceId = crypto.randomUUID();
   private state: DurableObjectState;
@@ -426,6 +430,8 @@ export class NoemaWorldDO {
   private watchLastPushAt: number | null = null;
   private watchLastPushedSequence: number | null = null;
   private watchPushTimer: ReturnType<typeof setTimeout> | null = null;
+  /** M4 WS hygiene: per-socket pause & poll throttle metadata (hibernation-safe via attachment). */
+  private watchSocketMeta = new WeakMap<WebSocket, { paused?: boolean; lastPollAt?: number }>();
 
   constructor(state: DurableObjectState, env: Env) {
     this.state = state;
@@ -562,12 +568,19 @@ export class NoemaWorldDO {
     });
   }
 
-  private async watchHistorySnapshot(beforeSequence: number, limit?: number) {
+  private async watchHistorySnapshot(
+    beforeSequence: number,
+    limit?: number,
+    filters?: { tier?: "MAJOR" | "NOTABLE"; room_id?: string; cycle?: number },
+  ) {
     await this.load();
     if (!(await this.verifyCommandProjection())) throw new CommandProjectionUnavailable();
     const digestEvents = (await this.state.storage.get<DigestEvent[]>("digest_events")) || [];
     const players = this.toWatchPlayers();
-    const candidateWindow = digestEvents.filter((ev) => ev.sequence < beforeSequence).slice(-80);
+    const hasFilters = Boolean(filters?.tier || filters?.room_id || filters?.cycle !== undefined);
+    // Keep full window (bounded at 400) when filtering so older MAJOR/room/cycle events remain reachable,
+    // and include full parent lookup window so cause_summary can resolve explicit public parents.
+    const candidateWindow = hasFilters ? digestEvents.slice(-400) : digestEvents.slice(-160);
     const events = this.toWatchSourceEvents(candidateWindow);
     return projectPublicWatchHistory({
       world_id: this.world!.world_id,
@@ -578,6 +591,9 @@ export class NoemaWorldDO {
       events,
       before_sequence: beforeSequence,
       limit,
+      tier: filters?.tier,
+      room_id: filters?.room_id,
+      filter_cycle: filters?.cycle,
     });
   }
 
@@ -588,7 +604,15 @@ export class NoemaWorldDO {
     const marker = this.watchFreshnessMarker(this.meta!);
     const digestEvents = (await this.state.storage.get<DigestEvent[]>("digest_events")) || [];
     const players = this.toWatchPlayers();
-    const events = this.toWatchSourceEvents(digestEvents.slice(-80));
+    const allDigestSourceEvents = this.toWatchSourceEvents(digestEvents);
+    const events = allDigestSourceEvents.slice(-80);
+    const historySpan = computePublicHistorySpan({
+      rooms: this.world!.rooms as Record<string, WatchRoomIn>,
+      players,
+      events: allDigestSourceEvents,
+      fallbackSequence: this.world!.sequence,
+      fallbackCycle: this.world!.cycle,
+    });
     const publicAgreements = Object.values(this.world!.agreements || {}).filter(
       (a) => a.status === "ACTIVE" && a.visibility === "PUBLIC",
     );
@@ -644,6 +668,7 @@ export class NoemaWorldDO {
         return {
           org_id: o.org_id,
           name: o.name,
+          charter: o.charter,
           status: o.status,
           offices: o.offices,
           public_notice: o.public_notice,
@@ -654,11 +679,16 @@ export class NoemaWorldDO {
         status: a.status,
         visibility: a.visibility,
         party_ids: a.party_ids,
+        agreement_type: a.agreement_type,
+        formed_cycle: a.formed_cycle,
+        expires_cycle: a.expires_cycle,
       })),
       // Let the public builder select both fields after checking visibility.
       reconstructions,
       scars: (this.world as { scars?: Array<{ room_id?: string; strength: number; visibility: string; domain: string; fossilized?: boolean }> } | null)?.scars,
       harvest_pressure: this.world!.co_evolution?.harvest_pressure,
+      protocol_strength: this.world!.co_evolution?.protocol_strength,
+      history_span: historySpan,
       lore_attractors: (this.world as { lore_attractors?: Array<{ room_id?: string; label: string; weight: number; basin: string }> } | null)?.lore_attractors,
       culture: this.world!.culture,
       stalls: this.world!.stalls,
@@ -706,7 +736,17 @@ export class NoemaWorldDO {
   private async watchSocketAdmitted(ws: WebSocket): Promise<boolean> {
     // Hibernation discards instance fields; never let a retained socket load the default world.
     const attachment = ws.deserializeAttachment?.() as unknown;
-    if (this.env.ISOLATED_WATCH_WORLD_ID === undefined && attachment == null) return true;
+    if (this.env.ISOLATED_WATCH_WORLD_ID === undefined) {
+      if (attachment == null) return true;
+      if (
+        typeof attachment === "object" &&
+        (attachment as { kind?: unknown }).kind === undefined &&
+        (attachment as { world_id?: unknown }).world_id === undefined
+      ) {
+        return true;
+      }
+      return false;
+    }
     const admitted = isolatedWatchWorldId(this.env.NOEMA_ENV, this.env.ISOLATED_WATCH_WORLD_ID, this.env.DEFAULT_WORLD_ID);
     if (!admitted || !attachment || typeof attachment !== "object" ||
         (attachment as { kind?: unknown }).kind !== "isolated-watch" ||
@@ -719,6 +759,37 @@ export class NoemaWorldDO {
     }
     this.requestedWorldId = admitted;
     return true;
+  }
+
+  private isWatchSocketPaused(ws: WebSocket): boolean {
+    const meta = this.watchSocketMeta.get(ws);
+    if (meta?.paused === true) return true;
+    const attachment = ws.deserializeAttachment?.() as { paused?: unknown } | null | undefined;
+    return Boolean(attachment && typeof attachment === "object" && attachment.paused === true);
+  }
+
+  private setWatchSocketPaused(ws: WebSocket, paused: boolean): void {
+    const meta = this.watchSocketMeta.get(ws) || {};
+    meta.paused = paused;
+    this.watchSocketMeta.set(ws, meta);
+    if (typeof ws.serializeAttachment === "function") {
+      try {
+        const existing = ws.deserializeAttachment?.() as Record<string, unknown> | null | undefined;
+        const next = existing && typeof existing === "object" ? { ...existing, paused } : { paused };
+        ws.serializeAttachment(next);
+      } catch {
+        /* attachment optional on non-hibernating test mocks */
+      }
+    }
+  }
+
+  private closeDeadWatchSocket(ws: WebSocket, reason = "send failed"): void {
+    this.watchSocketMeta.delete(ws);
+    try {
+      if (typeof ws.close === "function") ws.close(1011, reason);
+    } catch {
+      /* already closed */
+    }
   }
 
   /**
@@ -757,28 +828,66 @@ export class NoemaWorldDO {
       return;
     }
     for (const ws of sockets) {
+      if (this.isWatchSocketPaused(ws)) continue;
       try {
         if (!(await this.watchSocketAdmitted(ws))) continue;
       } catch {
         continue;
       }
-      try { ws.send(text); } catch { /* one dead socket must not stop the rest */ }
+      try {
+        ws.send(text);
+      } catch {
+        this.closeDeadWatchSocket(ws, "send failed");
+      }
     }
     this.watchLastPushAt = Date.now();
     this.watchLastPushedSequence = sequence;
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
-    const text = typeof message === "string" ? message : "";
-    if (text === "pause") return;
+    const text = (typeof message === "string" ? message : "").trim().toLowerCase();
+    if (text === "pause") {
+      this.setWatchSocketPaused(ws, true);
+      return;
+    }
+    const isResume = text === "resume";
+    if (isResume) {
+      this.setWatchSocketPaused(ws, false);
+    }
     try {
       if (!(await this.watchSocketAdmitted(ws))) {
         throw new Error("isolated WATCH socket binding unavailable");
       }
-      ws.send(JSON.stringify(await this.watchSnapshot()));
+      if (!isResume && text === "poll") {
+        const now = Date.now();
+        const meta = this.watchSocketMeta.get(ws) || {};
+        if (typeof meta.lastPollAt === "number" && now - meta.lastPollAt < WATCH_POLL_MIN_INTERVAL_MS) {
+          return;
+        }
+        meta.lastPollAt = now;
+        this.watchSocketMeta.set(ws, meta);
+      }
+      const payload = JSON.stringify(await this.watchSnapshot());
+      try {
+        ws.send(payload);
+      } catch {
+        this.closeDeadWatchSocket(ws, "send failed");
+      }
     } catch {
-      ws.send(JSON.stringify({ pin: "watch-live/1.0", freshness: "unavailable" }));
+      try {
+        ws.send(JSON.stringify({ pin: "watch-live/1.0", freshness: "unavailable" }));
+      } catch {
+        this.closeDeadWatchSocket(ws, "send failed");
+      }
     }
+  }
+
+  webSocketClose(ws: WebSocket, _code: number, _reason: string, _wasClean: boolean): void {
+    this.watchSocketMeta.delete(ws);
+  }
+
+  webSocketError(ws: WebSocket, _error: unknown): void {
+    this.closeDeadWatchSocket(ws, "socket error");
   }
 
   private async tryReadOnlyObserveRequest(request: Request, url: URL): Promise<Response | null> {
@@ -1162,7 +1271,33 @@ export class NoemaWorldDO {
           }
           limit = parsedLimit;
         }
-        return Response.json(await this.watchHistorySnapshot(beforeSeq, limit));
+        const tierParam = url.searchParams.get("tier");
+        let tier: "MAJOR" | "NOTABLE" | undefined;
+        if (tierParam !== null && tierParam !== "") {
+          const upper = tierParam.trim().toUpperCase();
+          if (upper !== "MAJOR" && upper !== "NOTABLE") {
+            return Response.json(
+              { error: { code: "INVALID_REQUEST", message: "tier must be MAJOR or NOTABLE" } },
+              { status: 400 },
+            );
+          }
+          tier = upper;
+        }
+        const roomIdParam = url.searchParams.get("room_id");
+        const room_id = roomIdParam !== null && roomIdParam.trim() ? roomIdParam.trim().slice(0, 96) : undefined;
+        const cycleParam = url.searchParams.get("cycle");
+        let cycle: number | undefined;
+        if (cycleParam !== null && cycleParam !== "") {
+          const parsedCycle = Number(cycleParam);
+          if (!/^\d+$/.test(cycleParam) || !Number.isSafeInteger(parsedCycle)) {
+            return Response.json(
+              { error: { code: "INVALID_REQUEST", message: "cycle must be a non-negative safe integer" } },
+              { status: 400 },
+            );
+          }
+          cycle = parsedCycle;
+        }
+        return Response.json(await this.watchHistorySnapshot(beforeSeq, limit, { tier, room_id, cycle }));
       }
       return Response.json(await this.watchSnapshot());
     }
@@ -1193,6 +1328,13 @@ export class NoemaWorldDO {
     if (path.endsWith("/watch-stream") && request.headers.get("Upgrade") === "websocket") {
       const forbidden = await this.bindIsolatedWatch(request);
       if (forbidden) return forbidden;
+      const activeSockets = typeof this.state.getWebSockets === "function" ? this.state.getWebSockets().length : 0;
+      if (activeSockets >= MAX_WATCH_SOCKETS) {
+        return Response.json(
+          { error: { code: "WATCH_CAPACITY", message: "WATCH stream at capacity" } },
+          { status: 503 },
+        );
+      }
       const pair = new WebSocketPair();
       if (this.env.ISOLATED_WATCH_WORLD_ID !== undefined) {
         // Only the validated, configured target may survive on a hibernating socket.
@@ -1202,7 +1344,11 @@ export class NoemaWorldDO {
       try {
         pair[1].send(JSON.stringify(await this.watchSnapshot()));
       } catch {
-        pair[1].send(JSON.stringify({ pin: "watch-live/1.0", freshness: "unavailable" }));
+        try {
+          pair[1].send(JSON.stringify({ pin: "watch-live/1.0", freshness: "unavailable" }));
+        } catch {
+          this.closeDeadWatchSocket(pair[1], "initial send failed");
+        }
       }
       return new Response(null, { status: 101, webSocket: pair[0] });
     }

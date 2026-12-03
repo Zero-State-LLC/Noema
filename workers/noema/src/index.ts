@@ -521,6 +521,9 @@ export default {
         const reqUrl = new URL(request.url);
         const beforeSeq = reqUrl.searchParams.get("before_sequence");
         const limit = reqUrl.searchParams.get("limit");
+        const tier = reqUrl.searchParams.get("tier");
+        const roomId = reqUrl.searchParams.get("room_id");
+        const cycle = reqUrl.searchParams.get("cycle");
         const doUrl = new URL("https://do/watch");
         if (beforeSeq !== null) {
           if (!/^\d+$/.test(beforeSeq) || !Number.isSafeInteger(Number(beforeSeq))) {
@@ -528,6 +531,9 @@ export default {
           }
           doUrl.searchParams.set("before_sequence", beforeSeq);
           if (limit !== null) doUrl.searchParams.set("limit", limit);
+          if (tier !== null && tier !== "") doUrl.searchParams.set("tier", tier);
+          if (roomId !== null && roomId !== "") doUrl.searchParams.set("room_id", roomId);
+          if (cycle !== null && cycle !== "") doUrl.searchParams.set("cycle", cycle);
         }
         const id = env.WORLD_DO.idFromName(watchWorld!);
         const stub = env.WORLD_DO.get(id);

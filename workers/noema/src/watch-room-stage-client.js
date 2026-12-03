@@ -1614,16 +1614,33 @@ function mount(frame, opts) {
       const eg = new Group();
       eg.position.set(ex, 0, ez);
       const isSel = selectedEntity && normKey(selectedEntity) === normKey(ent.label);
+      const condBand = typeof ent.condition_band === "string" ? ent.condition_band.toLowerCase() : "";
+      const isFailed = condBand === "failed";
+      const isDegraded = condBand === "degraded";
+      const isInProgress = ent.in_progress === true;
+      const isUnclaimed = ent.unclaimed === true;
+      const isScar = ent.scar === true;
       const pick = (m) => { m.userData.entityLabel = ent.label; return m; };
 
       // Stepped workstation floor pad
       const pad = pick(makeBox(1.56, 0.1, 1.36, darkMetal, true));
       pad.position.y = 0.05;
       eg.add(pad);
+      const trimHex = isSel
+        ? 0xffb020
+        : isScar
+          ? 0x9b6dff
+          : isFailed
+            ? 0xff4d2e
+            : isDegraded || isInProgress
+              ? 0xffb020
+              : isUnclaimed
+                ? 0x6b7c8f
+                : 0x3ddcff;
       const trim = pick(new Mesh(shared.ring, new MeshBasicMaterial({
-        color: isSel ? 0xffb020 : 0x3ddcff,
+        color: trimHex,
         transparent: true,
-        opacity: isSel ? 0.85 : 0.36,
+        opacity: isSel ? 0.88 : (isFailed || isDegraded || isScar) ? 0.68 : 0.36,
         blending: AdditiveBlending,
         depthWrite: false,
         side: DoubleSide,
@@ -1788,13 +1805,54 @@ function mount(frame, opts) {
         eg.add(screen);
       }
 
+      // M4: Band-redacted public state indicators on workstation (condition_band, in_progress, scar, unclaimed).
+      if (isFailed) {
+        eg.rotation.z = 0.07;
+        const failBeacon = pick(new Mesh(shared.oct, new MeshStandardMaterial({
+          color: 0xffa694, emissive: 0xff4d2e, emissiveIntensity: 1.8, roughness: 0.2,
+        })));
+        failBeacon.scale.set(0.16, 0.28, 0.16);
+        failBeacon.position.set(0.54, 1.15, 0.42);
+        eg.add(failBeacon);
+        addHalo(eg, 0, 0.13, 0, 2.2, 0xff4d2e, 0.34);
+      } else if (isDegraded) {
+        const warnBeacon = pick(new Mesh(shared.oct, amberGlow));
+        warnBeacon.scale.set(0.14, 0.22, 0.14);
+        warnBeacon.position.set(0.54, 1.1, 0.42);
+        eg.add(warnBeacon);
+      }
+      if (isInProgress) {
+        // Lightweight construction scaffold frame around in-progress works
+        const scaffMat = new MeshStandardMaterial({ color: 0xffc864, emissive: 0xffb020, emissiveIntensity: 0.45, roughness: 0.45 });
+        for (const [sx, sz] of [[-0.68, -0.58], [0.68, -0.58], [-0.68, 0.58], [0.68, 0.58]]) {
+          const post = pick(makeBox(0.05, 1.38, 0.05, scaffMat, false));
+          post.position.set(sx, 0.74, sz);
+          eg.add(post);
+        }
+      }
+      if (isScar) {
+        eg.rotation.z = -0.09;
+        addHalo(eg, 0, 0.13, 0, 2.3, 0x9b6dff, 0.34);
+      }
+
+      const statusBits = [];
+      if (condBand === "ok" || condBand === "degraded" || condBand === "failed") statusBits.push(condBand);
+      if (isInProgress) statusBits.push("in progress");
+      if (isUnclaimed) statusBits.push("unclaimed");
+      if (isScar) statusBits.push("scar");
+
       const tagEl = document.createElement("button");
       tagEl.type = "button";
-      tagEl.className = "room3d-entity" + (isSel ? " is-selected" : "");
-      tagEl.dataset.priority = isSel ? "24" : "10";
+      tagEl.className = "room3d-entity"
+        + (isSel ? " is-selected" : "")
+        + (isFailed ? " is-failed" : isDegraded ? " is-degraded" : "")
+        + (isScar ? " is-scar" : "");
+      tagEl.dataset.priority = isSel ? "24" : (isFailed || isDegraded || isInProgress ? "14" : "10");
       tagEl.dataset.entityLabel = ent.label;
-      tagEl.textContent = ent.label;
-      tagEl.title = `${ent.label} (${ent.entity_type || "workstation"})`;
+      tagEl.textContent = statusBits.length ? `${ent.label} [${statusBits.join(" · ")}]` : ent.label;
+      tagEl.title = statusBits.length
+        ? `${ent.label} (${ent.entity_type || "workstation"} · ${statusBits.join(", ")})`
+        : `${ent.label} (${ent.entity_type || "workstation"})`;
       tagEl.addEventListener("click", (ev) => {
         ev.stopPropagation();
         onSelectEntity(ent.label);
@@ -3172,7 +3230,7 @@ function mount(frame, opts) {
       tradition: room.tradition_status ? `${room.tradition_status}:${Boolean(room.tradition_inherited)}:${Boolean(room.tradition_schism)}` : "",
       selectedEntity,
       exits: (room.exits || []).map((x) => `${x.direction}:${x.to_room_id}:${x.to_room_name}`),
-      entities: (room.entities || []).map((e) => `${e.label}:${e.entity_type}`),
+      entities: (room.entities || []).map((e) => `${e.label}:${e.entity_type}:${e.condition_band || ""}:${Boolean(e.in_progress)}:${Boolean(e.unclaimed)}:${Boolean(e.scar)}`),
       traces: (room.traces || []).slice(0, 4).map((t) => (typeof t === "string" ? t : `${t.kind}:${t.text}`)),
     });
 
