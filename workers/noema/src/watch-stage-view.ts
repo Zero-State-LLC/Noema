@@ -577,7 +577,8 @@ body.is-room-open{overflow:hidden}
   box-shadow:0 0 0 1px rgba(7,10,16,.75);
 }
 .room3d-verb{
-  color:var(--muted);font:500 .6rem/1 var(--font-interface);letter-spacing:.02em;margin-left:2px;
+  white-space:pre;text-align:left;font:500 .625rem/1.25 var(--font-mono);
+  color:var(--ink);padding-left:6px;border-left:1px solid var(--line-hot);
 }
 .room3d-speech{
   position:relative;pointer-events:none;max-width:14rem;padding:5px 9px;
