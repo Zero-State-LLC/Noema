@@ -55,6 +55,10 @@ export interface Env {
   RESEND_API_KEY?: string;
   /** Optional verified Resend sender override. */
   RESEND_FROM_EMAIL?: string;
+  /** Explicit opt-in ("1") for isolated test-world device auto-approval (ADR-015). Fail-closed by default. */
+  NOEMA_TEST_WORLD_AUTO_APPROVE?: string;
+  /** Dedicated secret matched via X-Noema-Test-Approver-Secret for test-world device auto-approval. */
+  NOEMA_TEST_WORLD_APPROVER_SECRET?: string;
 }
 
 /** Operator principal — separate from PlayerPrincipal (PLATFORM / AUTH). */
@@ -106,6 +110,10 @@ export interface PlayerPrincipal {
   amr?: string;
   /** JWT id; used for credential rotation. */
   jti?: string;
+  /** Optional world scope restriction (e.g. `test.*` for test-world enrolled tokens). */
+  world_id?: string;
+  /** Optional enrollment provenance (e.g. `internal_test_world`). */
+  provenance?: string;
   scopes: string[];
   protocol_version: string;
   authentication_context: string;

@@ -1,11 +1,19 @@
 import { loginRedirectOrigin, resolveAdmin } from "./admin-auth";
-import { err, json, mintControllerToken, resolvePrincipal } from "./auth";
+import { err, INTERNAL_TEST_WORLD_PROVENANCE, json, mintControllerToken, resolvePrincipal } from "./auth";
 import { hasTransactionalProvider, sendTransactionalEmail } from "./email-provider";
 import { isHumanPrincipal } from "./types";
 import type { AdminPrincipal, Env, HumanPrincipal, Principal } from "./types";
 
+export { INTERNAL_TEST_WORLD_PROVENANCE };
+
 /** Observed label when an Admin Bearer session approves or denies a device code. */
 export const ADMIN_SESSION_APPROVER = "admin_session";
+
+/** Observed label when the isolated test-world harness approves a device code (ADR-015). */
+export const TEST_HARNESS_APPROVER_ID = "test-harness";
+
+/** Header carrying the dedicated secret for isolated test-world device auto-approval. */
+export const TEST_APPROVER_SECRET_HEADER = "X-Noema-Test-Approver-Secret";
 
 export const GAME_SCOPES = [
   "noema.player.read",
@@ -20,11 +28,13 @@ export const GAME_SCOPES = [
 export const DEVICE_TTL_MS = 30 * 60 * 1000;
 export const DEVICE_TTL_SECONDS = Math.floor(DEVICE_TTL_MS / 1000);
 export const DEVICE_POLL_INTERVAL_SECONDS = 5;
+/** Grace window after `expires_at` before expired device records are pruned on subsequent writes. */
+export const DEVICE_PRUNE_GRACE_MS = 60 * 60 * 1000;
 
 export type DeviceStatus = "pending" | "approved" | "denied" | "expired" | "redeemed";
 
 export type DeviceRecord = {
-  device_code: string;
+  /** SHA-256 hex digest of the issued raw device_code. Raw device_code is never persisted. */
   device_code_hash: string;
   user_code: string;
   scopes: string[];
@@ -33,8 +43,12 @@ export type DeviceRecord = {
   player_id: string | null;
   controller_id: string | null;
   approver_id?: string;
-  /** Observed authentication method of the approver (`email_magic_link`, `admin_session`, …). */
+  /** Observed authentication method of the approver (`email_magic_link`, `admin_session`, `internal_test_world`, …). */
   approver_amr?: string;
+  /** Optional world scope when approved for an isolated `test.*` world (ADR-015). */
+  approved_world_id?: string;
+  /** Optional provenance claim recorded by test-harness approval (`internal_test_world`). */
+  provenance?: string;
   owner_email?: string;
   review_token_hash?: string;
   review_token_expires_at?: string;
@@ -53,35 +67,128 @@ export type DeviceRecord = {
   expires_at: string;
 };
 
+export type DeviceRedeemResult =
+  | { outcome: "not_found" }
+  | { outcome: "pending"; record: DeviceRecord }
+  | { outcome: "expired"; record: DeviceRecord }
+  | { outcome: "denied"; record: DeviceRecord }
+  | { outcome: "already_redeemed"; record: DeviceRecord }
+  | { outcome: "missing_binding"; record: DeviceRecord }
+  | { outcome: "redeemed"; record: DeviceRecord };
+
 export interface DeviceStore {
-  put(rec: DeviceRecord): Promise<void>;
+  put(rec: DeviceRecord, opts?: { now?: number }): Promise<void>;
   getByDeviceCode(deviceCode: string): Promise<DeviceRecord | null>;
   getByUserCode(userCode: string): Promise<DeviceRecord | null>;
   getByReviewTokenHash?(hash: string): Promise<DeviceRecord | null>;
+  redeemByDeviceCode?(deviceCode: string, now?: number): Promise<DeviceRedeemResult>;
+}
+
+/** Strip raw secrets (`device_code`, `access_token`) so they are never persisted or echoed from storage. */
+export function sanitizeDeviceRecord(rec: DeviceRecord): DeviceRecord {
+  const copy = { ...rec } as DeviceRecord & { device_code?: unknown; access_token?: unknown };
+  delete copy.device_code;
+  delete copy.access_token;
+  return copy;
+}
+
+/** Remove device entries whose `expires_at + graceMs <= now` so the store cannot grow unbounded. */
+export function pruneExpiredDeviceRecords(
+  bag: Record<string, DeviceRecord>,
+  now: number,
+  graceMs = DEVICE_PRUNE_GRACE_MS,
+  preserveKey?: string,
+): number {
+  let pruned = 0;
+  for (const [key, rec] of Object.entries(bag)) {
+    if (preserveKey && key === preserveKey) continue;
+    const exp = Date.parse(rec?.expires_at || "");
+    if (Number.isFinite(exp) && exp + graceMs <= now) {
+      delete bag[key];
+      pruned += 1;
+    }
+  }
+  return pruned;
 }
 
 export function memoryDeviceStore(seed: DeviceRecord[] = []): DeviceStore {
-  const byDevice = new Map(seed.map((r) => [r.device_code, { ...r }]));
+  const byHash = new Map(seed.map((r) => [r.device_code_hash, sanitizeDeviceRecord(r)]));
+  const pruneMap = (now: number, preserveHash?: string) => {
+    for (const [hash, rec] of byHash.entries()) {
+      if (preserveHash && hash === preserveHash) continue;
+      const exp = Date.parse(rec.expires_at);
+      if (Number.isFinite(exp) && exp + DEVICE_PRUNE_GRACE_MS <= now) {
+        byHash.delete(hash);
+      }
+    }
+  };
   return {
-    async put(rec) {
-      byDevice.set(rec.device_code, { ...rec });
+    async put(rec, opts) {
+      const clean = sanitizeDeviceRecord(rec);
+      const now = opts?.now ?? Date.now();
+      pruneMap(now, clean.device_code_hash);
+      byHash.set(clean.device_code_hash, clean);
     },
     async getByDeviceCode(code) {
-      const rec = byDevice.get(code);
+      if (!code) return null;
+      const hash = await hashDeviceSecret(code);
+      const rec = byHash.get(hash);
       return rec ? { ...rec } : null;
     },
     async getByUserCode(userCode) {
       const norm = normalizeUserCode(userCode);
-      for (const rec of byDevice.values()) {
+      for (const rec of byHash.values()) {
         if (rec.user_code === norm) return { ...rec };
       }
       return null;
     },
     async getByReviewTokenHash(hash) {
-      for (const rec of byDevice.values()) {
+      for (const rec of byHash.values()) {
         if (rec.review_token_hash === hash) return { ...rec };
       }
       return null;
+    },
+    async redeemByDeviceCode(code, now = Date.now()) {
+      if (!code) return { outcome: "not_found" };
+      const hash = await hashDeviceSecret(code);
+      // Synchronous check-and-transition below prevents concurrent double-redemption.
+      const rec = byHash.get(hash);
+      if (!rec) return { outcome: "not_found" };
+      const expired = Number.isFinite(Date.parse(rec.expires_at)) && Date.parse(rec.expires_at) <= now;
+      if (rec.status === "pending") {
+        if (expired) {
+          const next = sanitizeDeviceRecord({ ...rec, status: "expired" });
+          pruneMap(now, hash);
+          byHash.set(hash, next);
+          return { outcome: "expired", record: { ...next } };
+        }
+        return { outcome: "pending", record: { ...rec } };
+      }
+      if (rec.status === "expired") {
+        return { outcome: "expired", record: { ...rec } };
+      }
+      if (rec.status === "denied") {
+        return { outcome: "denied", record: { ...rec } };
+      }
+      if (rec.status === "redeemed") {
+        return { outcome: "already_redeemed", record: { ...rec } };
+      }
+      if (rec.status === "approved") {
+        if (expired) {
+          const next = sanitizeDeviceRecord({ ...rec, status: "expired" });
+          pruneMap(now, hash);
+          byHash.set(hash, next);
+          return { outcome: "expired", record: { ...next } };
+        }
+        if (!rec.player_id || !rec.controller_id) {
+          return { outcome: "missing_binding", record: { ...rec } };
+        }
+        const redeemed = sanitizeDeviceRecord({ ...rec, status: "redeemed" });
+        pruneMap(now, hash);
+        byHash.set(hash, redeemed);
+        return { outcome: "redeemed", record: { ...redeemed } };
+      }
+      return { outcome: "already_redeemed", record: { ...rec } };
     },
   };
 }
@@ -91,23 +198,26 @@ export function parseDeviceRecord(data: unknown): DeviceRecord | null {
   if (!data || typeof data !== "object") return null;
   const o = data as Record<string, unknown>;
   if (Array.isArray(o.records)) return null;
-  if (typeof o.device_code !== "string" || !o.device_code) return null;
+  if (typeof o.device_code_hash !== "string" || !o.device_code_hash) return null;
   if (typeof o.user_code !== "string") return null;
   if (typeof o.status !== "string") return null;
-  const rec = { ...o } as DeviceRecord & { access_token?: unknown };
-  delete rec.access_token;
-  return rec;
+  return sanitizeDeviceRecord(o as unknown as DeviceRecord);
 }
 
 export function durableDeviceStore(env: Env): DeviceStore {
   const stub = env.WORLD_DO.get(env.WORLD_DO.idFromName("__noema_enrollments__"));
   return {
-    async put(rec) {
-      const res = await stub.fetch("https://do/device", { method: "PUT", body: JSON.stringify(rec) });
+    async put(rec, opts) {
+      const clean = sanitizeDeviceRecord(rec);
+      const query =
+        typeof opts?.now === "number" && Number.isFinite(opts.now) ? `?now=${encodeURIComponent(String(opts.now))}` : "";
+      const res = await stub.fetch(`https://do/device${query}`, { method: "PUT", body: JSON.stringify(clean) });
       if (!res.ok) throw new Error("device persist failed");
     },
     async getByDeviceCode(deviceCode) {
-      const res = await stub.fetch(`https://do/device?device_code=${encodeURIComponent(deviceCode)}`);
+      if (!deviceCode) return null;
+      const hash = await hashDeviceSecret(deviceCode);
+      const res = await stub.fetch(`https://do/device?device_code_hash=${encodeURIComponent(hash)}`);
       if (res.status === 404) return null;
       if (!res.ok) throw new Error("device load failed");
       return parseDeviceRecord(await res.json());
@@ -123,6 +233,32 @@ export function durableDeviceStore(env: Env): DeviceStore {
       if (res.status === 404) return null;
       if (!res.ok) throw new Error("device load failed");
       return parseDeviceRecord(await res.json());
+    },
+    async redeemByDeviceCode(deviceCode, now = Date.now()) {
+      if (!deviceCode) return { outcome: "not_found" };
+      const hash = await hashDeviceSecret(deviceCode);
+      const res = await stub.fetch("https://do/device/redeem", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ device_code_hash: hash, now }),
+      });
+      if (res.status === 404) return { outcome: "not_found" };
+      if (!res.ok && res.status !== 409) throw new Error("device redeem failed");
+      const data = (await res.json().catch(() => null)) as { outcome?: string; record?: unknown } | null;
+      if (!data || data.outcome === "not_found") return { outcome: "not_found" };
+      const record = parseDeviceRecord(data.record);
+      if (!record) return { outcome: "not_found" };
+      switch (data.outcome) {
+        case "pending":
+        case "expired":
+        case "denied":
+        case "already_redeemed":
+        case "missing_binding":
+        case "redeemed":
+          return { outcome: data.outcome, record };
+        default:
+          throw new Error("device redeem invalid outcome");
+      }
     },
   };
 }
@@ -430,7 +566,6 @@ export async function startDeviceEnrollment(
   const scopes = filterGameScopes(body.scopes);
   const world = String(env.DEFAULT_WORLD_ID || "world-01");
   const rec: DeviceRecord = {
-    device_code,
     device_code_hash: await hashDeviceSecret(device_code),
     user_code: randomUserCode(),
     scopes,
@@ -455,7 +590,7 @@ export async function startDeviceEnrollment(
       rec.review_owner_email = owner_email;
     }
   }
-  await store.put(rec);
+  await store.put(rec, { now });
   let review_delivery: "not_requested" | "sent" | "failed" | "unconfigured" = owner_email ? "unconfigured" : "not_requested";
   if (owner_email && review_token && rec.review_token_hash) {
     const base = verificationUri(env, req).replace(/\/connect$/, "");
@@ -557,7 +692,8 @@ export async function approveDeviceReview(env: Env, req: Request, opts?: { store
   if (status !== "pending") return err("NOT_AUTHORIZED", `device enrollment is ${status}`, 409);
   const controller_id = rec.controller_id || allocateDeviceControllerId();
   const player_id = rec.player_id || playerIdFromDeviceController(controller_id) || `player.agent`;
-  const approved_at = new Date(opts?.now ?? Date.now()).toISOString();
+  const now = opts?.now ?? Date.now();
+  const approved_at = new Date(now).toISOString();
   const receipt = approvalReceiptFor(rec, controller_id, player_id);
   receipt.controller_binding_digest = await sha256Hex(controller_id);
   await store.put({
@@ -567,7 +703,7 @@ export async function approveDeviceReview(env: Env, req: Request, opts?: { store
     controller_id,
     ...approvalFields(receipt, approved_at),
     review_token_hash: undefined,
-  });
+  }, { now });
   console.info("device_enrollment_review_approved", { world: rec.review_world_id, runtime: rec.runtime, scopes: rec.scopes });
   return json({ status: "approved", user_code: rec.user_code, scopes: rec.scopes, runtime: rec.runtime, ...receipt });
 }
@@ -577,15 +713,16 @@ export async function denyDeviceReview(env: Env, req: Request, opts?: { store?: 
   if (!store) return err("UNAVAILABLE", "device store unavailable", 503);
   const rec = await reviewRecord(env, store, await reviewTokenFromRequest(req));
   if (rec instanceof Response) return rec;
-  const status = await effectiveDeviceStatus(rec, opts?.now ?? Date.now());
+  const now = opts?.now ?? Date.now();
+  const status = await effectiveDeviceStatus(rec, now);
   if (status !== "pending") return err("NOT_AUTHORIZED", `device enrollment is ${status}`, 409);
-  await store.put({ ...rec, status: "denied", review_token_hash: undefined });
+  await store.put({ ...rec, status: "denied", review_token_hash: undefined }, { now });
   console.info("device_enrollment_review_denied", { world: rec.review_world_id, runtime: rec.runtime, scopes: rec.scopes });
   return json({ status: "denied", user_code: rec.user_code });
 }
 
 export async function effectiveDeviceStatus(rec: DeviceRecord, now: number): Promise<DeviceStatus> {
-  if (rec.status === "pending" && Date.parse(rec.expires_at) <= now) return "expired";
+  if ((rec.status === "pending" || rec.status === "approved") && Date.parse(rec.expires_at) <= now) return "expired";
   return rec.status;
 }
 
@@ -680,7 +817,7 @@ export async function approveDevice(
     ...actor,
     ...approvalFields(receipt, approved_at),
   };
-  await store.put(next);
+  await store.put(next, { now });
   return json({
     status: "approved",
     user_code: rec.user_code,
@@ -688,6 +825,95 @@ export async function approveDevice(
     runtime: rec.runtime,
     ...receipt,
     ...actor,
+  });
+}
+
+/** Validate a test-world scope (`test.<suffix>`). Never admits `world.perihelion-reach-3` or any `world.*`. */
+export function normalizeTestWorldScope(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const world_id = raw.trim();
+  if (!world_id) return null;
+  if (!world_id.startsWith("test.")) return null;
+  if (world_id.toLowerCase().startsWith("world.")) return null;
+  const suffix = world_id.slice("test.".length);
+  if (!suffix || suffix.startsWith(".") || suffix.endsWith(".") || suffix.includes("..")) return null;
+  if (!/^[a-z0-9][a-z0-9._-]{0,95}$/i.test(suffix)) return null;
+  return world_id;
+}
+
+async function constantTimeSecretEqual(presented: string, expected: string): Promise<boolean> {
+  const enc = new TextEncoder();
+  const [da, db] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(presented)),
+    crypto.subtle.digest("SHA-256", enc.encode(expected)),
+  ]);
+  const ba = new Uint8Array(da);
+  const bb = new Uint8Array(db);
+  let diff = ba.length ^ bb.length;
+  for (let i = 0; i < ba.length; i++) {
+    diff |= ba[i] ^ bb[i];
+  }
+  return diff === 0 && presented.length === expected.length;
+}
+
+/**
+ * Isolated test-world automated device approval (ADR-015).
+ * Fail-closed: only active when `NOEMA_TEST_WORLD_AUTO_APPROVE === "1"`, a dedicated
+ * `NOEMA_TEST_WORLD_APPROVER_SECRET` is configured and matched via constant-time compare
+ * on `X-Noema-Test-Approver-Secret`, and `world_id` strictly starts with `test.`.
+ */
+export async function approveTestWorldDevice(
+  env: Env,
+  req: Request,
+  body: { user_code?: string; world_id?: string },
+  opts?: { store?: DeviceStore; now?: number },
+): Promise<Response> {
+  const expectedSecret = String(env.NOEMA_TEST_WORLD_APPROVER_SECRET || "").trim();
+  if (env.NOEMA_TEST_WORLD_AUTO_APPROVE !== "1" || expectedSecret.length < 8) {
+    return err("NOT_FOUND", "not found", 404);
+  }
+  const presentedSecret = (req.headers.get(TEST_APPROVER_SECRET_HEADER) || "").trim();
+  if (!presentedSecret || !(await constantTimeSecretEqual(presentedSecret, expectedSecret))) {
+    return err("NOT_AUTHORIZED", "invalid test approver secret", 403);
+  }
+  const world_id = normalizeTestWorldScope(body.world_id);
+  if (!world_id || world_id === "world.perihelion-reach-3" || world_id.toLowerCase().startsWith("world.")) {
+    return err("WORLD_FORBIDDEN", "test-world auto-approval requires a test.* world_id", 403);
+  }
+  const store = opts?.store;
+  if (!store) return err("UNAVAILABLE", "device store unavailable", 503);
+  const rec = await store.getByUserCode(String(body.user_code || ""));
+  if (!rec) return err("NOT_AUTHORIZED", "unknown user_code", 401);
+  const now = opts?.now ?? Date.now();
+  const status = await effectiveDeviceStatus(rec, now);
+  if (status !== "pending") return err("NOT_AUTHORIZED", `device enrollment is ${status}`, 409);
+  const controller_id = rec.controller_id || allocateDeviceControllerId();
+  const player_id = rec.player_id || playerIdFromDeviceController(controller_id) || "player.agent";
+  const approved_at = new Date(now).toISOString();
+  const receipt = approvalReceiptFor(rec, controller_id, player_id);
+  receipt.controller_binding_digest = await sha256Hex(controller_id);
+  const next: DeviceRecord = {
+    ...rec,
+    status: "approved",
+    player_id,
+    controller_id,
+    approver_id: TEST_HARNESS_APPROVER_ID,
+    approver_amr: INTERNAL_TEST_WORLD_PROVENANCE,
+    approved_world_id: world_id,
+    provenance: INTERNAL_TEST_WORLD_PROVENANCE,
+    ...approvalFields(receipt, approved_at),
+  };
+  await store.put(next, { now });
+  return json({
+    status: "approved",
+    user_code: rec.user_code,
+    world_id,
+    scopes: rec.scopes,
+    runtime: rec.runtime,
+    ...receipt,
+    approver_id: TEST_HARNESS_APPROVER_ID,
+    approver_amr: INTERNAL_TEST_WORLD_PROVENANCE,
+    provenance: INTERNAL_TEST_WORLD_PROVENANCE,
   });
 }
 
@@ -706,9 +932,10 @@ export async function denyDevice(
   if (blocksCrossAccountDeny(rec, approver)) {
     return err("NOT_AUTHORIZED", "cannot deny another account's enrollment", 403);
   }
-  const status = await effectiveDeviceStatus(rec, opts?.now ?? Date.now());
+  const now = opts?.now ?? Date.now();
+  const status = await effectiveDeviceStatus(rec, now);
   if (status !== "pending") return json({ status, user_code: rec.user_code });
-  await store.put({ ...rec, status: "denied" });
+  await store.put({ ...rec, status: "denied" }, { now });
   return json({ status: "denied", user_code: rec.user_code });
 }
 
@@ -720,16 +947,38 @@ export async function pollDeviceToken(
 ): Promise<Response> {
   const store = opts?.store;
   if (!store) return err("UNAVAILABLE", "device store unavailable", 503);
-  const rec = await store.getByDeviceCode(String(body.device_code || ""));
-  if (!rec) return err("NOT_AUTHORIZED", "unknown device_code", 401);
+  const deviceCode = String(body.device_code || "");
   const now = opts?.now ?? Date.now();
-  const status = await effectiveDeviceStatus(rec, now);
-  if (status === "pending") return json({ status: "authorization_pending", interval: DEVICE_POLL_INTERVAL_SECONDS });
-  if (status === "expired") {
-    if (rec.status === "pending") await store.put({ ...rec, status: "expired" });
-    return err("NOT_AUTHORIZED", "device code expired", 401);
+  let rec: DeviceRecord;
+  if (store.redeemByDeviceCode) {
+    const redeemed = await store.redeemByDeviceCode(deviceCode, now);
+    if (redeemed.outcome === "not_found") return err("NOT_AUTHORIZED", "unknown device_code", 401);
+    if (redeemed.outcome === "pending") {
+      return json({ status: "authorization_pending", interval: DEVICE_POLL_INTERVAL_SECONDS });
+    }
+    if (redeemed.outcome === "expired") return err("NOT_AUTHORIZED", "device code expired", 401);
+    if (redeemed.outcome === "denied") return err("NOT_AUTHORIZED", "device enrollment denied", 401);
+    if (redeemed.outcome === "already_redeemed") return err("NOT_AUTHORIZED", "device enrollment redeemed", 401);
+    if (redeemed.outcome === "missing_binding") return err("NOT_AUTHORIZED", "tokens already redeemed", 401);
+    rec = redeemed.record;
+  } else {
+    const found = await store.getByDeviceCode(deviceCode);
+    if (!found) return err("NOT_AUTHORIZED", "unknown device_code", 401);
+    const status = await effectiveDeviceStatus(found, now);
+    if (status === "pending") return json({ status: "authorization_pending", interval: DEVICE_POLL_INTERVAL_SECONDS });
+    if (status === "expired") {
+      if (found.status === "pending" || found.status === "approved") {
+        await store.put({ ...found, status: "expired" }, { now });
+      }
+      return err("NOT_AUTHORIZED", "device code expired", 401);
+    }
+    if (status !== "approved") return err("NOT_AUTHORIZED", `device enrollment ${status}`, 401);
+    if (!found.player_id || !found.controller_id) {
+      return err("NOT_AUTHORIZED", "tokens already redeemed", 401);
+    }
+    await store.put({ ...found, status: "redeemed" }, { now });
+    rec = found;
   }
-  if (status !== "approved") return err("NOT_AUTHORIZED", `device enrollment ${status}`, 401);
   if (!rec.player_id || !rec.controller_id) {
     return err("NOT_AUTHORIZED", "tokens already redeemed", 401);
   }
@@ -740,13 +989,8 @@ export async function pollDeviceToken(
     playerId: rec.player_id,
     controllerId: rec.controller_id,
     amr: "device_enrollment",
-  });
-  const { player_id, controller_id, ...rest } = rec;
-  await store.put({
-    ...rest,
-    player_id,
-    controller_id,
-    status: "redeemed",
+    ...(rec.approved_world_id ? { worldId: rec.approved_world_id } : {}),
+    ...(rec.provenance ? { provenance: rec.provenance } : {}),
   });
   return json({
     status: "approved",
@@ -758,5 +1002,7 @@ export async function pollDeviceToken(
     approval_receipt: rec.approval_receipt,
     independent_control_receipt: rec.independent_control_receipt,
     controller_binding_digest: rec.controller_binding_digest,
+    ...(rec.approved_world_id ? { world_id: rec.approved_world_id } : {}),
+    ...(rec.provenance ? { provenance: rec.provenance } : {}),
   });
 }
