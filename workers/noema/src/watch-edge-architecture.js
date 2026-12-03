@@ -47,3 +47,9 @@ export function gateApproach() {
   }
   return parts;
 }
+
+// Keep the selection marker above the highest walkable trim, including
+// the outer pad's torus (0.04 + 2.9 × 0.036). Depth testing stays enabled.
+export function markerHeight(kind) {
+  return kind === "outer" ? 0.16 : kind === "frontier" ? 0.065 : 0.025;
+}

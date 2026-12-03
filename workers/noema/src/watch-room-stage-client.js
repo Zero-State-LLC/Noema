@@ -1,4 +1,4 @@
-import { craneTruss, gateApproach } from "./watch-edge-architecture.js";
+import { craneTruss, gateApproach, markerHeight } from "./watch-edge-architecture.js";
 import { arrivalPose, roomPositions } from "./watch-room-blocking.js";
 /**
  * WATCH Full-Screen Cutaway 3D Room Diorama Renderer (Noema-Specs specify/watch-single-3d-stage.md D7).
@@ -2356,7 +2356,7 @@ function mount(frame, opts) {
     });
     const groundRing = new Mesh(shared.ring, ringMat);
     groundRing.rotation.x = -Math.PI / 2;
-    groundRing.position.y = 0.025;
+    groundRing.position.y = markerHeight(roomTheme(currentRoomId).kind);
     groundRing.scale.setScalar(isFollowed ? 0.66 : 0.54);
     groundRing.raycast = () => {};
     root.add(groundRing);

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { craneTruss, gateApproach } from "../src/watch-edge-architecture.js";
+import { craneTruss, gateApproach, markerHeight } from "../src/watch-edge-architecture.js";
 import { ironwork } from "../src/watch-stage-ironwork.js";
 
 it("batches static district detail without intercepting resident or exit clicks", () => {
@@ -32,4 +32,12 @@ it("suspends the spreader over the pad, clear of residents", () => {
   const end = craneTruss().filter(([x]) => Math.abs(x - radius) < 0.02);
   expect(end.length).toBeGreaterThanOrEqual(5);
   for (const [, y, , , h] of end) expect(y - h / 2).toBeGreaterThan(1.9);
+});
+
+it("keeps selection rings visible over the pad and gate approach", () => {
+  expect(markerHeight("outer")).toBeGreaterThan(0.04 + 2.9 * 0.036);
+  for (const [, y, , , h] of gateApproach()) {
+    if (y < 0.1) expect(markerHeight("frontier")).toBeGreaterThan(y + h / 2);
+  }
+  expect(markerHeight("archive")).toBe(0.025);
 });
