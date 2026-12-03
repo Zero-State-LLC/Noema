@@ -1,3 +1,4 @@
+import { craneTruss, gateApproach, markerHeight } from "./watch-edge-architecture.js";
 import { arrivalPose, roomPositions } from "./watch-room-blocking.js";
 /**
  * WATCH Full-Screen Cutaway 3D Room Diorama Renderer (Noema-Specs specify/watch-single-3d-stage.md D7).
@@ -1636,10 +1637,24 @@ function mount(frame, opts) {
       const mast = makeBox(0.68, 4.1, 0.68, steel, true);
       mast.position.set(-4.5, 2.05, -3.6);
       g.add(mast);
-      const boom = makeBox(0.32, 0.32, 5.4, brass, true);
-      boom.position.set(-2.5, 3.85, -1.9);
-      boom.rotation.set(-0.34, -0.68, 0);
+      // Pivot the complete truss about the mast. The spreader hangs over the pad.
+      const boom = ironwork(shared.unitBox, craneTruss());
+      boom.position.set(-4.5, 0, -3.6);
+      boom.rotation.y = -Math.atan2(2.8, 5);
+      boom.castShadow = true;
       g.add(boom);
+      for (const [radius, y, material] of [[2.72, 0.032, steel], [2.48, 0.058, darkMetal], [1.36, 0.084, slate]]) {
+        const plate = makeCyl(radius, radius, 0.04, material, false, true);
+        plate.position.set(cx + 0.8, y, cz + 0.8);
+        plate.raycast = () => {};
+        g.add(plate);
+      }
+      const indexRing = new Mesh(shared.torusThin, brass);
+      indexRing.rotation.x = Math.PI / 2;
+      indexRing.scale.setScalar(1.45);
+      indexRing.position.set(cx + 0.8, 0.09, cz + 0.8);
+      indexRing.raycast = () => {};
+      g.add(indexRing);
       const beacon = new Mesh(shared.oct, violetGlow);
       beacon.scale.setScalar(0.46);
       beacon.position.set(-4.5, 4.45, -3.6);
@@ -1658,6 +1673,9 @@ function mount(frame, opts) {
         addHalo(g, fx * 0.65, 0.04, fz * 0.65, 4.2, 0xffaa44, 0.24);
       }
     } else {
+      const approach = ironwork(shared.unitBox, gateApproach());
+      approach.position.set(cx, 0, -HALF_D);
+      g.add(approach);
       // Frontier Gate: monumental twin threshold pylons + illuminated portal lintel opening onto starlit frontier ridges + sensor bollards
       for (const gx of [-2.4, 2.4]) {
         const pylon = makeBox(1.05, 4.35, 1.15, darkMetal, true);
@@ -2338,7 +2356,7 @@ function mount(frame, opts) {
     });
     const groundRing = new Mesh(shared.ring, ringMat);
     groundRing.rotation.x = -Math.PI / 2;
-    groundRing.position.y = 0.025;
+    groundRing.position.y = markerHeight(roomTheme(currentRoomId).kind);
     groundRing.scale.setScalar(isFollowed ? 0.66 : 0.54);
     groundRing.raycast = () => {};
     root.add(groundRing);
