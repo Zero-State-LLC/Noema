@@ -493,6 +493,47 @@ class OfficialClientController:
             board_text=f"{self.role} log cycle {obs.cycle}: preserving energy reserves.",
         )
 
+    _EXPECTED_CONCURRENT_REJECTION_CODES = frozenset({
+        "INSUFFICIENT_ENERGY",
+        "INSUFFICIENT_COMPUTE",
+        "INSUFFICIENT_INFLUENCE",
+        "INSUFFICIENT_MATERIALS",
+        "INSUFFICIENT_STORAGE",
+        "INSUFFICIENT_BUDGET",
+        "INSUFFICIENT_RESOURCES",
+        "INSUFFICIENT_ACTION_BUDGET",
+        "ENTITY_NOT_FOUND",
+        "TARGET_NOT_FOUND",
+        "TARGET_UNAVAILABLE",
+        "NOT_IN_ROOM",
+        "NOT_COLOCATED",
+        "NOT_ADDRESSABLE",
+        "GIVER_NOT_CARRYING",
+        "RECEIVER_FULL",
+        "SETTLEMENT_RESYNC",
+        "ROOM_MISMATCH",
+        "MOVE_REJECTED",
+        "NO_ROUTE",
+        "ROUTE_RESTRICTED",
+        "ALREADY_REPAIRED",
+        "ALREADY_MEMBER",
+        "ALREADY_EXISTS",
+        "TRADE_NOT_FOUND",
+        "TRADE_CLOSED",
+        "COOLDOWN_ACTIVE",
+        "RESOURCE_DEPLETED",
+        "OUT_OF_STOCK",
+    })
+
+    @staticmethod
+    def _extract_error_code(err: Any) -> str:
+        if isinstance(err, dict):
+            code = err.get("code")
+            return str(code).strip().upper() if code else ""
+        if isinstance(err, str):
+            return err.strip().upper()
+        return ""
+
     def step(self) -> dict[str, Any]:
         assert self.client is not None
         obs = self.client.observe()
@@ -503,13 +544,29 @@ class OfficialClientController:
 
         proposal = self._choose_primary_action(obs)
         chosen_action = proposal.action
+        rejected_err: Any = None
         try:
             res = self.client.act(proposal)
-        except NoemaActionRejected:
+        except NoemaActionRejected as exc:
             res = None
+            rejected_err = {
+                "code": getattr(exc, "code", None) or "ACTION_REJECTED",
+                "message": str(exc),
+            }
         ev_types = _extract_event_types(res.raw) if res is not None else []
-        if res is None or not res.ok:
-            # If energy/budget/room changed concurrently, autonomously pick an advertised fallback.
+        primary_failed = res is None or not res.ok
+        primary_err = rejected_err if res is None else res.error
+        if primary_failed and self._extract_error_code(primary_err) in self._EXPECTED_CONCURRENT_REJECTION_CODES:
+            # Expected concurrent room/budget/stock contention: record and pick an advertised fallback.
+            actions_log.append(
+                {
+                    "action": proposal.action,
+                    "ok": False,
+                    "events": ev_types,
+                    "error": primary_err,
+                    "concurrent_fallback": True,
+                }
+            )
             obs = self.client.observe()
             fallback = self._choose_safe_advertised_action(
                 obs,
@@ -519,11 +576,14 @@ class OfficialClientController:
             res = self.client.act(fallback)
             ev_types = _extract_event_types(res.raw)
             actions_log.append({"action": fallback.action, "ok": bool(res.ok), "events": ev_types, "error": res.error})
+        elif primary_failed:
+            # Preserve unexpected protocol errors without masking them behind a fallback.
+            actions_log.append({"action": proposal.action, "ok": False, "events": ev_types, "error": primary_err})
         else:
-            actions_log.append({"action": proposal.action, "ok": bool(res.ok), "events": ev_types, "error": res.error})
+            actions_log.append({"action": proposal.action, "ok": True, "events": ev_types, "error": res.error})
 
-        if not res.ok:
-            protocol_errors.append({"action": chosen_action, "error": res.error})
+        if res is None or not res.ok:
+            protocol_errors.append({"action": chosen_action, "error": primary_err if res is None else res.error})
         else:
             for et in ev_types:
                 if et in MEANINGFUL_EVENT_TYPES:

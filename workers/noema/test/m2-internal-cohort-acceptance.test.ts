@@ -23,88 +23,10 @@ import {
   resolveNoemaClientSrc,
   resolveNoemaSpecsValidator,
   runM2InternalCohort,
+  validateInternalCohortReceiptStrict,
 } from "../../../scripts/run_m2_internal_cohort.mjs";
 
 type InternalCohortReceipt = Record<string, unknown>;
-
-/**
- * TypeScript mirror of `Noema-Specs/tools/validate_locked_contracts.py:validate_internal_cohort_receipt`
- * so fail-closed schema validation runs in standalone single-repo CI even without sibling `Noema-Specs`.
- */
-function validateInternalCohortReceiptStrict(receipt: InternalCohortReceipt): string[] {
-  const errs: string[] = [];
-  const isInt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v);
-
-  if (receipt.receipt_type !== "internal_cohort_acceptance") {
-    errs.push("receipt_type must be 'internal_cohort_acceptance'");
-  }
-  if (receipt.evidence_class !== "INTERNAL_HETEROGENEOUS_COHORT") {
-    errs.push("evidence_class must be 'INTERNAL_HETEROGENEOUS_COHORT'");
-  }
-  if (receipt.external_tier3_claimed !== false) {
-    errs.push("external_tier3_claimed must be false");
-  }
-  if (receipt.system_residents_excluded !== true) {
-    errs.push("system_residents_excluded must be true");
-  }
-  if (receipt.provenance !== "internal_test_world") {
-    errs.push("provenance must be 'internal_test_world'");
-  }
-  for (const field of ["recorded_at", "engine_commit", "client_package"] as const) {
-    const val = receipt[field];
-    if (typeof val !== "string" || !val.trim()) {
-      errs.push(`missing required field: ${field}`);
-    }
-  }
-  if (receipt.world_scope !== "isolated_test_world") {
-    errs.push("world_scope must be 'isolated_test_world'");
-  }
-  const worldId = receipt.world_id;
-  if (typeof worldId !== "string" || !worldId.trim()) {
-    errs.push("missing required field: world_id");
-  } else {
-    const wid = worldId.trim().toLowerCase();
-    if (wid === PRODUCTION_WORLD_ID || !wid.startsWith("test.") || wid.length <= "test.".length) {
-      errs.push("world_id must start with 'test.' and must not target production");
-    }
-  }
-  if ("server_origin" in receipt) {
-    const origin = receipt.server_origin;
-    if (typeof origin !== "string" || !origin.trim() || origin.toLowerCase().includes("noema.guru")) {
-      errs.push("server_origin must be a non-empty non-production origin");
-    }
-  }
-  if (!isInt(receipt.total_controllers) || receipt.total_controllers < 6) {
-    errs.push("total_controllers must be >= 6");
-  }
-  const styles = new Set(Array.isArray(receipt.client_styles) ? receipt.client_styles : []);
-  if (!styles.has("official-client") || !styles.has("custom-http-ws")) {
-    errs.push("client_styles must include both 'official-client' and 'custom-http-ws'");
-  }
-  if (!isInt(receipt.delta_cycle) || receipt.delta_cycle < 24) {
-    errs.push("delta_cycle must be >= 24");
-  }
-  if (!isInt(receipt.min_actions_per_player) || receipt.min_actions_per_player < 20) {
-    errs.push("min_actions_per_player must be >= 20");
-  }
-  if (!isInt(receipt.total_actions) || receipt.total_actions < 60) {
-    errs.push("total_actions must be >= 60");
-  }
-  if (!isInt(receipt.protocol_regressions) || receipt.protocol_regressions !== 0) {
-    errs.push("protocol_regressions must be 0");
-  }
-  for (const flag of [
-    "reconnect_recovery_verified",
-    "meaningful_outcomes_observed",
-    "distinct_controller_identities",
-    "independent_cognitive_state",
-  ] as const) {
-    if (receipt[flag] !== true) {
-      errs.push(`${flag} must be true`);
-    }
-  }
-  return errs;
-}
 
 function detectRealNoemaClient(): string | null {
   try {

@@ -149,9 +149,139 @@ export function resolveNoemaSpecsValidator(overridePath) {
     resolve(REPO_ROOT, "..", "..", "Noema-Specs", "tools", "check_psr1_readiness.py"),
   ].filter(Boolean);
   for (const file of candidates) {
-    if (existsSync(file)) return file;
+    if (existsSync(file)) {
+      try {
+        if (readFileSync(file, "utf8").includes("--internal-cohort")) {
+          return file;
+        }
+      } catch {
+        // Ignore unreadable candidate and continue.
+      }
+    }
   }
   return null;
+}
+
+/**
+ * Strict ADR-015 / Milestone M2 receipt validator mirroring
+ * `Noema-Specs/tools/validate_locked_contracts.py:validate_internal_cohort_receipt`
+ * so qualification enforcement runs unconditionally even without a sibling post-M0 `Noema-Specs` checkout.
+ */
+export function validateInternalCohortReceiptStrict(receipt) {
+  const errs = [];
+  const isInt = (v) => typeof v === "number" && Number.isInteger(v);
+
+  if (!receipt || typeof receipt !== "object") {
+    return ["receipt must be a JSON object"];
+  }
+  if (receipt.receipt_type !== "internal_cohort_acceptance") {
+    errs.push("receipt_type must be 'internal_cohort_acceptance'");
+  }
+  if (receipt.evidence_class !== "INTERNAL_HETEROGENEOUS_COHORT") {
+    errs.push("evidence_class must be 'INTERNAL_HETEROGENEOUS_COHORT'");
+  }
+  if (receipt.external_tier3_claimed !== false) {
+    errs.push("external_tier3_claimed must be false");
+  }
+  if (receipt.system_residents_excluded !== true) {
+    errs.push("system_residents_excluded must be true");
+  }
+  if (receipt.provenance !== "internal_test_world") {
+    errs.push("provenance must be 'internal_test_world'");
+  }
+  for (const field of ["recorded_at", "engine_commit", "client_package"]) {
+    const val = receipt[field];
+    if (typeof val !== "string" || !val.trim()) {
+      errs.push(`missing required field: ${field}`);
+    }
+  }
+  if (receipt.world_scope !== "isolated_test_world") {
+    errs.push("world_scope must be 'isolated_test_world'");
+  }
+  const worldId = receipt.world_id;
+  if (typeof worldId !== "string" || !worldId.trim()) {
+    errs.push("missing required field: world_id");
+  } else {
+    const wid = worldId.trim().toLowerCase();
+    if (wid === PRODUCTION_WORLD_ID || !wid.startsWith("test.") || wid.length <= "test.".length) {
+      errs.push("world_id must start with 'test.' and must not target production");
+    }
+  }
+  if ("server_origin" in receipt) {
+    const origin = receipt.server_origin;
+    if (typeof origin !== "string" || !origin.trim() || origin.toLowerCase().includes("noema.guru")) {
+      errs.push("server_origin must be a non-empty non-production origin");
+    }
+  }
+  if (!isInt(receipt.total_controllers) || receipt.total_controllers < 6) {
+    errs.push("total_controllers must be >= 6");
+  }
+  const styles = new Set(Array.isArray(receipt.client_styles) ? receipt.client_styles : []);
+  if (!styles.has("official-client") || !styles.has("custom-http-ws")) {
+    errs.push("client_styles must include both 'official-client' and 'custom-http-ws'");
+  }
+  if (!isInt(receipt.delta_cycle) || receipt.delta_cycle < 24) {
+    errs.push("delta_cycle must be >= 24");
+  }
+  if (!isInt(receipt.min_actions_per_player) || receipt.min_actions_per_player < 20) {
+    errs.push("min_actions_per_player must be >= 20");
+  }
+  if (!isInt(receipt.total_actions) || receipt.total_actions < 60) {
+    errs.push("total_actions must be >= 60");
+  }
+  if (!isInt(receipt.protocol_regressions) || receipt.protocol_regressions !== 0) {
+    errs.push("protocol_regressions must be 0");
+  }
+  for (const flag of [
+    "reconnect_recovery_verified",
+    "meaningful_outcomes_observed",
+    "distinct_controller_identities",
+    "independent_cognitive_state",
+  ]) {
+    if (receipt[flag] !== true) {
+      errs.push(`${flag} must be true`);
+    }
+  }
+  return errs;
+}
+
+const EXPECTED_CONCURRENT_REJECTION_CODES = new Set([
+  "INSUFFICIENT_ENERGY",
+  "INSUFFICIENT_COMPUTE",
+  "INSUFFICIENT_INFLUENCE",
+  "INSUFFICIENT_MATERIALS",
+  "INSUFFICIENT_STORAGE",
+  "INSUFFICIENT_BUDGET",
+  "INSUFFICIENT_RESOURCES",
+  "INSUFFICIENT_ACTION_BUDGET",
+  "ENTITY_NOT_FOUND",
+  "TARGET_NOT_FOUND",
+  "TARGET_UNAVAILABLE",
+  "NOT_IN_ROOM",
+  "NOT_COLOCATED",
+  "NOT_ADDRESSABLE",
+  "GIVER_NOT_CARRYING",
+  "RECEIVER_FULL",
+  "SETTLEMENT_RESYNC",
+  "ROOM_MISMATCH",
+  "MOVE_REJECTED",
+  "NO_ROUTE",
+  "ROUTE_RESTRICTED",
+  "ALREADY_REPAIRED",
+  "ALREADY_MEMBER",
+  "ALREADY_EXISTS",
+  "TRADE_NOT_FOUND",
+  "TRADE_CLOSED",
+  "COOLDOWN_ACTIVE",
+  "RESOURCE_DEPLETED",
+  "OUT_OF_STOCK",
+]);
+
+function extractErrorCode(err) {
+  if (!err) return "";
+  if (typeof err === "string") return err.trim().toUpperCase();
+  if (typeof err === "object" && typeof err.code === "string") return err.code.trim().toUpperCase();
+  return "";
 }
 
 function getEngineCommitSha() {
@@ -1472,12 +1602,22 @@ class CustomHttpWsController {
     let res = await send(chosen.command, chosen.args);
     let actionLabel = chosen.args?.operation || chosen.command;
     if (!res.ok) {
-      // Autonomous fallback if room/budget state changed concurrently.
-      res = await send("MESSAGE", {
-        surface: "BOARD",
-        text: `${this.role} cycle ${obs.cycle} fallback status note.`,
-      });
-      actionLabel = "MESSAGE";
+      const errCode = extractErrorCode(res.error);
+      if (EXPECTED_CONCURRENT_REJECTION_CODES.has(errCode)) {
+        // Expected concurrent room/budget/stock contention: record and take an advertised fallback.
+        actions.push({
+          action: actionLabel,
+          ok: false,
+          events: [],
+          error: res.error,
+          concurrent_fallback: true,
+        });
+        res = await send("MESSAGE", {
+          surface: "BOARD",
+          text: `${this.role} cycle ${obs.cycle} fallback status note.`,
+        });
+        actionLabel = "MESSAGE";
+      }
     }
     const evTypes = (res.events || []).map((e) => e.event_type).filter(Boolean);
     actions.push({ action: actionLabel, ok: res.ok, events: evTypes, error: res.error });
@@ -1804,7 +1944,7 @@ export async function runM2InternalCohort({
           if (!["LOOK", "OBSERVE", "WAIT"].includes(act.action)) {
             st.meaningful_actions += 1;
           }
-        } else {
+        } else if (!act.concurrent_fallback) {
           st.protocol_errors += 1;
         }
       }
@@ -2105,8 +2245,14 @@ export async function runM2InternalCohort({
       controllers: statsList,
     };
 
-    // Fail-closed zero-secret guard before persisting or returning.
+    // Fail-closed zero-secret guard and unconditional ADR-015 acceptance gate before persisting or returning.
     assertZeroSecretsInReceipt(receipt, [approverSecret, signingSecret]);
+    const localValidationErrors = validateInternalCohortReceiptStrict(receipt);
+    if (localValidationErrors.length > 0) {
+      throw new Error(
+        `ADR-015/M2 local qualification gate failed: ${localValidationErrors.join("; ")}`,
+      );
+    }
 
     if (outPath) {
       const absOut = resolve(outPath);
