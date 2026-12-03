@@ -220,14 +220,15 @@ export function forbiddenByNonAggression(
   form: string,
   counterparty?: string | readonly string[],
 ): FormalAgreement[] {
-  const counterparties: string[] | null =
-    counterparty === undefined
-      ? null
-      : Array.isArray(counterparty)
-        ? counterparty.filter((id): id is string => Boolean(id) && id !== playerId)
-        : typeof counterparty === "string" && counterparty && counterparty !== playerId
-          ? [counterparty]
-          : null;
+  let counterparties: string[] | null = null;
+  if (counterparty !== undefined) {
+    counterparties = Array.isArray(counterparty)
+      ? counterparty.filter((id): id is string => Boolean(id) && id !== playerId)
+      : typeof counterparty === "string" && counterparty && counterparty !== playerId
+        ? [counterparty]
+        : [];
+    if (counterparties.length === 0) return [];
+  }
   return Object.values(agreements || {}).filter((a) => {
     if (a.status !== "ACTIVE" || a.agreement_type !== "NON_AGGRESSION") return false;
     if (!a.party_ids.includes(playerId)) return false;
@@ -297,12 +298,12 @@ export function normalizeAgreementTermsAndExpiry(
     if (
       typeof expCandidate !== "number" ||
       !Number.isInteger(expCandidate) ||
-      expCandidate < ctx.cycle
+      expCandidate <= ctx.cycle
     ) {
       return {
         ok: false,
         code: "INVALID_REQUEST",
-        message: "expires_cycle must be an integer >= current cycle.",
+        message: "expires_cycle must be an integer > current cycle.",
       };
     }
     if (

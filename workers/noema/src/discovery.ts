@@ -81,7 +81,6 @@ export function applyInspectEvidence(
 ): DiscoveryState {
   const isDestroyed =
     (entity.entity_type || "").toUpperCase() === "RUIN" ||
-    entity.scar === true ||
     (typeof entity.condition === "number" && entity.condition <= 0);
   let next = creditInspect(state, entity.entity_id, isDestroyed ? "DESTROYED" : "OPERATING");
   const archive = explicitArchiveRecord(entity);

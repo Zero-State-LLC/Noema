@@ -8416,6 +8416,13 @@ async function applyAgreementForm(
   );
   const hasCustomTerms = args.terms !== undefined || args.expires_cycle !== undefined;
   if (offered) {
+    const offeredExp = agreementExpiresCycle(offered);
+    if (typeof offeredExp === "number" && offeredExp <= w.cycle) {
+      offered.status = "EXPIRED";
+      offered.closed_cycle = w.cycle;
+      offered.outcome_reason = "EXPIRED";
+      return fail(request_id, "FORM_FORBIDDEN", "Offer deadline has already passed.");
+    }
     if (hasCustomTerms) {
       const checkTerms = normalizeAgreementTermsAndExpiry(
         typ,
@@ -8427,13 +8434,6 @@ async function applyAgreementForm(
       if (!agreementTermsEqual(offered, checkTerms.terms, checkTerms.expires_cycle)) {
         return fail(request_id, "FORM_FORBIDDEN", "Accepted agreement terms must match the offer.");
       }
-    }
-    const offeredExp = agreementExpiresCycle(offered);
-    if (typeof offeredExp === "number" && w.cycle > offeredExp) {
-      offered.status = "EXPIRED";
-      offered.closed_cycle = w.cycle;
-      offered.outcome_reason = "EXPIRED";
-      return fail(request_id, "FORM_FORBIDDEN", "Offer deadline has already passed.");
     }
     debit(pl.budgets, AGREEMENT_FORM_COST);
     offered.status = "ACTIVE";
@@ -8902,12 +8902,14 @@ async function applyContestDeclare(
           .filter((id) => id !== principal.player_id)
       : declaredCounterparty
     : undefined;
-  const breachedNA = forbiddenByNonAggression(
-    w.agreements,
-    principal.player_id,
-    form,
-    declaredCounterpartyIds,
-  );
+  const breachedNA = declaredCounterpartyIds
+    ? forbiddenByNonAggression(
+        w.agreements,
+        principal.player_id,
+        form,
+        declaredCounterpartyIds,
+      )
+    : [];
   if (breachedNA.length > 0) {
     w.contests[contest_id].violated_non_aggression = true;
     for (const agr of breachedNA) {

@@ -1840,9 +1840,32 @@ function parseHumanCommandCore(
     if (sub === "post") {
       const org_id = (parts[1] || "").trim();
       const contract_kind = (parts[2] || "").trim();
-      const targetTok = (parts[3] || "").trim();
       if (!org_id || !contract_kind) {
-        return { ok: false, error: "Contract syntax: contract post <org_id> <kind> [target]" };
+        return {
+          ok: false,
+          error: "Contract syntax: contract post <org_id> <kind> [target] [storage|energy|influence] [amount]",
+        };
+      }
+      const isRewardRes = (s: string): s is "storage" | "energy" | "influence" =>
+        s === "storage" || s === "energy" || s === "influence";
+      let targetTok = (parts[3] || "").trim();
+      let reward_resource: "storage" | "energy" | "influence" = "storage";
+      let reward_amount = 2;
+      let amtIdx = 5;
+      if (isRewardRes(targetTok.toLowerCase())) {
+        reward_resource = targetTok.toLowerCase() as "storage" | "energy" | "influence";
+        reward_amount = reward_resource === "influence" ? 1 : 2;
+        targetTok = "";
+        amtIdx = 4;
+      } else if (isRewardRes((parts[4] || "").trim().toLowerCase())) {
+        reward_resource = (parts[4] || "").trim().toLowerCase() as "storage" | "energy" | "influence";
+        reward_amount = reward_resource === "influence" ? 1 : 2;
+      }
+      if (parts[amtIdx] !== undefined) {
+        const parsedAmt = Number(parts[amtIdx]);
+        if (Number.isInteger(parsedAmt) && parsedAmt > 0) {
+          reward_amount = parsedAmt;
+        }
       }
       const mat = parseMaterialArchetype(targetTok);
       return {
@@ -1854,8 +1877,8 @@ function parseHumanCommandCore(
             org_id,
             contract_kind,
             ...(mat ? { target_material: mat } : targetTok ? { entity_id: targetTok } : {}),
-            reward_resource: "storage",
-            reward_amount: 2,
+            reward_resource,
+            reward_amount,
           },
         },
         display: `You post a ${contract_kind} contract for ${org_id}.`,
@@ -5582,6 +5605,7 @@ export function deriveAffordances(input: {
       const hasVaultEnergy = (org.treasury?.energy ?? 0) >= 2;
       const hasSelfInf = (budgets.influence ?? 0) >= 1;
       const rewardRes = hasVaultStorage ? "storage" : hasVaultEnergy ? "energy" : "influence";
+      const rewardAmt = rewardRes === "influence" ? 1 : 2;
       const funded = hasVaultStorage || hasVaultEnergy || hasSelfInf;
       const ok = canPay(budgets, COSTS.CONTRACT_POST) && funded;
       if (damaged) {
@@ -5594,7 +5618,7 @@ export function deriveAffordances(input: {
           target_label: damaged.label,
           resource: rewardRes,
           label: `Post repair contract for ${org.name}`,
-          cmd: `contract post ${org.org_id} REPAIR_TARGET ${damaged.entity_id}`,
+          cmd: `contract post ${org.org_id} REPAIR_TARGET ${damaged.entity_id} ${rewardRes} ${rewardAmt}`,
           requires: COSTS.CONTRACT_POST,
           available: ok,
           reason: ok ? undefined : funded ? "You need compute 1 to post a contract." : "Not enough treasury or influence to escrow a contract.",
@@ -5610,7 +5634,7 @@ export function deriveAffordances(input: {
           target_material: "FERROUS_ORE",
           resource: rewardRes,
           label: `Post delivery contract for ${org.name}`,
-          cmd: `contract post ${org.org_id} DELIVER_LOT FERROUS_ORE`,
+          cmd: `contract post ${org.org_id} DELIVER_LOT FERROUS_ORE ${rewardRes} ${rewardAmt}`,
           requires: COSTS.CONTRACT_POST,
           available: ok,
           reason: ok ? undefined : funded ? "You need compute 1 to post a contract." : "Not enough treasury or influence to escrow a contract.",

@@ -8,6 +8,7 @@ import {
   cloneBudgets,
   deriveAffordances,
   enrichEntity,
+  parseHumanCommand,
 } from "../src/actions";
 import { applyCargoFuel, canConsumeCargo } from "../src/cargo";
 import { allocateInfraId, scarFromDismantle } from "../src/construction";
@@ -331,7 +332,7 @@ describe("M5 [P0] Crime & Diplomacy contest integration", () => {
     });
   });
 
-  it("unit-checks forbiddenByNonAggression counterparty scoping", () => {
+  it("unit-checks forbiddenByNonAggression counterparty scoping and rejects self/empty wildcard fallback", () => {
     const agreements = {
       "agr.1": {
         agreement_id: "agr.1",
@@ -347,6 +348,70 @@ describe("M5 [P0] Crime & Diplomacy contest integration", () => {
     expect(forbiddenByNonAggression(agreements, "player.alice", "RESOURCE_SEIZURE", "player.bob")).toHaveLength(1);
     expect(forbiddenByNonAggression(agreements, "player.alice", "RESOURCE_SEIZURE", "player.charlie")).toHaveLength(0);
     expect(forbiddenByNonAggression(agreements, "player.alice", "INFRASTRUCTURE_DISRUPTION", "player.bob")).toHaveLength(0);
+    // Self-target, empty string, and empty/self-only arrays must NEVER fall back to wildcard!
+    expect(forbiddenByNonAggression(agreements, "player.alice", "RESOURCE_SEIZURE", "player.alice")).toHaveLength(0);
+    expect(forbiddenByNonAggression(agreements, "player.alice", "RESOURCE_SEIZURE", "")).toHaveLength(0);
+    expect(forbiddenByNonAggression(agreements, "player.alice", "RESOURCE_SEIZURE", [])).toHaveLength(0);
+    expect(forbiddenByNonAggression(agreements, "player.alice", "RESOURCE_SEIZURE", ["player.alice", ""])).toHaveLength(0);
+  });
+
+  it("does NOT breach an unrelated third-party NON_AGGRESSION pact on an unowned-target or self-owned-target contest", async () => {
+    const w = makeWorld();
+    const alice = principal("alice");
+    const bob = principal("bob");
+    expect((await send(w, alice, "ENTER_WORLD")).ok).toBe(true);
+    expect((await send(w, bob, "ENTER_WORLD")).ok).toBe(true);
+    for (const p of [alice, bob]) {
+      w.players[p.player_id].budgets = cloneBudgets({
+        ...DEFAULT_BUDGETS,
+        energy: 80,
+        compute: 40,
+        influence: 60,
+        attention: 20,
+      });
+    }
+    // Add an explicitly unowned infrastructure entity (no owner_id, no defender_id)
+    w.rooms["room.civic-exchange"].entities.push(
+      enrichEntity({
+        entity_id: "entity.unowned-pylon",
+        label: "abandoned-pylon",
+        entity_type: "INFRASTRUCTURE",
+        infra_type: "relay",
+        condition: 80,
+      }),
+    );
+
+    // Alice & Bob form an active NON_AGGRESSION pact
+    expect((await send(w, alice, "AGREEMENT_FORM", { agreement_type: "NON_AGGRESSION", party_ids: [bob.player_id] })).ok).toBe(true);
+    expect((await send(w, bob, "AGREEMENT_FORM", { agreement_type: "NON_AGGRESSION", party_ids: [alice.player_id] })).ok).toBe(true);
+    const naAgr = Object.values(w.agreements!)[0];
+    expect(naAgr.status).toBe("ACTIVE");
+
+    // 1) Contest targeting an UNOWNED entity with no defender must NOT breach Alice-Bob pact
+    const unownedDec = await send(w, alice, "CONTEST_DECLARE", {
+      contest_form: "INFRASTRUCTURE_DISRUPTION",
+      target: { kind: "ENTITY", entity_id: "entity.unowned-pylon" },
+      stake: { energy: 12, influence: 8, compute: 4 },
+      seed_stream_id: "stream.m5.unowned",
+    });
+    expect(unownedDec.ok).toBe(true);
+    expect((unownedDec.events || []).some((e) => e.event_type === "AGREEMENT_BROKEN")).toBe(false);
+    expect(naAgr.status).toBe("ACTIVE");
+    const unownedContest = Object.values(w.contests!)[0];
+    expect(unownedContest.violated_non_aggression).toBeUndefined();
+
+    // 2) Contest targeting Alice's OWN entity (entity.ws-1, owner_id === player.alice) must NOT breach Alice-Bob pact
+    const selfDec = await send(w, alice, "CONTEST_DECLARE", {
+      contest_form: "INFRASTRUCTURE_DISRUPTION",
+      target: { kind: "ENTITY", entity_id: "entity.ws-1" },
+      stake: { energy: 12, influence: 8, compute: 4 },
+      seed_stream_id: "stream.m5.selfowned",
+    });
+    expect(selfDec.ok).toBe(true);
+    expect((selfDec.events || []).some((e) => e.event_type === "AGREEMENT_BROKEN")).toBe(false);
+    expect(naAgr.status).toBe("ACTIVE");
+    const selfContest = Object.values(w.contests!).find((c) => c.contest_id !== unownedContest.contest_id)!;
+    expect(selfContest.violated_non_aggression).toBeUndefined();
   });
 });
 
@@ -619,6 +684,15 @@ describe("M5 [P1] Deep-Time scars, non-compounding regen_rate, and ruin discover
     expect(disc.inspects["entity.ruin-1"]).toBe("DESTROYED");
     expect(discoveryLines(disc)).toEqual([CONFLICT_LINE]);
 
+    // Scarred but still-operating infrastructure (condition > 0) remains OPERATING (preserves GC6 attest/reconstruct tests)
+    const scarredOperating = applyInspectEvidence(emptyDiscovery(), {
+      entity_id: "entity.relay-7",
+      entity_type: "INFRASTRUCTURE",
+      condition: 40,
+      scar: true,
+    });
+    expect(scarredOperating.inspects["entity.relay-7"]).toBe("OPERATING");
+
     // End-to-end live INSPECT in world
     const w = makeWorld();
     const alice = principal("alice");
@@ -687,11 +761,14 @@ describe("M5 [P1] Diplomacy lifecycle, custom terms.machine, and preferential_tr
       agreementTermsEqual(offeredAgr, { machine: { forbidden_contest_forms: ["RESOURCE_SEIZURE"], expires_cycle: 12 } }, 12),
     ).toBe(true);
 
-    // 2) Stale OFFERED agreement expires at cycle >= expires_cycle so re-offer is unblocked
+    // 2) Stale OFFERED agreement expires at cycle >= expires_cycle so re-offer is unblocked,
+    //    and creating an agreement with expires_cycle <= current cycle is rejected consistently
     expect(expiredAgreements({ "agr.na": offeredAgr }, 11)).toHaveLength(0);
     expect(expiredAgreements({ "agr.na": offeredAgr }, 12)).toHaveLength(1);
+    const sameCycleExp = normalizeAgreementTermsAndExpiry("TRADE", ctx, undefined, ctx.cycle);
+    expect(sameCycleExp.ok).toBe(false);
 
-    // 3) End-to-end: stale offer expires on cycle advance -> re-offer succeeds -> preferential_trade waives caution & discounts compute
+    // 3) End-to-end: stale offer rejected on accept at w.cycle === expires_cycle AND expires on cycle advance -> re-offer succeeds -> preferential_trade waives caution & discounts compute
     const w = makeWorld();
     const alice = principal("alice");
     const bob = principal("bob");
@@ -700,14 +777,31 @@ describe("M5 [P1] Diplomacy lifecycle, custom terms.machine, and preferential_tr
     w.players[alice.player_id].budgets = cloneBudgets({ ...DEFAULT_BUDGETS, energy: 40, compute: 20, influence: 20 });
     w.players[bob.player_id].budgets = cloneBudgets({ ...DEFAULT_BUDGETS, energy: 40, compute: 20, influence: 20 });
 
+    // Boundary check: accepting an OFFERED agreement when w.cycle === expires_cycle must reject & expire it
+    expect((await send(w, alice, "AGREEMENT_FORM", {
+      agreement_type: "NON_AGGRESSION",
+      party_ids: [bob.player_id],
+      expires_cycle: 11,
+    })).ok).toBe(true);
+    const boundaryOfferId = Object.keys(w.agreements!)[0];
+    w.cycle = 11; // exact boundary before cycle-ops run
+    const boundaryAccept = await send(w, bob, "AGREEMENT_FORM", {
+      agreement_type: "NON_AGGRESSION",
+      party_ids: [alice.player_id],
+    });
+    expect(boundaryAccept.ok).toBe(false);
+    expect(boundaryAccept.error?.code).toBe("FORM_FORBIDDEN");
+    expect(w.agreements![boundaryOfferId].status).toBe("EXPIRED");
+
     expect((await send(w, alice, "AGREEMENT_FORM", {
       agreement_type: "TRADE",
       party_ids: [bob.player_id],
-      expires_cycle: 11,
+      expires_cycle: 12,
       terms: { machine: { preferential_trade: true } },
     })).ok).toBe(true);
-    await advanceCycle(w); // cycle 11 === expires_cycle -> stale OFFERED expires!
-    expect(Object.values(w.agreements!)[0].status).toBe("EXPIRED");
+    const tradeOfferId = Object.keys(w.agreements!).find((id) => id !== boundaryOfferId)!;
+    await advanceCycle(w); // cycle 12 === expires_cycle -> stale OFFERED expires!
+    expect(w.agreements![tradeOfferId].status).toBe("EXPIRED");
 
     // Re-offer succeeds cleanly and Bob accepts
     expect((await send(w, alice, "AGREEMENT_FORM", {
@@ -844,6 +938,47 @@ describe("M5 [P1] Affordance parity, honest governance quorum, ADR-008 determini
     const allowedKeys = new Set(WIRE_CONTRACT.affordance_keys);
     for (const a of obsFounder.affordances || []) {
       expect(Object.keys(a).filter((k) => !allowedKeys.has(k))).toEqual([]);
+    }
+
+    // CONTRACT_POST text cmd executes cleanly when funded by treasury energy (storage=0) or personal influence (storage=0, energy=0)
+    w.organizations[orgId].treasury = { attention: 0, compute: 0, energy: 10, influence: 0, storage: 0 };
+    const obsEnergyPost = buildObservation(w, founder);
+    const energyPostAff = (obsEnergyPost.affordances || []).find((a) => a.operation === "CONTRACT_POST");
+    expect(energyPostAff?.available).toBe(true);
+    const parsedEnergyPost = parseHumanCommand(energyPostAff!.cmd);
+    expect(parsedEnergyPost.ok).toBe(true);
+    if (parsedEnergyPost.ok) {
+      const execEnergy = await applyWorldCommand(
+        w,
+        founder,
+        {
+          request_id: "req.m5.contract-energy",
+          command: parsedEnergyPost.action.verb,
+          arguments: parsedEnergyPost.action.arguments,
+        },
+        async () => true,
+      );
+      expect(execEnergy.ok).toBe(true);
+    }
+
+    w.organizations[orgId].treasury = { attention: 0, compute: 0, energy: 0, influence: 0, storage: 0 };
+    const obsInfPost = buildObservation(w, founder);
+    const infPostAff = (obsInfPost.affordances || []).find((a) => a.operation === "CONTRACT_POST");
+    expect(infPostAff?.available).toBe(true);
+    const parsedInfPost = parseHumanCommand(infPostAff!.cmd);
+    expect(parsedInfPost.ok).toBe(true);
+    if (parsedInfPost.ok) {
+      const execInf = await applyWorldCommand(
+        w,
+        founder,
+        {
+          request_id: "req.m5.contract-inf",
+          command: parsedInfPost.action.verb,
+          arguments: parsedInfPost.action.arguments,
+        },
+        async () => true,
+      );
+      expect(execInf.ok).toBe(true);
     }
 
     // ORG_EMERGENCY_DEFINE actually executes cleanly for founder
