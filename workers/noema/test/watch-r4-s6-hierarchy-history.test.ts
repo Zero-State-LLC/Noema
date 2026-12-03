@@ -244,3 +244,121 @@ describe("#784 R4 S6 & ADR-0012 — WATCH causal badges, organizations, history 
     }
   });
 });
+
+describe("WATCH public inspection boundaries", () => {
+  it.each(["wrong world", "stalled cursor"])("handles %s without replaying invalid history", async (kind) => {
+    const live = {
+      projection: "public", world_id: "world.test", cycle: 3, sequence: 12, freshness: "live",
+      rooms: [{ room_id: "room.a", name: "Hub", entities: [], exits: [
+        { direction: "east", to_room_id: "room.b" }, { direction: "north", to_room_id: "room.unknown" },
+      ] }, { room_id: "room.b", name: "Relay", entities: [], exits: [] }],
+      agents: [], organizations: [], recent_events: [{ sequence: 12, cycle: 3, tier: "NORMAL", line: "Current deed" }],
+    };
+    const { dom, w } = await bootWatch(async url => ({ ok: true, json: async () => url.includes("before_sequence") ? {
+      projection: "public", world_id: kind === "wrong world" ? "world.other" : live.world_id,
+      before_sequence: 12, has_more: true, next_before_sequence: 12,
+      recent_events: [{ sequence: 10, cycle: 2, tier: "NORMAL", line: "Earlier deed" }],
+    } : live }));
+    try {
+      const d = w.document;
+      expect(d.querySelector(".watch-exits").textContent).toContain("east → Relay");
+      expect(d.querySelector(".watch-exits").textContent).not.toContain("room.");
+      const btn = d.getElementById("watch-load-history");
+      btn.click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const feed = d.getElementById("watch-feed").textContent;
+      if (kind === "wrong world") expect(feed).not.toContain("Earlier deed");
+      else {
+        expect(feed).toContain("Earlier deed");
+        expect(btn.disabled).toBe(true);
+      }
+    } finally { dom.window.close(); }
+  });
+});
+
+it("retires public location marks on 503 and restores only the next snapshot", async () => {
+  let failed = false;
+  const { dom, w } = await bootWatch(async () => ({
+    ok: !failed,
+    json: async () => failed ? {} : {
+      projection: "public", world_id: "world.test", sequence: 10, cycle: 3, freshness: "live",
+      rooms: [{ room_id: "room.a", name: "Hub", entities: [], exits: [], players_present: 1 }],
+      players_present: 1, agents: [], organizations: [], recent_events: [],
+    },
+  }));
+  try {
+    const byId = (id: string) => w.document.getElementById("watch-" + id);
+    const refresh = async () => {
+      byId("refresh").click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    };
+    expect(byId("place-select").textContent).toContain("Hub");
+    byId("svg-map").hidden = false;
+    byId("svg-map").textContent = "Prior location";
+    byId("banner").hidden = false;
+    failed = true;
+    await refresh();
+    expect(byId("svg-map").hidden).toBe(true);
+    expect(byId("svg-map").textContent).toBe("");
+    expect(byId("banner").hidden).toBe(true);
+    expect(byId("players").textContent).toContain("unknown");
+    expect(byId("place-select").textContent).not.toContain("Hub");
+    failed = false;
+    await refresh();
+    expect(byId("place-select").textContent).toContain("Hub");
+    expect(byId("players").textContent).not.toContain("unknown");
+  } finally { dom.window.close(); }
+});
+
+it("discards a late history page after resuming the same world", async () => {
+  let resolve!: (page: unknown) => void;
+  const delayed = new Promise<unknown>(done => { resolve = done; });
+  const live = {
+    projection: "public", world_id: "world.test", sequence: 12, cycle: 3, freshness: "live",
+    rooms: [], players_present: 0, agents: [], organizations: [],
+    recent_events: [{ sequence: 12, cycle: 3, tier: "NORMAL", line: "Current deed" }],
+  };
+  const { dom, w, requests } = await bootWatch(async url => ({
+    ok: true, json: async () => url.includes("before_sequence") ? delayed : live,
+  }));
+  try {
+    const byId = (id: string) => w.document.getElementById("watch-" + id);
+    byId("pause").click();
+    byId("load-history").click();
+    expect(requests.some(url => url.includes("before_sequence=12"))).toBe(true);
+    byId("pause").click();
+    resolve({ ...live, before_sequence: 12, has_more: false,
+      recent_events: [{ sequence: 9, cycle: 2, tier: "NORMAL", line: "Late page" }] });
+    await new Promise(done => setTimeout(done, 0));
+    expect(byId("feed").textContent).not.toContain("Late page");
+    expect(byId("load-history").disabled).toBe(false);
+  } finally { dom.window.close(); }
+});
+
+it("uses a distinct version-preserving module URL on each explicit inspection retry", async () => {
+  const { dom, w } = await bootWatch(async () => ({
+    ok: true, json: async () => ({
+      projection: "public", world_id: "world.test", sequence: 12, cycle: 3, freshness: "live",
+      rooms: [], players_present: 0, agents: [], organizations: [], recent_events: [],
+    }),
+  }));
+  try {
+    const d = w.document;
+    const drawer = d.getElementById("watch-timeline-drawer");
+    drawer.open = true;
+    drawer.dispatchEvent(new w.Event("toggle"));
+    const scripts = () => d.querySelectorAll('script[src*="watch-observatory.js"]');
+    const original = scripts()[0].src;
+    expect(original).toMatch(/watch-observatory\.js\?v=[a-f0-9]+$/);
+    for (let i = 1; i <= 2; i++) {
+      scripts()[i-1].dispatchEvent(new w.Event("error"));
+      expect(d.getElementById("watch-inspection-error").hidden).toBe(false);
+      d.getElementById("watch-retry-tools").click();
+      expect(scripts()[i].src).toBe(original + "&retry=" + i);
+      expect(d.getElementById("watch-inspection-error").hidden).toBe(true);
+    }
+    w.NoemaWatchObservatory = { renderTimeline: (host: { textContent: string | null }) => { host.textContent = "Recovered"; } };
+    scripts()[2].dispatchEvent(new w.Event("load"));
+    expect(d.getElementById("watch-timeline-panel").textContent).toBe("Recovered");
+  } finally { dom.window.close(); }
+});
