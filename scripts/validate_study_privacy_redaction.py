@@ -69,7 +69,7 @@ SECRET_VALUE_PATTERNS: tuple[re.Pattern[str], ...] = (
         r"\b(?:[A-Za-z0-9_]*_)?(?:token_hash|connect_code|api[_-]?key|apikey|auth[_-]?token|access[_-]?token|"
         r"refresh[_-]?token|session[_-]?token|client[_-]?secret|admin[_-]?token|resume[_-]?token|bearer[_-]?token|"
         r"signing[_-]?secret|token[_-]?signing[_-]?secret|webhook[_-]?secret|private[_-]?key|service[_-]?role[_-]?key|"
-        r"supabase_service_role_key|device[_-]?code|password|passwd|secret)\s*[:=]\s*"
+        r"supabase_service_role_key|device[_-]?code(?!:/connect\b)|password|passwd|secret)\s*[:=]\s*"
         r"(?:(?!\"\[REDACTED\]\")\"[^\"\r\n]+\"|(?!'\[REDACTED\]')'[^'\r\n]+'|"
         + REDACTED_ASSIGN_UNQUOTED_GUARD
         + r"(?:[^\s\"',;}\[\]]+|\[REDACTED\]|\[(?!REDACTED\]))+)",
