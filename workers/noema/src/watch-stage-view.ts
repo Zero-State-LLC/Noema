@@ -334,7 +334,7 @@ body.is-low-noise #watch-stage3d{display:none!important}
   margin:0;line-height:1;color:var(--faint);font:600 .66rem/1 var(--font-mono);letter-spacing:.12em;text-transform:uppercase;white-space:nowrap;
 }
 .watch-place-select{
-  width:auto;min-height:40px;height:40px;max-width:100%;padding:0 2rem 0 .7rem;
+  width:auto;min-height:40px;height:auto;max-width:100%;padding:.52rem 2rem .52rem .7rem;
   border:1px solid color-mix(in srgb,var(--line-hot) 65%,var(--line));border-radius:var(--r-md,8px);
   background-color:color-mix(in srgb,var(--void) 86%,var(--panel));
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.25L6 7.75L9.5 4.25' fill='none' stroke='%233ddcff' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
@@ -346,7 +346,8 @@ body.is-low-noise #watch-stage3d{display:none!important}
   color:var(--ink);font:500 .78rem/1.25 var(--font-interface);letter-spacing:.01em;cursor:pointer;
   transition:border-color .15s var(--ease),box-shadow .15s var(--ease),background-color .15s var(--ease);
 }
-.watch-place-select::-ms-expand,.watch-place-select::picker-icon{display:none!important}
+.watch-place-select::-ms-expand{display:none!important}
+.watch-place-select::picker-icon{display:none!important}
 .watch-place-select:hover{
   border-color:color-mix(in srgb,var(--color-state-active) 68%,var(--line));
   background-color:color-mix(in srgb,var(--panel) 84%,var(--void));
@@ -726,6 +727,10 @@ body.is-room-open{overflow:hidden}
   position:absolute;top:.6rem;left:.6rem;z-index:3;display:inline-flex;flex-wrap:wrap;
   border:1px solid color-mix(in srgb,var(--line-hot) 56%,var(--line));border-radius:var(--r-md,8px);
   background:color-mix(in srgb,var(--void) 86%,var(--panel));backdrop-filter:blur(8px);overflow:hidden;
+}
+@media(max-width:700px){
+  .stage3d-layers{top:auto;bottom:.6rem;left:.6rem;right:.6rem;justify-content:space-between}
+  .stage3d-help{display:none}
 }
 .stage3d-layer-btn{
   cursor:pointer;min-height:44px;padding:.3rem .62rem;border:0;background:transparent;
