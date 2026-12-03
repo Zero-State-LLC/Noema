@@ -3183,10 +3183,14 @@ function mount(frame, opts) {
     if (!paused) request();
   }
 
+  let lastWidth = 0, lastHeight = 0;
   function size() {
     if (disposed) return;
     const w = Math.max(1, frame.clientWidth);
     const h = Math.max(1, frame.clientHeight);
+    if (w === lastWidth && h === lastHeight) return;
+    lastWidth = w;
+    lastHeight = h;
     renderer.setSize(w, h, false);
     labels.setSize(w, h);
     camera.aspect = w / h;
@@ -3199,7 +3203,12 @@ function mount(frame, opts) {
       controls.update();
     }
     declutterDirty = true;
-    request();
+    // Resizing clears WebGL. Repaint the scene and labels before the browser
+    // composites the resized canvas, even when reduced motion stops the loop.
+    if (framed && !document.hidden) {
+      if (frameId) cancelAnimationFrame(frameId);
+      draw(performance.now());
+    } else request();
   }
 
   function request() {
@@ -3224,6 +3233,9 @@ function mount(frame, opts) {
     );
     els.sort((a, b) => Number(b.dataset.priority || 0) - Number(a.dataset.priority || 0));
     const fr = frame.getBoundingClientRect();
+    const toolbar = frame.querySelector(".room-stage-ctrls")?.getBoundingClientRect();
+    const labelBottom = toolbar?.height && fr.height > toolbar.height + 90
+      ? Math.min(fr.bottom, toolbar.top) : fr.bottom;
     if (leaderSvg && fr.width > 10 && fr.height > 10) {
       leaderSvg.setAttribute("viewBox", `0 0 ${Math.round(fr.width)} ${Math.round(fr.height)}`);
     }
@@ -3233,7 +3245,12 @@ function mount(frame, opts) {
     if (labelMode !== "clean") {
       for (const st of agentStates.values()) {
         const head = new Vector3(0, 1.42, 0).applyMatrix4(st.root.matrixWorld).project(camera);
-        if (Math.abs(head.z) > 1 || Math.abs(head.x) > 1 || Math.abs(head.y) > 1) continue;
+        const outside = Math.abs(head.z) > 1 || Math.abs(head.x) > 1 || Math.abs(head.y) > 1;
+        // In close-up, avoid clamping unseen neighbors into a stack of edge labels.
+        const clipped = outside && !!followHandle && labelMode === "focus";
+        st.labelEl.inert = clipped;
+        st.labelEl.style.opacity = clipped ? "0" : "";
+        if (outside) continue;
         const x = (head.x + 1) * fr.width / 2;
         const y = (1 - head.y) * fr.height / 2;
         anchors.set(st.labelEl, { x, y, accent: hexCss(st.accent) });
@@ -3245,7 +3262,7 @@ function mount(frame, opts) {
         placed.push({
           left: fr.left + Math.min(x, floorX) - 3, right: fr.left + Math.max(x, floorX) + 3,
           top: fr.top + Math.min(y, floorY) - 1, bottom: fr.top + Math.max(y, floorY) + 1,
-          resident: true,
+          resident: true, owner: st.labelEl,
         });
       }
     }
@@ -3267,7 +3284,7 @@ function mount(frame, opts) {
         const minOx = (fr.left + 8) - base.left;
         const maxOx = (fr.right - 8) - base.right;
         const minOy = (fr.top + 8) - base.top;
-        const maxOy = (fr.bottom - 8) - base.bottom;
+        const maxOy = (labelBottom - 8) - base.bottom;
         if (minOx <= maxOx) ox = Math.max(minOx, Math.min(maxOx, ox));
         if (minOy <= maxOy) oy = Math.max(minOy, Math.min(maxOy, oy));
       }
@@ -3287,6 +3304,7 @@ function mount(frame, opts) {
       el.style.marginLeft = "";
       el.style.marginTop = "";
       const isSpeech = el.classList.contains("room3d-speech");
+      if (el.inert) continue;
       if (labelMode === "clean" && !isSpeech) continue;
       const base = el.getBoundingClientRect();
       if (base.width <= 0 || base.height <= 0) continue;
@@ -3302,18 +3320,22 @@ function mount(frame, opts) {
         const x = fr.left + anchor.x, y = fr.top + anchor.y;
         const bx = (candidate.left + candidate.right) / 2;
         const by = (candidate.top + candidate.bottom) / 2;
-        if (placed.some(p => !p.resident && crossesLabel(x, y, bx, by, p))) return true;
+        if (placed.some(p => (!p.resident || (followHandle && p.owner !== el)) && crossesLabel(x, y, bx, by, p))) return true;
         const line = residentStem(x, y, candidate, fr.right, fr.bottom);
         return line && stems.some(([a, b, c, d]) => crossesStem(...line, a, b, c, d));
       };
-      let clear = !placed.some((p) => overlaps(box, p)) && !obstructed(box);
+      const distant = followHandle && anchor && Math.abs(fr.top + anchor.y - (box.top + box.bottom) / 2) > 75;
+      let clear = !distant && !placed.some((p) => overlaps(box, p)) && !obstructed(box);
       let bestOx = ox;
       let bestOy = oy;
       let bestBox = box;
       let bestScore = Infinity;
 
       if (!clear) {
-        for (const [cx0, cy0] of offsets) {
+        const candidates = followHandle && anchor
+          ? [[-64, fr.top + anchor.y - base.top + 10], [64, fr.top + anchor.y - base.top + 10], [-74, fr.top + anchor.y - base.bottom], ...offsets]
+          : offsets;
+        for (const [cx0, cy0] of candidates) {
           const [tx, ty] = clamp(base, cx0, cy0, maxShift);
           const tb = { left: base.left + tx, right: base.right + tx, top: base.top + ty, bottom: base.bottom + ty };
           let area = 0;

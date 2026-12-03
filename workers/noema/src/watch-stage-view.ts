@@ -115,6 +115,7 @@ export function roomOverlayHtml(): string {
       </div>
       <aside class="room-drawer" id="watch-room-drawer" aria-label="Room activity and details">
         <div class="room-drawer-inner">
+          <div id="watch-room-focus-log" hidden></div>
           <p class="room-drawer-desc" id="watch-room-desc"></p>
           <section class="room-drawer-sec" aria-labelledby="watch-room-agents-label">
             <h3 id="watch-room-agents-label">Present here</h3>
@@ -562,7 +563,7 @@ body.is-room-open{overflow:hidden}
 .room3d-agent-label{
   pointer-events:auto;cursor:pointer;display:inline-flex;align-items:center;gap:5px;
   padding:3px 9px 3px 7px;border:1px solid color-mix(in srgb,var(--line-hot) 64%,var(--line));
-  border-radius:999px;background:color-mix(in srgb,var(--void) 88%,transparent);backdrop-filter:blur(6px);
+  border-radius:999px;background:var(--void);
   box-shadow:0 5px 14px -4px rgb(0 0 0/.84),inset 0 1px 0 color-mix(in srgb,var(--ink) 8%,transparent);
   color:var(--ink);font:600 .68rem/1.15 var(--font-mono);white-space:nowrap;
   transition:border-color .15s var(--ease),box-shadow .15s var(--ease);
@@ -617,6 +618,9 @@ body.is-room-open{overflow:hidden}
   margin:0 0 .4rem;color:var(--faint);font:600 .64rem/1.2 var(--font-mono);
   letter-spacing:.12em;text-transform:uppercase;
 }
+.room-focus-log{padding:.65rem;border-radius:10px;border:1px solid var(--line-hot);background:var(--panel)}
+.room-focus-log h3{color:var(--ink);overflow-wrap:anywhere}
+.room-focus-log li,.room-focus-log .room-activity-meta span{overflow-wrap:anywhere;min-width:0}
 .room-agents-list{display:flex;flex-direction:column;gap:.35rem}
 .room-agent-card{
   width:100%;text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:.18rem;
@@ -716,6 +720,10 @@ body.is-room-open{overflow:hidden}
   .room-place-select{flex:0 1 11.5rem;max-width:12rem;min-width:8.5rem}
   .room3d-help{display:none}
   .room-drawer{left:.5rem;right:.5rem;top:auto;bottom:.5rem;width:auto;max-height:54vh}
+  @media (orientation:portrait){
+    .room-body{flex-direction:column}
+    .room-drawer{position:relative;inset:auto;flex:0 0 46%;min-height:0;max-height:none;border-radius:0}
+  }
 }
 @media(max-width:560px){
   .room-bar-left{width:100%;justify-content:space-between}
