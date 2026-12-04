@@ -189,6 +189,10 @@ body:has(.watch-stage) .wrap{width:min(88rem,calc(100% - 2*var(--pad)));padding-
   #watch-now-strip h2{margin:0}
   .watch-map-col .watch-stage-story{gap:.25rem}
   .watch-stage-story .watch-place-bar{min-width:0;max-width:100%;width:100%}
+  @media(max-width:360px){
+    .watch-stage-story .watch-place-label{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+    .stage3d-layers .stage3d-layer-btn{padding-inline:.24rem;flex:1 0 auto;min-width:44px}
+  }
   .watch-stage-story #watch-place-select{flex:1;min-width:0;max-width:100%;min-height:44px}
   .watch-map-col .watch-stage-story-main{flex-basis:100%}
 }
