@@ -3445,11 +3445,15 @@ function mount(frame, opts) {
     lastHeight = h;
     renderer.setSize(w, h, false);
     labels.setSize(w, h);
+    const rotated = (camera.aspect < 1) !== (w < h);
     camera.aspect = w / h;
     controls.maxDistance = Math.max(46, 36 / Math.max(0.42, camera.aspect));
     camera.updateProjectionMatrix();
-    if (framed && !spectatorMoved && !tween && !followHandle) {
-      const v = defaultView();
+    const followed = followHandle && agentStates.get(followHandle);
+    if (framed && !spectatorMoved && (followed ? rotated : !tween && !followHandle)) {
+      // A pending landscape destination would overwrite the new portrait framing.
+      tween = null;
+      const v = followed ? agentFocusView(followed) : defaultView();
       controls.target.copy(v.target);
       camera.position.copy(v.position);
       controls.update();
@@ -3496,7 +3500,9 @@ function mount(frame, opts) {
     const stems = [];
     if (labelMode !== "clean") {
       for (const st of agentStates.values()) {
-        const head = new Vector3(0, 1.42, 0).applyMatrix4(st.root.matrixWorld).project(camera);
+        // End close-up leaders above the head instead of drawing through the face.
+        const focused = st.handle === followHandle;
+        const head = new Vector3(0, focused ? 1.93 : 1.42, 0).applyMatrix4(st.root.matrixWorld).project(camera);
         const outside = Math.abs(head.z) > 1 || Math.abs(head.x) > 1 || Math.abs(head.y) > 1;
         // In close-up, avoid clamping unseen neighbors into a stack of edge labels.
         const x = (head.x + 1) * fr.width / 2;
@@ -3514,8 +3520,9 @@ function mount(frame, opts) {
         const foot = new Vector3().setFromMatrixPosition(st.root.matrixWorld).project(camera);
         const floorX = (foot.x + 1) * fr.width / 2;
         const floorY = (1 - foot.y) * fr.height / 2;
+        const halfWidth = focused ? Math.max(3, Math.abs(floorY - y) * 0.23) : 3;
         placed.push({
-          left: fr.left + Math.min(x, floorX) - 3, right: fr.left + Math.max(x, floorX) + 3,
+          left: fr.left + Math.min(x, floorX) - halfWidth, right: fr.left + Math.max(x, floorX) + halfWidth,
           top: fr.top + Math.min(y, floorY) - 1, bottom: fr.top + Math.max(y, floorY) + 1,
           resident: true, owner: st.labelEl,
         });
