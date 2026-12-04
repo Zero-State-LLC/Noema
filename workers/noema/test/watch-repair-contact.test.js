@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { AnimationMixer, Group, PerspectiveCamera, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
-import { plantRepairBoot, repairContact, repairView } from "../src/watch-repair-contact.js";
+import { plantRepairBoot, repairContact, repairLens, repairView } from "../src/watch-repair-contact.js";
 
 // Keep the exact production vertices, skin, animation and transforms. Blank
 // materials in-place to avoid requiring a browser image decoder in Node.
@@ -62,7 +62,8 @@ it.each(["room", "inspection"])("keeps both %s spanner jaw rims on the work face
   const hands = [];
   const portrait = tier === "room";
   const view = repairView(pivot, portrait);
-  const camera = new PerspectiveCamera(36, portrait ? 390 / 844 : 800 / 480, 0.1, 200);
+  const aspect = portrait ? 390 / 844 : 800 / 480;
+  const camera = new PerspectiveCamera(repairLens(aspect), aspect, 0.1, 200);
   camera.position.copy(view.position);
   camera.lookAt(view.target);
   camera.updateMatrixWorld();
@@ -150,10 +151,15 @@ it("keeps a clear desktop and portrait service view through the Foundry arcade",
   const brow = subject.clone().add(new Vector3(0, 0.16, -0.28));
   for (const aspect of [800 / 480, 390 / 844]) {
     const { target, position } = repairView(pivot, aspect < 1);
-    const camera = new PerspectiveCamera(36, aspect, 0.1, 200);
+    const camera = new PerspectiveCamera(repairLens(aspect), aspect, 0.1, 200);
     camera.position.copy(position);
     camera.lookAt(target);
     camera.updateMatrixWorld();
+    if (aspect < 1) {
+      // The back of the housing disappeared even when the contact point passed.
+      const casing = pivot.clone().add(new Vector3(0, 0, -0.52));
+      expect(Math.abs(casing.project(camera).x)).toBeLessThan(0.9);
+    }
     expect(position.distanceTo(target)).toBeGreaterThan(2.45);
     expect(position.x).toBeGreaterThan(subject.x + 2);
     for (const point of [subject, target, face, grip, boot, brow]) {

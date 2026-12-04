@@ -1,5 +1,5 @@
 import { dispatchApron, rimHeight, serviceGalleries } from "./watch-room-foundations.js";
-import { plantRepairBoot, repairContact, repairView, reach } from "./watch-repair-contact.js";
+import { plantRepairBoot, repairContact, repairLens, repairView, reach } from "./watch-repair-contact.js";
 import { clipForEvent, currentResidents, districtAsset, propForClip, residentAsset, roomEventCursor } from "./watch-asset-contract.js";
 import { assetSlots } from "./watch-asset-slots.js";
 import { coveredByControls, crossesLabel, crossesStem, residentStem } from "./watch-room-leaders.js";
@@ -4381,7 +4381,7 @@ function mount(frame, opts) {
     // The arcade leaves no room to dolly back. Widen the portrait lens
     // through the repair instead, keeping the tool and the endplate in view.
     const working = mechanic?.repairBoot && mechanic.targetEnt?.face && !spectatorMoved;
-    const lens = working && camera.aspect < 1 ? 36 + 13 * Math.min(1, (1 - camera.aspect) * 2) : 36;
+    const lens = working ? repairLens(camera.aspect) : 36;
     if (camera.fov !== lens) {
       camera.fov = reduce || Math.abs(lens - camera.fov) < 0.04
         ? lens : camera.fov + (lens - camera.fov) * (1 - Math.exp(-dt * 10));
