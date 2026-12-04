@@ -1,14 +1,14 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { stationBayVisible } from "../src/watch-room-stage-client.js";
+import { stationBayVisible, stationSpanBlocked } from "../src/watch-room-stage-client.js";
 
 const bays = ["west", "shed", "east"].map(side => "cutaway_station_" + side);
 
-it("exports three separately removable roof groups without public route semantics", () => {
+it("exports three roof groups and a removable West span without public route semantics", () => {
   const bytes = readFileSync(new URL("../public/assets/world/transit-ring-room.glb", import.meta.url));
   const doc = JSON.parse(bytes.subarray(20, 20 + bytes.readUInt32LE(12)).toString());
   const parts = doc.nodes.filter(node => node.extras?.cutaway === true);
-  expect(parts.map(p => p.name).sort()).toEqual([...bays].sort());
+  expect(parts.map(p => p.name).sort()).toEqual([...bays, "cutaway_station_span"].sort());
   for (const part of parts) {
     expect(part.children.length).toBeGreaterThan(0);
     expect(part.extras.semantic).toBeUndefined();
@@ -38,4 +38,18 @@ it("holds the previous state at the boundary and restores all roofs from overhea
     expect(stationBayVisible("cutaway_east_post", { x: 0, y: 0, z: -1 }, previous)).toBe(previous);
   }
   for (const name of bays) expect(stationBayVisible(name, { x: 0, y: 0.9, z: -0.436 }, false)).toBe(true);
+});
+
+it("clears the West beam only for a resident behind the opening at beam height", () => {
+  const gate = { x: -8, y: 0, z: 0 };
+  const resident = { x: 0, y: 0, z: 0 };
+  const blocked = (x, y, z, open = false) =>
+    stationSpanBlocked({ x, y, z }, gate, resident, open);
+  expect(blocked(-16, 4.5, 0)).toBe(true);
+  expect(blocked(-16, 6, 0)).toBe(false);
+  expect(blocked(16, 4.5, 0)).toBe(false);
+  expect(blocked(-16, 0, 0)).toBe(false);
+  expect(blocked(-16, 4.5, 2.9)).toBe(false);
+  expect(blocked(-16, 4.5, 2.9, true)).toBe(true);
+  expect(blocked(-16, 4.5, 3.2, true)).toBe(false);
 });

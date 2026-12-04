@@ -669,10 +669,10 @@
           4.930323
         ]
       ],
-      "bytes": 822404,
-      "sha256": "2a5bad0f7178cbfcfc5368de24f9b1f3f30c8b3031b7529449191456b7ea1ff9",
-      "drawPrimitives": 36,
-      "triangles": 34096,
+      "bytes": 825840,
+      "sha256": "bd21d9e219134fd99b1bd12b0a07e067f6d0fd6dd181ec7b2551da6230c75afe",
+      "drawPrimitives": 37,
+      "triangles": 34184,
       "materials": [
         "Aged brass",
         "Amber glass",

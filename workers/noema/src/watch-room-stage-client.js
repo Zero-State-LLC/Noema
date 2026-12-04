@@ -549,6 +549,16 @@ export function inspectionFace(room, name, scale) {
 const stationBays = new Map([
   ["cutaway_station_west", -1], ["cutaway_station_shed", 0], ["cutaway_station_east", 1],
 ]);
+export function stationSpanBlocked(camera, gate, resident, open) {
+  if (camera.x >= gate.x || resident.x <= gate.x) return false;
+  const t = (gate.x - camera.x) / (resident.x - camera.x);
+  const height = camera.y + t * (resident.y - camera.y);
+  const across = camera.z + t * (resident.z - camera.z) - gate.z;
+  const pad = open ? 0.15 : 0;
+  return Math.abs(across) < 1.38 + pad && height < gate.y + 2.52 + pad &&
+    height + 2.25 * t > gate.y + 2.0 - pad;
+}
+
 export function stationBayVisible(name, direction, visible) {
   const side = stationBays.get(name);
   if (side === undefined) return visible;
@@ -863,6 +873,25 @@ function mount(frame, opts) {
     const followed = agentStates.get(followHandle);
     const direction = look.subVectors(camera.position, controls.target).normalize();
     for (const part of cutaways) {
+      if (part.name === "cutaway_station_span") {
+        const west = portals.find(p => p.edge === "west");
+        let blocked = false;
+        if (west) {
+          const near = Math.min(1, Math.max(0, (0.12 - direction.x) / 0.46));
+          const mix = near * near * (3 - 2 * near);
+          for (const child of west.group.children) if (child.isCSS2DObject) {
+            child.position.set(0, 2.65 - 2.33 * mix, 0.25 * (1 - mix));
+          }
+        }
+        if (west) for (const st of agentStates.values()) {
+          if (st.root.visible && stationSpanBlocked(camera.position, west.group.position, st.root.position, !part.visible)) {
+            blocked = true;
+            break;
+          }
+        }
+        part.visible = !blocked;
+        continue;
+      }
       if (stationBays.has(part.name)) {
         part.visible = stationBayVisible(part.name, direction, part.visible);
         continue;
@@ -2663,6 +2692,9 @@ function mount(frame, opts) {
         node.userData.targetRoomId === destination);
       if (matching.length !== 1) continue;
       matching[0].getWorldPosition(group.position);
+      if (currentRoomId === "room.transit-ring" && edge === "west") {
+        for (const child of group.children) if (child.isCSS2DObject) child.position.set(0, 0.32, 0);
+      }
       // Retain our public chip and hit targets. The GLB supplies the doorway.
       for (const child of group.children) child.visible = !!child.isCSS2DObject;
       if (edge === "up" || edge === "down") furniture.push(group.position.clone());
@@ -4549,7 +4581,7 @@ function mount(frame, opts) {
         visual.root.traverse(node => {
           if (node.userData.cutaway === true && (
             ["cutaway_east_post", "cutaway_dynamo_pipe"].includes(node.name) ||
-            (roomId === "room.transit-ring" && stationBays.has(node.name)))) {
+            (roomId === "room.transit-ring" && (stationBays.has(node.name) || node.name === "cutaway_station_span")))) {
             cutaways.push(node);
           }
           if (node.isMesh) node.receiveShadow = true;
