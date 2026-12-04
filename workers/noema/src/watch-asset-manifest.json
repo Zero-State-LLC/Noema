@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "version": "watch-world-1",
-  "overviewVersion": "watch-skyline-2",
-  "roomVersion": "watch-halls-4",
+  "overviewVersion": "watch-skyline-3",
+  "roomVersion": "watch-halls-5",
   "residents": ["aphelia", "tallow", "rivet", "vellum", "cantor", "perigee"],
   "districts": ["civic-exchange", "relay-quarter", "foundry-corridor", "transit-ring", "infrastructure-vault", "archive", "outer-works", "storage-district", "generator-hall", "frontier-gate"]
 }

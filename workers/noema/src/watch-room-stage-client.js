@@ -1,3 +1,4 @@
+import { rimHeight, serviceGalleries } from "./watch-room-foundations.js";
 import { plantRepairBoot, repairContact } from "./watch-repair-contact.js";
 import { clipForEvent, currentResidents, districtAsset, propForClip, residentAsset, roomEventCursor } from "./watch-asset-contract.js";
 import { assetSlots } from "./watch-asset-slots.js";
@@ -563,11 +564,13 @@ function mount(frame, opts) {
 
   // Nocturnal void backdrop + ambient drifting starlight motes
   const envGroup = new Group();
+  let skyWall;
   if (skyTexture) {
     const sky = new Mesh(
       new CylinderGeometry(82, 82, 112, 64, 1, true),
       new MeshBasicMaterial({ map: skyTexture, side: BackSide, fog: false, depthWrite: false }),
     );
+    skyWall = sky;
     sky.position.y = 0;
     sky.raycast = () => {};
     envGroup.add(sky);
@@ -1058,6 +1061,7 @@ function mount(frame, opts) {
    * Compass-aligned distant obsidian basin crags & exterior foundation shelf outside the cutaway.
    * Anchors every room in Perihelion Reach's dark volcanic basin without ever implying unpublished rooms.
    */
+  let updateRim;
   function buildExteriorContext(g, theme) {
     const shelfMat = new MeshStandardMaterial({ color: 0x283245, roughness: 0.9, metalness: 0.16 });
     const rimRockMat = applyRimGlow(new MeshStandardMaterial({
@@ -1072,11 +1076,19 @@ function mount(frame, opts) {
     ledge.raycast = () => {};
     g.add(ledge);
 
+    const { stone, lamps } = serviceGalleries(theme.kind);
+    const lowerWindows = ironwork(shared.unitBox, lamps);
+    lowerWindows.material.emissive.setHex(0xffa04a);
+    lowerWindows.material.emissiveIntensity = theme.kind === "vault" ? 0.34 : 0.8;
+    g.add(ironwork(shared.unitBox, stone), lowerWindows);
+
     // One instanced batch for the canyon and foundation.
-    const cragCount = 176;
+    const buried = theme.kind === "vault" || theme.kind === "archive";
+    const cragCount = buried ? 240 : 176;
     const crags = new InstancedMesh(basaltOutcrop(), rimRockMat, cragCount);
     const dummy = new Object3D();
     const rand = mulberry32(hashHandle(theme.kind) ^ 0x51a7);
+    const rim = [];
     for (let i = 0; i < cragCount; i++) {
       const side = i % 2 === 0;
       const rx = side ? (-12.5 + rand() * 25) : (-12.5 - rand() * 5.2);
@@ -1087,11 +1099,22 @@ function mount(frame, opts) {
       // Keep even the tallest outcrop below the deck on a reverse orbit.
       dummy.position.set(rx, -0.55 - sy * (0.75 + rand()*0.48), rz);
       const foundation = i >= 112;
-      if (foundation) {
+      if (i >= 176) {
+        // A ring of rock outside the playable room. Keep the camera-facing
+        // half below the deck so it cannot obscure the cutaway.
+        const a=(i-176)*Math.PI/32;
+        const radius=18+rand()*4;
+        const x=radius*Math.cos(a), z=radius*Math.sin(a);
+        const h=8+rand()*6;
+        const top=4+rand()*5;
+        rim.push({i,x,z,h,top});
+        dummy.scale.set(5,h,5);
+        dummy.position.set(x,top-h*0.68,z);
+      } else if (foundation) {
         const edge = Math.floor((i-112)/16), along = ((i-112)%16-7.5);
         const height = 3.8+rand()*2.8;
         dummy.position.set(edge%2 ? (edge===1 ? -8.04 : 8.04) : along*0.99,
-          -0.38-height*0.71, edge%2 ? along*0.87 : (edge===0 ? -7.04 : 7.04));
+          -0.98-height*0.71, edge%2 ? along*0.87 : (edge===0 ? -7.04 : 7.04));
         dummy.scale.set(2.22,height,2.24);
       } else dummy.scale.set(sx, sy, sz);
       dummy.rotation.set(0, rand()*Math.PI*2, 0);
@@ -1100,6 +1123,24 @@ function mount(frame, opts) {
       crags.setColorAt(i, new Color(rand() > 0.45 ? 0xcddfff : 0xffc49b).multiplyScalar(0.48 + rand() * 1.48));
     }
     crags.instanceMatrix.needsUpdate = true;
+    if (buried) {
+      let lastAngle = NaN;
+      // Reuse the instance storage. No per-frame geometry or new draw call.
+      crags.computeBoundingSphere();
+      crags.boundingSphere.radius += 10;
+      updateRim = () => {
+        const dx=camera.position.x-controls.target.x, dz=camera.position.z-controls.target.z;
+        const angle=Math.atan2(dz,dx);
+        if (Math.abs(angle-lastAngle)<0.002) return;
+        lastAngle = angle;
+        for (const {i,x,z,h,top} of rim) {
+          crags.getMatrixAt(i,dummy.matrix);
+          dummy.matrix.setPosition(x,rimHeight(x,z,dx,dz,top)-h*0.68,z);
+          crags.setMatrixAt(i,dummy.matrix);
+        }
+        crags.instanceMatrix.needsUpdate=true;
+      };
+    }
     crags.raycast = () => {};
     g.add(crags);
   }
@@ -1120,6 +1161,7 @@ function mount(frame, opts) {
   }
 
   function clearRoomShell() {
+    updateRim = null;
     disposeGroup(roomGroup);
     scene.remove(roomGroup);
     roomGroup = new Group();
@@ -4123,6 +4165,7 @@ function mount(frame, opts) {
     // Portrait framing moves the camera back. Keep the same optical depth at the deck.
     scene.fog.density = (currentRoomId === "room.foundry-corridor" ? 0.014 : 0.011) * Math.min(1, 28 / camera.position.distanceTo(controls.target));
     updateCutaways();
+    updateRim?.();
     renderer.render(scene, camera);
     labels.render(scene, camera);
     if (declutterDirty || tween) {
@@ -4199,6 +4242,22 @@ function mount(frame, opts) {
         if (bands.scar !== "deep") fillLight.color.setHex(0xffcb91);
         hearth.color.setHex(bands.pressure === "high" ? 0xff5814 : 0xff862e);
         baseHearthInt += 14;
+        hearth.intensity = baseHearthInt;
+      }
+      // The two lower districts sit inside excavated shafts. Suppress the
+      // open horizon and put the light on the work surface below the rim.
+      const buried = theme.kind === "vault" || theme.kind === "archive";
+      if (skyWall) skyWall.visible = !buried;
+      if (buried) {
+        sun.intensity = 0.54;
+        hemi.intensity = 0.69;
+        rim.intensity = 1.48;
+        coveBounce.intensity = 12;
+        coveBounce.position.set(-3.8, 3.25, -3.15);
+        fillLight.position.set(3.4, 2.65, 2.65);
+        fillLight.intensity = 7.8;
+        hearth.position.set(0, 3.15, -3.1);
+        baseHearthInt += 6.2;
         hearth.intensity = baseHearthInt;
       }
       const fallbackShell = new Group();

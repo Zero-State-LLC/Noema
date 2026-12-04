@@ -1805,7 +1805,14 @@ function mount(frame, opts) {
     }
   }
 
-  function tokenSlotCoords(i, tokenCount) {
+  function tokenSlotCoords(i, tokenCount, siteId) {
+    // The furnace occupies the whole centre of the lot. Keep both sides
+    // of the stair occupied in pairs, on the cast apron in front of it.
+    if (siteId === "room.foundry-corridor" && i < 6) {
+      const lane = Math.floor(i/2);
+      return { xOffset: (i%2 ? 1 : -1) * [0.50,1.05,0.84][lane],
+        zOffset: [1.24,1.39,0.91][lane], row: lane === 2 ? 0 : 1 };
+    }
     let xOffset = 0;
     let zOffset = 0.34;
     let row = 0;
@@ -1847,7 +1854,7 @@ function mount(frame, opts) {
     for (let i = 0; i < named.length; i++) {
       const tok = named[i];
       const accent = agentAccent(tok.handle);
-      const { xOffset, zOffset, row } = tokenSlotCoords(i, tokenCount);
+      const { xOffset, zOffset, row } = tokenSlotCoords(i, tokenCount, site.id);
       const act = activity && activity.actorActivity ? activity.actorActivity.get(tok.handle) : null;
       const ringColor = act && VERB_RING_COLORS[act.verbKind] ? VERB_RING_COLORS[act.verbKind] : accent;
       const ringOpacity = act ? 0.94 : 0.8;
@@ -1935,7 +1942,7 @@ function mount(frame, opts) {
     }
     for (let u = 0; u < site.unnamed; u++) {
       const idx = named.length + u;
-      const { xOffset, zOffset } = tokenSlotCoords(idx, tokenCount);
+      const { xOffset, zOffset } = tokenSlotCoords(idx, tokenCount, site.id);
       if (!unnamedList[u]) {
         const drone = buildAutomaton(agentAccent(""), false, "");
         drone.root.userData.head = drone.head;
@@ -2075,7 +2082,13 @@ function mount(frame, opts) {
         g.add(columns);
       }
       const posts = [], lights = [];
+      const forgeApron = site.id === "room.foundry-corridor";
+      if (forgeApron) {
+        posts.push([0,0.22,1.26,2.95,0.22,0.86,0x50434a],
+          [0,0.21,1.70,2.96,0.06,0.045,0xb8834d]);
+      }
       for (const x of [-1.54,-0.47,0.47,1.54]) for (const z of [-1.42,1.42]) {
+        if (forgeApron && z>0 && Math.abs(x)<1) continue;
         posts.push([x,0.51,z,0.05,0.39,0.05,0x9c683a]);
         lights.push([x,0.73,z,0.09,0.13,0.09,0xffbc6b]);
       }
@@ -2087,7 +2100,7 @@ function mount(frame, opts) {
         [site.x < 0 ? -1 : 1];
       for (const side of sides) {
         const x = side * 1.36;
-        const z = site.z > 0 ? -1.02 : 0.98;
+        const z = forgeApron || site.z > 0 ? -1.02 : 0.98;
         const h = civic ? 0.57 : 0.42;
         posts.push([x,0.32+h/2,z,0.49,h,0.76,stone],
           [x,0.34+h,z,0.58,0.08,0.86,0xb5874c],

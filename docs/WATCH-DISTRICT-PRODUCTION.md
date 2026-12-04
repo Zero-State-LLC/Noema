@@ -4,7 +4,11 @@ Candidate based on dd09fe0. The visual target remains the canyon town and the wo
 
 ## Inventory and evidence
 
-The 10 overview and 10 interior GLBs replace their previous versions in place. Skyline transfer falls from 5,749,624 to 2,225,328 bytes. Interiors increase from 7,374,352 to 8,337,060 bytes. All 57 GLBs total 56,820,460 bytes. Of those, 44 have a direct runtime binding and 13 are library assets. Follow workers/noema/scripts/watch-asset-audit.md to regenerate the inventory and verify sources. Retain the editable Foundry, nine-room, four-room revision and skyline archives with the production evidence. Check rights independently of file integrity. No additional Meshy jobs submitted. The historical ledger records 180 of 250 authorized credits.
+The 10 overview and 10 interior GLBs replace their previous versions in place. Skyline transfer falls from 5,749,624 to 2,373,672 bytes. Interiors increase from 7,374,352 to 8,893,400 bytes. All 57 GLBs total 57,525,144 bytes. Of those, 44 have a direct runtime binding and 13 are library assets. Follow workers/noema/scripts/watch-asset-audit.md to regenerate the inventory and verify sources. Retain the editable Foundry, nine-room, four-room revision, three-room revision and skyline archives with the production evidence. Check rights independently of file integrity. No additional Meshy jobs submitted. The historical ledger records 180 of 250 authorized credits.
+
+## Service galleries and working floors
+
+Revision 20 adds 704,684 bytes over aba4e16. The dispatch stage, reading gallery and relay benches have distinct floor finishes. The furnace has a lined throat and copper winding assembly. The overview loading apron leaves space for six named figures. The four revised exteriors retain their original district bounds. Keep the two below-deck batches out of picking. Shaft rims must clear the camera side on reverse orbit. Inspect a surface room immediately after leaving Archive or Vault to check that the sky and daylight return. Compare the six-resident Foundry arrival and the repair clip separately.
 
 ## Qualification and release
 
