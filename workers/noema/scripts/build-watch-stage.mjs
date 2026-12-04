@@ -164,7 +164,7 @@ await esbuild.build({
   }],
   legalComments: "none",
   banner: {
-    js: "/*! NOEMA WATCH lazy glTF runtime (Three.js and meshoptimizer, MIT); see /assets/THREE-LICENSE.txt */",
+    js: "/*! NOEMA WATCH lazy glTF runtime (Three.js and meshoptimizer, MIT); see /assets/THREE-LICENSE.txt and /assets/MESHOPTIMIZER-LICENSE.txt */",
   },
 });
 const gltfBuf = await readFile(join(root, "public/assets/watch-gltf.js"));

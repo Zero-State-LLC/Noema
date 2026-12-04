@@ -3046,7 +3046,7 @@ function mount(frame, opts) {
         st.completedRepair = false;
       }
       st.residentId = residentId;
-      if (!reduce && nextAct && residentId) {
+      if (!reduce && !paused && nextAct && residentId) {
         st.pendingAction = { event: nextAct, clip: clipForEvent(nextAct) };
       }
       assetModels.set(st.root, modelUrl, visual => {
@@ -3601,7 +3601,7 @@ function mount(frame, opts) {
             st.completedRepair = st.actionRemaining > 0 && clip === "repair" &&
               event.repair_outcome === "fully_recovered" &&
               currentRoomId === "room.foundry-corridor" &&
-              /dynamo/i.test(event.target_label || "");
+              normKey(event.target_label) === "dynamo";
           }
           st.visual.play(walking ? "walk" : "idle");
           st.visual.update(dt);
