@@ -1979,11 +1979,24 @@ export function buildWatchLive(input: {
   };
 
   const roomRefs = Object.values(publicRooms);
+  // WATCH actions and Follow are keyed by the projected label. Never assign
+  // one resident's deed to a namesake, including a 32-character truncation.
+  const labelCounts = new Map<string, number>();
+  for (const occupants of byRoom.values()) {
+    for (const player of occupants) {
+      const name = publicPlayerLabel(player, roomRefs);
+      if (name) labelCounts.set(name, (labelCounts.get(name) ?? 0) + 1);
+    }
+  }
+  const rosterLabel = (player: WatchPlayerIn) => {
+    const name = publicPlayerLabel(player, roomRefs);
+    return name && labelCounts.get(name) === 1 ? name : null;
+  };
   const infraBands = { ok: 0, degraded: 0, failed: 0 };
   let traditionsActiveCount = 0;
   const roomsOut = Object.values(publicRooms).map((r) => {
     const here = byRoom.get(r.room_id) || [];
-    const labels = here.map((p) => publicPlayerLabel(p, roomRefs)).filter((h): h is string => Boolean(h));
+    const labels = here.map(rosterLabel).filter((h): h is string => Boolean(h));
     const exits = (r.exits || []).filter((x) => x.hidden !== true && Boolean(publicRooms[x.to_room_id]));
     const publicEntities = (r.entities || []).filter(isPublicEntity);
     // WATCH-LIGHTWEIGHT-SPECTATOR pins this projection to public entity fields
@@ -2255,7 +2268,7 @@ export function buildWatchLive(input: {
   }
   const agents = live.flatMap((p) => {
     if (!p.room_id || !publicRooms[p.room_id]) return [];
-    const label = publicPlayerLabel(p, roomRefs);
+    const label = rosterLabel(p);
     if (!label) return [];
     const rid = p.room_id;
     const isPublic = isPublicActivityPlayer(p.player_id, p);
