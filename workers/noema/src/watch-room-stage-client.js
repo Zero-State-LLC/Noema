@@ -3729,12 +3729,15 @@ function mount(frame, opts) {
         const label = normKey(st.targetEnt.label);
         const viewOffset = currentRoomId === "room.civic-exchange" && label === "exchange" ? [2.55, 1.55, 4.6]
           : currentRoomId === "room.storage-district" && label === "dispatch" ? [2.35, 3.95, 3.15]
-          : currentRoomId === "room.relay-quarter" && label === "field encoder" ? [1.15, 1.95, 5.35]
+          : currentRoomId === "room.relay-quarter" && label === "field encoder" ? (portrait ? [0.65, 1.95, 5.35] : [1.15, 1.95, 5.35])
+          : portrait && currentRoomId === "room.outer-works" && label === "survey" ? [0.3, 2.1, 5.15]
+          : portrait && currentRoomId === "room.generator-hall" && label === "turbine 01" ? [0.3, 2.15, 6.1]
           : currentRoomId === "room.frontier-gate" && label === "boundary" ? [0.25, 1.38, 4.8] : null;
         if (viewOffset) {
           // Frame the work surface as well as the actor on narrow screens.
           const aim = portrait ? subject.clone().lerp(workstation, 0.5) : target;
           if (portrait && label === "field encoder") aim.x -= 0.24;
+          if (portrait && label === "turbine 01") aim.x -= 0.32;
           if (portrait && label === "exchange") aim.z -= 0.34;
           const position = aim.clone().add(new Vector3(...viewOffset).multiplyScalar(portrait ? 1.72 : 1));
           if ([subject, aim, subject.clone().add(new Vector3(0, 0.68, 0))].every(point => visibleFrom(point, position))

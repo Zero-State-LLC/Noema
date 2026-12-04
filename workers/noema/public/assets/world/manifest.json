@@ -29,10 +29,10 @@
           4.368446
         ]
       ],
-      "bytes": 254204,
-      "sha256": "01b538b39153c4c8b5c59e47f5e386c5bca2385943b149d2281532c8b43f3fa7",
+      "bytes": 244108,
+      "sha256": "7d0199ed3d185d88eddf78543210307df46f3b1aa24fcd0a20a7904e22813d5e",
       "drawPrimitives": 10,
-      "triangles": 9648,
+      "triangles": 8496,
       "materials": [
         "Basalt",
         "Slate",
@@ -40,7 +40,7 @@
         "Ivory ceramic",
         "Cast iron",
         "Amber glass",
-        "Oxidized copper",
+        "Teal architectural glass",
         "Polished brass",
         "Embroidered fabric",
         "Petrol teal enamel"
@@ -943,18 +943,18 @@
           4.368446
         ]
       ],
-      "bytes": 254404,
-      "sha256": "89be63b9a8c189702fee115f65f840077f9815cd64cfc7263428c75759c4c3bb",
+      "bytes": 233796,
+      "sha256": "d21a32acb469663ca616e92472589261e5f5ae4514e53c2d916d93e89c395792",
       "drawPrimitives": 7,
-      "triangles": 11600,
+      "triangles": 9868,
       "materials": [
         "Basalt",
         "Slate",
         "Aged brass",
         "Amber glass",
         "Ivory ceramic",
-        "Emissive optics",
-        "Oxidized copper"
+        "Oxidized copper",
+        "Emissive optics"
       ],
       "animations": [],
       "anchors": [],
@@ -1161,10 +1161,10 @@
           4.929931
         ]
       ],
-      "bytes": 653520,
-      "sha256": "7d4c31a1ba08ece2616ce91c6e83ea260e4752c3a56aa56f05d74f851a4c705e",
-      "drawPrimitives": 15,
-      "triangles": 25784,
+      "bytes": 842168,
+      "sha256": "77e3e46fdf417fd4147f92573808baadbd3847681c1d6c72b32c579c508d197f",
+      "drawPrimitives": 16,
+      "triangles": 34804,
       "materials": [
         "Basalt",
         "Blued iron",
@@ -1179,6 +1179,7 @@
         "Petrol teal enamel",
         "Weathered wood",
         "Ivory ceramic",
+        "Refractory brick",
         "Embroidered fabric",
         "Oxidized copper"
       ],
@@ -1484,10 +1485,10 @@
           4.849954
         ]
       ],
-      "bytes": 799856,
-      "sha256": "7a15938390a3c2ff075799b19e8864d8bedcbbde78782f7fea8bedf58fe3dbe1",
+      "bytes": 904148,
+      "sha256": "9d55fac3284e3f8dba8d0f2d190b768d137d572f0e7020b087b96b3b7898cd84",
       "drawPrimitives": 18,
-      "triangles": 37632,
+      "triangles": 43776,
       "materials": [
         "Aged brass",
         "Cast iron",
@@ -1501,8 +1502,8 @@
         "Amber glass",
         "Copper windings",
         "Ivory ceramic",
-        "Weathered wood",
-        "Oxidized copper"
+        "Oxidized copper",
+        "Weathered wood"
       ],
       "animations": [
         "Operate Turbine 01",
