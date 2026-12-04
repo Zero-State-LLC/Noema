@@ -482,6 +482,13 @@ function verbLabel(verb) {
   }
 }
 
+// The unit resident ring is scaled per actor. Reserve a strip of floor
+// between the two markers even at a clamped approach near the room edge.
+export function inspectionRadius(worker, target, actorRadius) {
+  const distance = Math.hypot(worker.x - target.x, worker.z - target.z);
+  return Math.max(0, Math.min(0.76, distance - actorRadius - 0.14));
+}
+
 export function inspectionAngle(worker, target) {
   if (worker.pendingAction || !(worker.actionRemaining > 0)) return null;
   return Math.atan2(worker.x - target.x, worker.z - target.z)
@@ -704,7 +711,7 @@ function mount(frame, opts) {
     residentRing: new RingGeometry(0.937, 1.0, 56),
     ring: new RingGeometry(0.76, 1.0, 28),
     plane: new PlaneGeometry(1, 1),
-    scanArc: new RingGeometry(0.72, 0.76, 32, 0, Math.PI * 0.68),
+    scanArc: new RingGeometry(0.94, 1, 32, 0, Math.PI * 0.68),
     scanCone: new ConeGeometry(1.15, 2.5, 16, 1, true),
     brazierBowl: new LatheGeometry([
       new Vector2(0.06, 0.0), new Vector2(0.16, 0.05), new Vector2(0.24, 0.14),
@@ -4186,7 +4193,10 @@ function mount(frame, opts) {
         } else if (v.kind === "inspection") {
           const angle = inspectionAngle(v.worker, v.group.position);
           v.group.visible = angle !== null;
-          if (angle !== null) v.group.rotation.y = angle;
+          if (angle !== null) {
+            v.group.rotation.y = angle;
+            v.group.scale.setScalar(inspectionRadius(v.worker, v.group.position, v.worker.rig.groundRing.scale.x));
+          }
         } else if (v.kind === "scan") {
           for (const p of v.parts) {
             p.mesh.rotation.y = p.baseYaw + Math.sin(sec * 1.45) * 0.5;

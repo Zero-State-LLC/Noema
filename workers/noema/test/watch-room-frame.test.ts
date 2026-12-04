@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { basaltOutcrop, districtFrame, inspectionAngle } from "../src/watch-room-stage-client.js";
+import { basaltOutcrop, districtFrame, inspectionAngle, inspectionRadius } from "../src/watch-room-stage-client.js";
 // @ts-expect-error Three is packaged as a JavaScript dependency in the browser.
 import { BoxGeometry, Matrix4 } from "three";
 
@@ -45,4 +45,18 @@ it("shows the station cue only during the inspection and tracks clip time", () =
   expect(inspectionAngle({ ...worker, actionRemaining: 1.5 }, target)).toBeCloseTo(0.55);
   expect(inspectionAngle({ ...worker, actionRemaining: 0 }, target)).toBeNull();
   expect(inspectionAngle({ ...worker, actionRemaining: -0.02 }, target)).toBeNull();
+});
+
+it("keeps the station arc clear of follower rings even at the room edge", () => {
+  const station = { x: 2, z: -1 };
+  for (const radius of [0.54, 0.66]) {
+    for (const distance of [1.2, 1.35, 1.402, 2.37]) {
+      const actor = { x: station.x + distance, z: station.z };
+      const arc = inspectionRadius(actor, station, radius);
+      expect(arc).toBeGreaterThan(0);
+      expect(arc).toBeLessThanOrEqual(0.76);
+      expect(distance - radius - arc).toBeGreaterThan(0.1399);
+    }
+  }
+  expect(inspectionRadius(station, station, 0.66)).toBe(0);
 });
