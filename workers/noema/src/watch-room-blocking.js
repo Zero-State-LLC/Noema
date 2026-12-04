@@ -68,6 +68,7 @@ export function authoredStation(node) {
 export function boardingSpot(room, name, point) {
   if (room === "room.frontier-gate" && name === "boundary") return [point.x + 0.9, point.z + 0.53];
   if (room === "room.civic-exchange" && name === "exchange") return [point.x - 0.54, point.z + 1.27];
+  if (room === "room.relay-quarter" && name === "field encoder") return [point.x + 1.21, point.z + 1.08];
   if (room === "room.transit-ring" && name === "coach") return [point.x + 0.3, point.z - 2.35];
 }
 

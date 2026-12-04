@@ -1,4 +1,4 @@
-import { rimHeight, serviceGalleries } from "./watch-room-foundations.js";
+import { dispatchApron, rimHeight, serviceGalleries } from "./watch-room-foundations.js";
 import { plantRepairBoot, repairContact, repairView } from "./watch-repair-contact.js";
 import { clipForEvent, currentResidents, districtAsset, propForClip, residentAsset, roomEventCursor } from "./watch-asset-contract.js";
 import { assetSlots } from "./watch-asset-slots.js";
@@ -489,6 +489,21 @@ export function inspectionRadius(worker, target, actorRadius) {
   return Math.max(0, Math.min(0.76, distance - actorRadius - 0.14));
 }
 
+// Offsets in the authored room, converted from Blender to the stage axes.
+// Only the public inspection cue moves. The parked coach and reels stay still.
+export function inspectionFace(room, name, scale) {
+  if (room === "room.relay-quarter" && name === "field encoder") {
+    return { x: -0.48 * scale.x, y: 1.608, z: 0.513 * scale.z, yaw: 0, radius: 0.238 };
+  }
+  if (room === "room.transit-ring" && name === "coach") {
+    const a = Math.PI / 4 + (0.235 - 0.269) / 2;
+    const nx = Math.cos(a), nz = -Math.sin(a);
+    return { x: nx * 0.57 * scale.x, y: 1.539, z: nz * 0.57 * scale.z,
+      yaw: Math.atan2(nx / scale.x, nz / scale.z), radius: 0.186 };
+  }
+  return null;
+}
+
 export function inspectionAngle(worker, target) {
   if (worker.pendingAction || !(worker.actionRemaining > 0)) return null;
   return Math.atan2(worker.x - target.x, worker.z - target.z)
@@ -781,7 +796,7 @@ function mount(frame, opts) {
   }
   // Low cutaway rails leave the foreground readable from the isometric camera.
   // Only disclosed exits get an opening on a cutaway edge.
-  function dressBalcony(parent, tint, exits) {
+  function dressBalcony(parent, tint, exits, kind) {
     const metal = [], glass = [];
     const iron = 0x344052, brass = 0xe2a75b, bronze = 0x965629;
     for (const east of [false, true]) {
@@ -793,11 +808,14 @@ function mount(frame, opts) {
       };
       part(0, -0.28, end * 2, 0.38, 0.55, iron);
       for (const y of [-0.12, -0.45]) part(0, y, end * 2, 0.045, 0.59, brass);
+      const hasExit = exits.some(exit => {
+        const dir = normKey(exit?.direction);
+        return exit?.to_room_id && (east ? dir === "east" || dir === "e" : dir === "south" || dir === "s");
+      });
+      const dock = !east && kind === "storage" && !hasExit;
+      const start = hasExit ? 1.68 : dock ? 2.60 : 0;
+      if (dock) metal.push(...dispatchApron(edge, start, iron, brass, bronze));
       for (const sign of [-1, 1]) {
-        const start = exits.some(exit => {
-          const dir = normKey(exit?.direction);
-          return exit?.to_room_id && (east ? dir === "east" || dir === "e" : dir === "south" || dir === "s");
-        }) ? 1.68 : 0;
         const mid = sign * (start + end) / 2;
         for (const y of [0.32, 0.68]) {
           part(mid, y, end - start, 0.055, 0.065, y > 0.5 ? brass : bronze);
@@ -806,7 +824,7 @@ function mount(frame, opts) {
           if (!start && sign === 1 && !i) continue;
           if (east && sign === 1 && i === 4) continue; // shared corner
           const at = sign * (start + (end - start) * i / 4);
-          const lamp = i % 2 === 0;
+          const lamp = i % 2 === 0 && !(dock && i === 0);
           part(at, 0.36, 0.11, 0.76, 0.11, iron);
           part(at, 0.09, 0.21, 0.18, 0.21, bronze);
           part(at, 0.73, 0.19, 0.09, 0.19, brass);
@@ -926,7 +944,7 @@ function mount(frame, opts) {
     }
     const warm = ["foundry","generator","storage","archive","civic"].includes(kind);
     const tint = warm ? 0xffa044 : 0x70c8ed;
-    dressBalcony(parent, warm ? 0xffdc93 : 0xbdeeff, exits);
+    dressBalcony(parent, warm ? 0xffdc93 : 0xbdeeff, exits, kind);
     for (const x of [-5,5]) {
       const open = kind === "outer" || kind === "transit";
       const height = ["foundry","vault","frontier"].includes(kind) ? 3.15 : 2.59;
@@ -2558,6 +2576,10 @@ function mount(frame, opts) {
     const active = new Set(Array.from(entityPositions.values(), e => normKey(e.label)));
     roomVisual.root.traverse(node => {
       const key = authoredStation(node);
+      if (currentRoomId === "room.relay-quarter" && key === "workstationfield encoder") {
+        const bench = node.getWorldPosition(new Vector3());
+        furniture.push({ x: bench.x - 0.92, z: bench.z + 0.62, clearance: 1.19 });
+      }
       if (currentRoomId === "room.storage-district" && key === "workstationdispatch") {
         const bench = node.getWorldPosition(new Vector3());
         furniture.push({ x: bench.x, z: bench.z - 1.06, clearance: 1.4 });
@@ -2577,6 +2599,7 @@ function mount(frame, opts) {
         }
       });
       if (!anchor) continue;
+      entity.inspectionFace = inspectionFace(currentRoomId, name, roomVisual.root.scale);
       const point = anchor.getWorldPosition(new Vector3());
       entity.x = entity.face?.x ?? point.x;
       entity.z = entity.face?.z ?? point.z;
@@ -3233,12 +3256,19 @@ function mount(frame, opts) {
       entry.worker = state;
       vg.visible = false;
       vg.position.set(targetPos.x, (targetPos.group?.position.y ?? 0) + 0.07, targetPos.z);
+      const face = targetPos.inspectionFace;
+      if (face) {
+        entry.face = face;
+        vg.position.set(targetPos.x + face.x, face.y, targetPos.z + face.z);
+        vg.rotation.y = face.yaw;
+        vg.scale.setScalar(face.radius);
+      }
       const material = new MeshBasicMaterial({
-        color: 0xffca74, transparent: true, opacity: 0.58, depthWrite: false,
+        color: 0xffca74, transparent: true, opacity: face ? 0.93 : 0.58, depthWrite: false,
       });
       for (const side of [0, Math.PI]) {
         const arc = new Mesh(shared.scanArc, material);
-        arc.rotation.set(-Math.PI / 2, 0, side);
+        arc.rotation.set(face ? 0 : -Math.PI / 2, 0, side);
         arc.raycast = () => {};
         vg.add(arc);
       }
@@ -3668,7 +3698,9 @@ function mount(frame, opts) {
     if (roomVisual) {
       const workstation = st.targetEnt ? new Vector3(st.targetEnt.x, 0.9 + (st.targetEnt.group?.position.y ?? 0), st.targetEnt.z) : null;
       if (workstation) {
-        target.lerp(workstation, 0.24);
+        const coach = currentRoomId === "room.transit-ring" && normKey(st.targetEnt.label) === "coach";
+        target.lerp(workstation, portrait && coach ? 0.36 : 0.24);
+        if (portrait && coach) offset.z += 2.75;
         offset.z += portrait ? 0.9 : 0.45;
       }
       authoredRoom.updateMatrixWorld(true);
@@ -3697,10 +3729,12 @@ function mount(frame, opts) {
         const label = normKey(st.targetEnt.label);
         const viewOffset = currentRoomId === "room.civic-exchange" && label === "exchange" ? [2.55, 1.55, 4.6]
           : currentRoomId === "room.storage-district" && label === "dispatch" ? [2.35, 3.95, 3.15]
+          : currentRoomId === "room.relay-quarter" && label === "field encoder" ? [1.15, 1.95, 5.35]
           : currentRoomId === "room.frontier-gate" && label === "boundary" ? [0.25, 1.38, 4.8] : null;
         if (viewOffset) {
           // Frame the work surface as well as the actor on narrow screens.
           const aim = portrait ? subject.clone().lerp(workstation, 0.5) : target;
+          if (portrait && label === "field encoder") aim.x -= 0.24;
           if (portrait && label === "exchange") aim.z -= 0.34;
           const position = aim.clone().add(new Vector3(...viewOffset).multiplyScalar(portrait ? 1.72 : 1));
           if ([subject, aim, subject.clone().add(new Vector3(0, 0.68, 0))].every(point => visibleFrom(point, position))
@@ -4212,7 +4246,9 @@ function mount(frame, opts) {
         } else if (v.kind === "inspection") {
           const angle = inspectionAngle(v.worker, v.group.position);
           v.group.visible = angle !== null;
-          if (angle !== null) {
+          if (angle !== null && v.face) {
+            v.group.rotation.z = angle;
+          } else if (angle !== null) {
             v.group.rotation.y = angle;
             v.group.scale.setScalar(inspectionRadius(v.worker, v.group.position, v.worker.rig.groundRing.scale.x));
           }

@@ -49,6 +49,16 @@ it.each(["room", "inspection"])("keeps both %s spanner jaw rims on the work face
     }
   });
   expect(boot.length).toBeGreaterThan(0);
+  // The production skeleton has a wrist but no individual digit joints.
+  // Measure skinned pads on opposite sides of the actual 20 mm radius haft.
+  const mesh = scene.getObjectByProperty("isSkinnedMesh", true);
+  const gripIndex = mesh.morphTargetDictionary.SpannerGrip;
+  const delta = mesh.geometry.morphAttributes.position[gripIndex];
+  const pads = [];
+  for (let i = 0; i < delta.count; i++) {
+    if (new Vector3().fromBufferAttribute(delta, i).lengthSq() > 0) pads.push(i);
+  }
+  expect(pads.length).toBeGreaterThan(250);
   const hands = [];
   const portrait = tier === "room";
   const view = repairView(pivot, portrait);
@@ -60,6 +70,7 @@ it.each(["room", "inspection"])("keeps both %s spanner jaw rims on the work face
     const phase = frame / 96;
     mixer.setTime(clip.duration * phase);
     plantRepairBoot(foot, phase);
+    if (frame === 0 || frame === 95) expect(mesh.morphTargetInfluences[gripIndex]).toBe(0);
     scene.updateMatrixWorld(true);
     let sole = Infinity;
     for (const [mesh, i] of boot) {
@@ -87,6 +98,20 @@ it.each(["room", "inspection"])("keeps both %s spanner jaw rims on the work face
       continue;
     }
     hands.push(socket.getWorldPosition(new Vector3()));
+    expect(mesh.morphTargetInfluences[gripIndex]).toBeCloseTo(1);
+    rig.updateMatrixWorld(true);
+    let nearestPad = Infinity;
+    const touches = [];
+    for (const i of pads) {
+      const v = tool.worldToLocal(mesh.getVertexPosition(i, new Vector3()).applyMatrix4(mesh.matrixWorld));
+      if (Math.abs(v.y) > 0.115) continue;
+      const radius = Math.hypot(v.x, v.z);
+      nearestPad = Math.min(nearestPad, radius);
+      if (radius <= 0.021) touches.push(v.setY(0).normalize());
+    }
+    expect(nearestPad).toBeGreaterThan(0.0198);
+    expect(touches.length).toBeGreaterThan(8);
+    expect(touches.some(a => touches.some(b => a.dot(b) < -0.95))).toBe(true);
     expect(point).not.toBeNull();
     let nearest = Infinity;
     for (const tip of tips) {

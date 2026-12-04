@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { basaltOutcrop, districtFrame, inspectionAngle, inspectionRadius } from "../src/watch-room-stage-client.js";
+import { basaltOutcrop, districtFrame, inspectionAngle, inspectionFace, inspectionRadius } from "../src/watch-room-stage-client.js";
 // @ts-expect-error Three is packaged as a JavaScript dependency in the browser.
 import { BoxGeometry, Matrix4 } from "three";
 
@@ -59,4 +59,20 @@ it("keeps the station arc clear of follower rings even at the room edge", () => 
     }
   }
   expect(inspectionRadius(station, station, 0.66)).toBe(0);
+});
+
+it("anchors the scan to the encoder spindle and the platform side of the coach", () => {
+  const scale = { x: 1.31, z: 1.39 };
+  const reel = inspectionFace("room.relay-quarter", "field encoder", scale)!;
+  expect(reel.x / scale.x).toBeCloseTo(-0.48);
+  expect(reel.z / scale.z).toBeGreaterThan(0.503);
+  expect(reel.y).toBeCloseTo(1.608);
+  const panel = inspectionFace("room.transit-ring", "coach", scale)!;
+  expect(panel.x).toBeGreaterThan(0);
+  expect(panel.z).toBeLessThan(0);
+  expect(Math.hypot(panel.x / scale.x, panel.z / scale.z)).toBeCloseTo(0.57);
+  expect(panel.y - panel.radius).toBeGreaterThan(1.17);
+  expect(panel.y + panel.radius).toBeLessThan(1.89);
+  expect(inspectionFace("room.transit-ring", "field encoder", scale)).toBeNull();
+  expect(inspectionFace("room.archive", "coach", scale)).toBeNull();
 });

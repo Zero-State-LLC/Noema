@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { basinUvScale, cliffProfile, paintMineralFans, clearOfRoutes, sedimentAtlas } from "../src/watch-stage-geology.js";
+import { vaultColumns, basinUvScale, cliffProfile, paintMineralFans, clearOfRoutes, sedimentAtlas } from "../src/watch-stage-geology.js";
 import { mulberry32 } from "../src/watch-stage-craft.js";
 
 describe("WATCH overview geology", () => {
@@ -69,4 +69,15 @@ it("bakes repeatable opaque, registered terrain layers with warm and cool minera
   const [rgb] = layers;
   expect(rgb.some((r,i) => i % 4 === 0 && r > rgb[i+2])).toBe(true);
   expect(rgb.some((r,i) => i % 4 === 0 && r < rgb[i+2])).toBe(true);
+});
+
+it("keeps Vault columns clear of all four landings and inside the previous footprint", () => {
+  const columns = vaultColumns(mulberry32(38171));
+  expect(columns).toHaveLength(48);
+  expect(columns).toEqual(vaultColumns(mulberry32(38171)));
+  for (const { x, z, radius, height } of columns) {
+    expect(Math.min(Math.abs(x), Math.abs(z)) - radius).toBeGreaterThan(0.5);
+    expect(Math.max(Math.abs(x), Math.abs(z)) + radius).toBeLessThan(2.08);
+    expect(height).toBeGreaterThan(0.48);
+  }
 });

@@ -16,7 +16,7 @@ import {
   Vector3, WebGLRenderer,
 } from "three";
 import { overviewRoleKind, automatonFrame, conduitRails, generatorFins, ironwork, relayTruss } from "./watch-stage-ironwork";
-import { basinUvScale, cliffProfile, clearOfRoutes } from "./watch-stage-geology";
+import { basinUvScale, cliffProfile, clearOfRoutes, vaultColumns } from "./watch-stage-geology";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import {
@@ -2122,8 +2122,25 @@ function mount(frame, opts) {
       // basin. Keep the axial landing strips clear of the corner buttresses.
       if (isSunken) {
         const vault = site.id === "room.infrastructure-vault";
+        if (vault) {
+          const rocks = vaultColumns(mulberry32(38171));
+          const columns = new InstancedMesh(shared.basalt,
+            new MeshStandardMaterial({ roughness: 0.94, flatShading: true }), rocks.length);
+          const rock = new Object3D(), color = new Color();
+          rocks.forEach(({ x, z, radius, height, yaw, shade }, i) => {
+            rock.position.set(x, height / 2 - 0.06, z);
+            rock.scale.set(radius, height, radius);
+            rock.rotation.y = yaw;
+            rock.updateMatrix();
+            columns.setMatrixAt(i, rock.matrix);
+            columns.setColorAt(i, color.setHex([0x393444, 0x51434a, 0x444052, 0x483937][shade]));
+          });
+          columns.receiveShadow = true;
+          columns.raycast = () => {};
+          g.add(columns);
+        }
         for (const sx of [-1,1]) for (const sz of [-1,1]) {
-          for (let tier=0; tier<3; tier++) {
+          if (!vault) for (let tier=0; tier<3; tier++) {
             const edge = 1.61 + 0.15*tier;
             const h = 0.94 - tier*0.19;
             const rock = [0x594950,0x463d49,0x373747][tier];
@@ -2142,7 +2159,11 @@ function mount(frame, opts) {
       }
       // Copper nosing and recessed warm openings on the exposed cliff face.
       if (!isSunken) for (const sign of [-1,1]) {
-        posts.push([sign*0.99,0.282,1.624,1.29,0.067,0.06,0xc8924d]);
+        if (/outer-works|transit-ring|storage-district/.test(site.id)) {
+          for (const [i, x] of [0.51, 0.99, 1.47].entries()) {
+            posts.push([sign*x,0.282,1.624,i === 1 ? 0.42 : 0.29,0.052,0.06,0xac7140]);
+          }
+        } else posts.push([sign*0.99,0.282,1.624,1.29,0.067,0.06,0xc8924d]);
         for (let i=0; i<5; i++) {
           const x = sign*(0.51+i*0.24);
           posts.push([x,0.147,1.637,0.18,0.18,0.054,0x34262b]);

@@ -107,3 +107,22 @@ export function clearOfRoutes(x, z, clearance, spans) {
     return (x-a.x-t*dx)**2 + (z-a.z-t*dz)**2 > clearance**2;
   });
 }
+
+// Irregular hexagonal columns retain the lower district walls. Leave a
+// continuous half-unit corridor along each cardinal approach.
+export function vaultColumns(random) {
+  const columns = [];
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    for (const swap of [false, true]) for (let i = 0; i < 3; i++) {
+      const along = 0.71 + i * 0.296;
+      for (let tier = 0; tier < 2; tier++) {
+        const outer = 1.571 + tier * 0.244 + random() * 0.053;
+        const radius = 0.173 + random() * 0.034;
+        const height = 0.82 - 0.33 * tier + random() * 0.23;
+        columns.push({ x: sx * (swap ? along : outer), z: sz * (swap ? outer : along),
+          radius, height, yaw: random() * Math.PI / 3, shade: Math.floor(random() * 4) });
+      }
+    }
+  }
+  return columns;
+}

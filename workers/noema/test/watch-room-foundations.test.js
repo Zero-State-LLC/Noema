@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { rimHeight, serviceGalleries } from "../src/watch-room-foundations.js";
+import { dispatchApron, rimHeight, serviceGalleries } from "../src/watch-room-foundations.js";
 
 it("keeps the service arcade below the walkable floor and outside every room", () => {
   for (const kind of ["vault","archive","storage","relay","generator","foundry","outer","frontier","transit","civic"]) {
@@ -21,4 +21,23 @@ it("opens the shaft wall on the camera side through a full orbit", () => {
     expect(rimHeight(-18*x,-18*z,x,z,8)).toBe(8);
   }
   expect(rimHeight(20,0,0,0,8)).toBe(-1);
+});
+
+it("keeps the storage dispatch apron enclosed beyond both markers", () => {
+  const edge = 6.81, span = 2.6;
+  const parts = dispatchApron(edge, span, 1, 2, 3);
+  const lip = parts.find(([,y,,,h]) => y < 0 && h > 0.25);
+  expect(lip[1] + lip[4]/2).toBeLessThan(0);
+  const back = lip[2] + (lip[5]-0.1)/2;
+  for (const [x,y,z,w,h,d] of parts) {
+    if (y+h/2 > 0 && Math.abs(x)-w/2 < 2.4) expect(z-d/2).toBeGreaterThan(edge+1);
+  }
+  for (const height of [0.32,0.68]) {
+    expect(parts.some(([x,y,z,w]) => !x && y===height && Math.abs(z-back)<1e-6 && w===2*span)).toBe(true);
+    for (const sign of [-1,1]) {
+      expect(parts.some(([x,y,z,,,d]) => x===sign*span && y===height &&
+        Math.abs(z-d/2-edge)<1e-6 && Math.abs(z+d/2-back)<1e-6)).toBe(true);
+      expect(parts.some(([x,y,z]) => x===sign*span && y>0.7 && Math.abs(z-back)<1e-6)).toBe(true);
+    }
+  }
 });

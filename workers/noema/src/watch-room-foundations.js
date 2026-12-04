@@ -48,3 +48,28 @@ export function rimHeight(x, z, dx, dz, height) {
   const t = Math.max(0,Math.min(1,(-(x*dx+z*dz)/distance - 3)/7));
   return -1 + (height+1)*t*t*(3-2*t);
 }
+
+// Keep the dispatch station enclosed without crossing its foreground markers.
+// The recessed guard follows the outer lip of a non-interactive loading apron.
+export function dispatchApron(edge, halfSpan, iron, brass, bronze) {
+  const parts = [];
+  const out = 1.14;
+  const back = edge + out;
+  const width = halfSpan * 2;
+  const mid = edge + out / 2;
+  parts.push([0,-0.185,mid,width,0.32,out+0.1,iron]);
+  for (const sign of [-1,1]) {
+    const x = sign * halfSpan;
+    parts.push([x,0.36,back,0.11,0.76,0.11,iron],
+      [x,0.09,back,0.21,0.18,0.21,bronze],
+      [x,0.73,back,0.19,0.09,0.19,brass]);
+    for (const y of [0.32,0.68]) {
+      parts.push([x,y,mid,0.065,0.055,out,y > 0.5 ? brass : bronze]);
+    }
+  }
+  for (const y of [0.32,0.68]) {
+    parts.push([0,y,back,width,0.055,0.065,y > 0.5 ? brass : bronze]);
+  }
+  parts.push([0,-0.11,back,width,0.08,0.09,brass]);
+  return parts;
+}

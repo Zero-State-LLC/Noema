@@ -93,7 +93,7 @@ function matchSource(meta, name, hash) {
       const sourceSha256 = hashFile(join(base,source)), pipelineSha256 = hashFile(join(base,pipeline));
       if (!sourceSha256 || !pipelineSha256) continue;
       return {pack:basename(base), exportFile, source, sourceSha256, pipeline, pipelineSha256,
-        generatorInputs:Object.fromEntries(['districts.py','topology.ts','optimize.py']
+        generatorInputs:Object.fromEntries(['districts.py','topology.ts','optimize.py','workshops.py','fittings.py','bake-grip.mjs']
           .filter(file => existsSync(join(base,file))).map(file=>[file,hashFile(join(base,file))]))};
     }
   }
