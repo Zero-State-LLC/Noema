@@ -3225,9 +3225,9 @@ function mount(frame, opts) {
       const cameraRay = new Raycaster();
       const up = new Vector3(0, 1, 0);
       const visibleFrom = (point, pos) => {
-        const ray = pos.clone().sub(point);
+        const ray = point.clone().sub(pos);
         cameraRay.far = ray.length();
-        cameraRay.set(point, ray.normalize());
+        cameraRay.set(pos, ray.normalize());
         return cameraRay.intersectObject(authoredRoom, true).length === 0;
       };
       for (const yaw of [0.53, -0.53, 0.95, -0.95, 1.5, -1.5, 2.1, -2.1]) {
