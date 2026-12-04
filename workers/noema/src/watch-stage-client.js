@@ -256,10 +256,10 @@ function makeBasaltTerraceRing(rIn, rOut, hBase, hVar, seed, mat) {
 
 function makePlanetaryTerrain(terrainTex, skyTex, haloTexture) {
   const grp = new Group();
-  // Grounded nocturnal obsidian-basalt planet surface: wide flat settlement basin (r <= 15.8)
-  // ringed by continuous terraced basalt canyon walls (160x160 grid for crisp subterranean pit carving).
-  const segments = 160, stride = segments + 1, step = 128 / segments;
-  const groundGeo = new PlaneGeometry(128, 128, segments, segments);
+  // Grounded nocturnal obsidian-basalt planet surface: deeply incised settlement basin (r <= 15.8)
+  // ringed by continuous terraced basalt canyon walls (0.8-unit grid for crisp subterranean pit carving).
+  const segments = 132, stride = segments + 1, step = 0.8;
+  const groundGeo = new PlaneGeometry(step*segments, step*segments, segments, segments);
   const posAttr = groundGeo.attributes.position;
   const baseHeights = new Float32Array(posAttr.count);
   for (let i = 0; i < posAttr.count; i++) {
@@ -270,7 +270,11 @@ function makePlanetaryTerrain(terrainTex, skyTex, haloTexture) {
     groundGeo.attributes.uv.setXY(i, 0.5 + x * scale, 0.5 + y * scale);
     // Carve shallow troughs below the route datum, leaving the decks clear.
     const fault = Math.sin(x * 1.25 + y * .66 + Math.sin(y * 1.52)) + .38 * Math.cos(y * 3.3 - x);
-    let h = -.035 - .14 * Math.abs(fault);
+    // Incise a winding gorge through the settlement. Keep a shelf for
+    // the survey rim and the two excavated sites (restored in updatePits).
+    const valley = Math.min(1, Math.max(0, (14.05 - dist) * .46));
+    const channel = Math.exp(-.085 * (x + 2.2*Math.sin(y*.42))**2);
+    let h = -.035 - .14 * Math.abs(fault) - valley * (1.48 + channel * 1.32 + .22 * fault);
     if (dist > 15.8) {
       const t = Math.min(1, (dist - 15.8) / 10.5);
       const smooth = t * t * (3 - 2 * t);
@@ -308,8 +312,10 @@ function makePlanetaryTerrain(terrainTex, skyTex, haloTexture) {
     const sites = [...surfaceCoords, ...sunkenCoords];
     const lookup = new Map(sites.map(site => [site.id, site]));
     const spans = routes.map(r => [lookup.get(r.from), lookup.get(r.to)]).filter(([a,b]) => a && b);
-    scatterTalus(sites, spans);
-    if (sig === lastPitSig) return;
+    if (sig === lastPitSig) {
+      scatterTalus(sites, spans);
+      return;
+    }
     lastPitSig = sig;
     for (let i = 0; i < posAttr.count; i++) {
       let h = baseHeights[i];
@@ -326,18 +332,20 @@ function makePlanetaryTerrain(terrainTex, skyTex, haloTexture) {
         if (!onSurfaceSite) {
           for (let p = 0; p < sunkenCoords.length; p++) {
             const cheb = Math.max(Math.abs(wx - sunkenCoords[p].x), Math.abs(wz - sunkenCoords[p].z));
+            // Carry each cutaway on its own ledge above the canyon floor.
             if (cheb < 1.54) {
-              h = Math.min(h, -0.94);
-            } else if (cheb < 2.16) {
-              const t = (cheb - 1.54) / (2.16 - 1.54);
-              const smooth = t * t * (3 - 2 * t);
-              h = Math.min(h, -0.94 * (1 - smooth));
+              h = -.94;
+            } else if (cheb < 2.18) {
+              h = -.94 + .82 * (cheb - 1.54) / .64;
+            } else if (cheb < 3.7) {
+              h = Math.max(h, -.12 - (cheb - 2.18) * 1.9);
             }
           }
         }
       }
       posAttr.setZ(i, h);
     }
+    scatterTalus(sites, spans);
     posAttr.needsUpdate = true;
     groundGeo.computeVertexNormals();
   }
@@ -414,7 +422,7 @@ function makePlanetaryTerrain(terrainTex, skyTex, haloTexture) {
 
   // Instanced sculpted basalt rock outcrops & rim monoliths around the canyon terraces (1 draw call!)
   {
-    const rockCount = 96;
+    const rockCount = 84;
     // Fractured, tilted columnar basalt with one sloping break plane.
     const rockGeo = new CylinderGeometry(0.41, 0.63, 1.2, 7, 4);
     const vertices = rockGeo.attributes.position;
@@ -444,7 +452,7 @@ function makePlanetaryTerrain(terrainTex, skyTex, haloTexture) {
       const th = (i / rockCount) * Math.PI * 2 + (rRand() - 0.5) * 0.14;
       const dist = 16.2 + rRand() * 9.8;
       const sx = 0.65 + rRand() * 1.45;
-      const sy = 0.55 + rRand() * 1.9;
+      const sy = .57 + rRand() * 1.41;
       const sz = 0.65 + rRand() * 1.35;
       dummy.position.set(Math.cos(th) * dist, 0.18 + (dist - 16.2) * 0.13 + sy * 0.12, Math.sin(th) * dist);
       dummy.rotation.set((rRand() - 0.5) * 0.35, rRand() * Math.PI * 2, (rRand() - 0.5) * 0.35);
@@ -453,6 +461,38 @@ function makePlanetaryTerrain(terrainTex, skyTex, haloTexture) {
       rocks.setMatrixAt(i, dummy.matrix);
       rocks.setColorAt(i, new Color(i % 5 === 0 ? 0x725541 : 0x303442));
     }
+    // Wind-eroded mesas behind the inhabited ridges. A broad cap and
+    // a dark undercut keep their silhouette distinct from the talus.
+    const mesaGeo = new CylinderGeometry(.89, 1, 1, 7, 3);
+    const verts = mesaGeo.attributes.position;
+    const shade = new Float32Array(verts.count * 3);
+    for (let i=0; i<verts.count; i++) {
+      const t = Math.round((verts.getY(i)+.5)*3);
+      const f = [1.03,.92,1.02,1][t];
+      const v = [.07,.24,.39,.60][t];
+      const x = verts.getX(i), z = verts.getZ(i);
+      const shear = t/3 * (.068*x-.086*z+.049*Math.sin(5*x+3*z));
+      verts.setXYZ(i,x*f+.08*t,[0,.71,.83,1][t]+shear,z*f-.045*t);
+      shade.set([v,v,v],3*i);
+    }
+    mesaGeo.setAttribute("color",new BufferAttribute(shade,3));
+    mesaGeo.computeVertexNormals();
+    const mesas = new InstancedMesh(mesaGeo,rockMat,90);
+    mesas.raycast = () => {};
+    for (let i=0; i<90; i++) {
+      const angle = Math.PI + Math.PI*i/89;
+      const distance = 16.25 + 5.42*rRand();
+      const width = .44 + 1.16*rRand();
+      const ridges = Math.max(0,.54+.48*Math.sin(angle*7.4)+.27*Math.cos(angle*17));
+      const cap = .95 + ridges*(1.71+1.86*rRand()) + .28*rRand();
+      dummy.position.set(Math.cos(angle)*distance,-.42,Math.sin(angle)*distance);
+      dummy.rotation.set(0,angle+rRand()*.31,0);
+      dummy.scale.set(width,cap,1.5*width);
+      dummy.updateMatrix();
+      mesas.setMatrixAt(i,dummy.matrix);
+      mesas.setColorAt(i,new Color(i%3===0 ? 0x434559 : 0x36425f));
+    }
+    grp.add(mesas);
     // Talus islands share the outer cliff geometry. Re-cull whenever the
     // public layout changes so that no outcrop covers a site or a cutaway.
     const talus = new InstancedMesh(rockGeo, rockMat, 480);
@@ -476,12 +516,12 @@ function makePlanetaryTerrain(terrainTex, skyTex, haloTexture) {
           if (!clearOfRoutes(x, z, .42 + size, spans)) continue;
           // Sample the same two triangles as PlaneGeometry. Small chips
           // should sit on sloping ground even at a low camera angle.
-          const u = (x + 64) / step, v = (z + 64) / step;
+          const u = x/step + segments/2, v = z/step + segments/2;
           const j = Math.floor(v) * stride + Math.floor(u);
           const a = u % 1, b = v % 1;
           const bed = a+b <= 1
-            ? baseHeights[j]*(1-a-b) + baseHeights[j+1]*a + baseHeights[j+stride]*b
-            : baseHeights[j+stride+1]*(a+b-1) + baseHeights[j+stride]*(1-a) + baseHeights[j+1]*(1-b);
+            ? posAttr.getZ(j)*(1-a-b) + posAttr.getZ(j+1)*a + posAttr.getZ(j+stride)*b
+            : posAttr.getZ(j+stride+1)*(a+b-1) + posAttr.getZ(j+stride)*(1-a) + posAttr.getZ(j+1)*(1-b);
           dummy.position.set(x, ground.position.y + bed, z);
           dummy.rotation.set(.22 * Math.cos(turn), .42 + turn, -.35 + .2 * turn);
           dummy.scale.set(size * 1.45, .14 + size * (.35 + .17 * turn), size * .86);
@@ -593,7 +633,7 @@ function mount(frame, opts) {
     scene.environment = envRig.envMap;
     scene.environmentIntensity = 0.92;
   }
-  scene.fog = new FogExp2(0x192036, 0.012);
+  scene.fog = new FogExp2(0x1c2540, 0.014);
   const env = makePlanetaryTerrain(terrainTex, skyTexture, haloTexture);
   const environment = env.grp;
   scene.add(environment);
@@ -631,9 +671,24 @@ function mount(frame, opts) {
   controls.screenSpacePanning = false;
   controls.listenToKeyEvents(frame);
 
+  // Top faces catch the sky. The bases fade into a common mineral shadow.
+  const basalt = new CylinderGeometry(.77,1,1,5,2);
+  const joints = basalt.attributes.position;
+  const shades = new Float32Array(joints.count*3);
+  for (let i=0;i<joints.count;i++) {
+    const x = joints.getX(i), z = joints.getZ(i), t = joints.getY(i)+.5;
+    const shear = .055*x-.032*z+.019*Math.sin(5*x-3*z);
+    const w = t===.5 ? 1.08 : 1;
+    joints.setXYZ(i,x*w+.085*t,t===.5 ? .28+shear*.7 : t-.5+shear*t,z*w);
+    const v = t===0 ? .071 : t===.5 ? .40 : basalt.attributes.normal.getY(i)>.5 ? .91 : .74;
+    shades.set([v*.94,v,v*1.04],3*i);
+  }
+  basalt.computeVertexNormals();
+  basalt.setAttribute("color",new BufferAttribute(shades,3));
   // Shared primitive geometry pool (reused across all plinths, landmarks, conduits, and drones)
   const shared = {
-    basalt: new CylinderGeometry(0.78, 1, 1, 6),
+    basalt,
+    vaultBasalt: new CylinderGeometry(.78,1,1,6),
     subBase: new BoxGeometry(PLATE + 0.30, 0.14, PLATE + 0.30),
     collar: new BoxGeometry(PLATE + 0.12, 0.07, PLATE + 0.12),
     plate: new BoxGeometry(PLATE, 0.22, PLATE),
@@ -1730,7 +1785,9 @@ function mount(frame, opts) {
     if (site.id === "room.infrastructure-vault") {
       lx = -0.48; ly = 2.45; lz = -1.15;
     } else if (site.id === "room.foundry-corridor") {
-      ly = 1.48; lz = -1.42;
+      ly = 3.46; lz = -1.42;
+    } else if (site.id === "room.archive") {
+      lz = 1.87; ly = -.19;
     }
     obj.position.set(lx, ly, lz);
     return { obj, el };
@@ -2060,6 +2117,8 @@ function mount(frame, opts) {
 
   // A single batch of warm halos per world. No per-window shadow maps.
   const lampPositions = [];
+  const foliage = [];
+  const foundations = [];
   function collectLamps(parent, lamps) {
     parent.updateWorldMatrix(true, false);
     for (const [x, y, z] of lamps) {
@@ -2071,9 +2130,9 @@ function mount(frame, opts) {
   function siteGroup(site, isSunken, allSites, activity) {
     const g = new Group();
     g.userData.siteId = site.id;
-    const heights = { "room.relay-quarter": 1.28, "room.foundry-corridor": 1.02,
-      "room.civic-exchange": 0.73, "room.transit-ring": 0.54, "room.storage-district": 0.43,
-      "room.generator-hall": 0.74, "room.outer-works": 0.45, "room.frontier-gate": 0.32 };
+    const heights = { "room.relay-quarter": 2.30, "room.foundry-corridor": 2.12,
+      "room.civic-exchange": 1.27, "room.transit-ring": 0.88, "room.storage-district": 0.41,
+      "room.generator-hall": 1.68, "room.outer-works": 1.39, "room.frontier-gate": 0.24 };
     const baseElev = isSunken ? SUNKEN_Y : heights[site.id] || 0;
     g.userData.baseY = baseElev;
     g.userData.isSunken = !!isSunken;
@@ -2083,29 +2142,44 @@ function mount(frame, opts) {
     if (isSunken) addSubterraneanPit(g);
     // The lower tier meets the basin floor. Leave an opening at each cardinal landing.
     if (!partial && districtAsset(site.id, "overview")) {
-      if (!isSunken) {
+      // Share one fractured basalt shell per site. The inner ring supports
+      // the apron while the lower two rings flare out into the canyon.
+      {
         const rng = mulberry32(8401 + Math.round(431 * site.x + 101 * site.z));
         const columns = new InstancedMesh(shared.basalt,
-          new MeshStandardMaterial({ roughness: 0.91, flatShading: true }), 96);
+          new MeshStandardMaterial({ roughness: .96, flatShading: true, vertexColors: true }), 96);
         const transform = new Object3D();
         const tint = new Color();
-        let count = 0;
-        for (let side = 0; side < 4; side++) {
-          for (let tier = 0; tier < 2; tier++) {
-            for (let j = 0; j < 12; j++) {
-              const along = (j - 5.5) * 0.32;
-              const outer = 1.55 + tier * 0.33 + rng() * 0.2;
-              const height = (baseElev + 0.44) * (tier ? 0.28 + rng()*0.36 : 0.71 + rng()*0.26);
-              const r = 0.22 + rng() * 0.19;
-              const sign = side < 2 ? -1 : 1;
-              transform.position.set(side%2 ? along : outer*sign, height/2 - baseElev - 0.22, side%2 ? outer*sign : along);
-              transform.rotation.set(0, rng()*0.5, (rng()-0.5)*0.13);
-              transform.scale.set(r,height,r*1.1);
-              transform.updateMatrix();
-              columns.setMatrixAt(count, transform.matrix);
-              columns.setColorAt(count++,tint.setHex([0x393444,0x51434a,0x444052,0x483937,0x353442][Math.floor(rng()*5)]));
-            }
+        const phase = rng()*6.28;
+        for (let i = 0; i < 96; i++) {
+          const tier = Math.floor(i/32);
+          const theta = (i + tier*.37 + rng()*.27) * Math.PI/16;
+          const c = Math.cos(theta), s = Math.sin(theta);
+          const fault = Math.sin(theta*3 + phase) + .52*Math.cos(5*theta - phase);
+          const radius = tier ? 1.68 + tier*.41 + .43*fault + .34*rng() :
+            1.53 / Math.max(Math.abs(c),Math.abs(s));
+          // Keep the four bridge approaches open, even at the high end
+          // of a sloping span. Outer ledges slope down into talus.
+          const axial = Math.min(Math.abs(c),Math.abs(s)) < .36;
+          const lip = isSunken ? .37 : -.09;
+          const top = tier ? Math.min(lip,lip - tier*(.45+.48*rng()) + .42*fault - (axial ? .72 : 0)) :
+            lip - rng()*.17 - (axial ? .29 : 0);
+          const foot = -3.94 - baseElev;
+          const r = .32 + tier*.095 + rng()*.22;
+          transform.position.set(c*radius, (top+foot)/2, s*radius);
+          transform.rotation.set(.025*s, theta + rng()*.49, -.025*c);
+          transform.scale.set(r,top-foot,r*(1.22+rng()*.46));
+          transform.updateMatrix();
+          columns.setMatrixAt(i, transform.matrix);
+          // Low rust-coloured scrub on outer ledges only, clear of all
+          // public bridge approaches. Derive it from the same cap transform.
+          if (tier===2 && !axial && radius>2.4 && top>foot+1.2 && Math.cos(i*5.3+phase)>.1) {
+            const p = new Vector3(0,.5,0).applyMatrix4(transform.matrix);
+            const x = p.x + site.x, z = p.z + site.z;
+            if (allSites.every(o=>o===site || Math.hypot(o.x-x,o.z-z)>2.8))
+              foliage.push([x,p.y+baseElev,z,phase+i]);
           }
+          columns.setColorAt(i, tint.setHex([0x2a3244,0x414453,0x333b4c,0x4d4651,0x40495d][Math.floor(rng()*5)]));
         }
         columns.receiveShadow = true;
         columns.raycast = () => {};
@@ -2150,7 +2224,7 @@ function mount(frame, opts) {
         const vault = site.id === "room.infrastructure-vault";
         if (vault) {
           const rocks = vaultColumns(mulberry32(38171));
-          const columns = new InstancedMesh(shared.basalt,
+          const columns = new InstancedMesh(shared.vaultBasalt,
             new MeshStandardMaterial({ roughness: 0.94, flatShading: true }), rocks.length);
           const rock = new Object3D(), color = new Color();
           rocks.forEach(({ x, z, radius, height, yaw, shade }, i) => {
@@ -2474,7 +2548,7 @@ function mount(frame, opts) {
     if (!partial) assetModels.set(authoredLandmark, districtAsset(site.id, "overview"), visual => {
       fallbackLandmark.visible = !visual;
       if (!visual) return;
-      visual.root.scale.set(0.395, site.id === "room.infrastructure-vault" ? 0.73 : 0.51, 0.395);
+      visual.root.scale.set(0.395, site.id === "room.infrastructure-vault" ? 0.73 : /archive|exchange|foundry/.test(site.id) ? .61 : .54, 0.395);
       visual.root.traverse(node => {
         if (!node.isMesh) return;
         node.castShadow = node.receiveShadow = true;
@@ -2545,7 +2619,7 @@ function mount(frame, opts) {
     const yaw = Math.atan2(dx, dz);
 
     const bedMat = new MeshStandardMaterial({
-      color: 0x89674c,
+      color: 0xbf9468,
       roughness: 0.56,
       metalness: 0.58,
       transparent: route.dashed,
@@ -2581,15 +2655,15 @@ function mount(frame, opts) {
       seg.rotation.y = syaw;
       seg.rotation.x = pitch;
 
-      const bed = makeBox(0.51, 0.092, slen, bedMat, false);
+      const bed = makeBox(0.61, 0.113, slen, bedMat, false);
       bed.receiveShadow = true;
       bed.position.y = -0.05;
       seg.add(bed);
       seg.add(ironwork(shared.unitBox, conduitRails(slen)));
-      if (!dashed && slen > 3.6) {
-        const span = slen - 3.1;
+      if (!dashed && slen > 1.3) {
+        const span = slen - .15;
         const rails = [], lamps = [];
-        for (const side of [-0.26, 0.26]) {
+        for (const side of [-0.30, 0.30]) {
           rails.push([side, 0.14, 0, 0.04, 0.035, span, 0xdeaa61]);
           const bays = Math.max(2, Math.ceil(span / 0.95));
           for (let j = 0; j <= bays; j++) {
@@ -2597,11 +2671,42 @@ function mount(frame, opts) {
             rails.push([side, 0.04, z, 0.045, 0.26, 0.045, 0xa37745]);
             if (j % 2 === 0) lamps.push([side, 0.22, z, 0.066, 0.105, 0.066, 0xffda83]);
           }
-          for (let j = 0; j < 18; j++) {
-            const u = (j + 0.5) / 18;
-            const depth = 0.14 + 0.66 * (2*u - 1)**2;
-            rails.push([side, -depth, (u - 0.5)*span, 0.08, 0.11, span/17, 0xba854f]);
-            if (j % 3 === 0) rails.push([side, -depth/2, (u - 0.5)*span, 0.042, depth, 0.05, 0x83654c]);
+          // Rise from keyed abutments to the crown of each bridge.
+          const arches = Math.ceil(span/4.9);
+          const bay = span/arches;
+          const rise = Math.min(1.24,bay*.39);
+          for (let k=0; k<=arches; k++) {
+            const z = k*bay-span/2;
+            rails.push([side,-.22,z,.18,.96,.20,0xb67a46],
+              [side,.29,z,.23,.09,.25,0xe1ad64]);
+            lamps.push([side,.42,z,.10,.18,.10,0xffcf79]);
+            if (k === arches) continue;
+            const slices = bay<2.8 ? 7 : 12;
+            for (let j=0;j<slices;j++) {
+              const u=(j+.5)/slices;
+              const depth=.18 + rise*(1-Math.sqrt(1-(2*u-1)**2));
+              rails.push([side,-depth,z+u*bay,.105,.16,bay/(slices-.8),0xd09456]);
+              if (j%2===0) rails.push([side,-depth/2,z+u*bay,.06,depth,.062,0x93674a]);
+            }
+          }
+        }
+        // Piers remain vertical in world space on inclines. Embed their
+        // feet below the deepest point of the sculpted canyon floor.
+        const piers = Math.ceil(span/4.9);
+        for (let k=0;k<=piers;k++) {
+          const t=(.075 + span*k/piers)/slen;
+          const h=ay+sdy*t;
+          const x=ax+t*sdx, z=az+t*sdz;
+          foundations.push([x,-(4.08-h)/2,z,.62,h+3.86,.62,0x514045],
+            [x,h-.57,z,.8,.17,.8,0xb58755], [x,h-.29,z,.73,.39,.73,0x664c42],
+            [x,h-1.11,z,.68,.11,.68,0xb77f46]);
+          if (k>0 && k<piers) {
+            foundations.push([x,(h-4.72)/2,z,.82,h+3.2,.82,0x504049],
+              [x,h-1.19,z,.95,.23,.95,0xc58c51], [x,h-2.17,z,.93,.21,.93,0x906040]);
+            for (const sign of [-1,1]) {
+              const px=x+sign*.42*Math.cos(syaw), pz=z-sign*.42*Math.sin(syaw);
+              foundations.push([px,h-.85,pz,.12,1.49,.12,0xbd8548]);
+            }
           }
         }
         seg.add(ironwork(shared.unitBox, rails));
@@ -2638,7 +2743,7 @@ function mount(frame, opts) {
       const vlen = Math.hypot(vx, vz);
       const ux = vx / vlen;
       const uz = vz / vlen;
-      const rimDist = Math.min(1.66, vlen * 0.42);
+      const rimDist = Math.min(1.93, vlen * 0.72);
       const rimX = lo.x - ux * rimDist;
       const rimZ = lo.z - uz * rimDist;
 
@@ -2650,12 +2755,13 @@ function mount(frame, opts) {
       const pylonMidY = lo.y - 0.06 + pylonH * 0.5;
       const pylonMat = new MeshStandardMaterial({ color: 0x222f3d, roughness: 0.44, metalness: 0.68 });
       const pylon = makeBox(0.24, pylonH, 0.24, pylonMat, true);
-      pylon.position.set(rimX, pylonMidY, rimZ);
+      const postX = rimX + uz*.39, postZ = rimZ - ux*.39;
+      pylon.position.set(postX, pylonMidY, postZ);
       pylon.rotation.y = yaw;
       out.add(pylon);
 
       const strip = makeBox(0.055, pylonH - 0.14, 0.26, coreMat, false);
-      strip.position.set(rimX, pylonMidY, rimZ);
+      strip.position.set(postX, pylonMidY, postZ);
       strip.rotation.y = yaw;
       out.add(strip);
 
@@ -2663,7 +2769,7 @@ function mount(frame, opts) {
         color: 0x9cf0ff, emissive: 0x3ddcff, emissiveIntensity: 1.25, roughness: 0.2,
       });
       const cap = makeBox(0.28, 0.05, 0.28, capMat, false);
-      cap.position.set(rimX, lo.y - 0.06 + pylonH + 0.025, rimZ);
+      cap.position.set(postX, lo.y - 0.06 + pylonH + 0.025, postZ);
       cap.rotation.y = yaw;
       out.add(cap);
     } else {
@@ -2859,11 +2965,11 @@ function mount(frame, opts) {
   // for Archive / Frontier Gate and a clean corridor between Foundry Corridor and Generator Hall.
   function defaultView() {
     const v = stageDefaultView(model.radius);
-    const target = new Vector3(v.target[0], v.target[1] + 0.64, v.target[2] + 0.58);
+    const target = new Vector3(v.target[0], v.target[1] + 1.12, v.target[2] + 0.55);
     const offset = new Vector3(...v.position).multiplyScalar(0.87);
-    // Gently shift azimuth from -0.35 toward -0.24 (+0.11 rad around Y)
-    offset.applyAxisAngle(UP, 0.11);
-    offset.y *= 0.73;
+    // Gently shift azimuth from -0.35 toward -0.19 (+0.16 rad around Y)
+    offset.applyAxisAngle(UP, 0.16);
+    offset.y *= 0.552;
     // Leave vertical clearance for the southern terrace on wide screens.
     if (camera.aspect > 1) offset.multiplyScalar(1 + Math.min(0.14, (camera.aspect - 1) * 0.34));
     const halfH = Math.atan(Math.tan((camera.fov * Math.PI) / 360) * camera.aspect);
@@ -3319,6 +3425,8 @@ function mount(frame, opts) {
         lastTopoSig = topoSig;
         clearWorld();
         lampPositions.length = 0;
+        foliage.length = 0;
+        foundations.length = 0;
         const sunkenCoords = [];
         const surfaceCoords = [];
         for (const site of model.sites) {
@@ -3337,8 +3445,21 @@ function mount(frame, opts) {
           const a = groups.get(r.from);
           const b = groups.get(r.to);
           if (!a || !b) continue;
-          const landing = site => site.position.clone().add(new Vector3(0, 0.32, 0));
-          const grp = routeLine(r, landing(a), landing(b));
+          // Stop the bed on the open approach instead of carrying a sloped
+          // span through the centre of either building.
+          const landing = (site,other) => {
+            const dir = other.position.clone().sub(site.position);
+            dir.y = 0;
+            const reach = Math.min(1.48, dir.length() * .31);
+            // The diagonal link must clear the Works crane shoe and the
+            // Gate corner gallery. Keep the Gate's Transit approach separate.
+            if (dir.x && dir.z) {
+              if (site.userData.siteId === "room.outer-works" && other.userData.siteId === "room.frontier-gate") dir.x = 0;
+              if (site.userData.siteId === "room.frontier-gate" && other.userData.siteId === "room.outer-works") dir.z = 0;
+            }
+            return site.position.clone().addScaledVector(dir.normalize(), reach).add(new Vector3(0, .32, 0));
+          };
+          const grp = routeLine(r, landing(a,b), landing(b,a));
           world.add(grp);
           const mats = [];
           const seen = new Set();
@@ -3349,6 +3470,31 @@ function mount(frame, opts) {
             }
           });
           routeEntries.push({ from: r.from, to: r.to, mats });
+        }
+        if (foundations.length) world.add(ironwork(shared.unitBox,foundations));
+        if (foliage.length) {
+          const plant = new InstancedMesh(shared.vaultBasalt,
+            new MeshStandardMaterial({flatShading:true,roughness:1}),foliage.length*4);
+          const pose=new Object3D();
+          const color=new Color();
+          const spans=routeEntries.map(r=>[groups.get(r.from).position,groups.get(r.to).position]);
+          let n=0;
+          for (const [x,y,z,phase] of foliage) {
+            if (!clearOfRoutes(x,z,.74,spans)) continue;
+            for (let j=0;j<4;j++) {
+              const angle=phase+j*2.4;
+              const h=.18+.32*Math.abs(Math.cos(angle));
+              pose.position.set(x+.095*Math.cos(angle),y+h*.33,z+.095*Math.sin(angle));
+              pose.rotation.set(.54*Math.sin(angle),angle,-.54*Math.cos(angle));
+              pose.scale.set(.084,h,.132);
+              pose.updateMatrix();
+              plant.setMatrixAt(n,pose.matrix);
+              plant.setColorAt(n++,color.setHex(j===0 ? 0xad6134 : j===1 ? 0x823d39 : 0x475540));
+            }
+          }
+          plant.count=n;
+          plant.raycast=()=>{};
+          world.add(plant);
         }
         if (!framed || Math.abs(prevRadius - model.radius) > 0.01) {
           buildCompass(model.radius);

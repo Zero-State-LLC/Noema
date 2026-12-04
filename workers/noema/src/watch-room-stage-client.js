@@ -1,5 +1,5 @@
 import { dispatchApron, rimHeight, serviceGalleries } from "./watch-room-foundations.js";
-import { plantRepairBoot, repairContact, repairView } from "./watch-repair-contact.js";
+import { plantRepairBoot, repairContact, repairView, reach } from "./watch-repair-contact.js";
 import { clipForEvent, currentResidents, districtAsset, propForClip, residentAsset, roomEventCursor } from "./watch-asset-contract.js";
 import { assetSlots } from "./watch-asset-slots.js";
 import { coveredByControls, crossesLabel, crossesStem, residentStem } from "./watch-room-leaders.js";
@@ -182,34 +182,70 @@ function makeSkyTexture() {
     pen.fillStyle = "rgba(236,230,213," + (0.18 + rand() * 0.62) + ")";
     pen.fillRect(rand()*2048, rand()*225, 1.15, 1.15);
   }
-  // Stepped silhouettes wrap at the seam. No additional meshes or rooms.
-  for (let tier = 0; tier < 3; tier++) {
-    const base = 261 + tier*32;
-    pen.fillStyle = ["#30374a","#232c40","#17233a"][tier];
-    pen.beginPath();
-    pen.moveTo(0,base);
-    for (let x = 0; x < 2048;) {
-      const width = 38 + rand()*83;
-      const high = base - 7 - rand()*38;
-      for (let t = 0; t < 1; t += 0.025) {
-        const profile = Math.min(1, t*3.1, (1-t)*3.9);
-        const rise = 0.38*profile + 0.62*Math.floor(profile*4)/4;
-        pen.lineTo(x+t*width, base-(base-high)*rise - rand()*2.5);
+  // Wrap continuous, layered mesa profiles around the room. Keep distant
+  // details in this one texture so the horizon adds no geometry or draws.
+  for (let tier = 0; tier < 4; tier++) {
+    const base = 259 + tier * 31;
+    const rim = new Float32Array(2049);
+    let x = 0;
+    while (x < 2048) {
+      const span = Math.min(2048 - x, 42 + Math.floor(rand() * 112));
+      const height = 12 + rand() * 42;
+      const pitch = 0.12 + rand() * 0.24;
+      const shelf = 0.56 + rand() * 0.29;
+      for (let i = 0; i < span; i++) {
+        const t = i / span;
+        const grade = Math.min(1, t / pitch, (1 - t) / (1 - shelf));
+        const strata = Math.floor(grade * 5) * 0.16 + grade * 0.2;
+        rim[x+i] = base - height * strata - (i ? rand() * 1.8 : 0);
       }
-      x += width;
+      x += span;
     }
-    pen.lineTo(2048,512); pen.lineTo(0,512); pen.fill();
-    // Faint strata and scattered distant lamps below the rim.
-    for (let i=0; i<340; i++) {
-      const x = rand()*2048, y = base+rand()*29;
-      pen.fillStyle = "rgba(110,128,161,0.08)";
-      pen.fillRect(x,y,rand()*14,0.7);
+    rim[2048] = rim[0];
+    pen.save();
+    pen.beginPath();
+    for (let i = 0; i <= 2048; i++) pen.lineTo(i, rim[i]);
+    pen.lineTo(2048,512); pen.lineTo(0,512); pen.closePath(); pen.clip();
+    const haze = pen.createLinearGradient(0, base - 42, 0, base + 21);
+    haze.addColorStop(0, ["#58485a","#41394d","#313249","#232a3f"][tier]);
+    haze.addColorStop(1, ["#424762","#353b56","#282f47","#182338"][tier]);
+    pen.fillStyle = haze;
+    pen.fillRect(0, base - 60, 2048, 320);
+    // Vertical fissures terminate at the ledges. A narrow warm edge on
+    // the sunward side keeps the relief legible through the blue haze.
+    for (let i = 0; i < 2048;) {
+      const w = 1 + Math.floor(rand() * 8);
+      const y = rim[i], length = 5 + rand() * 40;
+      pen.fillStyle = "rgba(7,13,32," + (0.06 + rand() * 0.21) + ")";
+      pen.fillRect(i,y,w,length);
+      pen.fillStyle = "rgba(239,150,103," + (0.035 + rand() * 0.095) + ")";
+      pen.fillRect(i,y,0.9,length * 0.63);
+      pen.fillRect(i,y,w,1.1);
+      i += w;
     }
-    for (let i=0; i<24; i++) {
-      const x=rand()*2048, y=base+rand()*19;
-      for (let j=0; j<4; j++) {
-        pen.fillStyle="rgba(255,190,104,"+(0.22+rand()*0.53)+")";
-        pen.fillRect(x+rand()*19,y+rand()*3,1.3,1.1);
+    for (let i = 0; i < 540; i++) {
+      const left = Math.floor(rand() * 2048);
+      pen.fillStyle = i%3 ? "rgba(9,19,38,.17)" : "rgba(255,186,132,.13)";
+      pen.fillRect(left,rim[left] + rand()*30,2+rand()*12,0.65);
+    }
+    pen.restore();
+    // Small settlements follow broad, level rims. No moving silhouettes,
+    // route markers or simulated events are painted into the landscape.
+    for (let i = 13; i < 2030; i += 17) {
+      if (Math.abs(rim[i+6] - rim[i-6]) > 3 || rand() > 0.48) continue;
+      const y = Math.ceil(rim[i]);
+      pen.fillStyle = "#192338";
+      pen.fillRect(i-6,y-3,13,5);
+      if (rand() < 0.38) {
+        pen.fillRect(i-2,y-10,4,10);
+        pen.fillRect(i-3,y-9,6,1);
+        pen.fillRect(i,y-14,0.7,5);
+        pen.fillStyle = "#e9a165";
+        pen.fillRect(i-1,y-8,2,2);
+      }
+      for (let j = -5; j < 6; j+=2) {
+        pen.fillStyle = "rgba(255,193,113," + (0.26+rand()*0.68) + ")";
+        pen.fillRect(i+j,y-2,1,1.35);
       }
     }
   }
@@ -492,6 +528,10 @@ export function inspectionRadius(worker, target, actorRadius) {
 // Offsets in the authored room, converted from Blender to the stage axes.
 // Only the public inspection cue moves. The parked coach and reels stay still.
 export function inspectionFace(room, name, scale) {
+  if (room === "room.outer-works" && name === "survey") {
+    const dialZ = (2.47 + 0.172 - 3.14) * scale.z;
+    return { survey: true, x: 0, y: 1.25, z: dialZ + 0.004, dialZ, yaw: 0, radius: 0.115 };
+  }
   if (room === "room.relay-quarter" && name === "field encoder") {
     return { x: -0.48 * scale.x, y: 1.608, z: 0.513 * scale.z, yaw: 0, radius: 0.238 };
   }
@@ -502,6 +542,32 @@ export function inspectionFace(room, name, scale) {
       yaw: Math.atan2(nx / scale.x, nz / scale.z), radius: 0.186 };
   }
   return null;
+}
+
+// Aphelia inspects the lower half of the fixed theodolite dial. The room
+// anchor marks standing space, not the front of the instrument.
+export function surveyInspection(root, station, phase) {
+  const face = station?.inspectionFace;
+  if (!face?.survey || !(phase > 0 && phase < 1)) return null;
+  const hand = root?.getObjectByName("mixamorigRightHand");
+  const head = root?.getObjectByName("mixamorigHead");
+  if (!hand?.parent?.parent?.isBone || !head?.isBone) return null;
+  const bones = [hand.parent.parent, hand.parent, hand, head];
+  const original = bones.map(b => b.quaternion.clone());
+  const restore = () => bones.forEach((b, i) => b.quaternion.copy(original[i]));
+  const ramp = Math.min(1, phase / 0.32, (1 - phase) / 0.28);
+  const amount = ramp * ramp * (3 - 2 * ramp);
+  const sweep = Math.max(0, Math.min(1, (phase - 0.32) / 0.40));
+  // The longest skinned digit projects 204.4–204.5 mm along wrist +Y.
+  const wrist = new Vector3(station.x - 0.018 * Math.cos(sweep * Math.PI),
+    face.y - 0.033, station.z + face.dialZ + 0.2045);
+  if (!reach(hand, wrist, hand.parent)) return null;
+  const finger = new Vector3(0, 1, 0);
+  const forward = hand.worldToLocal(wrist.clone().add(new Vector3(0, 0, -1))).normalize();
+  hand.quaternion.multiply(hand.quaternion.clone().setFromUnitVectors(finger, forward));
+  head.rotateX(0.18);
+  bones.forEach((bone, i) => bone.quaternion.slerp(original[i], 1 - amount));
+  return { restore, contact: ramp === 1, sweep };
 }
 
 export function inspectionAngle(worker, target) {
@@ -781,8 +847,12 @@ function mount(frame, opts) {
     if (!cutaways.length) return;
     const followed = agentStates.get(followHandle);
     for (const part of cutaways) {
-      let blocked = false;
-      if (followed && !spectatorMoved && followed.targetEnt) {
+      // A narrow service view can see the mechanic through the arch while
+      // the post and riser still mask the machine at the edge of the frame.
+      const serviceView = followed?.repairBoot && followed.targetEnt?.face &&
+        !spectatorMoved && camera.aspect < 1 && camera.position.distanceTo(controls.target) < 6;
+      let blocked = !!serviceView;
+      if (!blocked && followed && !spectatorMoved && followed.targetEnt) {
         // Probe the full working envelope, including the side of the tool hand.
         for (const dx of [-0.5, 0, 0.5]) {
           look.set(followed.x + dx, 1, followed.z).sub(camera.position);
@@ -894,7 +964,7 @@ function mount(frame, opts) {
     if (!deckFinish) return;
     // Follow the exported bay pitch and leave the cast drains and raised fillets exposed.
     const plates = new InstancedMesh(shared.plane, new MeshStandardMaterial({
-      map: deckFinish, metalness: 0.48, roughness: 0.39,
+      map: deckFinish, metalness: 0.41, roughness: 0.61,
     }), 80);
     const pose = new Object3D();
     const rand = mulberry32(775);
@@ -1111,7 +1181,7 @@ function mount(frame, opts) {
     const { stone, lamps } = serviceGalleries(theme.kind);
     const lowerWindows = ironwork(shared.unitBox, lamps);
     lowerWindows.material.emissive.setHex(0xffa04a);
-    lowerWindows.material.emissiveIntensity = theme.kind === "vault" ? 0.34 : 0.8;
+    lowerWindows.material.emissiveIntensity = theme.kind === "vault" ? 0.26 : 0.48;
     g.add(ironwork(shared.unitBox, stone), lowerWindows);
 
     // One instanced batch for the canyon and foundation.
@@ -1144,10 +1214,15 @@ function mount(frame, opts) {
         dummy.position.set(x,top-h*0.68,z);
       } else if (foundation) {
         const edge = Math.floor((i-112)/16), along = ((i-112)%16-7.5);
-        const height = 3.8+rand()*2.8;
-        dummy.position.set(edge%2 ? (edge===1 ? -8.04 : 8.04) : along*0.99,
-          -0.98-height*0.71, edge%2 ? along*0.87 : (edge===0 ? -7.04 : 7.04));
-        dummy.scale.set(2.22,height,2.24);
+        // Anchor irregular shoulders into a continuous, darker rock shelf.
+        // The top remains below the playable lip even at maximum height.
+        const height = 5.6 + rand()*4.5;
+        const shoulder = Math.cos(along*0.83 + edge) * 0.55 + rand()*0.44;
+        const reach = 0.5 + shoulder;
+        const ledgeTop = -0.55 - (1-shoulder)*1.15;
+        dummy.position.set(edge%2 ? (edge===1 ? -1 : 1)*(8.04+reach) : along*0.99,
+          ledgeTop-height*0.67, edge%2 ? along*0.87 : (edge===0 ? -1 : 1)*(7.04+reach));
+        dummy.scale.set(3.2+shoulder,height,3.1+shoulder);
       } else dummy.scale.set(sx, sy, sz);
       dummy.rotation.set(0, rand()*Math.PI*2, 0);
       dummy.updateMatrix();
@@ -2604,6 +2679,7 @@ function mount(frame, opts) {
       entity.x = entity.face?.x ?? point.x;
       entity.z = entity.face?.z ?? point.z;
       if (entity.face) entity.serviceSpot = [entity.x + 0.23, entity.z + 0.86];
+      else if (entity.inspectionFace?.survey) entity.serviceSpot = [point.x - 0.21, point.z - 0.13];
       else entity.serviceSpot = boardingSpot(currentRoomId, name, point);
       entity.group.position.set(point.x, point.y, point.z);
       for (const child of entity.group.children) child.visible = child === entity.labelObject;
@@ -3427,8 +3503,11 @@ function mount(frame, opts) {
 
       let st = agentStates.get(handle);
       const [tx, tz] = reserve(targetEnt, st);
-      const lookX = targetEnt ? targetEnt.x : 0;
-      const lookZ = targetEnt ? targetEnt.z : -1.6;
+      const atGauge = targetEnt?.inspectionFace?.survey &&
+        tx === targetEnt.serviceSpot?.[0] && tz === targetEnt.serviceSpot?.[1];
+      const atDial = atGauge && residentId === "aphelia" && act?.verb === "inspect";
+      const lookX = atGauge ? tx : targetEnt ? targetEnt.x : 0;
+      const lookZ = atGauge ? tz - 1 : targetEnt ? targetEnt.z : -1.6;
       const isFollowed = !!followHandle && followHandle === handle;
       const eqCats = Array.isArray(info.equipped_categories) ? info.equipped_categories : [];
       if (!st) {
@@ -3512,9 +3591,12 @@ function mount(frame, opts) {
         if (reduce) { st.x = tx; st.z = tz; st.yaw = st.tyaw; st.root.position.set(tx, gateHeight(roomId, tx, tz), tz); }
       }
 
+      st.atDial = atDial;
       const tier = isFollowed && frame.clientWidth >= 760 ? "inspection" : "room";
       const modelUrl = residentAsset(residentId, tier);
       if (!residentId || st.residentId !== residentId || live.freshness !== "live") {
+        st.surveyPose?.restore();
+        st.surveyPose = null;
         st.visual?.reset();
         if (st.visual) { st.visual.play("idle"); st.visual.update(0); }
         if (st.propSocket) assetModels.clear(st.propSocket);
@@ -3529,6 +3611,7 @@ function mount(frame, opts) {
       assetModels.set(st.root, modelUrl, visual => {
         st.rig.bodyGroup.visible = !visual;
         st.rig.mechanicalFrame.visible = !visual;
+        st.surveyPose = null;
         st.visual = visual;
         st.propSocket = null;
         st.repairBoot = null;
@@ -3725,6 +3808,15 @@ function mount(frame, opts) {
         if ([subject, shot.target, face, grip].every(point => visibleFrom(point, shot.position)) &&
           !neighbors.some(other => blocksFollowView(subject, shot.position, other) ||
             blocksFollowView(grip, shot.position, other))) return shot;
+      }
+      if (st.atDial) {
+        const dial = new Vector3(st.targetEnt.x, 1.25, st.targetEnt.z + st.targetEnt.inspectionFace.z);
+        const aim = subject.clone().lerp(dial, 0.55);
+        aim.y = 1.03;
+        if (portrait) aim.z -= 0.12;
+        const position = aim.clone().add(new Vector3(3.54, 1.58, 1.12).multiplyScalar(portrait ? 1.28 : 1));
+        if ([subject, dial].every(point => visibleFrom(point, position)) &&
+          !neighbors.some(other => blocksFollowView(subject, position, other))) return { target: aim, position };
       }
       if (workstation) {
         const label = normKey(st.targetEnt.label);
@@ -4133,6 +4225,10 @@ function mount(frame, opts) {
           st.yaw += Math.atan2(Math.sin(st.tyaw - st.yaw), Math.cos(st.tyaw - st.yaw)) * Math.min(1, dt * 5);
         }
         st.root.rotation.y = st.yaw;
+        if (st.surveyPose) {
+          st.surveyPose.restore();
+          st.surveyPose = null;
+        }
         if (st.visual && lastLive?.freshness === "live") {
           if (st.actionRemaining > 0) {
             st.actionRemaining -= dt;
@@ -4153,9 +4249,8 @@ function mount(frame, opts) {
             st.repairBoot = clip === "repair" ? st.visual.root.getObjectByName("mixamorigRightFoot") : null;
             if (st.targetEnt && followHandle === st.handle && !spectatorMoved) {
               const view = agentFocusView(st);
-              if (clip === "repair" && st.targetEnt.face) {
-                // Cut on arrival. Interpolating from the walk camera sweeps
-                // through the arcade and misses the beginning of the repair.
+              if (st.atDial || (clip === "repair" && st.targetEnt.face)) {
+                // Cut on arrival to keep the initial reach in view.
                 tween = null;
                 controls.target.copy(view.target);
                 camera.position.copy(view.position);
@@ -4177,9 +4272,10 @@ function mount(frame, opts) {
           st.visual.play(walking ? "walk" : "idle");
           st.visual.update(dt);
           st.contact = null;
-          if ((st.repairBoot || st.spanner?.parent) && st.actionRemaining > 0) {
+          if ((st.atDial || st.repairBoot || st.spanner?.parent) && st.actionRemaining > 0) {
             // Use the mixer time advanced on this frame, including the first tick.
             const phase = (st.clipDuration - st.actionRemaining + st.firstActionStep) / st.clipDuration;
+            if (st.atDial) st.surveyPose = surveyInspection(st.visual.root, st.targetEnt, phase);
             plantRepairBoot(st.repairBoot, phase);
             if (st.spanner?.parent && st.targetEnt?.face && roomVisual) {
               st.contact = repairContact(st.spanner, st.targetEnt.face, roomVisual.root.scale.z, phase);
@@ -4260,7 +4356,11 @@ function mount(frame, opts) {
         } else if (v.kind === "inspection") {
           const angle = inspectionAngle(v.worker, v.group.position);
           v.group.visible = angle !== null;
-          if (angle !== null && v.face) {
+          if (v.worker.atDial && v.face?.survey) {
+            // This is a transient inspection highlight, never a changed dial reading.
+            v.group.visible = angle !== null && !!v.worker.surveyPose?.contact;
+            if (v.group.visible) v.group.rotation.z = v.worker.surveyPose.sweep * Math.PI;
+          } else if (angle !== null && v.face) {
             v.group.rotation.z = angle;
           } else if (angle !== null) {
             v.group.rotation.y = angle;
@@ -4278,6 +4378,18 @@ function mount(frame, opts) {
     }
 
     const mechanic = agentStates.get(followHandle);
+    // The arcade leaves no room to dolly back. Widen the portrait lens
+    // through the repair instead, keeping the tool and the endplate in view.
+    const working = mechanic?.repairBoot && mechanic.targetEnt?.face && !spectatorMoved;
+    const lens = working && camera.aspect < 1 ? 36 + 13 * Math.min(1, (1 - camera.aspect) * 2) : 36;
+    if (camera.fov !== lens) {
+      camera.fov = reduce || Math.abs(lens - camera.fov) < 0.04
+        ? lens : camera.fov + (lens - camera.fov) * (1 - Math.exp(-dt * 10));
+      camera.updateProjectionMatrix();
+      declutterDirty = true;
+      if (camera.fov !== lens) busy = true;
+    }
+    if (mechanic?.repairBoot) mechanic.rig.ringMat.opacity = working && mechanic.actionRemaining > 0 ? 0.32 : 0.96;
     controls.minDistance = mechanic?.repairBoot && mechanic.targetEnt?.face ? 2.45 : 3.8;
     if (controls.enableDamping) controls.update();
     if (shadowsDirty) {

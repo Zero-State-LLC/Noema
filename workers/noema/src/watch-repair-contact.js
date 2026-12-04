@@ -22,7 +22,7 @@ function aimBone(bone, end, goal) {
 
 // Preserve the clip's elbow plane and wrist pose. Bend only shoulder and elbow,
 // treating the forearm and the authored wrist-to-socket offset as one segment.
-function reach(socket, goal, elbow = socket.parent?.parent) {
+export function reach(socket, goal, elbow = socket.parent?.parent) {
   const shoulder = elbow?.parent;
   if (!elbow?.isBone || !shoulder?.isBone) return false;
   const start = position(shoulder);
