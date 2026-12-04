@@ -166,27 +166,50 @@ function makeInlay() {
 }
 
 function makeSkyTexture() {
-  const c = makeCanvas(256, 256);
+  const c = makeCanvas(2048, 512);
   if (!c) return null;
-  const { canvas, ctx2d } = c;
-  const g = ctx2d.createLinearGradient(0, 0, 0, 256);
-  g.addColorStop(0, "#05080d");
-  g.addColorStop(0.45, "#090f18");
-  g.addColorStop(0.8, "#0e1724");
-  g.addColorStop(1, "#0b0f15");
-  ctx2d.fillStyle = g;
-  ctx2d.fillRect(0, 0, 256, 256);
+  const { canvas, ctx2d: pen } = c;
+  const wash = pen.createLinearGradient(0, 0, 0, 512);
+  for (const [y, tint] of [[0,"#070f22"],[0.38,"#203857"],[0.54,"#945c49"],[0.74,"#172539"],[1,"#111a28"]]) {
+    wash.addColorStop(y, tint);
+  }
+  pen.fillStyle = wash;
+  pen.fillRect(0, 0, 2048, 512);
   const rand = mulberry32(7331);
-  for (let i = 0; i < 140; i++) {
-    const x = rand() * 256;
-    const y = rand() * 170;
-    const b = rand();
-    const a = 0.22 + b * 0.7;
-    ctx2d.fillStyle = b > 0.72
-      ? `rgba(216,236,255,${a.toFixed(2)})`
-      : `rgba(176,198,224,${(a * 0.72).toFixed(2)})`;
-    const sz = b > 0.88 ? 1.6 : 1;
-    ctx2d.fillRect(x, y, sz, sz);
+  for (let i = 0; i < 920; i++) {
+    pen.fillStyle = "rgba(236,230,213," + (0.18 + rand() * 0.62) + ")";
+    pen.fillRect(rand()*2048, rand()*225, 1.15, 1.15);
+  }
+  // Stepped silhouettes wrap at the seam. No additional meshes or rooms.
+  for (let tier = 0; tier < 3; tier++) {
+    const base = 261 + tier*32;
+    pen.fillStyle = ["#30374a","#232c40","#17233a"][tier];
+    pen.beginPath();
+    pen.moveTo(0,base);
+    for (let x = 0; x < 2048;) {
+      const width = 38 + rand()*83;
+      const high = base - 7 - rand()*38;
+      for (let t = 0; t < 1; t += 0.025) {
+        const profile = Math.min(1, t*3.1, (1-t)*3.9);
+        const rise = 0.38*profile + 0.62*Math.floor(profile*4)/4;
+        pen.lineTo(x+t*width, base-(base-high)*rise - rand()*2.5);
+      }
+      x += width;
+    }
+    pen.lineTo(2048,512); pen.lineTo(0,512); pen.fill();
+    // Faint strata and scattered distant lamps below the rim.
+    for (let i=0; i<340; i++) {
+      const x = rand()*2048, y = base+rand()*29;
+      pen.fillStyle = "rgba(110,128,161,0.08)";
+      pen.fillRect(x,y,rand()*14,0.7);
+    }
+    for (let i=0; i<24; i++) {
+      const x=rand()*2048, y=base+rand()*19;
+      for (let j=0; j<4; j++) {
+        pen.fillStyle="rgba(255,190,104,"+(0.22+rand()*0.53)+")";
+        pen.fillRect(x+rand()*19,y+rand()*3,1.3,1.1);
+      }
+    }
   }
   const tex = new CanvasTexture(canvas);
   tex.colorSpace = SRGBColorSpace;
@@ -520,10 +543,10 @@ function mount(frame, opts) {
   const envGroup = new Group();
   if (skyTexture) {
     const sky = new Mesh(
-      new CylinderGeometry(46, 46, 36, 40, 1, true),
+      new CylinderGeometry(82, 82, 112, 64, 1, true),
       new MeshBasicMaterial({ map: skyTexture, side: BackSide, fog: false, depthWrite: false }),
     );
-    sky.position.y = 7;
+    sky.position.y = 0;
     sky.raycast = () => {};
     envGroup.add(sky);
   }
@@ -647,6 +670,7 @@ function mount(frame, opts) {
     sphere: new SphereGeometry(0.5, 14, 10),
     torus: new TorusGeometry(1, 0.08, 10, 32),
     torusThin: new TorusGeometry(1, 0.036, 8, 32),
+    residentRing: new RingGeometry(0.937, 1.0, 56),
     ring: new RingGeometry(0.76, 1.0, 28),
     plane: new PlaneGeometry(1, 1),
     scanCone: new ConeGeometry(1.15, 2.5, 16, 1, true),
@@ -698,6 +722,24 @@ function mount(frame, opts) {
     for (const x of [-6.4,6.4]) {
       addHalo(parent,x,0.047,-5.02,3.65,0xffab44,0.49);
       addLightShaft(parent,x,1.09,-5.02,0.09,1.33,2.16,0xffb550,0.11);
+    }
+    const warm = ["foundry","generator","storage","archive","civic"].includes(kind);
+    const tint = warm ? 0xffa044 : 0x70c8ed;
+    for (const x of [-5,5]) {
+      const open = kind === "outer" || kind === "transit";
+      const height = ["foundry","vault","frontier"].includes(kind) ? 3.15 : 2.59;
+      if (!open) {
+        const bloom = addHalo(parent,x,height+0.82,-5.73,5.4,tint,0.30);
+        if (bloom) bloom.rotation.x = 0;
+        const spill = addHalo(parent,x,0.039,-4.46,5.5,tint,0.26);
+        if (spill) spill.scale.x = 2.9;
+      }
+    }
+    if (kind === "foundry") {
+      const furnace = addHalo(parent,-5.04,0.84,-2.51,3.6,0xff631a,0.61);
+      if (furnace) furnace.rotation.x = 0;
+      const trough = addHalo(parent,-5.04,0.42,-0.78,4.7,0xff812d,0.41);
+      if (trough) trough.scale.x = 1.34;
     }
     if (!["civic","archive","transit"].includes(kind)) return;
     inlayTexture ??= makeInlay();
@@ -833,19 +875,19 @@ function mount(frame, opts) {
   function buildExteriorContext(g, theme) {
     const shelfMat = new MeshStandardMaterial({ color: 0x0b111a, roughness: 0.9, metalness: 0.16 });
     const rimRockMat = applyRimGlow(new MeshStandardMaterial({
-      color: 0x131d2b, vertexColors: true,
+      color: 0x384559, vertexColors: true,
       roughness: 0.86,
       metalness: 0.18,
     }), theme.accent, 0.18, 3.4);
 
-    // Subtle dark volcanic sub-basin ledge extending behind the cutaway shell
-    const ledge = makeBox(ROOM_W + 7.5, 0.22, ROOM_D + 7.5, shelfMat, false);
-    ledge.position.set(-1.6, -1.05, -1.6);
+    // The ledge and outer rock columns support the cutaway without covering exits.
+    const ledge = makeBox(ROOM_W + 0.24, 1.8, ROOM_D + 0.24, shelfMat, false);
+    ledge.position.set(0, -1.37, 0);
     ledge.raycast = () => {};
     g.add(ledge);
 
-    // Instanced distant obsidian canyon crags along North-West rear horizon (1 draw call)
-    const cragCount = 112;
+    // One instanced batch for the canyon and foundation.
+    const cragCount = 176;
     const crags = new InstancedMesh(basaltOutcrop(), rimRockMat, cragCount);
     const dummy = new Object3D();
     const rand = mulberry32(hashHandle(theme.kind) ^ 0x51a7);
@@ -856,9 +898,17 @@ function mount(frame, opts) {
       const sx = 1.2 + rand() * 2.4;
       const sy = 1.2 + rand() * 2.5 + (side ? -rz - 11 : -rx - 12) * 0.98;
       const sz = 1.2 + rand() * 2.2;
-      dummy.position.set(rx, -1.1 + sy * 0.36, rz);
-      dummy.rotation.set((rand() - 0.5) * 0.28, rand() * Math.PI * 2, (rand() - 0.5) * 0.28);
-      dummy.scale.set(sx, sy, sz);
+      // Keep even the tallest outcrop below the deck on a reverse orbit.
+      dummy.position.set(rx, -0.55 - sy * (0.75 + rand()*0.48), rz);
+      const foundation = i >= 112;
+      if (foundation) {
+        const edge = Math.floor((i-112)/16), along = ((i-112)%16-7.5);
+        const height = 3.8+rand()*2.8;
+        dummy.position.set(edge%2 ? (edge===1 ? -7.47 : 7.47) : along*0.99,
+          -0.38-height*0.71, edge%2 ? along*0.87 : (edge===0 ? -6.52 : 6.52));
+        dummy.scale.set(1.86,height,1.84);
+      } else dummy.scale.set(sx, sy, sz);
+      dummy.rotation.set(0, rand()*Math.PI*2, 0);
       dummy.updateMatrix();
       crags.setMatrixAt(i, dummy.matrix);
       crags.setColorAt(i, new Color(rand() > 0.45 ? 0xcddfff : 0xffc49b).multiplyScalar(0.48 + rand() * 1.48));
@@ -1115,7 +1165,7 @@ function mount(frame, opts) {
 
     // Instanced structural fasteners & grounded exterior basalt horizon context (Pass 4B)
     addInstancedHardware(g, brassMat);
-    buildExteriorContext(g, theme);
+
     g.add(...districtCornice(theme.kind, shared.unitBox, buttressMat, conduitGlow));
 
     // State-reactive Pressure Band: glowing amber recessed wall heat vents & floor warning louvers
@@ -2464,12 +2514,12 @@ function mount(frame, opts) {
     const ringMat = new MeshBasicMaterial({
       color: accent,
       transparent: true,
-      opacity: isFollowed ? 0.95 : 0.62,
-      blending: AdditiveBlending,
+      opacity: isFollowed ? 0.86 : 0.62,
+      toneMapped: false,
       depthWrite: false,
       side: DoubleSide,
     });
-    const groundRing = new Mesh(shared.ring, ringMat);
+    const groundRing = new Mesh(shared.residentRing, ringMat);
     groundRing.rotation.x = -Math.PI / 2;
     groundRing.position.y = markerHeight(roomTheme(currentRoomId).kind);
     groundRing.scale.setScalar(isFollowed ? 0.66 : 0.54);
@@ -3807,7 +3857,7 @@ function mount(frame, opts) {
       shadowsDirty = false;
     }
     // Portrait framing moves the camera back. Keep the same optical depth at the deck.
-    scene.fog.density = 0.011 * Math.min(1, 28 / camera.position.distanceTo(controls.target));
+    scene.fog.density = (currentRoomId === "room.foundry-corridor" ? 0.014 : 0.011) * Math.min(1, 28 / camera.position.distanceTo(controls.target));
     renderer.render(scene, camera);
     labels.render(scene, camera);
     if (declutterDirty || tween) {
@@ -3872,14 +3922,14 @@ function mount(frame, opts) {
       // Reuse the existing light budget. Reset all overrides when leaving the Foundry.
       const forge = roomId === "room.foundry-corridor";
       sun.intensity = forge ? 1.08 : 2.75;
-      hemi.intensity = forge ? 0.76 : 0.98;
-      rim.intensity = forge ? 1.22 : 0.87;
-      scene.fog.density = forge ? 0.023 : 0.011;
+      hemi.intensity = forge ? 1.12 : 1.03;
+      rim.intensity = forge ? 1.68 : 1.06;
+
       hearth.position.set(...(forge ? [-5.04, 1.18, -2.48] : [0, 3.4, -1.6]));
-      coveBounce.position.set(...(forge ? [4.12, 2.45, -1.1] : [-5.4, 3.6, -4.8]));
-      coveBounce.intensity = forge ? 12.5 : 5.4;
+      coveBounce.position.set(...(forge ? [3.08, 3.75, 0.2] : [-5.4, 3.6, -4.8]));
+      coveBounce.intensity = forge ? 7.3 : 7.8;
       fillLight.position.set(...(forge ? [-1.1, 3.6, 2.2] : [4.5, 2.8, 3.5]));
-      fillLight.intensity = forge ? 6.4 : 3.35;
+      fillLight.intensity = forge ? 6.6 : 3.35;
       if (forge) {
         if (bands.scar !== "deep") fillLight.color.setHex(0xffcb91);
         hearth.color.setHex(bands.pressure === "high" ? 0xff5814 : 0xff862e);
@@ -3888,6 +3938,7 @@ function mount(frame, opts) {
       }
       const fallbackShell = new Group();
       roomGroup.add(fallbackShell);
+      buildExteriorContext(roomGroup, theme);
       buildCutawayShell(fallbackShell, theme, bands);
       buildRoomCenterpiece(fallbackShell, theme);
       authoredShell = fallbackShell;
