@@ -170,7 +170,7 @@ body:has(.watch-stage[data-mode="3d"]) .wrap{width:min(88rem,calc(100% - 2*var(-
 #watch-stage3d[hidden],#watch-stage3d [hidden]{display:none!important}
 body.is-low-noise #watch-stage3d{display:none!important}
 .stage3d-frame{
-  position:relative;height:clamp(420px,calc(100vh - 220px),780px);overflow:hidden;
+  position:relative;height:clamp(420px,calc(100vh - 304px),780px);overflow:hidden;
   background:var(--void);
   border:1px solid color-mix(in srgb,var(--line-hot) 56%,var(--line));
   border-radius:var(--r-lg,12px);

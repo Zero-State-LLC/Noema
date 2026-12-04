@@ -212,6 +212,27 @@ function makeSkyTexture() {
       }
     }
   }
+  // Low terraces in the basin come into view below the cutaway horizon.
+  for (const [row, base] of [356,397,449].entries()) {
+    const haze = pen.createLinearGradient(0,base-44,0,base+18);
+    haze.addColorStop(0,"rgba(171,104,79,0)");
+    haze.addColorStop(1,"rgba(171,104,79,0.27)");
+    pen.fillStyle = haze;
+    pen.fillRect(0,base-44,2048,62);
+    for (let x=0; x<2048;) {
+      const w=8+Math.floor(rand()*36), top=base-Math.floor(rand()*23);
+      pen.fillStyle=["#212d42","#182339","#111b2b"][row];
+      pen.fillRect(x,top,w+1,512-top);
+      pen.fillRect(x+2,top-3,w-4,4);
+      if (rand()<0.43) {
+        pen.fillRect(x+3,top-11,3,10);
+        pen.fillStyle="rgba(255,181,99,0.62)";
+        pen.fillRect(x+4,top-12,1,1);
+        for(let k=3;k<w-1;k+=4) if(rand()<0.7) pen.fillRect(x+k,top+2,1.5,2);
+      }
+      x+=w;
+    }
+  }
   const tex = new CanvasTexture(canvas);
   tex.colorSpace = SRGBColorSpace;
   return tex;
@@ -1038,7 +1059,7 @@ function mount(frame, opts) {
    * Anchors every room in Perihelion Reach's dark volcanic basin without ever implying unpublished rooms.
    */
   function buildExteriorContext(g, theme) {
-    const shelfMat = new MeshStandardMaterial({ color: 0x0b111a, roughness: 0.9, metalness: 0.16 });
+    const shelfMat = new MeshStandardMaterial({ color: 0x283245, roughness: 0.9, metalness: 0.16 });
     const rimRockMat = applyRimGlow(new MeshStandardMaterial({
       color: 0x384559, vertexColors: true,
       roughness: 0.86,
@@ -1069,9 +1090,9 @@ function mount(frame, opts) {
       if (foundation) {
         const edge = Math.floor((i-112)/16), along = ((i-112)%16-7.5);
         const height = 3.8+rand()*2.8;
-        dummy.position.set(edge%2 ? (edge===1 ? -7.47 : 7.47) : along*0.99,
-          -0.38-height*0.71, edge%2 ? along*0.87 : (edge===0 ? -6.52 : 6.52));
-        dummy.scale.set(1.86,height,1.84);
+        dummy.position.set(edge%2 ? (edge===1 ? -8.04 : 8.04) : along*0.99,
+          -0.38-height*0.71, edge%2 ? along*0.87 : (edge===0 ? -7.04 : 7.04));
+        dummy.scale.set(2.22,height,2.24);
       } else dummy.scale.set(sx, sy, sz);
       dummy.rotation.set(0, rand()*Math.PI*2, 0);
       dummy.updateMatrix();
@@ -2154,13 +2175,16 @@ function mount(frame, opts) {
         btn.dataset.exitRoomId = ex.to_room_id;
         const dirSpan = document.createElement("span");
         dirSpan.className = "room3d-portal-dir";
-        dirSpan.textContent = dirShort(ex.direction);
+        const direction = dirShort(ex.direction);
+        const destination = ex.to_room_name || ex.to_room_id;
+        dirSpan.textContent = list.length > 1
+          ? direction + " · " + destination.split(" ")[0] : direction;
         const destSpan = document.createElement("span");
         destSpan.className = "room3d-portal-dest";
         destSpan.textContent = ` → ${ex.to_room_name || ex.to_room_id}`;
         btn.append(dirSpan, destSpan);
         btn.title = `Step ${ex.direction} into ${ex.to_room_name || ex.to_room_id}`;
-        btn.setAttribute("aria-label", dirSpan.textContent + destSpan.textContent);
+        btn.setAttribute("aria-label", direction + destSpan.textContent);
         btn.addEventListener("click", (ev) => {
           ev.stopPropagation();
           onNavigateRoom(ex.to_room_id);
@@ -3579,13 +3603,19 @@ function mount(frame, opts) {
         cameraRay.set(pos, ray.normalize());
         return cameraRay.intersectObject(authoredRoom, true).length === 0;
       };
+      // The camera target is between resident and workstation. An arcade
+      // can clear both the target and torso but conceal the active jaw.
+      const face = st.targetEnt?.face?.clone();
+      if (face) face.z += 0.17 * roomVisual.root.scale.z + 0.012;
+      const grip = face?.clone().add(new Vector3(0.10, -0.10, 0.16));
       let fallback;
       const neighbors = [...agentStates.values()].filter(other => other !== st);
-      for (const yaw of workstation ? [1.72, 2.1, 2.42, -2.1, -2.42, -1.72, 1.3, -1.3] : [0.53, -0.53, 0.95, -0.95, 1.5, -1.5, 2.1, -2.1]) {
+      for (const yaw of workstation ? [1.72, 2.1, 2.42, -2.1, -2.55, -2.42, -1.72, 1.3, -1.3] : [0.53, -0.53, 0.95, -0.95, 1.5, -1.5, 2.1, -2.1]) {
         const candidate = offset.clone().applyAxisAngle(up, st.tyaw + yaw);
         const position = target.clone().add(candidate);
         if (!visibleFrom(subject, position)) continue;
         if (workstation && !visibleFrom(target, position)) continue;
+        if (face && (!visibleFrom(face, position) || !visibleFrom(grip, position))) continue;
         fallback ??= position;
         if (!neighbors.some(other => blocksFollowView(subject, position, other) ||
           (workstation && blocksFollowView(target, position, other)))) return { target, position };

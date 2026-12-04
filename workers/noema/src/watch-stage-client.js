@@ -2778,6 +2778,8 @@ function mount(frame, opts) {
     // Gently shift azimuth from -0.35 toward -0.24 (+0.11 rad around Y)
     offset.applyAxisAngle(UP, 0.11);
     offset.y *= 0.73;
+    // Leave vertical clearance for the southern terrace on wide screens.
+    if (camera.aspect > 1) offset.multiplyScalar(1 + Math.min(0.14, (camera.aspect - 1) * 0.34));
     const halfH = Math.atan(Math.tan((camera.fov * Math.PI) / 360) * camera.aspect);
     const need = (model.radius * (camera.aspect < 1 ? 1.09 : 0.99)) / Math.tan(halfH);
     const lim = stageCameraLimits(model.radius);
