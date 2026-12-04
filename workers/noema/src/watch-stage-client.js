@@ -598,7 +598,7 @@ function mount(frame, opts) {
   scene.add(environment);
 
   // Chiaroscuro lighting: warm grazing key + midnight hemisphere + steel-cyan rim + localized lantern hearth
-  const hemi = new HemisphereLight(0x9bb6d4, 0x101824, 1.38);
+  const hemi = new HemisphereLight(0xa9c9fa, 0x352139, 1.74);
   scene.add(hemi);
   const sun = new DirectionalLight(0xffdfb9, 2.45);
   sun.position.set(-14, 17, 11);
@@ -632,6 +632,7 @@ function mount(frame, opts) {
 
   // Shared primitive geometry pool (reused across all plinths, landmarks, conduits, and drones)
   const shared = {
+    basalt: new CylinderGeometry(0.78, 1, 1, 6),
     subBase: new BoxGeometry(PLATE + 0.30, 0.14, PLATE + 0.30),
     collar: new BoxGeometry(PLATE + 0.12, 0.07, PLATE + 0.12),
     plate: new BoxGeometry(PLATE, 0.22, PLATE),
@@ -1266,6 +1267,7 @@ function mount(frame, opts) {
     renderer.setSize(w, h, false);
     labels.setSize(w, h);
     camera.aspect = w / h;
+    camera.fov = Math.min(59, Math.max(38, 36 / camera.aspect));
     camera.updateProjectionMatrix();
     if (framed && !spectatorMoved && !tween && atDefaultTarget()) {
       const v = defaultView();
@@ -1501,6 +1503,10 @@ function mount(frame, opts) {
       const base = el.getBoundingClientRect();
       if (base.width <= 0 || base.height <= 0) continue;
       const isName = el.classList.contains("stage3d-nameplate");
+      if (isName && Number(el.dataset.priority) < 26 && camera.position.distanceTo(controls.target) > model.radius * 1.28 && el.dataset.handle !== hoveredHandle && el.dataset.siteId !== ctx.followRoomId && el.dataset.siteId !== ctx.selectedId) {
+        el.classList.add("is-tucked");
+        continue;
+      }
       const maxShift = isName ? 112 : 76;
       let [ox, oy] = clampOffset(base, 0, 0, maxShift);
       let box = { left: base.left + ox, right: base.right + ox, top: base.top + oy, bottom: base.bottom + oy };
@@ -1988,13 +1994,57 @@ function mount(frame, opts) {
   function siteGroup(site, isSunken, allSites, activity) {
     const g = new Group();
     g.userData.siteId = site.id;
-    const baseElev = isSunken ? SUNKEN_Y : 0;
+    const heights = { "room.relay-quarter": 1.28, "room.foundry-corridor": 1.02,
+      "room.civic-exchange": 0.73, "room.transit-ring": 0.54, "room.storage-district": 0.43,
+      "room.generator-hall": 0.74, "room.outer-works": 0.45, "room.frontier-gate": 0.32 };
+    const baseElev = isSunken ? SUNKEN_Y : heights[site.id] || 0;
     g.userData.baseY = baseElev;
     g.userData.isSunken = !!isSunken;
     const partial = site.certainty === "partial" || site.certainty === "unknown";
     const liftY = site.selected ? 0.14 : 0;
 
     if (isSunken) addSubterraneanPit(g);
+    // The lower tier meets the basin floor. Leave an opening at each cardinal landing.
+    if (!partial && districtAsset(site.id, "overview")) {
+      if (!isSunken) {
+        const rng = mulberry32(8401 + Math.round(431 * site.x + 101 * site.z));
+        const columns = new InstancedMesh(shared.basalt,
+          new MeshStandardMaterial({ roughness: 0.91, flatShading: true }), 96);
+        const transform = new Object3D();
+        const tint = new Color();
+        let count = 0;
+        for (let side = 0; side < 4; side++) {
+          for (let tier = 0; tier < 2; tier++) {
+            for (let j = 0; j < 12; j++) {
+              const along = (j - 5.5) * 0.32;
+              const outer = 1.55 + tier * 0.33 + rng() * 0.2;
+              const height = (baseElev + 0.44) * (tier ? 0.28 + rng()*0.36 : 0.71 + rng()*0.26);
+              const r = 0.22 + rng() * 0.19;
+              const sign = side < 2 ? -1 : 1;
+              transform.position.set(side%2 ? along : outer*sign, height/2 - baseElev - 0.22, side%2 ? outer*sign : along);
+              transform.rotation.set(0, rng()*0.5, (rng()-0.5)*0.13);
+              transform.scale.set(r,height,r*1.1);
+              transform.updateMatrix();
+              columns.setMatrixAt(count, transform.matrix);
+              columns.setColorAt(count++,tint.setHex([0x393444,0x51434a,0x444052,0x483937,0x353442][Math.floor(rng()*5)]));
+            }
+          }
+        }
+        columns.receiveShadow = true;
+        columns.raycast = () => {};
+        g.add(columns);
+      }
+      const posts = [], lights = [];
+      for (const x of [-1.54,-0.47,0.47,1.54]) for (const z of [-1.42,1.42]) {
+        posts.push([x,0.51,z,0.05,0.39,0.05,0x9c683a]);
+        lights.push([x,0.73,z,0.09,0.13,0.09,0xffbc6b]);
+      }
+      g.add(ironwork(shared.unitBox, posts));
+      const lamps = ironwork(shared.unitBox, lights);
+      lamps.material.emissive.setHex(0xffa848);
+      lamps.material.emissiveIntensity = 3;
+      g.add(lamps);
+    }
 
     // Grounded dark contact shadow directly under the architectural plinth
     if (haloTexture) {
@@ -2266,7 +2316,12 @@ function mount(frame, opts) {
     if (!partial) assetModels.set(authoredLandmark, districtAsset(site.id, "overview"), visual => {
       fallbackLandmark.visible = !visual;
       if (!visual) return;
-      visual.root.scale.setScalar(0.25);
+      visual.root.scale.set(0.395, 0.51, 0.395);
+      visual.root.traverse(node => {
+        if (!node.isMesh) return;
+        node.castShadow = node.receiveShadow = true;
+        if (node.material?.emissiveMap || node.material?.emissive?.getHex()) node.material.emissiveIntensity = 2.4;
+      });
       visual.root.userData.watchDistrict = site.id;
       setSitePick(visual.root, site.id);
       shadowsDirty = true;
@@ -2332,7 +2387,7 @@ function mount(frame, opts) {
     const yaw = Math.atan2(dx, dz);
 
     const bedMat = new MeshStandardMaterial({
-      color: 0x1b2531,
+      color: 0x89674c,
       roughness: 0.56,
       metalness: 0.58,
       transparent: route.dashed,
@@ -2368,11 +2423,35 @@ function mount(frame, opts) {
       seg.rotation.y = syaw;
       seg.rotation.x = pitch;
 
-      const bed = makeBox(0.36, 0.052, slen, bedMat, false);
+      const bed = makeBox(0.51, 0.092, slen, bedMat, false);
       bed.receiveShadow = true;
       bed.position.y = -0.05;
       seg.add(bed);
       seg.add(ironwork(shared.unitBox, conduitRails(slen)));
+      if (!dashed && slen > 3.6) {
+        const span = slen - 3.1;
+        const rails = [], lamps = [];
+        for (const side of [-0.26, 0.26]) {
+          rails.push([side, 0.14, 0, 0.04, 0.035, span, 0xdeaa61]);
+          const bays = Math.max(2, Math.ceil(span / 0.95));
+          for (let j = 0; j <= bays; j++) {
+            const z = (j / bays - 0.5) * span;
+            rails.push([side, 0.04, z, 0.045, 0.26, 0.045, 0xa37745]);
+            if (j % 2 === 0) lamps.push([side, 0.22, z, 0.066, 0.105, 0.066, 0xffda83]);
+          }
+          for (let j = 0; j < 18; j++) {
+            const u = (j + 0.5) / 18;
+            const depth = 0.14 + 0.66 * (2*u - 1)**2;
+            rails.push([side, -depth, (u - 0.5)*span, 0.08, 0.11, span/17, 0xba854f]);
+            if (j % 3 === 0) rails.push([side, -depth/2, (u - 0.5)*span, 0.042, depth, 0.05, 0x83654c]);
+          }
+        }
+        seg.add(ironwork(shared.unitBox, rails));
+        const bulbs = ironwork(shared.unitBox, lamps);
+        bulbs.material.emissive.setHex(0xffa130);
+        bulbs.material.emissiveIntensity = 2.55;
+        seg.add(bulbs);
+      }
 
       if (dashed) {
         const count = Math.max(3, Math.floor(slen / 0.55));
@@ -2391,7 +2470,7 @@ function mount(frame, opts) {
     };
 
     const dy = to.y - from.y;
-    if (Math.abs(dy) > 0.12 && len > 2.2) {
+    if (Math.min(from.y, to.y) < 0 && Math.abs(dy) > 0.12 && len > 2.2) {
       // Surface-to-subterranean transition: level surface span + illuminated vertical lift pylon at pit rim + angled descent ramp
       const hi = from.y >= to.y ? from : to;
       const lo = from.y >= to.y ? to : from;
@@ -2621,12 +2700,13 @@ function mount(frame, opts) {
   // for Archive / Frontier Gate and a clean corridor between Foundry Corridor and Generator Hall.
   function defaultView() {
     const v = stageDefaultView(model.radius);
-    const target = new Vector3(v.target[0], v.target[1] - 0.14, v.target[2] + 0.58);
+    const target = new Vector3(v.target[0], v.target[1] + 0.64, v.target[2] + 0.58);
     const offset = new Vector3(...v.position).multiplyScalar(0.87);
     // Gently shift azimuth from -0.35 toward -0.24 (+0.11 rad around Y)
     offset.applyAxisAngle(UP, 0.11);
+    offset.y *= 0.73;
     const halfH = Math.atan(Math.tan((camera.fov * Math.PI) / 360) * camera.aspect);
-    const need = (model.radius * 0.96) / Math.tan(halfH);
+    const need = (model.radius * (camera.aspect < 1 ? 1.09 : 0.99)) / Math.tan(halfH);
     const lim = stageCameraLimits(model.radius);
     offset.setLength(Math.min(lim.maxDistance, Math.max(offset.length(), need)));
     return { target, position: target.clone().add(offset) };
@@ -3094,7 +3174,8 @@ function mount(frame, opts) {
           const a = groups.get(r.from);
           const b = groups.get(r.to);
           if (!a || !b) continue;
-          const grp = routeLine(r, a.position, b.position);
+          const landing = site => site.position.clone().add(new Vector3(0, 0.32, 0));
+          const grp = routeLine(r, landing(a), landing(b));
           world.add(grp);
           const mats = [];
           const seen = new Set();
