@@ -1,0 +1,111 @@
+{
+  "id": "m05",
+  "resident": "cantor",
+  "source": "Fleet/cantor/rig.glb",
+  "sourceSha256": "fa3b553eb6bc5a488cbee712511b4e9fd78a1ce9b24745395682ea330f7488d0",
+  "blender": "4.3.2",
+  "heightMeters": 1.9038,
+  "sourceFloorMeters": -0.0,
+  "axes": {
+    "up": "+Y",
+    "forward": "+Z",
+    "unit": "meter"
+  },
+  "locomotionSpeedMetersPerSecond": {
+    "walk": 0.806,
+    "run": 1.765,
+    "carry_walk": 0.529
+  },
+  "signature": "address",
+  "signaturePhases": {
+    "prepare": [
+      0,
+      0.27
+    ],
+    "contactAndActive": [
+      0.27,
+      0.73
+    ],
+    "recover": [
+      0.73,
+      1
+    ]
+  },
+  "sockets": {
+    "hand_left": "mixamorig:LeftHand",
+    "hand_right": "mixamorig:RightHand",
+    "tool_grip": "mixamorig:RightHand",
+    "belt": "mixamorig:Hips",
+    "back": "mixamorig:Spine2",
+    "head": "mixamorig:Head",
+    "carry": "mixamorig:Spine"
+  },
+  "tiers": {
+    "inspection": {
+      "file": "inspection.glb",
+      "triangles": 30000,
+      "meshPrimitives": 1,
+      "bytes": 4146368,
+      "joints": 28,
+      "sha256": "1b8624d96300fd0d15372afd7d932ef2101f3a018d359b6a39ed53a8bf5cbbe0",
+      "clips": {
+        "idle": 3,
+        "walk": 1,
+        "run": 0.667,
+        "start_walk": 1,
+        "stop_walk": 1,
+        "stairs": 1,
+        "turn": 1,
+        "observe": 2.5,
+        "point": 2,
+        "exchange": 2.5,
+        "carry_walk": 1.25,
+        "address": 4
+      }
+    },
+    "room": {
+      "file": "room.glb",
+      "triangles": 14000,
+      "meshPrimitives": 1,
+      "bytes": 1986980,
+      "joints": 28,
+      "sha256": "47bcbdb369ba96316b8bdc4397d6d13a51c693cb7d452cb15bda1c40d12c8049",
+      "clips": {
+        "idle": 3,
+        "walk": 1,
+        "run": 0.667,
+        "start_walk": 1,
+        "stop_walk": 1,
+        "stairs": 1,
+        "turn": 1,
+        "observe": 2.5,
+        "point": 2,
+        "exchange": 2.5,
+        "carry_walk": 1.25,
+        "address": 4
+      }
+    },
+    "overview": {
+      "file": "overview.glb",
+      "triangles": 2200,
+      "meshPrimitives": 1,
+      "bytes": 736708,
+      "joints": 28,
+      "sha256": "2ed6fd036e8c044ad896a37261c96d93b9af86d84e2aafa8f607d7bd8cc86f57",
+      "clips": {
+        "idle": 3,
+        "walk": 1,
+        "run": 0.667,
+        "start_walk": 1,
+        "stop_walk": 1,
+        "stairs": 1,
+        "turn": 1,
+        "observe": 2.5,
+        "point": 2,
+        "exchange": 2.5,
+        "carry_walk": 1.25,
+        "address": 4
+      }
+    }
+  }
+}

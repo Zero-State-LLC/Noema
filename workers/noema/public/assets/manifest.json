@@ -1,0 +1,1061 @@
+{
+  "version": 1,
+  "units": "meters",
+  "up": "Y",
+  "assets": [
+    {
+      "path": "assets/props/cargo.glb",
+      "sha256": "cb00d3e9cea1c91d39d90411fc9f035a695a6228a382df57dc0ea14f92ba75d1",
+      "bytes": 65448,
+      "triangles": 920,
+      "meshes": 6,
+      "materials": 3,
+      "images": 0,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/props/charter.glb",
+      "sha256": "0e65b6c11f76a6f3a3204bf7a8bc1a81fbd5efb047609ae3873d3797963efaba",
+      "bytes": 185960,
+      "triangles": 2852,
+      "meshes": 15,
+      "materials": 4,
+      "images": 0,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/props/ledger.glb",
+      "sha256": "bc0dbf65a7ec6b64d6eb50ad35887958e0e528ac01516314d7a5040f1d3a23d4",
+      "bytes": 83880,
+      "triangles": 1004,
+      "meshes": 21,
+      "materials": 4,
+      "images": 0,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/props/resonator.glb",
+      "sha256": "4a777bfd04d4a544780795140196a3e83fa2a9e94e6f253695ca5ef1aca5c3f0",
+      "bytes": 100780,
+      "triangles": 3788,
+      "meshes": 5,
+      "materials": 2,
+      "images": 0,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/props/spanner.glb",
+      "sha256": "87128307cbe63aca2ee7da8f989bbd3333793e7dcb26a03a4b25c335106350dc",
+      "bytes": 167016,
+      "triangles": 3240,
+      "meshes": 7,
+      "materials": 3,
+      "images": 0,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/props/telescope.glb",
+      "sha256": "c3834af1bc35a24af70467de7f2260cbc9f82145654671b66fffc7a6301338ad",
+      "bytes": 189912,
+      "triangles": 3040,
+      "meshes": 8,
+      "materials": 4,
+      "images": 0,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/residents/aphelia/inspection.glb",
+      "sha256": "2994d22758c8ce94aae06f514eef2adacd8e3c0efaa67d339f59f8af3a3bd88a",
+      "bytes": 4112492,
+      "triangles": 30000,
+      "meshes": 1,
+      "materials": 1,
+      "images": 3,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "start_walk",
+        "stop_walk",
+        "stairs",
+        "turn",
+        "observe",
+        "point",
+        "exchange",
+        "carry_walk",
+        "review_charter"
+      ],
+      "bones": [
+        28
+      ],
+      "extensions": [
+        "EXT_texture_webp"
+      ],
+      "review": "pending"
+    },
+    {
+      "path": "assets/residents/aphelia/overview.glb",
+      "sha256": "0764479a64df329d330f7fbeae3c0853f15262566cab900e301dee672c564019",
+      "bytes": 732764,
+      "triangles": 2200,
+      "meshes": 1,
+      "materials": 1,
+      "images": 3,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "start_walk",
+        "stop_walk",
+        "stairs",
+        "turn",
+        "observe",
+        "point",
+        "exchange",
+        "carry_walk",
+        "review_charter"
+      ],
+      "bones": [
+        28
+      ],
+      "extensions": [
+        "EXT_texture_webp"
+      ],
+      "review": "pending"
+    },
+    {
+      "path": "assets/residents/aphelia/room.glb",
+      "sha256": "223219fb9627ed7e846b329291771ee55e6ec884c51a0c90ff76e0d33949c781",
+      "bytes": 1978604,
+      "triangles": 14000,
+      "meshes": 1,
+      "materials": 1,
+      "images": 3,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "start_walk",
+        "stop_walk",
+        "stairs",
+        "turn",
+        "observe",
+        "point",
+        "exchange",
+        "carry_walk",
+        "review_charter"
+      ],
+      "bones": [
+        28
+      ],
+      "extensions": [
+        "EXT_texture_webp"
+      ],
+      "review": "pending"
+    },
+    {
+      "path": "assets/residents/cantor/inspection.glb",
+      "sha256": "1b8624d96300fd0d15372afd7d932ef2101f3a018d359b6a39ed53a8bf5cbbe0",
+      "bytes": 4146368,
+      "triangles": 30000,
+      "meshes": 1,
+      "materials": 1,
+      "images": 3,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "start_walk",
+        "stop_walk",
+        "stairs",
+        "turn",
+        "observe",
+        "point",
+        "exchange",
+        "carry_walk",
+        "address"
+      ],
+      "bones": [
+        28
+      ],
+      "extensions": [
+        "EXT_texture_webp"
+      ],
+      "review": "pending"
+    },
+    {
+      "path": "assets/residents/cantor/overview.glb",
+      "sha256": "2ed6fd036e8c044ad896a37261c96d93b9af86d84e2aafa8f607d7bd8cc86f57",
+      "bytes": 736708,
+      "triangles": 2200,
+      "meshes": 1,
+      "materials": 1,
+      "images": 3,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "start_walk",
+        "stop_walk",
+        "stairs",
+        "turn",
+        "observe",
+        "point",
+        "exchange",
+        "carry_walk",
+        "address"
+      ],
+      "bones": [
+        28
+      ],
+      "extensions": [
+        "EXT_texture_webp"
+      ],
+      "review": "pending"
+    },
+    {
+      "path": "assets/residents/cantor/room.glb",
+      "sha256": "47bcbdb369ba96316b8bdc4397d6d13a51c693cb7d452cb15bda1c40d12c8049",
+      "bytes": 1986980,
+      "triangles": 14000,
+      "meshes": 1,
+      "materials": 1,
+      "images": 3,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "start_walk",
+        "stop_walk",
+        "stairs",
+        "turn",
+        "observe",
+        "point",
+        "exchange",
+        "carry_walk",
+        "address"
+      ],
+      "bones": [
+        28
+      ],
+      "extensions": [
+        "EXT_texture_webp"
+      ],
+      "review": "pending"
+    },
+    {
+      "path": "assets/residents/perigee/inspection.glb",
+      "sha256": "4ba547e94daf9e592b91bd45f98054c0ce10d5e32fd200473aaad0754b605116",
+      "bytes": 4293228,
+      "triangles": 30000,
+      "meshes": 1,
+      "materials": 1,
+      "images": 3,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "start_walk",
+        "stop_walk",
+        "stairs",
+        "turn",
+        "observe",
+        "point",
+        "exchange",
+        "carry_walk",
+        "survey"
+      ],
+      "bones": [
+        28
+      ],
+      "extensions": [
+        "EXT_texture_webp"
+      ],
+      "review": "pending"
+    },
+    {
+      "path": "assets/residents/perigee/overview.glb",
+      "sha256": "7ecd5ae8afd97812660a7ee39c52561ddb3f449f87df82c28e5aee84e3c158bc",
+      "bytes": 749532,
+      "triangles": 2200,
+      "meshes": 1,
+      "materials": 1,
+      "images": 3,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "start_walk",
+        "stop_walk",
+        "stairs",
+        "turn",
+        "observe",
+        "point",
+        "exchange",
+        "carry_walk",
+        "survey"
+      ],
+      "bones": [
+        28
+      ],
+      "extensions": [
+        "EXT_texture_webp"
+      ],
+      "review": "pending"
+    },
+    {
+      "path": "assets/residents/perigee/room.glb",
+      "sha256": "8819c1b2b630618bd493ec6058ebdb4944bbd66fa80222a1426bbe5579aa4f2b",
+      "bytes": 2012088,
+      "triangles": 14000,
+      "meshes": 1,
+      "materials": 1,
+      "images": 3,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "start_walk",
+        "stop_walk",
+        "stairs",
+        "turn",
+        "observe",
+        "point",
+        "exchange",
+        "carry_walk",
+        "survey"
+      ],
+      "bones": [
+        28
+      ],
+      "extensions": [
+        "EXT_texture_webp"
+      ],
+      "review": "pending"
+    },
+    {
+      "path": "assets/residents/rivet/inspection.glb",
+      "sha256": "53f261091043699a3e3805ba415f33a2c7f9acec622c325573577f5d7d2b7b3c",
+      "bytes": 4306888,
+      "triangles": 30000,
+      "meshes": 1,
+      "materials": 1,
+      "images": 3,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "start_walk",
+        "stop_walk",
+        "stairs",
+        "turn",
+        "observe",
+        "point",
+        "exchange",
+        "carry_walk",
+        "repair"
+      ],
+      "bones": [
+        28
+      ],
+      "extensions": [
+        "EXT_texture_webp"
+      ],
+      "review": "pending"
+    },
+    {
+      "path": "assets/residents/rivet/overview.glb",
+      "sha256": "ad4abc17dfc9762b76415ac9f881367f6241e4dc11339476f1de1f6a779b7440",
+      "bytes": 753696,
+      "triangles": 2200,
+      "meshes": 1,
+      "materials": 1,
+      "images": 3,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "start_walk",
+        "stop_walk",
+        "stairs",
+        "turn",
+        "observe",
+        "point",
+        "exchange",
+        "carry_walk",
+        "repair"
+      ],
+      "bones": [
+        28
+      ],
+      "extensions": [
+        "EXT_texture_webp"
+      ],
+      "review": "pending"
+    },
+    {
+      "path": "assets/residents/rivet/room.glb",
+      "sha256": "bbc8f98ceecb8d82edb22b82bcc12d378a724ace46c439a7ba0f889857088876",
+      "bytes": 1988308,
+      "triangles": 14000,
+      "meshes": 1,
+      "materials": 1,
+      "images": 3,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "start_walk",
+        "stop_walk",
+        "stairs",
+        "turn",
+        "observe",
+        "point",
+        "exchange",
+        "carry_walk",
+        "repair"
+      ],
+      "bones": [
+        28
+      ],
+      "extensions": [
+        "EXT_texture_webp"
+      ],
+      "review": "pending"
+    },
+    {
+      "path": "assets/residents/tallow/inspection.glb",
+      "sha256": "42b06e73aa70c680ecce1eed0f2d7d799e7c07d595b64414b509a6ae123f265f",
+      "bytes": 4601812,
+      "triangles": 30000,
+      "meshes": 1,
+      "materials": 1,
+      "images": 3,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "start_walk",
+        "stop_walk",
+        "stairs",
+        "turn",
+        "observe",
+        "point",
+        "exchange",
+        "carry_walk",
+        "move_cargo"
+      ],
+      "bones": [
+        28
+      ],
+      "extensions": [
+        "EXT_texture_webp"
+      ],
+      "review": "pending"
+    },
+    {
+      "path": "assets/residents/tallow/overview.glb",
+      "sha256": "d12b46147de3ffc8702e550bd36c075da9dc318d2e70f181854c6437e2387948",
+      "bytes": 787660,
+      "triangles": 2200,
+      "meshes": 1,
+      "materials": 1,
+      "images": 3,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "start_walk",
+        "stop_walk",
+        "stairs",
+        "turn",
+        "observe",
+        "point",
+        "exchange",
+        "carry_walk",
+        "move_cargo"
+      ],
+      "bones": [
+        28
+      ],
+      "extensions": [
+        "EXT_texture_webp"
+      ],
+      "review": "pending"
+    },
+    {
+      "path": "assets/residents/tallow/room.glb",
+      "sha256": "6d100d78fa1f1a1b5d56e352098ed102f17cfe39e67b9b0e3cf35a1dcce5121c",
+      "bytes": 2098052,
+      "triangles": 14000,
+      "meshes": 1,
+      "materials": 1,
+      "images": 3,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "start_walk",
+        "stop_walk",
+        "stairs",
+        "turn",
+        "observe",
+        "point",
+        "exchange",
+        "carry_walk",
+        "move_cargo"
+      ],
+      "bones": [
+        28
+      ],
+      "extensions": [
+        "EXT_texture_webp"
+      ],
+      "review": "pending"
+    },
+    {
+      "path": "assets/residents/vellum/inspection.glb",
+      "sha256": "f6a1acc5ef9a861cb5307b79afc484c17292779cdf2151466102c30215f4fb0b",
+      "bytes": 4277400,
+      "triangles": 30000,
+      "meshes": 1,
+      "materials": 1,
+      "images": 3,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "start_walk",
+        "stop_walk",
+        "stairs",
+        "turn",
+        "observe",
+        "point",
+        "exchange",
+        "carry_walk",
+        "record_ledger"
+      ],
+      "bones": [
+        28
+      ],
+      "extensions": [
+        "EXT_texture_webp"
+      ],
+      "review": "pending"
+    },
+    {
+      "path": "assets/residents/vellum/overview.glb",
+      "sha256": "98e8b3106cde67f00b5a35c5d2f2c9219923f14f1bf19aff0e93ad78b22d86df",
+      "bytes": 759444,
+      "triangles": 2200,
+      "meshes": 1,
+      "materials": 1,
+      "images": 3,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "start_walk",
+        "stop_walk",
+        "stairs",
+        "turn",
+        "observe",
+        "point",
+        "exchange",
+        "carry_walk",
+        "record_ledger"
+      ],
+      "bones": [
+        28
+      ],
+      "extensions": [
+        "EXT_texture_webp"
+      ],
+      "review": "pending"
+    },
+    {
+      "path": "assets/residents/vellum/room.glb",
+      "sha256": "b29a1d38ca545c5ee19047fd62f1b643cff6cc86661112b24ffdb3578315362b",
+      "bytes": 2071404,
+      "triangles": 13999,
+      "meshes": 1,
+      "materials": 1,
+      "images": 3,
+      "clips": [
+        "idle",
+        "walk",
+        "run",
+        "start_walk",
+        "stop_walk",
+        "stairs",
+        "turn",
+        "observe",
+        "point",
+        "exchange",
+        "carry_walk",
+        "record_ledger"
+      ],
+      "bones": [
+        28
+      ],
+      "extensions": [
+        "EXT_texture_webp"
+      ],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/architecture-kit.glb",
+      "sha256": "feff53b9eb638b733416669d7a36c8f996e43e169ba9feb7c3ed131f45fd84ba",
+      "bytes": 276600,
+      "triangles": 2632,
+      "meshes": 9,
+      "materials": 9,
+      "images": 16,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/archive-overview.glb",
+      "sha256": "c86257ee669dc9a381310492ac7e9a0913f18925fa46cd02b6cac4d8ac6cf78e",
+      "bytes": 783796,
+      "triangles": 12304,
+      "meshes": 6,
+      "materials": 6,
+      "images": 10,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/archive-room.glb",
+      "sha256": "8176c45af7a5d7c4a4ad12620fce3899817464600254ee263dca5a5451394dd1",
+      "bytes": 1484252,
+      "triangles": 18132,
+      "meshes": 14,
+      "materials": 14,
+      "images": 24,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/civic-exchange-overview.glb",
+      "sha256": "bd3272c5171ab95b840c5c05712cdf11e68be458295fda937ccb33be95b639a9",
+      "bytes": 874112,
+      "triangles": 12976,
+      "meshes": 10,
+      "materials": 10,
+      "images": 18,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/civic-exchange-room.glb",
+      "sha256": "6c7689226e12b1d5e9845db039ccf1ba160b5c49ece3bed3ec1935154c4df3ef",
+      "bytes": 1285860,
+      "triangles": 15672,
+      "meshes": 13,
+      "materials": 13,
+      "images": 22,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/foundry-corridor-overview.glb",
+      "sha256": "b5e5630cfc9f8d7aa769819c3e0bf53c78f3cd046b7a98c6bae0b62ce9a64b68",
+      "bytes": 552636,
+      "triangles": 9312,
+      "meshes": 9,
+      "materials": 9,
+      "images": 14,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/foundry-corridor-room.glb",
+      "sha256": "2dfc0ea831e2ea5a43064e565dbffad5155818d1f3487612747a0392a4e37d2f",
+      "bytes": 1416040,
+      "triangles": 19228,
+      "meshes": 18,
+      "materials": 14,
+      "images": 22,
+      "clips": [
+        "Operate Dynamo"
+      ],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/foundry-machinery.glb",
+      "sha256": "345a1713a18dffc0ac0371c216f7cd7cc3865f2dc3c9490a453425c660b7a47e",
+      "bytes": 727540,
+      "triangles": 9608,
+      "meshes": 16,
+      "materials": 12,
+      "images": 22,
+      "clips": [
+        "Operate Dynamo"
+      ],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/frontier-gate-overview.glb",
+      "sha256": "ac0ec0920e0b7949cbb120a9961cd463a4617253e0e46cc1519d075697f2c160",
+      "bytes": 431572,
+      "triangles": 7004,
+      "meshes": 7,
+      "materials": 7,
+      "images": 12,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/frontier-gate-room.glb",
+      "sha256": "bb8c4fd13c9e555fb472d7fd81ffd5157f5d479824250137389e0efa7939c793",
+      "bytes": 1144560,
+      "triangles": 14196,
+      "meshes": 13,
+      "materials": 13,
+      "images": 22,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/generator-hall-overview.glb",
+      "sha256": "3d72774d5fc9b2b2f3295cac7d700cfb9febc186d5a264bdd9a60b1d43973857",
+      "bytes": 673008,
+      "triangles": 10232,
+      "meshes": 9,
+      "materials": 9,
+      "images": 16,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/generator-hall-room.glb",
+      "sha256": "10fddd02480d08db9625696111099993b1a605220768082b6c14338e2494a3cb",
+      "bytes": 1303928,
+      "triangles": 18360,
+      "meshes": 16,
+      "materials": 12,
+      "images": 20,
+      "clips": [
+        "Operate Turbine 01",
+        "Operate Turbine 02"
+      ],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/infrastructure-vault-overview.glb",
+      "sha256": "66461c1cd0d7e3d508a307dc12f0ba078262ab5a4db5d86c87b003169247f0dc",
+      "bytes": 487856,
+      "triangles": 7548,
+      "meshes": 8,
+      "materials": 8,
+      "images": 14,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/infrastructure-vault-room.glb",
+      "sha256": "e61cf496a5be54e4a7bc8efc94d0701160017166a125f3203e2ba5659911fec1",
+      "bytes": 1327568,
+      "triangles": 17012,
+      "meshes": 12,
+      "materials": 12,
+      "images": 20,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/material-library.glb",
+      "sha256": "268833bafc92a9e6e2ba8b4cde8340a6ed054b629ee8a45c310342868b874e9f",
+      "bytes": 456804,
+      "triangles": 5920,
+      "meshes": 20,
+      "materials": 20,
+      "images": 34,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/outer-works-overview.glb",
+      "sha256": "d3143322d18c7e6b221cd9edf21b00bd29b63960cf52d7e75f358c6329b4016a",
+      "bytes": 384176,
+      "triangles": 5688,
+      "meshes": 7,
+      "materials": 7,
+      "images": 14,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/outer-works-room.glb",
+      "sha256": "db7fde13254ec9fa4de9a0a2a2b0f39d004613e7e9891161b88fc80c3370d0f5",
+      "bytes": 785772,
+      "triangles": 8900,
+      "meshes": 12,
+      "materials": 12,
+      "images": 20,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/relay-quarter-overview.glb",
+      "sha256": "ab783f9a1c60f613613cac44208fc32dc0f1781e587972b71f568a5589015298",
+      "bytes": 629656,
+      "triangles": 9340,
+      "meshes": 10,
+      "materials": 10,
+      "images": 18,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/relay-quarter-room.glb",
+      "sha256": "780760959be2264976831971cb6af1cd00f0041014e52c796d8567fe6dd77d59",
+      "bytes": 1238220,
+      "triangles": 16120,
+      "meshes": 13,
+      "materials": 13,
+      "images": 22,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/storage-district-overview.glb",
+      "sha256": "e8b9340ef05534908f9522149957f1112d9be25a18872d0f9c639da54138159d",
+      "bytes": 575776,
+      "triangles": 8592,
+      "meshes": 7,
+      "materials": 7,
+      "images": 12,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/storage-district-room.glb",
+      "sha256": "9d900f201402978331d6c74241a7639501574b5e6ec8f8ed8e165a97b82e0070",
+      "bytes": 1330580,
+      "triangles": 16368,
+      "meshes": 11,
+      "materials": 11,
+      "images": 18,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/terrain-abutment.glb",
+      "sha256": "3086210d5cef3da4a0a768879e96b70777d8617c9ff5c0aa429daa628657536c",
+      "bytes": 51212,
+      "triangles": 264,
+      "meshes": 2,
+      "materials": 2,
+      "images": 4,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/terrain-bridge.glb",
+      "sha256": "cc8159515e678b76b3a33f31f5d46b098945c4d84b60565a067ac59f6566ff70",
+      "bytes": 204484,
+      "triangles": 2252,
+      "meshes": 3,
+      "materials": 3,
+      "images": 6,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/terrain-cliff-concave.glb",
+      "sha256": "39268a677ab86bff5396f0420995231538a4ab2e48ddd8fd4622556d122491e8",
+      "bytes": 82164,
+      "triangles": 1224,
+      "meshes": 2,
+      "materials": 2,
+      "images": 4,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/terrain-cliff-convex.glb",
+      "sha256": "8424eb0cf5755e49c4dfa584b71c971d23db13ff4b1a889757e67a61eb88a4f7",
+      "bytes": 82164,
+      "triangles": 1224,
+      "meshes": 2,
+      "materials": 2,
+      "images": 4,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/terrain-cliff-straight.glb",
+      "sha256": "c5741b07b1d34b75c8b8a515a6fe759ce816731e63432e4359a27360e5ed6bf5",
+      "bytes": 82164,
+      "triangles": 1224,
+      "meshes": 2,
+      "materials": 2,
+      "images": 4,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/terrain-mesa.glb",
+      "sha256": "9d8806e47767a3bc9d809b9d14e36c084c0aeb6c9d4f1303b72bc0909618d528",
+      "bytes": 205608,
+      "triangles": 4056,
+      "meshes": 2,
+      "materials": 2,
+      "images": 4,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/terrain-slope.glb",
+      "sha256": "a37379fe33ce7cee3bf763b679bdc6b195276191b77eb0b518c10d35270346f1",
+      "bytes": 143500,
+      "triangles": 2484,
+      "meshes": 2,
+      "materials": 2,
+      "images": 4,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/terrain-spire.glb",
+      "sha256": "12300205f20312a393559bdd0307e2afbc2de0a93c4b89422fc00eb0d19c0957",
+      "bytes": 87528,
+      "triangles": 1328,
+      "meshes": 2,
+      "materials": 2,
+      "images": 4,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/terrain-stepped-ledge.glb",
+      "sha256": "b5437bede6433ee38c6c1e8bbaf780826df86cdfb16d198c46e01de7b1bfaaf1",
+      "bytes": 82164,
+      "triangles": 1224,
+      "meshes": 2,
+      "materials": 2,
+      "images": 4,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/terrain-switchback.glb",
+      "sha256": "3bc0624deab3c1beba726f392cea63bbe2b1760f7eb55f4ddf6d4e745d513e55",
+      "bytes": 143500,
+      "triangles": 2484,
+      "meshes": 2,
+      "materials": 2,
+      "images": 4,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/transit-ring-overview.glb",
+      "sha256": "93a013dba9e8861acb3299524bf6d0a10db4fdb26e45ca9fe5bce6aa0719922b",
+      "bytes": 504472,
+      "triangles": 7676,
+      "meshes": 8,
+      "materials": 8,
+      "images": 12,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    },
+    {
+      "path": "assets/world/transit-ring-room.glb",
+      "sha256": "a024fbdbecbf90eb537734553b4f11a84df98ed1145635b4ed4764fc04a1a4ec",
+      "bytes": 960600,
+      "triangles": 11940,
+      "meshes": 11,
+      "materials": 11,
+      "images": 18,
+      "clips": [],
+      "bones": [],
+      "extensions": [],
+      "review": "pending"
+    }
+  ]
+}

@@ -1,0 +1,2223 @@
+{
+  "schemaVersion": 1,
+  "blender": "4.3.2",
+  "topologySha256": "fa5daadad28b031a795f03efe719c73c104e575ad93e02791a0353ca8df7747b",
+  "assets": [
+    {
+      "id": "civic-exchange-overview",
+      "classification": "overview",
+      "runtime": "runtime/civic-exchange-overview.glb",
+      "source": "source/civic-exchange-overview.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -5.03803,
+          -3.50424,
+          -4.39012
+        ],
+        [
+          5.03223,
+          4.18,
+          4.36845
+        ]
+      ],
+      "bytes": 874112,
+      "sha256": "bd3272c5171ab95b840c5c05712cdf11e68be458295fda937ccb33be95b639a9",
+      "drawPrimitives": 10,
+      "triangles": 12976,
+      "materials": [
+        "Basalt",
+        "Slate",
+        "Petrol teal enamel",
+        "Aged brass",
+        "Amber glass",
+        "Oxidized copper",
+        "Ivory ceramic",
+        "Embroidered fabric",
+        "Cast iron",
+        "Polished brass"
+      ],
+      "animations": [],
+      "anchors": [],
+      "roomId": "room.civic-exchange",
+      "exits": {
+        "north": "room.relay-quarter",
+        "east": "room.transit-ring",
+        "west": "room.storage-district",
+        "down": "room.archive"
+      },
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "civic-exchange-room",
+      "classification": "room",
+      "runtime": "runtime/civic-exchange-room.glb",
+      "source": "source/civic-exchange-room.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -6.04,
+          -0.37,
+          -4.96289
+        ],
+        [
+          6.04,
+          2.924,
+          4.85
+        ]
+      ],
+      "bytes": 1285860,
+      "sha256": "6c7689226e12b1d5e9845db039ccf1ba160b5c49ece3bed3ec1935154c4df3ef",
+      "drawPrimitives": 13,
+      "triangles": 15672,
+      "materials": [
+        "Basalt",
+        "Blued iron",
+        "Slate",
+        "Cast iron",
+        "Brushed steel",
+        "Aged brass",
+        "Amber glass",
+        "Emissive optics",
+        "Petrol teal enamel",
+        "Ivory ceramic",
+        "Embroidered fabric",
+        "Weathered wood",
+        "Polished brass"
+      ],
+      "animations": [],
+      "anchors": [
+        {
+          "name": "exit:north",
+          "position": [
+            0,
+            0,
+            -4.730000019073486
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.relay-quarter"
+        },
+        {
+          "name": "exit:east",
+          "position": [
+            5.840000152587891,
+            0,
+            0
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.transit-ring"
+        },
+        {
+          "name": "exit:west",
+          "position": [
+            -5.840000152587891,
+            0,
+            0
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.storage-district"
+        },
+        {
+          "name": "exit:down",
+          "position": [
+            3.5199999809265137,
+            0,
+            3.319999933242798
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.archive"
+        },
+        {
+          "name": "workstation:exchange",
+          "position": [
+            -3.9700000286102295,
+            0,
+            -1.5800000429153442
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:stall",
+          "position": [
+            3.9700000286102295,
+            0,
+            -1.5800000429153442
+          ],
+          "semantic": "inspection anchor"
+        }
+      ],
+      "roomId": "room.civic-exchange",
+      "exits": {
+        "north": "room.relay-quarter",
+        "east": "room.transit-ring",
+        "west": "room.storage-district",
+        "down": "room.archive"
+      },
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "relay-quarter-overview",
+      "classification": "overview",
+      "runtime": "runtime/relay-quarter-overview.glb",
+      "source": "source/relay-quarter-overview.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -5.03803,
+          -3.50424,
+          -4.39012
+        ],
+        [
+          5.03223,
+          6.04,
+          4.36845
+        ]
+      ],
+      "bytes": 629656,
+      "sha256": "ab783f9a1c60f613613cac44208fc32dc0f1781e587972b71f568a5589015298",
+      "drawPrimitives": 10,
+      "triangles": 9340,
+      "materials": [
+        "Basalt",
+        "Slate",
+        "Petrol teal enamel",
+        "Aged brass",
+        "Cast iron",
+        "Amber glass",
+        "Oxidized copper",
+        "Blued iron",
+        "Copper windings",
+        "Ivory ceramic"
+      ],
+      "animations": [],
+      "anchors": [],
+      "roomId": "room.relay-quarter",
+      "exits": {
+        "south": "room.civic-exchange",
+        "down": "room.infrastructure-vault",
+        "east": "room.generator-hall"
+      },
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "relay-quarter-room",
+      "classification": "room",
+      "runtime": "runtime/relay-quarter-room.glb",
+      "source": "source/relay-quarter-room.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -5.95,
+          -0.37,
+          -4.85
+        ],
+        [
+          6.04,
+          4.07,
+          4.93
+        ]
+      ],
+      "bytes": 1238220,
+      "sha256": "780760959be2264976831971cb6af1cd00f0041014e52c796d8567fe6dd77d59",
+      "drawPrimitives": 13,
+      "triangles": 16120,
+      "materials": [
+        "Basalt",
+        "Blued iron",
+        "Slate",
+        "Cast iron",
+        "Brushed steel",
+        "Aged brass",
+        "Amber glass",
+        "Emissive optics",
+        "Oxidized copper",
+        "Copper windings",
+        "Weathered wood",
+        "Petrol teal enamel",
+        "Ivory ceramic"
+      ],
+      "animations": [],
+      "anchors": [
+        {
+          "name": "exit:south",
+          "position": [
+            0,
+            0,
+            4.730000019073486
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.civic-exchange"
+        },
+        {
+          "name": "exit:down",
+          "position": [
+            3.5199999809265137,
+            0,
+            3.319999933242798
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.infrastructure-vault"
+        },
+        {
+          "name": "exit:east",
+          "position": [
+            5.840000152587891,
+            0,
+            0
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.generator-hall"
+        },
+        {
+          "name": "workstation:console:-3.85",
+          "position": [
+            -3.8499999046325684,
+            0,
+            -1.159999966621399
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:console:3.85",
+          "position": [
+            3.8499999046325684,
+            0,
+            -1.159999966621399
+          ],
+          "semantic": "inspection anchor"
+        }
+      ],
+      "roomId": "room.relay-quarter",
+      "exits": {
+        "south": "room.civic-exchange",
+        "down": "room.infrastructure-vault",
+        "east": "room.generator-hall"
+      },
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "foundry-corridor-overview",
+      "classification": "overview",
+      "runtime": "runtime/foundry-corridor-overview.glb",
+      "source": "source/foundry-corridor-overview.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -5.03803,
+          -3.50424,
+          -4.39012
+        ],
+        [
+          5.03223,
+          5.256,
+          4.36845
+        ]
+      ],
+      "bytes": 552636,
+      "sha256": "b5e5630cfc9f8d7aa769819c3e0bf53c78f3cd046b7a98c6bae0b62ce9a64b68",
+      "drawPrimitives": 9,
+      "triangles": 9312,
+      "materials": [
+        "Basalt",
+        "Slate",
+        "Refractory brick",
+        "Aged brass",
+        "Cast iron",
+        "Amber glass",
+        "Blued iron",
+        "Molten metal",
+        "Copper windings"
+      ],
+      "animations": [],
+      "anchors": [],
+      "roomId": "room.foundry-corridor",
+      "exits": {
+        "south": "room.transit-ring",
+        "west": "room.generator-hall"
+      },
+      "review": "EXPORTED",
+      "reference": "Brass Automatons in the Foundry-2.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "foundry-corridor-room",
+      "classification": "room",
+      "runtime": "runtime/foundry-corridor-room.glb",
+      "source": "source/foundry-corridor-room.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -6.04,
+          -0.37,
+          -4.85
+        ],
+        [
+          5.95,
+          3.786,
+          4.93
+        ]
+      ],
+      "bytes": 1416040,
+      "sha256": "2dfc0ea831e2ea5a43064e565dbffad5155818d1f3487612747a0392a4e37d2f",
+      "drawPrimitives": 18,
+      "triangles": 19228,
+      "materials": [
+        "Aged brass",
+        "Cast iron",
+        "Basalt",
+        "Blued iron",
+        "Slate",
+        "Brushed steel",
+        "Amber glass",
+        "Emissive optics",
+        "Refractory brick",
+        "Molten metal",
+        "Ivory ceramic",
+        "Petrol teal enamel",
+        "Copper windings",
+        "Weathered wood"
+      ],
+      "animations": [
+        "Operate Dynamo"
+      ],
+      "anchors": [
+        {
+          "name": "exit:south",
+          "position": [
+            0,
+            0,
+            4.730000019073486
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.transit-ring"
+        },
+        {
+          "name": "exit:west",
+          "position": [
+            -5.840000152587891,
+            0,
+            0
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.generator-hall"
+        },
+        {
+          "name": "workstation:smelter",
+          "position": [
+            -3.8499999046325684,
+            0,
+            -1.2899999618530273
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "mechanism:Gantry trolley",
+          "position": [
+            -3.299999952316284,
+            3.380000114440918,
+            -2.4700000286102295
+          ],
+          "semantic": "trolley axis"
+        },
+        {
+          "name": "mechanism:Dynamo",
+          "position": [
+            3.380000114440918,
+            1.1100000143051147,
+            -1.7599999904632568
+          ],
+          "semantic": "flywheel pivot"
+        },
+        {
+          "name": "workstation:Dynamo",
+          "position": [
+            3.380000114440918,
+            0,
+            -1.25
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:bench",
+          "position": [
+            3.9000000953674316,
+            0,
+            3.2799999713897705
+          ],
+          "semantic": "inspection anchor"
+        }
+      ],
+      "roomId": "room.foundry-corridor",
+      "exits": {
+        "south": "room.transit-ring",
+        "west": "room.generator-hall"
+      },
+      "review": "EXPORTED",
+      "reference": "Brass Automatons in the Foundry-2.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "transit-ring-overview",
+      "classification": "overview",
+      "runtime": "runtime/transit-ring-overview.glb",
+      "source": "source/transit-ring-overview.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -5.03803,
+          -3.50424,
+          -4.39012
+        ],
+        [
+          5.03223,
+          4.28,
+          4.36845
+        ]
+      ],
+      "bytes": 504472,
+      "sha256": "93a013dba9e8861acb3299524bf6d0a10db4fdb26e45ca9fe5bce6aa0719922b",
+      "drawPrimitives": 8,
+      "triangles": 7676,
+      "materials": [
+        "Basalt",
+        "Slate",
+        "Blued iron",
+        "Aged brass",
+        "Emissive optics",
+        "Brushed steel",
+        "Cast iron",
+        "Amber glass"
+      ],
+      "animations": [],
+      "anchors": [],
+      "roomId": "room.transit-ring",
+      "exits": {
+        "west": "room.civic-exchange",
+        "north": "room.foundry-corridor",
+        "east": "room.outer-works",
+        "south": "room.frontier-gate"
+      },
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "transit-ring-room",
+      "classification": "room",
+      "runtime": "runtime/transit-ring-room.glb",
+      "source": "source/transit-ring-room.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -6.04,
+          -0.37,
+          -4.93
+        ],
+        [
+          6.04,
+          2.92,
+          4.93
+        ]
+      ],
+      "bytes": 960600,
+      "sha256": "a024fbdbecbf90eb537734553b4f11a84df98ed1145635b4ed4764fc04a1a4ec",
+      "drawPrimitives": 11,
+      "triangles": 11940,
+      "materials": [
+        "Basalt",
+        "Blued iron",
+        "Slate",
+        "Cast iron",
+        "Brushed steel",
+        "Aged brass",
+        "Amber glass",
+        "Emissive optics",
+        "Weathered wood",
+        "Petrol teal enamel",
+        "Polished brass"
+      ],
+      "animations": [],
+      "anchors": [
+        {
+          "name": "exit:west",
+          "position": [
+            -5.840000152587891,
+            0,
+            0
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.civic-exchange"
+        },
+        {
+          "name": "exit:north",
+          "position": [
+            0,
+            0,
+            -4.730000019073486
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.foundry-corridor"
+        },
+        {
+          "name": "exit:east",
+          "position": [
+            5.840000152587891,
+            0,
+            0
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.outer-works"
+        },
+        {
+          "name": "exit:south",
+          "position": [
+            0,
+            0,
+            4.730000019073486
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.frontier-gate"
+        },
+        {
+          "name": "workstation:transit:-1",
+          "position": [
+            -3.680000066757202,
+            0.5199999809265137,
+            -1.5700000524520874
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:transit:1",
+          "position": [
+            3.680000066757202,
+            0.5199999809265137,
+            -1.5700000524520874
+          ],
+          "semantic": "inspection anchor"
+        }
+      ],
+      "roomId": "room.transit-ring",
+      "exits": {
+        "west": "room.civic-exchange",
+        "north": "room.foundry-corridor",
+        "east": "room.outer-works",
+        "south": "room.frontier-gate"
+      },
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "infrastructure-vault-overview",
+      "classification": "overview",
+      "runtime": "runtime/infrastructure-vault-overview.glb",
+      "source": "source/infrastructure-vault-overview.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -5.03803,
+          -3.50424,
+          -4.39012
+        ],
+        [
+          5.03223,
+          2.41,
+          4.36845
+        ]
+      ],
+      "bytes": 487856,
+      "sha256": "66461c1cd0d7e3d508a307dc12f0ba078262ab5a4db5d86c87b003169247f0dc",
+      "drawPrimitives": 8,
+      "triangles": 7548,
+      "materials": [
+        "Basalt",
+        "Slate",
+        "Aged brass",
+        "Cast iron",
+        "Amber glass",
+        "Blued iron",
+        "Petrol teal enamel",
+        "Copper windings"
+      ],
+      "animations": [],
+      "anchors": [],
+      "roomId": "room.infrastructure-vault",
+      "exits": {
+        "up": "room.relay-quarter",
+        "south": "room.storage-district"
+      },
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "infrastructure-vault-room",
+      "classification": "room",
+      "runtime": "runtime/infrastructure-vault-room.glb",
+      "source": "source/infrastructure-vault-room.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -5.95,
+          -0.37,
+          -4.85
+        ],
+        [
+          5.95,
+          3.087,
+          4.93
+        ]
+      ],
+      "bytes": 1327568,
+      "sha256": "e61cf496a5be54e4a7bc8efc94d0701160017166a125f3203e2ba5659911fec1",
+      "drawPrimitives": 12,
+      "triangles": 17012,
+      "materials": [
+        "Basalt",
+        "Blued iron",
+        "Slate",
+        "Cast iron",
+        "Brushed steel",
+        "Aged brass",
+        "Amber glass",
+        "Emissive optics",
+        "Petrol teal enamel",
+        "Ivory ceramic",
+        "Oxidized copper",
+        "Weathered wood"
+      ],
+      "animations": [],
+      "anchors": [
+        {
+          "name": "exit:up",
+          "position": [
+            -3.5199999809265137,
+            0,
+            3.319999933242798
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.relay-quarter"
+        },
+        {
+          "name": "exit:south",
+          "position": [
+            0,
+            0,
+            4.730000019073486
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.storage-district"
+        },
+        {
+          "name": "workstation:pressure",
+          "position": [
+            3.740000009536743,
+            0,
+            -1.100000023841858
+          ],
+          "semantic": "inspection anchor"
+        }
+      ],
+      "roomId": "room.infrastructure-vault",
+      "exits": {
+        "up": "room.relay-quarter",
+        "south": "room.storage-district"
+      },
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "archive-overview",
+      "classification": "overview",
+      "runtime": "runtime/archive-overview.glb",
+      "source": "source/archive-overview.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -5.03803,
+          -3.50424,
+          -4.39012
+        ],
+        [
+          5.03223,
+          4.56,
+          4.36845
+        ]
+      ],
+      "bytes": 783796,
+      "sha256": "c86257ee669dc9a381310492ac7e9a0913f18925fa46cd02b6cac4d8ac6cf78e",
+      "drawPrimitives": 6,
+      "triangles": 12304,
+      "materials": [
+        "Basalt",
+        "Slate",
+        "Ivory ceramic",
+        "Aged brass",
+        "Emissive optics",
+        "Oxidized copper"
+      ],
+      "animations": [],
+      "anchors": [],
+      "roomId": "room.archive",
+      "exits": {
+        "up": "room.civic-exchange"
+      },
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "archive-room",
+      "classification": "room",
+      "runtime": "runtime/archive-room.glb",
+      "source": "source/archive-room.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -5.95,
+          -0.37,
+          -4.85
+        ],
+        [
+          5.95,
+          3.27,
+          4.85
+        ]
+      ],
+      "bytes": 1484252,
+      "sha256": "8176c45af7a5d7c4a4ad12620fce3899817464600254ee263dca5a5451394dd1",
+      "drawPrimitives": 14,
+      "triangles": 18132,
+      "materials": [
+        "Basalt",
+        "Blued iron",
+        "Slate",
+        "Cast iron",
+        "Brushed steel",
+        "Aged brass",
+        "Amber glass",
+        "Emissive optics",
+        "Oxidized copper",
+        "Weathered wood",
+        "Embroidered fabric",
+        "Petrol teal enamel",
+        "Ivory ceramic",
+        "Copper windings"
+      ],
+      "animations": [],
+      "anchors": [
+        {
+          "name": "exit:up",
+          "position": [
+            -3.5199999809265137,
+            0,
+            3.319999933242798
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.civic-exchange"
+        },
+        {
+          "name": "workstation:ledger:-3.98",
+          "position": [
+            -3.9800000190734863,
+            0,
+            -0.9100000262260437
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:ledger:3.98",
+          "position": [
+            3.9800000190734863,
+            0,
+            -0.9100000262260437
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:armillary",
+          "position": [
+            0,
+            0,
+            -2.0299999713897705
+          ],
+          "semantic": "inspection anchor"
+        }
+      ],
+      "roomId": "room.archive",
+      "exits": {
+        "up": "room.civic-exchange"
+      },
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "outer-works-overview",
+      "classification": "overview",
+      "runtime": "runtime/outer-works-overview.glb",
+      "source": "source/outer-works-overview.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -5.03803,
+          -3.50424,
+          -4.39012
+        ],
+        [
+          5.03223,
+          5.18989,
+          4.36845
+        ]
+      ],
+      "bytes": 384176,
+      "sha256": "d3143322d18c7e6b221cd9edf21b00bd29b63960cf52d7e75f358c6329b4016a",
+      "drawPrimitives": 7,
+      "triangles": 5688,
+      "materials": [
+        "Basalt",
+        "Slate",
+        "Cast iron",
+        "Aged brass",
+        "Copper windings",
+        "Blued iron",
+        "Weathered wood"
+      ],
+      "animations": [],
+      "anchors": [],
+      "roomId": "room.outer-works",
+      "exits": {
+        "west": "room.transit-ring",
+        "south": "room.frontier-gate"
+      },
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "outer-works-room",
+      "classification": "room",
+      "runtime": "runtime/outer-works-room.glb",
+      "source": "source/outer-works-room.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -6.04,
+          -0.37,
+          -4.85
+        ],
+        [
+          5.95,
+          3.67,
+          4.93
+        ]
+      ],
+      "bytes": 785772,
+      "sha256": "db7fde13254ec9fa4de9a0a2a2b0f39d004613e7e9891161b88fc80c3370d0f5",
+      "drawPrimitives": 12,
+      "triangles": 8900,
+      "materials": [
+        "Basalt",
+        "Blued iron",
+        "Slate",
+        "Cast iron",
+        "Brushed steel",
+        "Aged brass",
+        "Amber glass",
+        "Emissive optics",
+        "Copper windings",
+        "Petrol teal enamel",
+        "Weathered wood",
+        "Ivory ceramic"
+      ],
+      "animations": [],
+      "anchors": [
+        {
+          "name": "exit:west",
+          "position": [
+            -5.840000152587891,
+            0,
+            0
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.transit-ring"
+        },
+        {
+          "name": "exit:south",
+          "position": [
+            0,
+            0,
+            4.730000019073486
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.frontier-gate"
+        },
+        {
+          "name": "workstation:survey",
+          "position": [
+            3.5199999809265137,
+            0,
+            3.140000104904175
+          ],
+          "semantic": "inspection anchor"
+        }
+      ],
+      "roomId": "room.outer-works",
+      "exits": {
+        "west": "room.transit-ring",
+        "south": "room.frontier-gate"
+      },
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "storage-district-overview",
+      "classification": "overview",
+      "runtime": "runtime/storage-district-overview.glb",
+      "source": "source/storage-district-overview.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -5.03803,
+          -3.50424,
+          -4.39012
+        ],
+        [
+          5.03223,
+          2.965,
+          4.36845
+        ]
+      ],
+      "bytes": 575776,
+      "sha256": "e8b9340ef05534908f9522149957f1112d9be25a18872d0f9c639da54138159d",
+      "drawPrimitives": 7,
+      "triangles": 8592,
+      "materials": [
+        "Basalt",
+        "Slate",
+        "Weathered wood",
+        "Aged brass",
+        "Cast iron",
+        "Amber glass",
+        "Petrol teal enamel"
+      ],
+      "animations": [],
+      "anchors": [],
+      "roomId": "room.storage-district",
+      "exits": {
+        "east": "room.civic-exchange",
+        "north": "room.infrastructure-vault"
+      },
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "storage-district-room",
+      "classification": "room",
+      "runtime": "runtime/storage-district-room.glb",
+      "source": "source/storage-district-room.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -5.95,
+          -0.37,
+          -4.93
+        ],
+        [
+          6.04,
+          2.73,
+          4.85
+        ]
+      ],
+      "bytes": 1330580,
+      "sha256": "9d900f201402978331d6c74241a7639501574b5e6ec8f8ed8e165a97b82e0070",
+      "drawPrimitives": 11,
+      "triangles": 16368,
+      "materials": [
+        "Basalt",
+        "Blued iron",
+        "Slate",
+        "Cast iron",
+        "Brushed steel",
+        "Aged brass",
+        "Amber glass",
+        "Emissive optics",
+        "Weathered wood",
+        "Petrol teal enamel",
+        "Polished brass"
+      ],
+      "animations": [],
+      "anchors": [
+        {
+          "name": "exit:east",
+          "position": [
+            5.840000152587891,
+            0,
+            0
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.civic-exchange"
+        },
+        {
+          "name": "exit:north",
+          "position": [
+            0,
+            0,
+            -4.730000019073486
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.infrastructure-vault"
+        },
+        {
+          "name": "workstation:dispatch",
+          "position": [
+            0,
+            0,
+            -2.299999952316284
+          ],
+          "semantic": "inspection anchor"
+        }
+      ],
+      "roomId": "room.storage-district",
+      "exits": {
+        "east": "room.civic-exchange",
+        "north": "room.infrastructure-vault"
+      },
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "generator-hall-overview",
+      "classification": "overview",
+      "runtime": "runtime/generator-hall-overview.glb",
+      "source": "source/generator-hall-overview.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -5.03803,
+          -3.50424,
+          -4.39012
+        ],
+        [
+          5.03223,
+          3.56,
+          4.36845
+        ]
+      ],
+      "bytes": 673008,
+      "sha256": "3d72774d5fc9b2b2f3295cac7d700cfb9febc186d5a264bdd9a60b1d43973857",
+      "drawPrimitives": 9,
+      "triangles": 10232,
+      "materials": [
+        "Basalt",
+        "Slate",
+        "Petrol teal enamel",
+        "Aged brass",
+        "Cast iron",
+        "Amber glass",
+        "Blued iron",
+        "Oxidized copper",
+        "Copper windings"
+      ],
+      "animations": [],
+      "anchors": [],
+      "roomId": "room.generator-hall",
+      "exits": {
+        "west": "room.relay-quarter",
+        "east": "room.foundry-corridor"
+      },
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "generator-hall-room",
+      "classification": "room",
+      "runtime": "runtime/generator-hall-room.glb",
+      "source": "source/generator-hall-room.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -6.04,
+          -0.37,
+          -4.85
+        ],
+        [
+          6.04,
+          2.73,
+          4.85
+        ]
+      ],
+      "bytes": 1303928,
+      "sha256": "10fddd02480d08db9625696111099993b1a605220768082b6c14338e2494a3cb",
+      "drawPrimitives": 16,
+      "triangles": 18360,
+      "materials": [
+        "Aged brass",
+        "Cast iron",
+        "Basalt",
+        "Blued iron",
+        "Slate",
+        "Brushed steel",
+        "Amber glass",
+        "Emissive optics",
+        "Petrol teal enamel",
+        "Copper windings",
+        "Ivory ceramic",
+        "Weathered wood"
+      ],
+      "animations": [
+        "Operate Turbine 01",
+        "Operate Turbine 02"
+      ],
+      "anchors": [
+        {
+          "name": "exit:west",
+          "position": [
+            -5.840000152587891,
+            0,
+            0
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.relay-quarter"
+        },
+        {
+          "name": "exit:east",
+          "position": [
+            5.840000152587891,
+            0,
+            0
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.foundry-corridor"
+        },
+        {
+          "name": "mechanism:Turbine 01",
+          "position": [
+            -3.859999895095825,
+            1.1699999570846558,
+            -1.4600000381469727
+          ],
+          "semantic": "flywheel pivot"
+        },
+        {
+          "name": "workstation:Turbine 01",
+          "position": [
+            -3.859999895095825,
+            0,
+            -0.949999988079071
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "mechanism:Turbine 02",
+          "position": [
+            3.859999895095825,
+            1.1699999570846558,
+            -1.4600000381469727
+          ],
+          "semantic": "flywheel pivot"
+        },
+        {
+          "name": "workstation:Turbine 02",
+          "position": [
+            3.859999895095825,
+            0,
+            -0.949999988079071
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:controls",
+          "position": [
+            0,
+            0,
+            -2.680000066757202
+          ],
+          "semantic": "inspection anchor"
+        }
+      ],
+      "roomId": "room.generator-hall",
+      "exits": {
+        "west": "room.relay-quarter",
+        "east": "room.foundry-corridor"
+      },
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "frontier-gate-overview",
+      "classification": "overview",
+      "runtime": "runtime/frontier-gate-overview.glb",
+      "source": "source/frontier-gate-overview.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -5.03803,
+          -3.50424,
+          -4.39012
+        ],
+        [
+          5.03223,
+          4.53,
+          4.36845
+        ]
+      ],
+      "bytes": 431572,
+      "sha256": "ac0ec0920e0b7949cbb120a9961cd463a4617253e0e46cc1519d075697f2c160",
+      "drawPrimitives": 7,
+      "triangles": 7004,
+      "materials": [
+        "Basalt",
+        "Slate",
+        "Cast iron",
+        "Aged brass",
+        "Amber glass",
+        "Petrol teal enamel",
+        "Polished brass"
+      ],
+      "animations": [],
+      "anchors": [],
+      "roomId": "room.frontier-gate",
+      "exits": {
+        "north": "room.outer-works"
+      },
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "frontier-gate-room",
+      "classification": "room",
+      "runtime": "runtime/frontier-gate-room.glb",
+      "source": "source/frontier-gate-room.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -5.95,
+          -0.37,
+          -4.93
+        ],
+        [
+          5.95,
+          3.087,
+          4.85
+        ]
+      ],
+      "bytes": 1144560,
+      "sha256": "bb8c4fd13c9e555fb472d7fd81ffd5157f5d479824250137389e0efa7939c793",
+      "drawPrimitives": 13,
+      "triangles": 14196,
+      "materials": [
+        "Basalt",
+        "Blued iron",
+        "Slate",
+        "Cast iron",
+        "Brushed steel",
+        "Aged brass",
+        "Amber glass",
+        "Emissive optics",
+        "Copper windings",
+        "Ivory ceramic",
+        "Petrol teal enamel",
+        "Polished brass",
+        "Weathered wood"
+      ],
+      "animations": [],
+      "anchors": [
+        {
+          "name": "exit:north",
+          "position": [
+            0,
+            0,
+            -4.730000019073486
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.outer-works"
+        },
+        {
+          "name": "workstation:boundary",
+          "position": [
+            3.859999895095825,
+            0.8399999737739563,
+            -2.119999885559082
+          ],
+          "semantic": "inspection anchor"
+        }
+      ],
+      "roomId": "room.frontier-gate",
+      "exits": {
+        "north": "room.outer-works"
+      },
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "terrain-bridge",
+      "classification": "terrain",
+      "runtime": "runtime/terrain-bridge.glb",
+      "source": "source/terrain-bridge.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -3.532,
+          -0.48,
+          -1.2
+        ],
+        [
+          3.532,
+          0.764,
+          1.2
+        ]
+      ],
+      "bytes": 204484,
+      "sha256": "cc8159515e678b76b3a33f31f5d46b098945c4d84b60565a067ac59f6566ff70",
+      "drawPrimitives": 3,
+      "triangles": 2252,
+      "materials": [
+        "Slate",
+        "Aged brass",
+        "Blued iron"
+      ],
+      "animations": [],
+      "anchors": [
+        {
+          "name": "span:start",
+          "position": [
+            -3.5,
+            0,
+            0
+          ],
+          "semantic": "span attachment"
+        },
+        {
+          "name": "span:end",
+          "position": [
+            3.5,
+            0,
+            0
+          ],
+          "semantic": "span attachment"
+        }
+      ],
+      "roomId": null,
+      "exits": null,
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "terrain-mesa",
+      "classification": "terrain",
+      "runtime": "runtime/terrain-mesa.glb",
+      "source": "source/terrain-mesa.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -6.23476,
+          -6.25372,
+          -5.97818
+        ],
+        [
+          6.96601,
+          -0.005,
+          6.01313
+        ]
+      ],
+      "bytes": 205608,
+      "sha256": "9d8806e47767a3bc9d809b9d14e36c084c0aeb6c9d4f1303b72bc0909618d528",
+      "drawPrimitives": 2,
+      "triangles": 4056,
+      "materials": [
+        "Basalt",
+        "Slate"
+      ],
+      "animations": [],
+      "anchors": [],
+      "roomId": null,
+      "exits": null,
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "terrain-cliff-straight",
+      "classification": "terrain",
+      "runtime": "runtime/terrain-cliff-straight.glb",
+      "source": "source/terrain-cliff-straight.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -4.62,
+          -4.07679,
+          -1.33694
+        ],
+        [
+          4.97,
+          -0.16,
+          0.53694
+        ]
+      ],
+      "bytes": 82164,
+      "sha256": "c5741b07b1d34b75c8b8a515a6fe759ce816731e63432e4359a27360e5ed6bf5",
+      "drawPrimitives": 2,
+      "triangles": 1224,
+      "materials": [
+        "Basalt",
+        "Slate"
+      ],
+      "animations": [],
+      "anchors": [],
+      "roomId": null,
+      "exits": null,
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "terrain-cliff-convex",
+      "classification": "terrain",
+      "runtime": "runtime/terrain-cliff-convex.glb",
+      "source": "source/terrain-cliff-convex.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -4.62,
+          -4.07679,
+          -2.33694
+        ],
+        [
+          4.97,
+          -0.16,
+          0.53694
+        ]
+      ],
+      "bytes": 82164,
+      "sha256": "8424eb0cf5755e49c4dfa584b71c971d23db13ff4b1a889757e67a61eb88a4f7",
+      "drawPrimitives": 2,
+      "triangles": 1224,
+      "materials": [
+        "Basalt",
+        "Slate"
+      ],
+      "animations": [],
+      "anchors": [],
+      "roomId": null,
+      "exits": null,
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "terrain-cliff-concave",
+      "classification": "terrain",
+      "runtime": "runtime/terrain-cliff-concave.glb",
+      "source": "source/terrain-cliff-concave.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -4.62,
+          -4.07679,
+          -1.33694
+        ],
+        [
+          4.97,
+          -0.16,
+          1.53694
+        ]
+      ],
+      "bytes": 82164,
+      "sha256": "39268a677ab86bff5396f0420995231538a4ab2e48ddd8fd4622556d122491e8",
+      "drawPrimitives": 2,
+      "triangles": 1224,
+      "materials": [
+        "Basalt",
+        "Slate"
+      ],
+      "animations": [],
+      "anchors": [],
+      "roomId": null,
+      "exits": null,
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "terrain-stepped-ledge",
+      "classification": "terrain",
+      "runtime": "runtime/terrain-stepped-ledge.glb",
+      "source": "source/terrain-stepped-ledge.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -4.62,
+          -4.07679,
+          -2.53694
+        ],
+        [
+          4.97,
+          -0.16,
+          0.53694
+        ]
+      ],
+      "bytes": 82164,
+      "sha256": "b5437bede6433ee38c6c1e8bbaf780826df86cdfb16d198c46e01de7b1bfaaf1",
+      "drawPrimitives": 2,
+      "triangles": 1224,
+      "materials": [
+        "Basalt",
+        "Slate"
+      ],
+      "animations": [],
+      "anchors": [],
+      "roomId": null,
+      "exits": null,
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "terrain-spire",
+      "classification": "terrain",
+      "runtime": "runtime/terrain-spire.glb",
+      "source": "source/terrain-spire.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -1.78348,
+          -5.74243,
+          -1.91769
+        ],
+        [
+          2.24603,
+          2.46537,
+          1.95866
+        ]
+      ],
+      "bytes": 87528,
+      "sha256": "12300205f20312a393559bdd0307e2afbc2de0a93c4b89422fc00eb0d19c0957",
+      "drawPrimitives": 2,
+      "triangles": 1328,
+      "materials": [
+        "Slate",
+        "Basalt"
+      ],
+      "animations": [],
+      "anchors": [],
+      "roomId": null,
+      "exits": null,
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "terrain-slope",
+      "classification": "terrain",
+      "runtime": "runtime/terrain-slope.glb",
+      "source": "source/terrain-slope.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -3.75271,
+          -2.37893,
+          -0.99487
+        ],
+        [
+          4.16155,
+          1.435,
+          1.00532
+        ]
+      ],
+      "bytes": 143500,
+      "sha256": "a37379fe33ce7cee3bf763b679bdc6b195276191b77eb0b518c10d35270346f1",
+      "drawPrimitives": 2,
+      "triangles": 2484,
+      "materials": [
+        "Slate",
+        "Basalt"
+      ],
+      "animations": [],
+      "anchors": [],
+      "roomId": null,
+      "exits": null,
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "terrain-switchback",
+      "classification": "terrain",
+      "runtime": "runtime/terrain-switchback.glb",
+      "source": "source/terrain-switchback.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -3.75271,
+          -2.37893,
+          -3.83509
+        ],
+        [
+          4.16155,
+          1.435,
+          0.99706
+        ]
+      ],
+      "bytes": 143500,
+      "sha256": "3bc0624deab3c1beba726f392cea63bbe2b1760f7eb55f4ddf6d4e745d513e55",
+      "drawPrimitives": 2,
+      "triangles": 2484,
+      "materials": [
+        "Slate",
+        "Basalt"
+      ],
+      "animations": [],
+      "anchors": [],
+      "roomId": null,
+      "exits": null,
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "terrain-abutment",
+      "classification": "terrain",
+      "runtime": "runtime/terrain-abutment.glb",
+      "source": "source/terrain-abutment.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -1.455,
+          -1.215,
+          -1.64
+        ],
+        [
+          1.455,
+          0.06,
+          1.64
+        ]
+      ],
+      "bytes": 51212,
+      "sha256": "3086210d5cef3da4a0a768879e96b70777d8617c9ff5c0aa429daa628657536c",
+      "drawPrimitives": 2,
+      "triangles": 264,
+      "materials": [
+        "Slate",
+        "Aged brass"
+      ],
+      "animations": [],
+      "anchors": [
+        {
+          "name": "span:abutment",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "semantic": "span attachment"
+        }
+      ],
+      "roomId": null,
+      "exits": null,
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "architecture-kit",
+      "classification": "architecture",
+      "runtime": "runtime/architecture-kit.glb",
+      "source": "source/architecture-kit.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -4.4,
+          -0.355,
+          -2.1
+        ],
+        [
+          4.4,
+          2.52,
+          2.1
+        ]
+      ],
+      "bytes": 276600,
+      "sha256": "feff53b9eb638b733416669d7a36c8f996e43e169ba9feb7c3ed131f45fd84ba",
+      "drawPrimitives": 9,
+      "triangles": 2632,
+      "materials": [
+        "Basalt",
+        "Cast iron",
+        "Aged brass",
+        "Petrol teal enamel",
+        "Amber glass",
+        "Polished brass",
+        "Slate",
+        "Blued iron",
+        "Copper windings"
+      ],
+      "animations": [],
+      "anchors": [],
+      "roomId": null,
+      "exits": null,
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "foundry-machinery",
+      "classification": "machinery",
+      "runtime": "runtime/foundry-machinery.glb",
+      "source": "source/foundry-machinery.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -5.65,
+          -0.24,
+          -4.2
+        ],
+        [
+          5.65,
+          3.786,
+          4.2
+        ]
+      ],
+      "bytes": 727540,
+      "sha256": "345a1713a18dffc0ac0371c216f7cd7cc3865f2dc3c9490a453425c660b7a47e",
+      "drawPrimitives": 16,
+      "triangles": 9608,
+      "materials": [
+        "Aged brass",
+        "Cast iron",
+        "Slate",
+        "Refractory brick",
+        "Molten metal",
+        "Basalt",
+        "Ivory ceramic",
+        "Brushed steel",
+        "Blued iron",
+        "Petrol teal enamel",
+        "Copper windings",
+        "Weathered wood"
+      ],
+      "animations": [
+        "Operate Dynamo"
+      ],
+      "anchors": [
+        {
+          "name": "workstation:smelter",
+          "position": [
+            -3.8499999046325684,
+            0,
+            -1.2899999618530273
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "mechanism:Gantry trolley",
+          "position": [
+            -3.299999952316284,
+            3.380000114440918,
+            -2.4700000286102295
+          ],
+          "semantic": "trolley axis"
+        },
+        {
+          "name": "mechanism:Dynamo",
+          "position": [
+            3.380000114440918,
+            1.1100000143051147,
+            -1.7599999904632568
+          ],
+          "semantic": "flywheel pivot"
+        },
+        {
+          "name": "workstation:Dynamo",
+          "position": [
+            3.380000114440918,
+            0,
+            -1.25
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:bench",
+          "position": [
+            3.9000000953674316,
+            0,
+            3.2799999713897705
+          ],
+          "semantic": "inspection anchor"
+        }
+      ],
+      "roomId": null,
+      "exits": null,
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    },
+    {
+      "id": "material-library",
+      "classification": "materials",
+      "runtime": "runtime/material-library.glb",
+      "source": "source/material-library.blend",
+      "pipeline": "build.py",
+      "generator": "Blender 4.3.2",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "unit": "metre",
+      "convention": "+Y up, +X east, -Z north",
+      "bounds": [
+        [
+          -3.27,
+          0,
+          -2.70243
+        ],
+        [
+          3.27,
+          0.59,
+          2.70243
+        ]
+      ],
+      "bytes": 456804,
+      "sha256": "268833bafc92a9e6e2ba8b4cde8340a6ed054b629ee8a45c310342868b874e9f",
+      "drawPrimitives": 20,
+      "triangles": 5920,
+      "materials": [
+        "Basalt",
+        "Slate",
+        "Blued iron",
+        "Cast iron",
+        "Brushed steel",
+        "Aged brass",
+        "Polished brass",
+        "Oxidized copper",
+        "Copper windings",
+        "Ivory ceramic",
+        "Cracked enamel",
+        "Petrol teal enamel",
+        "Worn leather",
+        "Woven textiles",
+        "Embroidered fabric",
+        "Refractory brick",
+        "Weathered wood",
+        "Amber glass",
+        "Molten metal",
+        "Emissive optics"
+      ],
+      "animations": [],
+      "anchors": [],
+      "roomId": null,
+      "exits": null,
+      "review": "EXPORTED",
+      "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
+      "license": "Original procedural work created for Noema. No imported meshes or textures.",
+      "generationCredits": 0
+    }
+  ]
+}
