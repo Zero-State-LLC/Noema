@@ -2178,7 +2178,7 @@ function mount(frame, opts) {
       const point = anchor.getWorldPosition(new Vector3());
       entity.x = entity.face?.x ?? point.x;
       entity.z = entity.face?.z ?? point.z;
-      if (entity.face) entity.serviceSpot = [entity.x + 0.23, entity.z + 1.26];
+      if (entity.face) entity.serviceSpot = [entity.x + 0.23, entity.z + 0.86];
       entity.group.position.set(point.x, point.y, point.z);
       for (const child of entity.group.children) child.visible = child === entity.labelObject;
     }
@@ -2766,6 +2766,7 @@ function mount(frame, opts) {
       arcBeam.rotation.y = Math.atan2(dx, dz);
       arcBeam.rotation.x = Math.PI / 2;
       arcBeam.raycast = () => {};
+      arcBeam.visible = !targetPos?.face;
       vg.add(arcBeam);
 
       const weldLight = new PointLight(0xffaa30, 3.2, 7.5, 1.5);
@@ -3620,7 +3621,9 @@ function mount(frame, opts) {
             const prop = propForClip(clip);
             st.propSocket = prop && st.visual.root.getObjectByName(prop.socket);
             if (st.actionRemaining && st.propSocket) {
-              assetModels.set(st.propSocket, prop.url, () => {});
+              assetModels.set(st.propSocket, prop.url, tool => {
+                st.spanner = clip === "repair" ? tool?.root : null;
+              });
             }
             st.completedRepair = st.actionRemaining > 0 && clip === "repair" &&
               event.repair_outcome === "fully_recovered" &&
@@ -3629,6 +3632,11 @@ function mount(frame, opts) {
           }
           st.visual.play(walking ? "walk" : "idle");
           st.visual.update(dt);
+          if (st.spanner?.parent && st.targetEnt?.face && st.actionRemaining > 0) {
+            // The tool shaft is local +Y. Aim it at the hub from the animated hand.
+            const aim = st.spanner.parent.worldToLocal(st.targetEnt.face.clone());
+            st.spanner.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), aim.normalize());
+          }
         }
         // Stride bob + subtle forward lean & lateral roll when walking; gentle breathing + working sway when idle
         st.rig.bodyGroup.position.y = 0.09 + (walking

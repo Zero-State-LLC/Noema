@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { roomPositions } from "../src/watch-room-blocking.js";
 it("reserves the flywheel service position once and keeps the next visitor clear", () => {
-  const machine = { x: 4.43, z: -2.45, serviceSpot: [4.66,-1.19] };
+  const machine = { x: 4.43, z: -2.45, serviceSpot: [4.66,-1.59] };
   const reserve = roomPositions([machine]);
   const first = reserve(machine, null);
   expect(first).toEqual(machine.serviceSpot);
