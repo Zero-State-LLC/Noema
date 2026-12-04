@@ -139,6 +139,38 @@ function externalThreeVendorPlugin() {
   };
 }
 
+// Load parsing, decoding and skeletal animation only when an authored asset
+// is requested. The lazy entry uses the same pinned Three.js revision and
+// excludes renderer modules.
+await esbuild.build({
+  absWorkingDir: root,
+  entryPoints: ["src/watch-gltf-client.js"],
+  outfile: "public/assets/watch-gltf.js",
+  bundle: true,
+  format: "esm",
+  minify: true,
+  platform: "browser",
+  target: "es2022",
+  plugins: [{
+    name: "lazy-three-core",
+    setup(build) {
+      build.onResolve({ filter: /^three$/ }, () => ({ path: "three-core-exports", namespace: "watch-gltf" }));
+      build.onLoad({ filter: /.*/, namespace: "watch-gltf" }, async () => {
+        const resolveDir = join(root, "node_modules/three/src");
+        const core = await readFile(join(resolveDir, "Three.Core.js"), "utf8");
+        return { resolveDir, contents: core.split("\n").filter(line => line.startsWith("export ")).join("\n") };
+      });
+    },
+  }],
+  legalComments: "none",
+  banner: {
+    js: "/*! NOEMA WATCH lazy glTF runtime (Three.js and meshoptimizer, MIT); see /assets/THREE-LICENSE.txt and /assets/MESHOPTIMIZER-LICENSE.txt */",
+  },
+});
+const gltfBuf = await readFile(join(root, "public/assets/watch-gltf.js"));
+const gltfVersion = createHash("sha256").update(gltfBuf).digest("hex").slice(0, 12);
+const gltfUrl = `/assets/watch-gltf.js?v=${gltfVersion}`;
+
 // 2. Build World Overview stage chunk referencing the shared vendor chunk.
 await esbuild.build({
   absWorkingDir: root,
@@ -151,6 +183,8 @@ await esbuild.build({
   target: "es2022",
   treeShaking: true,
   plugins: [externalThreeVendorPlugin()],
+  external: ["/assets/watch-gltf.js*"],
+  define: { WATCH_GLTF_URL: JSON.stringify(gltfUrl) },
   banner: {
     js: "/*! NOEMA WATCH Chamber stage. Bundles three.js (MIT, Copyright 2010-2026 three.js authors); see /assets/THREE-LICENSE.txt */",
   },
@@ -170,6 +204,8 @@ await esbuild.build({
   target: "es2022",
   treeShaking: true,
   plugins: [externalThreeVendorPlugin()],
+  external: ["/assets/watch-gltf.js*"],
+  define: { WATCH_GLTF_URL: JSON.stringify(gltfUrl) },
   banner: {
     js: "/*! NOEMA WATCH Room stage. Uses three-vendor.js (MIT, Copyright 2010-2026 three.js authors); see /assets/THREE-LICENSE.txt */",
   },
@@ -222,17 +258,20 @@ await writeFile(
     + `export const OBSERVATORY_VERSION = "${obsVersion}";\n`,
 );
 
+const gltfGz = gzipSync(gltfBuf, { level: 9 }).length;
 const vendorGz = gzipSync(vendorBuf, { level: 9 }).length;
 const stageGz = gzipSync(stageBuf, { level: 9 }).length;
 const roomGz = gzipSync(roomBuf, { level: 9 }).length;
 const obsGz = gzipSync(obsBuf, { level: 9 }).length;
 
 console.log(`three-vendor.js      v=${vendorVersion} raw=${vendorBuf.length} gzip9=${vendorGz} (budget <= 153600)`);
+console.log(`watch-gltf.js        v=${gltfVersion} raw=${gltfBuf.length} gzip9=${gltfGz} (lazy budget <= 98304)`);
 console.log(`watch-stage.js       v=${stageVersion} raw=${stageBuf.length} gzip9=${stageGz} (budget <= 40960)`);
 console.log(`watch-room-stage.js  v=${roomVersion} raw=${roomBuf.length} gzip9=${roomGz} (budget <= 122880)`);
 console.log(`watch-observatory.js v=${obsVersion} raw=${obsBuf.length} gzip9=${obsGz} (budget <= 24576)`);
 
 if (vendorGz > 153600) throw new Error(`three-vendor.js gzip budget exceeded: ${vendorGz} > 153600`);
+if (gltfGz > 98304) throw new Error(`watch-gltf.js gzip budget exceeded: ${gltfGz} > 98304`);
 if (stageGz > 40960) throw new Error(`watch-stage.js gzip budget exceeded: ${stageGz} > 40960`);
 if (roomGz > 122880) throw new Error(`watch-room-stage.js gzip budget exceeded: ${roomGz} > 122880`);
 if (obsGz > 24576) throw new Error(`watch-observatory.js gzip budget exceeded: ${obsGz} > 24576`);

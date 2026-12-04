@@ -126,7 +126,13 @@ export { NoemaWorldDO, StudyAdminDO };
 const HTML_CSP =
   "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' wss: http://127.0.0.1:* http://localhost:* https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
-function html(body: string, status = 200, cache = "no-store"): Response {
+// WATCH decodes same-origin glTF assets and their embedded textures in the browser.
+const WATCH_HTML_CSP = HTML_CSP
+  .replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'")
+  .replace("img-src 'self' data:", "img-src 'self' data: blob:")
+  .replace("connect-src 'self'", "connect-src 'self' blob:");
+
+function html(body: string, status = 200, cache = "no-store", csp = HTML_CSP): Response {
   return new Response(body, {
     status,
     headers: {
@@ -135,7 +141,7 @@ function html(body: string, status = 200, cache = "no-store"): Response {
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY",
       "referrer-policy": "no-referrer",
-      "content-security-policy": HTML_CSP,
+      "content-security-policy": csp,
       "strict-transport-security": "max-age=31536000; includeSubDomains",
     },
   });
@@ -395,7 +401,7 @@ export default {
         return html(playCallbackHtml());
       }
       if (request.method === "GET" && path === "/watch") {
-        return html(watchHtml({ mode: parseWatchMode(url.search, "", "") }));
+        return html(watchHtml({ mode: parseWatchMode(url.search, "", "") }), 200, "no-store", WATCH_HTML_CSP);
       }
       if (request.method === "GET" && path === "/watch/map") {
         const dest = new URL("/watch", url);
@@ -1246,13 +1252,17 @@ export default {
         const body = (await request.json().catch(() => ({}))) as {
           player_id?: unknown;
           public_activity?: unknown;
+          resident_id?: unknown;
           world_id?: string;
         };
         const playerId = typeof body.player_id === "string" ? body.player_id.trim() : "";
         if (!playerId || typeof body.public_activity !== "boolean") {
           return cors(err("INVALID_REQUEST", "player_id and boolean public_activity required", 400));
         }
-        const target = resolveAdminOperatorWorldId(body.world_id, env);
+        const isolated = isolatedWatchWorldId(env.NOEMA_ENV, env.ISOLATED_WATCH_WORLD_ID, env.DEFAULT_WORLD_ID);
+        const target = isolated && body.world_id === isolated
+          ? { ok: true as const, do_name: isolated }
+          : resolveAdminOperatorWorldId(body.world_id, env);
         if (!target.ok) return cors(err(target.code, target.message, 400));
         const id = env.WORLD_DO.idFromName(target.do_name);
         const stub = env.WORLD_DO.get(id);
@@ -1261,7 +1271,8 @@ export default {
           headers: { "content-type": "application/json", "x-noema-world-id": target.do_name },
           body: JSON.stringify({
             player_id: playerId,
-            public_activity: Boolean(body.public_activity),
+            public_activity: body.public_activity,
+            resident_id: body.resident_id,
             admin_session_id: admin.session_id,
           }),
         });

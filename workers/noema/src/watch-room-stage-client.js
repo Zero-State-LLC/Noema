@@ -1,3 +1,5 @@
+import { clipForEvent, currentResidents, districtAsset, propForClip, residentAsset, roomEventCursor } from "./watch-asset-contract.js";
+import { assetSlots } from "./watch-asset-slots.js";
 import { coveredByControls, crossesLabel, crossesStem, residentStem } from "./watch-room-leaders.js";
 import { craneTruss, gateApproach, markerHeight } from "./watch-edge-architecture.js";
 import { movePulse, replayClock } from "./watch-room-replay.js";
@@ -137,6 +139,32 @@ function makeHaloTexture() {
 }
 
 /** Nocturnal midnight-slate backdrop sky cylinder with crisp pinprick stars. */
+// A brass inlay below the walkable surface. It carries no activity data.
+function makeInlay() {
+  const c = makeCanvas(512,512);
+  if (!c) return null;
+  const {canvas,ctx2d: pen} = c;
+  pen.translate(256,256);
+  pen.fillStyle = "#142e34";
+  pen.beginPath(); pen.arc(0,0,245,0,Math.PI*2); pen.fill();
+  pen.strokeStyle = "#d8aa68";
+  for (const radius of [243,232,197,188,68,56]) {
+    pen.lineWidth = radius === 232 ? 7 : 3;
+    pen.beginPath(); pen.arc(0,0,radius,0,Math.PI*2); pen.stroke();
+  }
+  for (let i=0; i<64; i++) {
+    pen.rotate(Math.PI/32);
+    pen.fillStyle = i%4 ? "#aa824e" : "#f5d292";
+    pen.fillRect(-2,202,4,i%4 ? 10 : 23);
+    if (i%4) continue;
+    pen.beginPath(); pen.moveTo(-19,69); pen.lineTo(0,i%8 ? 123 : 179);
+    pen.lineTo(19,69); pen.closePath(); pen.fill();
+  }
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  return texture;
+}
+
 function makeSkyTexture() {
   const c = makeCanvas(256, 256);
   if (!c) return null;
@@ -658,6 +686,33 @@ function mount(frame, opts) {
   let selectedEntity = "";
   let paused = false;
   let disposed = false;
+  let contextLost = false;
+  let contextTimeout = 0;
+  const assetModels = assetSlots(() => { shadowsDirty = true; request(); }, () => import(WATCH_GLTF_URL));
+  const observeEvents = roomEventCursor();
+  let authoredRoom = null;
+  let authoredShell = null;
+  let roomVisual = null;
+  let inlayTexture, gallery;
+  function dressGallery(parent, kind) {
+    for (const x of [-6.4,6.4]) {
+      addHalo(parent,x,0.047,-5.02,3.65,0xffab44,0.49);
+      addLightShaft(parent,x,1.09,-5.02,0.09,1.33,2.16,0xffb550,0.11);
+    }
+    if (!["civic","archive","transit"].includes(kind)) return;
+    inlayTexture ??= makeInlay();
+    if (!inlayTexture) return;
+    const inlay = new Mesh(shared.plane, new MeshStandardMaterial({
+      map: inlayTexture, roughness: 0.52, metalness: 0.35, alphaTest: 0.5,
+    }));
+    const size = kind === "civic" ? 4.8 : 3.55;
+    inlay.scale.set(size,size,1);
+    inlay.rotation.x = -Math.PI/2;
+    inlay.position.set(0,0.024,0.47);
+    inlay.receiveShadow = true;
+    inlay.raycast = () => {};
+    parent.add(inlay);
+  }
   let dirty = false;
   let shadowsDirty = true;
   let declutterDirty = true;
@@ -814,6 +869,7 @@ function mount(frame, opts) {
   }
 
   function disposeGroup(grp) {
+    assetModels.clear(grp);
     const mats = new Set();
     grp.traverse((o) => {
       if (o.isCSS2DObject && o.element && o.element.parentNode) o.element.remove();
@@ -1517,6 +1573,9 @@ function mount(frame, opts) {
       const channel = makeBox(8.8, 0.12, 1.65, darkMetal, true);
       channel.position.set(cx, 0.06, cz);
       g.add(channel);
+      amberGlow.color.setHex(0x9e2806);
+      amberGlow.emissive.setHex(0xff4204);
+      amberGlow.emissiveIntensity = 1.2;
       const molten = makeBox(8.2, 0.06, 1.05, amberGlow, false);
       molten.position.set(cx, 0.13, cz);
       g.add(molten);
@@ -1537,6 +1596,35 @@ function mount(frame, opts) {
       const furnaceCore = makeBox(1.8, 0.75, 0.25, amberGlow, false);
       furnaceCore.position.set(-4.2, 0.68, -2.32);
       g.add(furnaceCore);
+      // A brass pressure door frames the hot opening. Keep the apron clear.
+      for (const radius of [0.81, 0.92]) {
+        const rim = new Mesh(shared.torus, brass);
+        rim.scale.set(radius, 0.62 * radius, radius);
+        rim.position.set(-4.2, 0.68, -2.15);
+        g.add(rim);
+      }
+      for (const side of [-1, 1]) {
+        const pipeX = -4.2 + side * 1.17;
+        const riser = makeCyl(0.12, 0.12, 2.4, brass, false, true);
+        riser.position.set(pipeX, 1.2, -2.28);
+        g.add(riser);
+        for (const y of [0.2, 1.34, 2.32]) {
+          const flange = makeCyl(0.18, 0.18, 0.1, steel, false, true);
+          flange.position.set(pipeX, y, -2.28);
+          g.add(flange);
+        }
+        // Guard the long edges while leaving both approaches open.
+        const x = cx + 0.6 + side * 0.76;
+        for (const dz of [-0.98, 0.98]) {
+          const post = makeCyl(0.038, 0.055, 0.72, steel, false, true);
+          post.position.set(x, 0.69, cz + dz);
+          g.add(post);
+        }
+        const rail = makeCyl(0.045, 0.045, 2.05, brass, false, true);
+        rail.rotation.x = Math.PI / 2;
+        rail.position.set(x, 1.05, cz);
+        g.add(rail);
+      }
       // Overhead traveling gantry crane beam
       const craneRail = makeBox(13.2, 0.28, 0.36, brass, true);
       craneRail.position.set(0, 3.85, cz);
@@ -2147,8 +2235,31 @@ function mount(frame, opts) {
       eg.add(obj);
 
       g.add(eg);
-      entityPositions.set(normKey(ent.label), { x: ex, z: ez, label: ent.label, trimMat: trim.material, isSel, tagEl });
+      entityPositions.set(normKey(ent.label), { x: ex, z: ez, label: ent.label, group: eg, labelObject: obj, trimMat: trim.material, isSel, tagEl });
     });
+  }
+
+  function alignAuthoredWorkstations() {
+    if (!roomVisual) return;
+    authoredRoom.updateMatrixWorld(true);
+    for (const entity of entityPositions.values()) {
+      const name = normKey(entity.label);
+      let anchor;
+      roomVisual.root.traverse(node => {
+        const key = normKey(node.name).replace(":", "");
+        if (key === `workstation${name}`) anchor = node;
+        if (currentRoomId === "room.foundry-corridor" && name === "dynamo" && key === "mechanismdynamo") {
+          entity.face = node.getWorldPosition(new Vector3());
+        }
+      });
+      if (!anchor) continue;
+      const point = anchor.getWorldPosition(new Vector3());
+      entity.x = entity.face?.x ?? point.x;
+      entity.z = entity.face?.z ?? point.z;
+      if (entity.face) entity.serviceSpot = [entity.x + 0.23, entity.z + 0.86];
+      entity.group.position.set(point.x, point.y, point.z);
+      for (const child of entity.group.children) child.visible = child === entity.labelObject;
+    }
   }
 
   /** Architectural Wall Trace Plaques (`room.traces[]`, up to 4) mounted along North & West cutaway walls. */
@@ -2655,7 +2766,7 @@ function mount(frame, opts) {
     equipGroup.add(toolProp, weaponProp, rigProp);
     bodyGroup.add(equipGroup);
 
-    return { root, bodyGroup, headGroup, armGroup, floatProp, ringMat, groundRing, accent, equipProps: { tool: toolProp, weapon: weaponProp, rig: rigProp } };
+    return { root, bodyGroup, mechanicalFrame: frame, headGroup, armGroup, floatProp, ringMat, groundRing, accent, equipProps: { tool: toolProp, weapon: weaponProp, rig: rigProp } };
   }
 
   /** Build diegetic verb VFX for an acting agent (beams, weld sparks, charter sigils, scanner cones, speech arcs). */
@@ -2733,6 +2844,7 @@ function mount(frame, opts) {
       arcBeam.rotation.y = Math.atan2(dx, dz);
       arcBeam.rotation.x = Math.PI / 2;
       arcBeam.raycast = () => {};
+      arcBeam.visible = !targetPos?.face;
       vg.add(arcBeam);
 
       const weldLight = new PointLight(0xffaa30, 3.2, 7.5, 1.5);
@@ -2863,7 +2975,7 @@ function mount(frame, opts) {
 
     const roomId = room.room_id;
     const roomAgents = Array.isArray(live && live.agents)
-      ? live.agents.filter((a) => a && a.room_id === roomId && a.label)
+      ? live.agents.filter((a) => a && a.room_id === roomId && a.label && a.active !== false)
       : [];
     const byHandle = new Map();
     for (const a of roomAgents) byHandle.set(a.label, a);
@@ -2877,6 +2989,14 @@ function mount(frame, opts) {
       : (Array.isArray(live && live.recent_events)
           ? live.recent_events.filter((e) => e && e.room_id === roomId)
           : []);
+    const residents = currentResidents(live.agents);
+    const freshActs = new Map();
+    for (const event of observeEvents(roomId, live.freshness, rawActivity, Date.now())) {
+      const resident = residents.get(event.actor_label);
+      if (resident?.room_id === roomId && resident.resident_id === event.resident_id && clipForEvent(event)) {
+        freshActs.set(event.actor_label, event);
+      }
+    }
     const sortedActs = [...rawActivity].sort((a, b) => (b.sequence || 0) - (a.sequence || 0));
     const latestActByActor = new Map();
     const latestSpeechByActor = new Map();
@@ -2911,8 +3031,14 @@ function mount(frame, opts) {
     // First pass: resolve target positions & build/update rigs
     ordered.forEach((handle, idx) => {
       const info = byHandle.get(handle) || {};
-      const act = latestActByActor.get(handle) || null;
-      const speechAct = latestSpeechByActor.get(handle) || null;
+      const candidate = residents.get(handle);
+      const residentId = candidate?.room_id === roomId ? candidate.resident_id : "";
+      const nextAct = (residentId ? freshActs : latestActByActor).get(handle) || null;
+      const previous = agentStates.get(handle);
+      const ongoing = residentId && previous?.residentId === residentId && live.freshness === "live"
+        && (previous.pendingAction || previous.actionRemaining > 0) && observedAt - previous.effAct?.occurred_at < 15000;
+      const act = nextAct || (ongoing ? previous.effAct : null);
+      const speechAct = residentId ? (act?.speech ? act : null) : latestSpeechByActor.get(handle) || null;
       const effVerb = (act && act.verb) || (speechAct ? "message" : "");
       const effTargetLabel = (act && act.target_label) || "";
       const targetEnt = effTargetLabel ? entityPositions.get(normKey(effTargetLabel)) : null;
@@ -2993,6 +3119,40 @@ function mount(frame, opts) {
         if (reduce) { st.x = tx; st.z = tz; st.yaw = st.tyaw; st.root.position.set(tx, 0, tz); }
       }
 
+      const tier = isFollowed && frame.clientWidth >= 760 ? "inspection" : "room";
+      const modelUrl = residentAsset(residentId, tier);
+      if (!residentId || st.residentId !== residentId || live.freshness !== "live") {
+        st.visual?.reset();
+        if (st.visual) { st.visual.play("idle"); st.visual.update(0); }
+        if (st.propSocket) assetModels.clear(st.propSocket);
+        st.pendingAction = null;
+        st.actionRemaining = 0;
+        st.completedRepair = false;
+      }
+      st.residentId = residentId;
+      if (!reduce && !paused && nextAct && residentId) {
+        st.pendingAction = { event: nextAct, clip: clipForEvent(nextAct) };
+      }
+      assetModels.set(st.root, modelUrl, visual => {
+        st.rig.bodyGroup.visible = !visual;
+        st.rig.mechanicalFrame.visible = !visual;
+        st.visual = visual;
+        st.propSocket = null;
+        st.actionRemaining = 0;
+        st.completedRepair = false;
+        if (!visual) return;
+        visual.root.userData.watchResident = residentId;
+        visual.root.traverse(node => {
+          if (!node.isMesh) return;
+          node.castShadow = true;
+          node.receiveShadow = true;
+          node.userData.agentHandle = handle;
+        });
+        // Take the first frame immediately so reduced-motion views render the resting pose.
+        visual.play("idle");
+        visual.update(0);
+      });
+
       // Update nameplate visual state & verb micro-tag
       st.labelEl.classList.toggle("is-followed", isFollowed);
       st.labelEl.setAttribute("aria-pressed", String(isFollowed));
@@ -3000,7 +3160,7 @@ function mount(frame, opts) {
       st.rig.ringMat.opacity = isFollowed ? 0.96 : 0.62;
       const vText = verbLabel(effVerb);
       const clock = replayClock(act?.occurred_at);
-      const detail = vText ? [`Replay: ${vText}`, clock].filter(Boolean).join("\n") : "";
+      const detail = vText ? [residentId ? vText : `Replay: ${vText}`, clock].filter(Boolean).join("\n") : "";
       st.verbSpan.textContent = detail;
       if (detail) st.labelEl.setAttribute("aria-description", detail.replace("\n", " at "));
       else st.labelEl.removeAttribute("aria-description");
@@ -3135,8 +3295,32 @@ function mount(frame, opts) {
   }
 
   function agentFocusView(st) {
-    const target = new Vector3(st.tx, 1.25, st.tz);
-    const offset = new Vector3(5.6, 4.9, 6.2);
+    const subject = new Vector3(st.tx, 1.16, st.tz);
+    const target = subject.clone();
+    const portrait = camera.aspect < 1;
+    const offset = new Vector3(0, portrait ? 4.2 : 2.75, portrait ? 6.2 : 5.35);
+    if (roomVisual) {
+      const workstation = st.targetEnt ? new Vector3(st.targetEnt.x, 0.9, st.targetEnt.z) : null;
+      if (workstation) {
+        target.lerp(workstation, 0.24);
+        offset.z += portrait ? 0.9 : 0.45;
+      }
+      authoredRoom.updateMatrixWorld(true);
+      const cameraRay = new Raycaster();
+      const up = new Vector3(0, 1, 0);
+      const visibleFrom = (point, pos) => {
+        const ray = point.clone().sub(pos);
+        cameraRay.far = ray.length();
+        cameraRay.set(pos, ray.normalize());
+        return cameraRay.intersectObject(authoredRoom, true).length === 0;
+      };
+      for (const yaw of workstation ? [1.72, -1.72, 2.1, -2.1, 1.3, -1.3] : [0.53, -0.53, 0.95, -0.95, 1.5, -1.5, 2.1, -2.1]) {
+        const candidate = offset.clone().applyAxisAngle(up, st.tyaw + yaw);
+        const position = target.clone().add(candidate);
+        if (visibleFrom(subject, position)) return { target, position };
+      }
+      offset.y += 3.0;
+    }
     return { target, position: target.clone().add(offset) };
   }
 
@@ -3182,7 +3366,10 @@ function mount(frame, opts) {
 
   function pause(on) {
     paused = !!on;
-    if (!paused) request();
+    if (!paused) {
+      lastFrameAt = 0;
+      request();
+    }
   }
 
   let lastWidth = 0, lastHeight = 0;
@@ -3214,7 +3401,7 @@ function mount(frame, opts) {
   }
 
   function request() {
-    if (disposed || frameId) return;
+    if (disposed || contextLost || frameId) return;
     if (document.hidden) { dirty = true; return; }
     frameId = requestAnimationFrame(draw);
   }
@@ -3251,8 +3438,10 @@ function mount(frame, opts) {
         // In close-up, avoid clamping unseen neighbors into a stack of edge labels.
         const x = (head.x + 1) * fr.width / 2;
         const y = (1 - head.y) * fr.height / 2;
+        const isNeighbor = st.handle !== followHandle;
+        const nearEdge = fr.width < 520 && (x < 30 || x > fr.width - 30);
         const clipped = !!followHandle && labelMode === "focus" &&
-          (outside || (st.handle !== followHandle && coveredByControls(fr.left + x, fr.top + y, toolbar)));
+          (outside || (isNeighbor && (nearEdge || coveredByControls(fr.left + x, fr.top + y, toolbar))));
         st.labelEl.inert = clipped;
         st.labelEl.style.opacity = clipped ? "0" : "";
         if (outside || clipped) continue;
@@ -3430,7 +3619,7 @@ function mount(frame, opts) {
   function draw(now) {
     frameId = 0;
     if (disposed) return;
-    const dt = lastFrameAt ? Math.min(0.05, (now - lastFrameAt) * 0.001) : 0.016;
+    const dt = lastFrameAt ? Math.min(0.25, (now - lastFrameAt) * 0.001) : 0.016;
     lastFrameAt = now;
     const sec = now * 0.001;
     let busy = false;
@@ -3488,6 +3677,63 @@ function mount(frame, opts) {
           st.yaw += Math.atan2(Math.sin(st.tyaw - st.yaw), Math.cos(st.tyaw - st.yaw)) * Math.min(1, dt * 5);
         }
         st.root.rotation.y = st.yaw;
+        if (st.visual && lastLive?.freshness === "live") {
+          if (st.actionRemaining > 0) {
+            st.actionRemaining -= dt;
+            if (st.actionRemaining <= 0) {
+              if (st.propSocket) assetModels.clear(st.propSocket);
+              if (st.completedRepair) roomVisual?.play("operate dynamo");
+              st.propSocket = null;
+              st.completedRepair = false;
+            }
+          }
+          if (st.pendingAction && eventNow - st.pendingAction.event.occurred_at > 15000) st.pendingAction = null;
+          if (!walking && st.pendingAction && !(st.actionRemaining > 0)) {
+            const { clip, event } = st.pendingAction;
+            st.pendingAction = null;
+            st.actionRemaining = st.visual.play(clip, true) || 0;
+            st.clipDuration = st.actionRemaining;
+            if (st.targetEnt && followHandle === st.handle && !spectatorMoved) {
+              const view = agentFocusView(st);
+              easeTo(view.target, view.position, 420);
+            }
+            const prop = propForClip(clip);
+            st.propSocket = prop && st.visual.root.getObjectByName(prop.socket);
+            if (st.actionRemaining && st.propSocket) {
+              assetModels.set(st.propSocket, prop.url, tool => {
+                st.spanner = clip === "repair" ? tool?.root : null;
+              });
+            }
+            st.completedRepair = st.actionRemaining > 0 && clip === "repair" &&
+              event.repair_outcome === "fully_recovered" &&
+              currentRoomId === "room.foundry-corridor" &&
+              normKey(event.target_label) === "dynamo";
+          }
+          st.visual.play(walking ? "walk" : "idle");
+          st.visual.update(dt);
+          if (st.spanner?.parent && st.targetEnt?.face && st.actionRemaining > 0) {
+            // The authored hub projects 17 cm along Z, with a 1.39 room scale.
+            // Keep the four-second clip's approach and release. Correct the active stroke only.
+            const socket = st.spanner.parent;
+            const hub = st.targetEnt.face.clone();
+            hub.z += 0.17 * 1.39;
+            const stroke = Math.max(0, Math.min(1, (st.clipDuration - st.actionRemaining - 0.55) / 0.45, (st.actionRemaining - 0.6) / 0.45));
+            const hand = socket.getWorldPosition(new Vector3());
+            const goal = hand.clone().sub(hub).normalize().multiplyScalar(0.22).add(hub);
+            goal.lerp(hand, 1 - stroke);
+            for (let iteration = 0; stroke > 0 && iteration < 5; iteration++) {
+              let bone = socket.parent;
+              for (let i = 0; i < 3 && bone?.isBone; i++, bone = bone.parent) {
+                const from = bone.worldToLocal(socket.getWorldPosition(new Vector3())).normalize();
+                const to = bone.worldToLocal(goal.clone()).normalize();
+                const turn = bone.quaternion.clone().setFromUnitVectors(from, to);
+                bone.quaternion.multiply(turn);
+              }
+            }
+            const aim = socket.worldToLocal(hub);
+            st.spanner.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), aim.normalize());
+          }
+        }
         // Stride bob + subtle forward lean & lateral roll when walking; gentle breathing + working sway when idle
         st.rig.bodyGroup.position.y = 0.09 + (walking
           ? Math.abs(Math.sin(sec * 9.5 + st.phase)) * 0.035
@@ -3512,6 +3758,7 @@ function mount(frame, opts) {
           controls.target.lerp(new Vector3(st.x, 1.25, st.z), Math.min(1, dt * 4));
         }
       }
+      roomVisual?.update(dt);
       if (anyWalking) {
         shadowsDirty = true;
         declutterDirty = true;
@@ -3573,6 +3820,7 @@ function mount(frame, opts) {
   function update(live, roomId, nextCtx) {
     if (disposed || !live || !roomId) return;
     lastLive = live;
+    if (live.freshness !== "live") roomVisual?.reset();
     lastCtx = nextCtx || {};
     const prevRoomId = currentRoomId;
     const prevFollow = followHandle;
@@ -3621,10 +3869,57 @@ function mount(frame, opts) {
       hearth.intensity = baseHearthInt;
       fillLight.color.setHex(bands.scar === "deep" ? 0x9b6dff : theme.accent);
 
-      buildCutawayShell(roomGroup, theme, bands);
-      buildRoomCenterpiece(roomGroup, theme);
+      // Reuse the existing light budget. Reset all overrides when leaving the Foundry.
+      const forge = roomId === "room.foundry-corridor";
+      sun.intensity = forge ? 1.08 : 2.75;
+      hemi.intensity = forge ? 0.76 : 0.98;
+      rim.intensity = forge ? 1.22 : 0.87;
+      scene.fog.density = forge ? 0.023 : 0.011;
+      hearth.position.set(...(forge ? [-5.04, 1.18, -2.48] : [0, 3.4, -1.6]));
+      coveBounce.position.set(...(forge ? [4.12, 2.45, -1.1] : [-5.4, 3.6, -4.8]));
+      coveBounce.intensity = forge ? 12.5 : 5.4;
+      fillLight.position.set(...(forge ? [-1.1, 3.6, 2.2] : [4.5, 2.8, 3.5]));
+      fillLight.intensity = forge ? 6.4 : 3.35;
+      if (forge) {
+        if (bands.scar !== "deep") fillLight.color.setHex(0xffcb91);
+        hearth.color.setHex(bands.pressure === "high" ? 0xff5814 : 0xff862e);
+        baseHearthInt += 14;
+        hearth.intensity = baseHearthInt;
+      }
+      const fallbackShell = new Group();
+      roomGroup.add(fallbackShell);
+      buildCutawayShell(fallbackShell, theme, bands);
+      buildRoomCenterpiece(fallbackShell, theme);
+      authoredShell = fallbackShell;
+      if (!authoredRoom) {
+        authoredRoom = new Group();
+        scene.add(authoredRoom);
+      }
+      gallery = new Group();
+      roomGroup.add(gallery);
+      gallery.visible = !!roomVisual;
+      dressGallery(gallery, theme.kind);
+      if (roomVisual) authoredShell.visible = false;
+      assetModels.set(authoredRoom, districtAsset(roomId, "room"), visual => {
+        roomVisual = visual;
+        gallery.visible = !!visual;
+        authoredShell.visible = !visual;
+        if (!visual) return;
+        visual.root.userData.watchDistrict = roomId;
+        visual.root.scale.set(1.31, 1, 1.39);
+        visual.root.traverse(node => {
+          if (node.isMesh) node.receiveShadow = true;
+        });
+        alignAuthoredWorkstations();
+        const followed = agentStates.get(followHandle);
+        if (followed && !spectatorMoved) {
+          const view = agentFocusView(followed);
+          easeTo(view.target, view.position, 360);
+        }
+      });
       buildExitPortals(roomGroup, room.exits || []);
       buildEntities(roomGroup, room.entities || []);
+      alignAuthoredWorkstations();
       buildTracePlaques(roomGroup, room.traces || []);
       buildDeepTimeProps(roomGroup, room, bands);
       shadowsDirty = true;
@@ -3700,8 +3995,24 @@ function mount(frame, opts) {
   const onVisible = () => { if (!document.hidden && dirty) { dirty = false; request(); } };
   document.addEventListener("visibilitychange", onVisible);
 
-  const onContextLost = (ev) => { ev.preventDefault(); onLost(); };
+  const onContextLost = (ev) => {
+    ev.preventDefault();
+    contextLost = true;
+    if (frameId) cancelAnimationFrame(frameId);
+    frameId = 0;
+    clearTimeout(contextTimeout);
+    contextTimeout = setTimeout(onLost, 3000);
+  };
+  const onContextRestored = () => {
+    clearTimeout(contextTimeout);
+    contextLost = false;
+    lastFrameAt = 0;
+    shadowsDirty = true;
+    declutterDirty = true;
+    request();
+  };
   canvas.addEventListener("webglcontextlost", onContextLost);
+  canvas.addEventListener("webglcontextrestored", onContextRestored);
 
   const ro = typeof ResizeObserver === "function" ? new ResizeObserver(size) : null;
   if (ro) ro.observe(frame);
@@ -3712,8 +4023,10 @@ function mount(frame, opts) {
     if (disposed) return;
     disposed = true;
     if (frameId) cancelAnimationFrame(frameId);
+    assetModels.close();
     clearDynamic();
     clearRoomShell();
+    if (authoredRoom) scene.remove(authoredRoom);
     disposeGroup(envGroup);
     if (sun.shadow && typeof sun.shadow.dispose === "function") sun.shadow.dispose();
     if (typeof hemi.dispose === "function") hemi.dispose();
@@ -3723,6 +4036,7 @@ function mount(frame, opts) {
     if (typeof fillLight.dispose === "function") fillLight.dispose();
     if (typeof coveBounce.dispose === "function") coveBounce.dispose();
     for (const geo of Object.values(shared)) geo.dispose();
+    inlayTexture?.dispose();
     if (haloTexture) haloTexture.dispose();
     if (shaftTexture) shaftTexture.dispose();
     if (skyTexture) skyTexture.dispose();
@@ -3738,7 +4052,9 @@ function mount(frame, opts) {
     canvas.removeEventListener("pointerdown", onDown);
     canvas.removeEventListener("pointerup", onUp);
     frame.removeEventListener("keydown", onKeyPreset);
+    clearTimeout(contextTimeout);
     canvas.removeEventListener("webglcontextlost", onContextLost);
+    canvas.removeEventListener("webglcontextrestored", onContextRestored);
     document.removeEventListener("visibilitychange", onVisible);
     if (resetBtn) resetBtn.removeEventListener("click", onReset);
     if (ro) ro.disconnect();
