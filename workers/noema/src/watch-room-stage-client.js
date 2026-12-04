@@ -1517,6 +1517,9 @@ function mount(frame, opts) {
       const channel = makeBox(8.8, 0.12, 1.65, darkMetal, true);
       channel.position.set(cx, 0.06, cz);
       g.add(channel);
+      amberGlow.color.setHex(0x9e2806);
+      amberGlow.emissive.setHex(0xff4204);
+      amberGlow.emissiveIntensity = 1.2;
       const molten = makeBox(8.2, 0.06, 1.05, amberGlow, false);
       molten.position.set(cx, 0.13, cz);
       g.add(molten);
