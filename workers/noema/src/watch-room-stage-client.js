@@ -3533,7 +3533,7 @@ function mount(frame, opts) {
       }
     }
 
-    const reserve = roomPositions(entityPositions.values(), furniture);
+    const reserve = roomPositions(entityPositions.values(), furniture, currentRoomId);
     const ordered = [...agentStates.keys(), ...activeHandles.filter(h => !agentStates.has(h))];
     let arrivalRank = 0;
     let speechRank = 0;
@@ -4115,6 +4115,9 @@ function mount(frame, opts) {
         // Check the segment that will actually be drawn.
         const line = residentStem(x, y, candidate, fr.right, fr.bottom);
         if (!line) return false;
+        // The station gates can push a plaque below its own resident.
+        // Prefer an upward leader to drawing through the coat and boots.
+        if (!followHandle && currentRoomId === "room.transit-ring" && line[3] > y) return true;
         if (placed.some(p => (!p.resident || (followHandle && p.owner !== el)) && crossesLabel(...line, p))) return true;
         return stems.some(([a, b, c, d]) => crossesStem(...line, a, b, c, d));
       };
@@ -4133,7 +4136,10 @@ function mount(frame, opts) {
               [-58, headY - base.height / 2], [58, headY - base.height / 2],
               [-74, headY - base.height], ...offsets,
             ]
-          : anchor ? [[0, headY - base.height - 6], ...offsets] : offsets;
+          : anchor && currentRoomId === "room.transit-ring"
+            ? [[0, headY - base.height - 6], [0, headY - base.height - 36],
+                [-64, headY - base.height - 12], [64, headY - base.height - 12], ...offsets]
+            : anchor ? [[0, headY - base.height - 6], ...offsets] : offsets;
         for (const [cx0, cy0] of candidates) {
           const [tx, ty] = clamp(base, cx0, cy0, maxShift);
           const tb = { left: base.left + tx, right: base.right + tx, top: base.top + ty, bottom: base.bottom + ty };
@@ -4590,7 +4596,7 @@ function mount(frame, opts) {
         // Resolve idle placements on async load without consuming any activity.
         declutterDirty = true;
         const reserve = roomPositions([...entityPositions.values(), ...Array.from(agentStates.values())
-          .filter(st => st.targetEnt).map(st => ({ x: st.tx, z: st.tz }))], furniture);
+          .filter(st => st.targetEnt).map(st => ({ x: st.tx, z: st.tz }))], furniture, currentRoomId);
         for (const st of agentStates.values()) {
           if (st.targetEnt) continue;
           const [x, z] = reserve(null, st);

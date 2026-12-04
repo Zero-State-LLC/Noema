@@ -127,3 +127,17 @@ it("approaches the Boundary instrument on five rising treads and leaves the same
   expect(gateHeight("room.archive", x, z)).toBe(0);
   expect(gateWaypoint("room.archive", x, z, 0, 0)).toBeNull();
 });
+
+it("keeps unassigned Transit Ring arrivals clear of the coach without moving returning residents", () => {
+  const room = "room.transit-ring";
+  const reserve = roomPositions([], [], room);
+  const first = reserve(null, null);
+  expect(first).toEqual([1.45, -0.65]);
+  const next = reserve(null, null);
+  expect(Math.hypot(next[0] - first[0], next[1] - first[1])).toBeGreaterThanOrEqual(1.2);
+  expect(roomPositions([], [], room)(null, { tx: 2.8, tz: 1.4 })).toEqual([2.8, 1.4]);
+  expect(roomPositions([], [{ x: first[0], z: first[1] }], room)(null, null)).not.toEqual(first);
+  expect(roomPositions([], [], "room.archive")(null, null)).toEqual([-2.8, 2.6]);
+  const coach = { x: -4, z: 4, serviceSpot: [-3.7, 1.65] };
+  expect(roomPositions([coach], [], room)(coach, null)).toEqual(coach.serviceSpot);
+});

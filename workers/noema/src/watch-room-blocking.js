@@ -9,7 +9,7 @@ for (const z of [5.4, 3.9, 2.4, 0.9, -0.6, -2.1, -3.6, -5.1]) {
   }
 }
 
-export function roomPositions(entities = [], furniture = []) {
+export function roomPositions(entities = [], furniture = [], room) {
   const taken = Array.from(entities, entity => [entity.x, entity.z, entity]);
   const clear = ([x, z]) => furniture.every(p => Math.hypot(x - p.x, z - p.z) >= (p.clearance ?? 1.85));
   const free = ([x, z]) => clear([x, z]) && taken.every(([a, b]) => Math.hypot(x - a, z - b) >= 1.2);
@@ -34,6 +34,8 @@ export function roomPositions(entities = [], furniture = []) {
         ]);
       }
     }
+    // Keep idle arrivals on the concourse, clear of the parked coach. Prior spots win.
+    if (!target && room === "room.transit-ring") choices.push([1.45, -0.65]);
     const spot = choices.find(free) || plaza.find(free) || plaza[taken.length % plaza.length];
     taken.push(spot);
     return spot;
