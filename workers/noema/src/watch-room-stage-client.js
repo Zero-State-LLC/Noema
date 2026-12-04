@@ -769,6 +769,90 @@ function mount(frame, opts) {
     }
   }
 
+  let deckFinish;
+  function makeDeckFinish() {
+    const surface = makeCanvas(256, 256);
+    if (!surface) return null;
+    const { canvas, ctx2d: ctx } = surface;
+    const rand = mulberry32(1729);
+    const wash = ctx.createLinearGradient(0, 0, 198, 256);
+    for (const [stop, color] of [[0,"#a69787"],[0.36,"#dad3c7"],[0.7,"#c7bdb2"],[1,"#928579"]]) {
+      wash.addColorStop(stop, color);
+    }
+    ctx.fillStyle = wash;
+    ctx.fillRect(0, 0, 256, 256);
+    // Brushing and short scuffs break up highlights without a repeating grid of marks.
+    for (let i = 0; i < 3200; i++) {
+      ctx.fillStyle = rand() < 0.5 ? "rgba(42,30,23,0.08)" : "rgba(255,242,210,0.14)";
+      ctx.fillRect(rand()*280-24, rand()*256, rand()*46, 0.65);
+    }
+    ctx.strokeStyle = "#766454";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(2, 2, 252, 252);
+    ctx.strokeStyle = "#e6c899";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(4, 4, 248, 248);
+    for (const x of [13,243]) for (const y of [13,243]) {
+      for (const [radius, color] of [[5,"#47372a"],[3.8,"#d19a53"],[2.4,"#f4cf91"]]) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI*2);
+        ctx.fill();
+      }
+    }
+    const map = new CanvasTexture(canvas);
+    map.colorSpace = SRGBColorSpace;
+    map.anisotropy = 4;
+    return map;
+  }
+
+  function dressDeck(parent) {
+    deckFinish ??= makeDeckFinish();
+    if (!deckFinish) return;
+    // Follow the exported bay pitch and leave the cast drains and raised fillets exposed.
+    const plates = new InstancedMesh(shared.plane, new MeshStandardMaterial({
+      map: deckFinish, metalness: 0.48, roughness: 0.39,
+    }), 80);
+    const pose = new Object3D();
+    const rand = mulberry32(775);
+    for (let i = 0; i < 10; i++) for (let j = 0; j < 8; j++) {
+      pose.position.set((i-4.5)*1.17*1.31, 0.002, (j-3.5)*1.18*1.39);
+      const turn = Math.floor(rand()*4);
+      pose.rotation.set(-Math.PI/2, 0, turn*Math.PI/2);
+      pose.scale.set(1.13*1.31, 1.14*1.39, 1);
+      if (turn % 2) pose.scale.set(1.14*1.39, 1.13*1.31, 1);
+      pose.updateMatrix();
+      const index = i*8+j;
+      plates.setMatrixAt(index, pose.matrix);
+      const tint = i === 4 || i === 5 ? 0x897f79 : 0x666f7b;
+      plates.setColorAt(index, new Color(tint).multiplyScalar(0.83+rand()*0.29));
+    }
+    plates.receiveShadow = true;
+    plates.raycast = () => {};
+    parent.add(plates);
+    // Pendant shades hang from the lower flange of the travelling bridge.
+    const shade = new LatheGeometry([
+      [0.36, 0], [0.36, 0.04], [0.31, 0.06], [0.23, 0.16],
+      [0.13, 0.21], [0.085, 0.23], [0.085, 0.32], [0, 0.32],
+    ].map(([r,y]) => new Vector2(r,y)), 20);
+    const copper = new MeshStandardMaterial({ color: 0xc88947, roughness: 0.34, metalness: 0.55, side: DoubleSide });
+    const glow = new MeshBasicMaterial({ color: 0xffde99, toneMapped: false });
+    for (const x of [-2.6, 2.6]) {
+      const hood = new Mesh(shade, copper);
+      hood.position.set(x, 2.84, -3.43);
+      const stem = makeCyl(0.028, 0.028, 0.26, copper, true, false);
+      stem.position.set(x, 3.27, -3.43);
+      const bulb = new Mesh(shared.sphere, glow);
+      bulb.scale.set(0.64, 0.22, 0.64);
+      bulb.position.set(x, 2.84, -3.43);
+      parent.add(hood, stem, bulb);
+      const flare = addHalo(parent, x, 2.78, -3.36, 1.48, 0xffac49, 0.56);
+      if (flare) flare.rotation.x = 0;
+      addHalo(parent, x, 0.027, -3.43, 4.65, 0xffad4e, 0.32);
+    }
+
+  }
+
   let inlayTexture, gallery;
   function dressGallery(parent, kind) {
     for (const x of [-6.4,6.4]) {
@@ -789,6 +873,7 @@ function mount(frame, opts) {
       }
     }
     if (kind === "foundry") {
+      dressDeck(parent);
       const furnace = addHalo(parent,-5.04,0.84,-2.51,3.6,0xff631a,0.61);
       if (furnace) furnace.rotation.x = 0;
       const trough = addHalo(parent,-5.04,0.42,-0.78,4.7,0xff812d,0.41);
@@ -3163,6 +3248,16 @@ function mount(frame, opts) {
       const eqCats = Array.isArray(info.equipped_categories) ? info.equipped_categories : [];
       if (!st) {
         const rig = buildAutomatonRig(handle, isFollowed);
+        if (roomId === "room.foundry-corridor" && haloTexture) {
+          const contact = new Mesh(shared.plane, new MeshBasicMaterial({
+            map: haloTexture, color: 0x100d09, transparent: true, opacity: 0.86, depthWrite: false,
+          }));
+          contact.scale.set(1.24, 0.94, 1);
+          contact.rotation.x = -Math.PI/2;
+          contact.position.y = 0.009;
+          contact.raycast = () => {};
+          rig.root.add(contact);
+        }
         if (rig.equipProps) {
           rig.equipProps.tool.visible = eqCats.includes("tool");
           rig.equipProps.weapon.visible = eqCats.includes("weapon");
@@ -4172,6 +4267,7 @@ function mount(frame, opts) {
     if (typeof fillLight.dispose === "function") fillLight.dispose();
     if (typeof coveBounce.dispose === "function") coveBounce.dispose();
     for (const geo of Object.values(shared)) geo.dispose();
+    deckFinish?.dispose();
     inlayTexture?.dispose();
     if (haloTexture) haloTexture.dispose();
     if (shaftTexture) shaftTexture.dispose();
