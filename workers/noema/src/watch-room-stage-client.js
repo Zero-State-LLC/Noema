@@ -3168,7 +3168,11 @@ function mount(frame, opts) {
 
   function agentFocusView(st) {
     const target = new Vector3(st.tx, 1.25, st.tz);
-    const offset = new Vector3(5.6, 4.9, 6.2);
+    // Lower the eye line to show the face and hands. On narrow frames
+    // leave room for a nearby work target and the nameplate.
+    const portrait = Math.max(0, Math.min(1, (1 - camera.aspect) / 0.55));
+    const angle = st.tyaw + (st.tx > 0 ? 0.85 : -0.85);
+    const offset = new Vector3(Math.sin(angle), 0.52, Math.cos(angle)).setLength(5.6 + 2 * portrait);
     return { target, position: target.clone().add(offset) };
   }
 
@@ -3230,8 +3234,9 @@ function mount(frame, opts) {
     camera.aspect = w / h;
     controls.maxDistance = Math.max(46, 36 / Math.max(0.42, camera.aspect));
     camera.updateProjectionMatrix();
-    if (framed && !spectatorMoved && !tween && !followHandle) {
-      const v = defaultView();
+    if (framed && !spectatorMoved && !tween) {
+      const followed = followHandle && agentStates.get(followHandle);
+      const v = followed ? agentFocusView(followed) : defaultView();
       controls.target.copy(v.target);
       camera.position.copy(v.position);
       controls.update();
@@ -3541,7 +3546,11 @@ function mount(frame, opts) {
             + Math.sin(sec * 2.8 + st.phase) * 0.025;
         }
         if (followHandle === st.handle && !spectatorMoved && !tween && walking) {
-          controls.target.lerp(new Vector3(st.x, 1.25, st.z), Math.min(1, dt * 4));
+          // Translate both ends of the view so the shot holds its distance.
+          const delta = new Vector3(st.x, 1.25, st.z).sub(controls.target)
+            .multiplyScalar(Math.min(1, dt * 4));
+          controls.target.add(delta);
+          camera.position.add(delta);
         }
       }
       if (anyWalking) {
