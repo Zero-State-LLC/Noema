@@ -3614,6 +3614,7 @@ function mount(frame, opts) {
             const { clip, event } = st.pendingAction;
             st.pendingAction = null;
             st.actionRemaining = st.visual.play(clip, true) || 0;
+            st.clipDuration = st.actionRemaining;
             if (st.targetEnt && followHandle === st.handle && !spectatorMoved) {
               const view = agentFocusView(st);
               easeTo(view.target, view.position, 420);
@@ -3633,8 +3634,25 @@ function mount(frame, opts) {
           st.visual.play(walking ? "walk" : "idle");
           st.visual.update(dt);
           if (st.spanner?.parent && st.targetEnt?.face && st.actionRemaining > 0) {
-            // The tool shaft is local +Y. Aim it at the hub from the animated hand.
-            const aim = st.spanner.parent.worldToLocal(st.targetEnt.face.clone());
+            // The authored hub projects 17 cm along Z, with a 1.39 room scale.
+            // Keep the four-second clip's approach and release. Correct the active stroke only.
+            const socket = st.spanner.parent;
+            const hub = st.targetEnt.face.clone();
+            hub.z += 0.17 * 1.39;
+            const stroke = Math.max(0, Math.min(1, (st.clipDuration - st.actionRemaining - 0.55) / 0.45, (st.actionRemaining - 0.6) / 0.45));
+            const hand = socket.getWorldPosition(new Vector3());
+            const goal = hand.clone().sub(hub).normalize().multiplyScalar(0.22).add(hub);
+            goal.lerp(hand, 1 - stroke);
+            for (let iteration = 0; stroke > 0 && iteration < 5; iteration++) {
+              let bone = socket.parent;
+              for (let i = 0; i < 3 && bone?.isBone; i++, bone = bone.parent) {
+                const from = bone.worldToLocal(socket.getWorldPosition(new Vector3())).normalize();
+                const to = bone.worldToLocal(goal.clone()).normalize();
+                const turn = bone.quaternion.clone().setFromUnitVectors(from, to);
+                bone.quaternion.multiply(turn);
+              }
+            }
+            const aim = socket.worldToLocal(hub);
             st.spanner.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), aim.normalize());
           }
         }
