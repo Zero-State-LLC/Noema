@@ -63,3 +63,8 @@ export function authoredStation(node) {
   const raw = node.userData?.name || node.name || "";
   return raw.trim().toLowerCase().replace(/^workstation:/, "workstation").replace(/^mechanism:/, "mechanism");
 }
+
+// The coach roof extends beyond the generic workstation radius. Use the platform.
+export function boardingSpot(room, name, point) {
+  if (room === "room.transit-ring" && name === "coach") return [point.x + 0.3, point.z - 2.35];
+}

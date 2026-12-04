@@ -90,7 +90,7 @@ export function repairContact(tool, pivot, roomScaleZ, phase) {
 // Look across the tool arm from inside the east arcade. The portrait
 // position sits farther back in the narrow gap between the pipe and post.
 export function repairView(pivot, portrait) {
-  const target = pivot.clone().add(new Vector3(0.18, portrait ? -0.30 : -0.12, portrait ? 0.81 : 0.70));
-  const offset = portrait ? new Vector3(3.78, 1.62, -0.11) : new Vector3(2.86, 1.28, 0.03);
+  const target = pivot.clone().add(new Vector3(0.18, portrait ? -0.30 : -0.12, portrait ? 0.72 : 0.70));
+  const offset = portrait ? new Vector3(4.36, 1.82, -0.11) : new Vector3(2.86, 1.28, 0.03);
   return { target, position: target.clone().add(offset) };
 }

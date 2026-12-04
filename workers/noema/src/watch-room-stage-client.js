@@ -5,7 +5,7 @@ import { assetSlots } from "./watch-asset-slots.js";
 import { coveredByControls, crossesLabel, crossesStem, residentStem } from "./watch-room-leaders.js";
 import { craneTruss, gateApproach, markerHeight } from "./watch-edge-architecture.js";
 import { movePulse, replayClock } from "./watch-room-replay.js";
-import { arrivalPose, authoredStation, blocksFollowView, roomPositions } from "./watch-room-blocking.js";
+import { arrivalPose, authoredStation, boardingSpot, blocksFollowView, roomPositions } from "./watch-room-blocking.js";
 /**
  * WATCH Full-Screen Cutaway 3D Room Diorama Renderer (Noema-Specs specify/watch-single-3d-stage.md D7).
  * Lazy-loaded as /assets/watch-room-stage.js (sharing /assets/three-vendor.js) ONLY when a spectator
@@ -2563,6 +2563,7 @@ function mount(frame, opts) {
       entity.x = entity.face?.x ?? point.x;
       entity.z = entity.face?.z ?? point.z;
       if (entity.face) entity.serviceSpot = [entity.x + 0.23, entity.z + 0.86];
+      else entity.serviceSpot = boardingSpot(currentRoomId, name, point);
       entity.group.position.set(point.x, point.y, point.z);
       for (const child of entity.group.children) child.visible = child === entity.labelObject;
     }

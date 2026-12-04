@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { arrivalPose, blocksFollowView, roomPositions } from "../src/watch-room-blocking.js";
+import { arrivalPose, boardingSpot, blocksFollowView, roomPositions } from "../src/watch-room-blocking.js";
 
 it("reserves distinct standing positions for crowded and shared workstations", () => {
   for (const target of [null, { x: 0, z: 0 }, { x: 7, z: 6 }]) {
@@ -82,4 +82,16 @@ it("avoids a resident in the repair sightline but allows clear and elevated view
   expect(blocksFollowView(subject, camera, { x: 2.3, z: 3.2 })).toBe(false);
   expect(blocksFollowView(subject, camera, { x: 0, z: 2 })).toBe(false);
   expect(blocksFollowView(subject, camera, { x: 4, z: 2 })).toBe(false);
+});
+
+it("keeps the coach inspector on the platform and reserves it only once", () => {
+  const anchor = { x: -4, z: 4.1 };
+  const serviceSpot = boardingSpot("room.transit-ring", "coach", anchor);
+  const coach = { ...anchor, serviceSpot };
+  const reserve = roomPositions([coach]);
+  const [x, z] = reserve(coach);
+  expect(x).toBeCloseTo(-3.7);
+  expect(z).toBeCloseTo(1.75);
+  expect(reserve(coach)).not.toEqual(serviceSpot);
+  expect(boardingSpot("room.archive", "coach", anchor)).toBeUndefined();
 });
