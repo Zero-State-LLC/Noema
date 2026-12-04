@@ -85,10 +85,10 @@
           4.84977
         ]
       ],
-      "bytes": 917688,
-      "sha256": "800cae5c6fed73b4ac5a9af1876db8b10be9e6a7050386d9755cdbd72b95d833",
+      "bytes": 928152,
+      "sha256": "72f8fb688b7c140216fea029fcc86ed3baf06c52c639d2e9d4f51248ec8922c8",
       "drawPrimitives": 15,
-      "triangles": 39712,
+      "triangles": 40152,
       "materials": [
         "Basalt",
         "Blued iron",

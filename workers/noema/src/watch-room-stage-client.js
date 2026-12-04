@@ -5,7 +5,7 @@ import { assetSlots } from "./watch-asset-slots.js";
 import { coveredByControls, crossesLabel, crossesStem, residentStem } from "./watch-room-leaders.js";
 import { craneTruss, gateApproach, markerHeight } from "./watch-edge-architecture.js";
 import { movePulse, replayClock } from "./watch-room-replay.js";
-import { arrivalPose, authoredStation, boardingSpot, blocksFollowView, roomPositions } from "./watch-room-blocking.js";
+import { arrivalPose, authoredStation, boardingSpot, gateWaypoint, gateHeight, blocksFollowView, roomPositions } from "./watch-room-blocking.js";
 /**
  * WATCH Full-Screen Cutaway 3D Room Diorama Renderer (Noema-Specs specify/watch-single-3d-stage.md D7).
  * Lazy-loaded as /assets/watch-room-stage.js (sharing /assets/three-vendor.js) ONLY when a spectator
@@ -2558,6 +2558,10 @@ function mount(frame, opts) {
     const active = new Set(Array.from(entityPositions.values(), e => normKey(e.label)));
     roomVisual.root.traverse(node => {
       const key = authoredStation(node);
+      if (currentRoomId === "room.storage-district" && key === "workstationdispatch") {
+        const bench = node.getWorldPosition(new Vector3());
+        furniture.push({ x: bench.x, z: bench.z - 1.06, clearance: 1.4 });
+      }
       if (key.startsWith("workstation") && !active.has(key.slice("workstation".length))) {
         furniture.push(node.getWorldPosition(new Vector3()));
       }
@@ -3415,7 +3419,7 @@ function mount(frame, opts) {
           rig.equipProps.rig.visible = eqCats.includes("rig");
         }
         const [sx, sz] = arrivalPose(tx, tz, animateArrivals, arrivalRank++);
-        rig.root.position.set(sx, 0, sz);
+        rig.root.position.set(sx, gateHeight(roomId, sx, sz), sz);
         dynamicGroup.add(rig.root);
 
         // Nameplate DOM chip
@@ -3474,7 +3478,7 @@ function mount(frame, opts) {
           st.rig.equipProps.weapon.visible = eqCats.includes("weapon");
           st.rig.equipProps.rig.visible = eqCats.includes("rig");
         }
-        if (reduce) { st.x = tx; st.z = tz; st.yaw = st.tyaw; st.root.position.set(tx, 0, tz); }
+        if (reduce) { st.x = tx; st.z = tz; st.yaw = st.tyaw; st.root.position.set(tx, gateHeight(roomId, tx, tz), tz); }
       }
 
       const tier = isFollowed && frame.clientWidth >= 760 ? "inspection" : "room";
@@ -3654,7 +3658,7 @@ function mount(frame, opts) {
   }
 
   function agentFocusView(st) {
-    const subject = new Vector3(st.tx, 1.16, st.tz);
+    const subject = new Vector3(st.tx, 1.16 + gateHeight(currentRoomId, st.tx, st.tz), st.tz);
     const target = subject.clone();
     const portrait = camera.aspect < 1;
     // Keep the work surface in action shots and bring idle faces above the brim line.
@@ -3662,7 +3666,7 @@ function mount(frame, opts) {
       ? new Vector3(0, portrait ? 4.2 : 2.75, portrait ? 6.2 : 5.35)
       : new Vector3(0, portrait ? 2.2 : 1.65, portrait ? 5.2 : 4.0);
     if (roomVisual) {
-      const workstation = st.targetEnt ? new Vector3(st.targetEnt.x, 0.9, st.targetEnt.z) : null;
+      const workstation = st.targetEnt ? new Vector3(st.targetEnt.x, 0.9 + (st.targetEnt.group?.position.y ?? 0), st.targetEnt.z) : null;
       if (workstation) {
         target.lerp(workstation, 0.24);
         offset.z += portrait ? 0.9 : 0.45;
@@ -3688,6 +3692,20 @@ function mount(frame, opts) {
         if ([subject, shot.target, face, grip].every(point => visibleFrom(point, shot.position)) &&
           !neighbors.some(other => blocksFollowView(subject, shot.position, other) ||
             blocksFollowView(grip, shot.position, other))) return shot;
+      }
+      if (workstation) {
+        const label = normKey(st.targetEnt.label);
+        const viewOffset = currentRoomId === "room.civic-exchange" && label === "exchange" ? [2.55, 1.55, 4.6]
+          : currentRoomId === "room.storage-district" && label === "dispatch" ? [2.35, 3.95, 3.15]
+          : currentRoomId === "room.frontier-gate" && label === "boundary" ? [0.25, 1.38, 4.8] : null;
+        if (viewOffset) {
+          // Frame the work surface as well as the actor on narrow screens.
+          const aim = portrait ? subject.clone().lerp(workstation, 0.5) : target;
+          if (portrait && label === "exchange") aim.z -= 0.34;
+          const position = aim.clone().add(new Vector3(...viewOffset).multiplyScalar(portrait ? 1.72 : 1));
+          if ([subject, aim, subject.clone().add(new Vector3(0, 0.68, 0))].every(point => visibleFrom(point, position))
+            && !neighbors.some(other => blocksFollowView(subject, position, other))) return { target: aim, position };
+        }
       }
       for (const yaw of workstation ? [1.72, 2.1, 2.42, -2.1, -2.55, -2.42, -1.72, 1.3, -1.3] : [0.53, -0.53, 0.95, -0.95, 1.5, -1.5, 2.1, -2.1]) {
         const candidate = offset.clone().applyAxisAngle(up, st.tyaw + yaw);
@@ -4049,8 +4067,9 @@ function mount(frame, opts) {
           st.rig.groundRing.scale.setScalar((following ? 0.66 : 0.54) + 0.52 * pulse);
           st.rig.ringMat.opacity = following ? 0.96 : 0.62 + 0.35 * pulse;
         }
-        const dx = st.tx - st.x;
-        const dz = st.tz - st.z;
+        const approach = gateWaypoint(currentRoomId, st.x, st.z, st.tx, st.tz);
+        const dx = (approach ? approach[0] : st.tx) - st.x;
+        const dz = (approach ? approach[1] : st.tz) - st.z;
         const dist = Math.hypot(dx, dz);
         let walking = false;
         if (dist > 0.0001) {
@@ -4059,7 +4078,7 @@ function mount(frame, opts) {
           const step = Math.min(dist, dt * Math.min(2.6, 0.48 + dist * 3.6));
           st.x += (dx / dist) * step;
           st.z += (dz / dist) * step;
-          st.root.position.set(st.x, 0, st.z);
+          st.root.position.set(st.x, gateHeight(currentRoomId, st.x, st.z), st.z);
           const walkYaw = Math.atan2(dx, dz);
           st.yaw += Math.atan2(Math.sin(walkYaw - st.yaw), Math.cos(walkYaw - st.yaw)) * Math.min(1, dt * 8);
         } else {
@@ -4140,7 +4159,7 @@ function mount(frame, opts) {
             + Math.sin(sec * 2.8 + st.phase) * 0.025;
         }
         if (followHandle === st.handle && !spectatorMoved && !tween && walking) {
-          controls.target.lerp(new Vector3(st.x, 1.25, st.z), Math.min(1, dt * 4));
+          controls.target.lerp(new Vector3(st.x, 1.25 + st.root.position.y, st.z), Math.min(1, dt * 4));
         }
       }
       roomVisual?.update(dt);
@@ -4353,7 +4372,7 @@ function mount(frame, opts) {
           if (x === st.tx && z === st.tz) continue;
           st.x = st.tx = x;
           st.z = st.tz = z;
-          st.root.position.set(x, 0, z);
+          st.root.position.set(x, gateHeight(currentRoomId, x, z), z);
           st.root.rotation.y = st.yaw = st.tyaw = Math.atan2(-x, -1.6 - z);
         }
         const followed = agentStates.get(followHandle);

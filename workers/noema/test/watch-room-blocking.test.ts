@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { arrivalPose, boardingSpot, blocksFollowView, roomPositions } from "../src/watch-room-blocking.js";
+import { arrivalPose, boardingSpot, gateHeight, gateWaypoint, blocksFollowView, roomPositions } from "../src/watch-room-blocking.js";
 
 it("reserves distinct standing positions for crowded and shared workstations", () => {
   for (const target of [null, { x: 0, z: 0 }, { x: 7, z: 6 }]) {
@@ -94,4 +94,36 @@ it("keeps the coach inspector on the platform and reserves it only once", () => 
   expect(z).toBeCloseTo(1.75);
   expect(reserve(coach)).not.toEqual(serviceSpot);
   expect(boardingSpot("room.archive", "coach", anchor)).toBeUndefined();
+});
+
+it("keeps idle residents outside the dispatch counter without losing the service position", () => {
+  const dispatch = { x: 0, z: 6.116 };
+  const desk = { x: 0, z: 5.056, clearance: 1.4 };
+  const reserve = roomPositions([dispatch], [desk]);
+  const [x, z] = reserve(dispatch, null);
+  expect(Math.hypot(x, z - dispatch.z)).toBeLessThan(1.5);
+  for (let i = 0; i < 5; i++) {
+    const [a, b] = reserve(null, null);
+    expect(Math.hypot(a, b - desk.z)).toBeGreaterThanOrEqual(desk.clearance);
+  }
+});
+
+it("approaches the Boundary instrument on five rising treads and leaves the same way", () => {
+  const room = "room.frontier-gate";
+  const center = 3.86 * 1.31;
+  const spot = boardingSpot(room, "boundary", { x: center, z: -2.12 * 1.39 })!;
+  const [x, z] = spot;
+  expect(gateWaypoint(room, -2.8, 2.6, x, z)).toEqual([center, 0]);
+  expect(gateWaypoint(room, center, 0, x, z)).toBeNull();
+  expect(gateWaypoint(room, x, z, -2.8, 2.6)).toEqual([center, 0]);
+  expect(gateWaypoint(room, center, 0, -2.8, 2.6)).toBeNull();
+  expect(gateHeight(room, x, z)).toBeCloseTo(0.84);
+  for (let i = 0; i < 5; i++) {
+    const tread = -(0.43 + i * 0.23) * 1.39;
+    expect(gateHeight(room, center, tread)).toBeCloseTo(0.129 + i * 0.134);
+    expect(gateHeight(room, -center, tread)).toBeCloseTo(0.129 + i * 0.134);
+    expect(gateHeight(room, 0, tread)).toBe(0);
+  }
+  expect(gateHeight("room.archive", x, z)).toBe(0);
+  expect(gateWaypoint("room.archive", x, z, 0, 0)).toBeNull();
 });

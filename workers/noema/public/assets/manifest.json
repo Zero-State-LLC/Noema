@@ -687,9 +687,9 @@
     },
     {
       "path": "assets/world/civic-exchange-room.glb",
-      "sha256": "800cae5c6fed73b4ac5a9af1876db8b10be9e6a7050386d9755cdbd72b95d833",
-      "bytes": 917688,
-      "triangles": 39712,
+      "sha256": "72f8fb688b7c140216fea029fcc86ed3baf06c52c639d2e9d4f51248ec8922c8",
+      "bytes": 928152,
+      "triangles": 40152,
       "meshes": 15,
       "materials": 15,
       "images": 26,

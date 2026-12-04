@@ -11,7 +11,7 @@ for (const z of [5.4, 3.9, 2.4, 0.9, -0.6, -2.1, -3.6, -5.1]) {
 
 export function roomPositions(entities = [], furniture = []) {
   const taken = Array.from(entities, entity => [entity.x, entity.z, entity]);
-  const clear = ([x, z]) => furniture.every(p => Math.hypot(x - p.x, z - p.z) >= 1.85);
+  const clear = ([x, z]) => furniture.every(p => Math.hypot(x - p.x, z - p.z) >= (p.clearance ?? 1.85));
   const free = ([x, z]) => clear([x, z]) && taken.every(([a, b]) => Math.hypot(x - a, z - b) >= 1.2);
   return (target, previous) => {
     const choices = [];
@@ -66,5 +66,30 @@ export function authoredStation(node) {
 
 // The coach roof extends beyond the generic workstation radius. Use the platform.
 export function boardingSpot(room, name, point) {
+  if (room === "room.frontier-gate" && name === "boundary") return [point.x + 0.9, point.z + 0.53];
+  if (room === "room.civic-exchange" && name === "exchange") return [point.x - 0.54, point.z + 1.27];
   if (room === "room.transit-ring" && name === "coach") return [point.x + 0.3, point.z - 2.35];
+}
+
+// Frontier observation decks and five treads in the exported room's X/Z scale.
+export function gateHeight(room, x, z) {
+  if (room !== "room.frontier-gate") return 0;
+  const lateral = Math.abs(Math.abs(x) / 1.31 - 3.86);
+  const depth = -z / 1.39;
+  if (lateral <= 1.175 && depth >= 1.41 && depth <= 3.83) return 0.84;
+  if (lateral > 0.81 || depth < 0.325 || depth >= 1.41) return 0;
+  const tread = Math.min(4, Math.floor((depth - 0.325) / 0.23));
+  return 0.129 + 0.134 * tread;
+}
+
+// Enter and leave the raised inspection station from the foot of its stairs.
+export function gateWaypoint(room, x, z, tx, tz) {
+  if (room !== "room.frontier-gate") return null;
+  const center = 3.86 * 1.31;
+  const onStairs = (a, b) => Math.abs(a - center) <= 0.95 && b <= 0.05;
+  const atStation = (a, b) => Math.abs(a - center) <= 0.95 && b < -1.95;
+  if ((atStation(tx, tz) && !onStairs(x, z)) || (onStairs(x, z) && !onStairs(tx, tz) && z < -0.01)) {
+    return [center, 0];
+  }
+  return null;
 }
