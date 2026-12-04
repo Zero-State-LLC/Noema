@@ -24,11 +24,14 @@ export function instantiate(asset) {
       if (!clip) return;
       const action = mixer.clipAction(clip);
       if (!single && current === action) return;
-      if (current && current !== action) current.fadeOut(0.18);
+      // A static view samples time zero only. Blend only from an existing pose.
+      const blend = current && current !== action && current.isRunning();
+      if (blend) current.fadeOut(0.18);
       current = action.reset().setEffectiveWeight(1);
       once = single;
       if (single) current.setLoop(LoopOnce, 1);
-      current.fadeIn(0.18).play();
+      if (blend) current.fadeIn(0.18);
+      current.play();
       return clip.duration;
     },
     update(dt) { mixer?.update(dt); },

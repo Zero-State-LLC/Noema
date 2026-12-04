@@ -9,14 +9,15 @@ for (const z of [5.4, 3.9, 2.4, 0.9, -0.6, -2.1, -3.6, -5.1]) {
   }
 }
 
-export function roomPositions(entities = []) {
+export function roomPositions(entities = [], furniture = []) {
   const taken = Array.from(entities, entity => [entity.x, entity.z, entity]);
-  const free = ([x, z]) => taken.every(([a, b]) => Math.hypot(x - a, z - b) >= 1.2);
+  const clear = ([x, z]) => furniture.every(p => Math.hypot(x - p.x, z - p.z) >= 1.85);
+  const free = ([x, z]) => clear([x, z]) && taken.every(([a, b]) => Math.hypot(x - a, z - b) >= 1.2);
   return (target, previous) => {
     const choices = [];
     if (target?.serviceSpot) {
       const [x, z] = target.serviceSpot;
-      if (taken.every(([a, b, owner]) => owner === target || Math.hypot(x-a, z-b) >= 1.2)) {
+      if (clear([x, z]) && taken.every(([a, b, owner]) => owner === target || Math.hypot(x-a, z-b) >= 1.2)) {
         taken.push([x, z]);
         return [x, z];
       }

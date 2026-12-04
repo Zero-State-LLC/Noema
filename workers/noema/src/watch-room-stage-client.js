@@ -652,7 +652,7 @@ function mount(frame, opts) {
   controls.screenSpacePanning = false;
   controls.minPolarAngle = (18 * Math.PI) / 180;
   controls.maxPolarAngle = (68 * Math.PI) / 180;
-  controls.minDistance = 5.2;
+  controls.minDistance = 3.8;
   controls.maxDistance = 46;
   controls.maxTargetRadius = 8.5;
   controls.listenToKeyEvents(frame);
@@ -717,6 +717,7 @@ function mount(frame, opts) {
   let authoredRoom = null;
   let authoredShell = null;
   let roomVisual = null;
+  const furniture = [];
   let inlayTexture, gallery;
   function dressGallery(parent, kind) {
     for (const x of [-6.4,6.4]) {
@@ -2290,8 +2291,17 @@ function mount(frame, opts) {
   }
 
   function alignAuthoredWorkstations() {
+    furniture.length = 0;
     if (!roomVisual) return;
     authoredRoom.updateMatrixWorld(true);
+    // Furniture exists even when the public snapshot omits its interactive entity.
+    const active = new Set(Array.from(entityPositions.values(), e => normKey(e.label)));
+    roomVisual.root.traverse(node => {
+      const key = normKey(node.name).replace(":", "");
+      if (key.startsWith("workstation") && !active.has(key.slice("workstation".length))) {
+        furniture.push(node.getWorldPosition(new Vector3()));
+      }
+    });
     for (const entity of entityPositions.values()) {
       const name = normKey(entity.label);
       let anchor;
@@ -3073,7 +3083,7 @@ function mount(frame, opts) {
       }
     }
 
-    const reserve = roomPositions(entityPositions.values());
+    const reserve = roomPositions(entityPositions.values(), furniture);
     const ordered = [...agentStates.keys(), ...activeHandles.filter(h => !agentStates.has(h))];
     let arrivalRank = 0;
     let speechRank = 0;
@@ -3348,7 +3358,10 @@ function mount(frame, opts) {
     const subject = new Vector3(st.tx, 1.16, st.tz);
     const target = subject.clone();
     const portrait = camera.aspect < 1;
-    const offset = new Vector3(0, portrait ? 4.2 : 2.75, portrait ? 6.2 : 5.35);
+    // Keep the work surface in action shots and bring idle faces above the brim line.
+    const offset = st.targetEnt
+      ? new Vector3(0, portrait ? 4.2 : 2.75, portrait ? 6.2 : 5.35)
+      : new Vector3(0, portrait ? 2.2 : 1.65, portrait ? 5.2 : 4.0);
     if (roomVisual) {
       const workstation = st.targetEnt ? new Vector3(st.targetEnt.x, 0.9, st.targetEnt.z) : null;
       if (workstation) {
@@ -3962,6 +3975,18 @@ function mount(frame, opts) {
           if (node.isMesh) node.receiveShadow = true;
         });
         alignAuthoredWorkstations();
+        // Resolve idle placements on async load without consuming any activity.
+        const reserve = roomPositions([...entityPositions.values(), ...Array.from(agentStates.values())
+          .filter(st => st.targetEnt).map(st => ({ x: st.tx, z: st.tz }))], furniture);
+        for (const st of agentStates.values()) {
+          if (st.targetEnt) continue;
+          const [x, z] = reserve(null, st);
+          if (x === st.tx && z === st.tz) continue;
+          st.x = st.tx = x;
+          st.z = st.tz = z;
+          st.root.position.set(x, 0, z);
+          st.root.rotation.y = st.yaw = st.tyaw = Math.atan2(-x, -1.6 - z);
+        }
         const followed = agentStates.get(followHandle);
         if (followed && !spectatorMoved) {
           const view = agentFocusView(followed);

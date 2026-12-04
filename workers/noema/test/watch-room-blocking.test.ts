@@ -67,3 +67,10 @@ it("keeps residents out of occupied machine slots", () => {
     expect(Math.hypot(x - machine.x, z - machine.z)).toBeGreaterThanOrEqual(1.2);
   }
 });
+
+it("moves an idle resident clear of the Foundry bench when its anchor loads late", () => {
+  const bench = { x: 3.9 * 1.31, z: 3.28 * 1.39 };
+  const reserve = roomPositions([], [bench]);
+  const [x, z] = reserve(null, { tx: 4.3, tz: 3.8 });
+  expect(Math.hypot(x - bench.x, z - bench.z)).toBeGreaterThanOrEqual(1.85);
+});
