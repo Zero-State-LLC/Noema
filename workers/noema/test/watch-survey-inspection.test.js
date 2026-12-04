@@ -43,14 +43,17 @@ it.each(["room", "inspection"])("places Aphelia's %s fingertips on the real Surv
     const bone = mesh.skeleton.bones[skin.getX(i)];
     if (bone === hand || bone.parent === hand) fingers.push(i);
   }
+  const head = scene.getObjectByName("mixamorigHead");
   const stroke = [];
   for (let i = 0; i <= 50; i++) {
     const phase = i / 50;
     mixer.setTime(phase * clip.duration);
     const idle = hand.getWorldPosition(new Vector3());
+    const restingHead = head.quaternion.clone();
     const pose = surveyInspection(scene, station, phase);
     expect(!!pose?.contact).toBe(i >= 16 && i <= 36);
     if (pose?.contact) {
+      expect(head.quaternion.angleTo(restingHead)).toBeGreaterThan(0.3);
       rig.updateMatrixWorld(true);
       const points = fingers.map(index => mesh.getVertexPosition(index, new Vector3()).applyMatrix4(mesh.matrixWorld));
       const tip = points.sort((a, b) => a.z - b.z)[0];
@@ -60,6 +63,7 @@ it.each(["room", "inspection"])("places Aphelia's %s fingertips on the real Surv
       stroke.push(tip.x);
     }
     pose?.restore();
+    expect(head.quaternion.equals(restingHead)).toBe(true);
     expect(hand.getWorldPosition(new Vector3()).distanceTo(idle)).toBeLessThan(1e-6);
   }
   expect(stroke.at(-1) - stroke[0]).toBeGreaterThan(0.03);

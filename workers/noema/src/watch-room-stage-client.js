@@ -565,7 +565,8 @@ export function surveyInspection(root, station, phase) {
   const finger = new Vector3(0, 1, 0);
   const forward = hand.worldToLocal(wrist.clone().add(new Vector3(0, 0, -1))).normalize();
   hand.quaternion.multiply(hand.quaternion.clone().setFromUnitVectors(finger, forward));
-  head.rotateX(0.18);
+  // Turn toward the dial, which is 21 cm to the right of the service spot.
+  head.rotateY(-0.34).rotateX(0.22);
   bones.forEach((bone, i) => bone.quaternion.slerp(original[i], 1 - amount));
   return { restore, contact: ramp === 1, sweep };
 }
@@ -3813,8 +3814,10 @@ function mount(frame, opts) {
         const dial = new Vector3(st.targetEnt.x, 1.25, st.targetEnt.z + st.targetEnt.inspectionFace.z);
         const aim = subject.clone().lerp(dial, 0.55);
         aim.y = 1.03;
-        if (portrait) aim.z -= 0.12;
-        const position = aim.clone().add(new Vector3(3.54, 1.58, 1.12).multiplyScalar(portrait ? 1.28 : 1));
+        if (portrait) aim.z -= 0.08;
+        const position = aim.clone().add(portrait
+          ? new Vector3(4.25, 0.54, 1.12).multiplyScalar(1.28)
+          : new Vector3(3.54, 1.58, 1.12));
         if ([subject, dial].every(point => visibleFrom(point, position)) &&
           !neighbors.some(other => blocksFollowView(subject, position, other))) return { target: aim, position };
       }
@@ -4390,6 +4393,13 @@ function mount(frame, opts) {
       if (camera.fov !== lens) busy = true;
     }
     if (mechanic?.repairBoot) mechanic.rig.ringMat.opacity = working && mechanic.actionRemaining > 0 ? 0.32 : 0.96;
+    // The overview limit would raise the checked Survey shot above the hat brim.
+    // On manual takeover keep the current elevation until the viewer orbits up.
+    const surveyView = mechanic?.atDial && camera.aspect < 1 && !spectatorMoved;
+    const normalLimit = 68 * Math.PI / 180;
+    controls.maxPolarAngle = surveyView ? 84 * Math.PI / 180
+      : spectatorMoved ? Math.max(normalLimit, controls.getPolarAngle()) : normalLimit;
+    if (mechanic?.atDial) mechanic.rig.ringMat.opacity = !spectatorMoved && mechanic.actionRemaining > 0 ? 0.32 : 0.96;
     controls.minDistance = mechanic?.repairBoot && mechanic.targetEnt?.face ? 2.45 : 3.8;
     if (controls.enableDamping) controls.update();
     if (shadowsDirty) {
