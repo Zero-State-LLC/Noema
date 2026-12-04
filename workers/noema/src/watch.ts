@@ -623,7 +623,7 @@ export function watchHtml(opts?: { mode?: string }): string {
     const POLL_MS = 10000;
     const TIER_RANK = { NORMAL: 1, NOTABLE: 2, MAJOR: 3 };
     const GLYPHS = ${JSON.stringify(glyphCatalog())};
-    const state = { paused: false, busy: false, held: null, majorLeft: 0, reduce: false, sock: null, focusRoomId: "", last: null, prevTopSeq: 0, headKey: "", follow: null, mode: "3d", mapBusy: false, mapLast: null, mapCoords: [], mapCamId: "", mapFollowId: "", mapLastFetchedAt: 0, mapLastSeq: -1, wsBackoffMs: 1000, wsReconnectTimer: 0, activePlaceId: "", pendingPlaceSlug: "", roomFollowHandle: "", roomDrawerOpen: true, roomSelectedEntity: "", roomLabelMode: "focus", roomCameraPreset: 1, roomPrevFocus: null, roomRenderSig: "", stageLayers: { activity: true, flows: true, bands: true, labels: true }, replaySeq: null, replayRoomId: "", timelineFilter: "all", timelineHighlightSeq: null, historyEvents: [], historyBeforeSeq: null, historyHasMore: true, historyLoading: false, historyWorldId: "" };
+    const state = { paused: false, busy: false, held: null, majorLeft: 0, reduce: false, sock: null, focusRoomId: "", last: null, prevTopSeq: 0, headKey: "", follow: null, mode: "3d", mapBusy: false, mapLast: null, mapCoords: [], mapCamId: "", mapFollowId: "", mapLastFetchedAt: 0, mapLastSeq: -1, mapLastPresence: "", wsBackoffMs: 1000, wsReconnectTimer: 0, activePlaceId: "", pendingPlaceSlug: "", roomFollowHandle: "", roomDrawerOpen: true, roomSelectedEntity: "", roomLabelMode: "focus", roomCameraPreset: 1, roomPrevFocus: null, roomRenderSig: "", stageLayers: { activity: true, flows: true, bands: true, labels: true }, replaySeq: null, replayRoomId: "", timelineFilter: "all", timelineHighlightSeq: null, historyEvents: [], historyBeforeSeq: null, historyHasMore: true, historyLoading: false, historyWorldId: "" };
     const $ = id => document.getElementById(id);
 
     try {
@@ -839,8 +839,11 @@ export function watchHtml(opts?: { mode?: string }): string {
       if (state.mode !== "3d" || state.mapBusy) return;
       const now = Date.now();
       const curSeq = state.last && typeof state.last.sequence === "number" ? state.last.sequence : -1;
+      const rooms = Array.isArray(state.last?.rooms) ? state.last.rooms : [];
+      const presence = JSON.stringify(rooms.map((r) => [r.room_id, r.players_present]));
       if (!force && state.mapLast) {
-        if (curSeq === state.mapLastSeq || (now - state.mapLastFetchedAt) < 10000) return;
+        if ((curSeq === state.mapLastSeq && presence === state.mapLastPresence) ||
+            (now - state.mapLastFetchedAt) < 10000) return;
       }
       state.mapBusy = true;
       try {
@@ -851,6 +854,7 @@ export function watchHtml(opts?: { mode?: string }): string {
         });
         state.mapLast = data;
         state.mapLastFetchedAt = Date.now();
+        state.mapLastPresence = presence;
         state.mapLastSeq = data && typeof data.sequence === "number" ? data.sequence : curSeq;
         const fetchedRooms = data && data.base && Array.isArray(data.base.rooms) ? data.base.rooms : [];
         state.mapCoords = mapHoldCoordRooms(data, state.mapCoords);

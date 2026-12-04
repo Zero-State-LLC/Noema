@@ -28,6 +28,8 @@ import { publicRumorPulses } from "./rumor";
 import { publicEmergencyPulseRoom, publicEmergencyPulses, WATCH_EMERGENCY_PULSE } from "./emergency";
 import { enforcePrincipalWorldScope, requireAgentPlayer } from "./auth";
 import {
+  PRESENCE_IDLE_MS,
+  isPresentNow,
   applyControllingSession,
   applyWorldLifecycle,
   commandForOps,
@@ -420,6 +422,7 @@ export class NoemaWorldDO {
     freshness: string | undefined;
     status: string;
     epoch: number;
+    presenceUntil: number;
     snapshot: ReturnType<typeof buildWatchLive>;
   } | null = null;
   private watchCacheEpoch = 0;
@@ -486,7 +489,8 @@ export class NoemaWorldDO {
         this.watchSnapshotCache.sequence === this.world!.sequence &&
         this.watchSnapshotCache.freshness === marker &&
         this.watchSnapshotCache.status === this.meta!.status &&
-        this.watchSnapshotCache.epoch === this.watchCacheEpoch
+        this.watchSnapshotCache.epoch === this.watchCacheEpoch &&
+        Date.now() <= this.watchSnapshotCache.presenceUntil
       ) {
         return Promise.resolve(this.watchSnapshotCache.snapshot);
       }
@@ -641,7 +645,16 @@ export class NoemaWorldDO {
       epistemic: r.epistemic,
       author_id: r.author_player_id,
     }));
+    const now = Date.now();
+    let presenceUntil = Infinity;
+    for (const player of players) {
+      const room = player.room_id ? this.world!.rooms[player.room_id] : undefined;
+      if (player.actor_kind !== "live" || !room || isHiddenRoom(room) ||
+          player.last_seen_ms === undefined || !isPresentNow(player, now)) continue;
+      presenceUntil = Math.min(presenceUntil, player.last_seen_ms + PRESENCE_IDLE_MS);
+    }
     const snap = buildWatchLive({
+      now,
       world_id: this.world!.world_id,
       cycle: this.world!.cycle,
       sequence: this.world!.sequence,
@@ -721,6 +734,7 @@ export class NoemaWorldDO {
         freshness: marker,
         status: this.meta!.status,
         epoch: startEpoch,
+        presenceUntil,
         snapshot: snap,
       };
     }
