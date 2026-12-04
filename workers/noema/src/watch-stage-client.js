@@ -285,7 +285,7 @@ function makePlanetaryTerrain(terrainTex, skyTex, haloTexture) {
   }
   groundGeo.computeVertexNormals();
   const groundMat = new MeshStandardMaterial({
-    color: terrainTex ? 0xdbe6f2 : 0x101620,
+    color: terrainTex ? 0x827898 : 0x101620,
     map: terrainTex ? terrainTex.map : null,
     normalMap: terrainTex ? terrainTex.normalMap : null,
     normalScale: new Vector2(0.45, 0.45),
@@ -395,6 +395,7 @@ function makePlanetaryTerrain(terrainTex, skyTex, haloTexture) {
   // Sculpted continuous layered dark-basalt canyon rim terraces around r = 16.5..28
   const rimInnerMat = applyRimGlow(new MeshStandardMaterial({
     vertexColors: true,
+    color: 0x666079,
     emissive: 0x0d1520,
     emissiveIntensity: 0.28,
     roughness: 0.78,
@@ -592,15 +593,15 @@ function mount(frame, opts) {
     scene.environment = envRig.envMap;
     scene.environmentIntensity = 0.92;
   }
-  scene.fog = new FogExp2(0x0b1017, 0.0068);
+  scene.fog = new FogExp2(0x192036, 0.012);
   const env = makePlanetaryTerrain(terrainTex, skyTexture, haloTexture);
   const environment = env.grp;
   scene.add(environment);
 
   // Chiaroscuro lighting: warm grazing key + midnight hemisphere + steel-cyan rim + localized lantern hearth
-  const hemi = new HemisphereLight(0xa9c9fa, 0x352139, 1.74);
+  const hemi = new HemisphereLight(0xa0baf0, 0x352139, 1.36);
   scene.add(hemi);
-  const sun = new DirectionalLight(0xffdfb9, 2.45);
+  const sun = new DirectionalLight(0xffd19b, 2.28);
   sun.position.set(-14, 17, 11);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -615,11 +616,11 @@ function mount(frame, opts) {
   sun.shadow.normalBias = 0.025;
   scene.add(sun);
 
-  const rim = new DirectionalLight(0x4bc8f0, 1.25);
+  const rim = new DirectionalLight(0x8db4ff, 1.05);
   rim.position.set(15, 10, -13);
   scene.add(rim);
 
-  const hearth = new PointLight(0xffb454, 2.6, 26, 1.28);
+  const hearth = new PointLight(0xffb454, 7.9, 26, 1.28);
   hearth.position.set(-1.0, 2.8, -1.2);
   scene.add(hearth);
 
@@ -1991,6 +1992,16 @@ function mount(frame, opts) {
     };
   }
 
+  // A single batch of warm halos per world. No per-window shadow maps.
+  const lampPositions = [];
+  function collectLamps(parent, lamps) {
+    parent.updateWorldMatrix(true, false);
+    for (const [x, y, z] of lamps) {
+      const point = new Vector3(x, y, z).applyMatrix4(parent.matrixWorld);
+      lampPositions.push(point.x, point.y, point.z);
+    }
+  }
+
   function siteGroup(site, isSunken, allSites, activity) {
     const g = new Group();
     g.userData.siteId = site.id;
@@ -2039,6 +2050,38 @@ function mount(frame, opts) {
         posts.push([x,0.51,z,0.05,0.39,0.05,0x9c683a]);
         lights.push([x,0.73,z,0.09,0.13,0.09,0xffbc6b]);
       }
+      // Small galleries on the apron leave the four axial entrances unobstructed.
+      const civic = /archive|exchange|relay/.test(site.id);
+      const roof = civic ? 0x317075 : 0x475466;
+      const stone = civic ? 0xe0bd89 : 0x875439;
+      const sides = /outer-works|transit-ring|frontier-gate/.test(site.id) ? [-1,1] :
+        [site.x < 0 ? -1 : 1];
+      for (const side of sides) {
+        const x = side * 1.36;
+        const z = site.z > 0 ? -1.02 : 0.98;
+        const h = civic ? 0.57 : 0.42;
+        posts.push([x,0.32+h/2,z,0.49,h,0.76,stone],
+          [x,0.34+h,z,0.58,0.08,0.86,0xb5874c],
+          [x,0.41+h,z,0.51,0.11,0.78,roof],
+          [x,0.49+h,z,0.38,0.06,0.72,roof],
+          [x+side*0.13,0.54+h,z-0.19,0.08,0.28,0.09,0x97573c]);
+        for (const dx of [-0.13, 0.02, 0.17]) {
+          lights.push([x+dx,0.36+h*0.48,z+0.386,0.073,h*0.46,0.021,0xffce82]);
+        }
+        for (const dz of [-0.24,0,0.24]) {
+          lights.push([x+side*0.251,0.36+h*0.48,z+dz,0.016,h*0.44,0.105,0xffce82]);
+        }
+      }
+      // Copper nosing and recessed warm openings on the exposed cliff face.
+      if (!isSunken) for (const sign of [-1,1]) {
+        posts.push([sign*0.99,0.282,1.624,1.29,0.067,0.06,0xc8924d]);
+        for (let i=0; i<5; i++) {
+          const x = sign*(0.51+i*0.24);
+          posts.push([x,0.147,1.637,0.18,0.18,0.054,0x34262b]);
+          lights.push([x,0.148,1.67,0.095,0.098,0.028,0xffbb65]);
+        }
+      }
+      g.userData.lamps = lights;
       g.add(ironwork(shared.unitBox, posts));
       const lamps = ironwork(shared.unitBox, lights);
       lamps.material.emissive.setHex(0xffa848);
@@ -2451,6 +2494,7 @@ function mount(frame, opts) {
         bulbs.material.emissive.setHex(0xffa130);
         bulbs.material.emissiveIntensity = 2.55;
         seg.add(bulbs);
+        collectLamps(seg, lamps);
       }
 
       if (dashed) {
@@ -3157,6 +3201,7 @@ function mount(frame, opts) {
       if (topoSig !== lastTopoSig) {
         lastTopoSig = topoSig;
         clearWorld();
+        lampPositions.length = 0;
         const sunkenCoords = [];
         const surfaceCoords = [];
         for (const site of model.sites) {
@@ -3165,6 +3210,7 @@ function mount(frame, opts) {
           else surfaceCoords.push(site);
           const g = siteGroup(site, isSunken, model.sites, activity);
           groups.set(site.id, g);
+          if (g.userData.lamps) collectLamps(g, g.userData.lamps);
           world.add(g);
         }
         rebuildAnimatedPawns();
@@ -3203,6 +3249,16 @@ function mount(frame, opts) {
         }
         // Travellers survive a rebuild too: re-home the ones still in flight.
         rehomeTravels(performance.now());
+        if (haloTexture && lampPositions.length) {
+          const geometry = new BufferGeometry();
+          geometry.setAttribute("position", new BufferAttribute(new Float32Array(lampPositions), 3));
+          const glow = new Points(geometry, new PointsMaterial({
+            color: 0xff922e, size: 0.98, map: haloTexture, transparent: true,
+            opacity: 0.59, blending: AdditiveBlending, depthWrite: false, toneMapped: false,
+          }));
+          glow.raycast = () => {};
+          world.add(glow);
+        }
       } else {
         // Pass 5B: zero-rebuild in-place reconciliation when topology is unchanged
         for (const site of model.sites) {
