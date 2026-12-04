@@ -3487,6 +3487,7 @@ function mount(frame, opts) {
           tyaw: Math.atan2(lookX - tx, lookZ - tz),
           accent: rig.accent,
           labelEl: lbl,
+          nameSpan,
           verbSpan,
           labelObj,
           speechObj: null,
@@ -3862,6 +3863,8 @@ function mount(frame, opts) {
     );
     els.sort((a, b) => Number(b.dataset.priority || 0) - Number(a.dataset.priority || 0));
     const fr = frame.getBoundingClientRect();
+    const compactFoundry = currentRoomId === "room.foundry-corridor" && fr.width < 520 &&
+      fr.height > fr.width && labelMode === "focus" && !followHandle;
     const toolbar = frame.querySelector(".room-stage-ctrls")?.getBoundingClientRect();
     const labelBottom = toolbar?.height && fr.height > toolbar.height + 90
       ? Math.min(fr.bottom, toolbar.top) : fr.bottom;
@@ -3875,6 +3878,14 @@ function mount(frame, opts) {
       for (const st of agentStates.values()) {
         // End close-up leaders above the head instead of drawing through the face.
         const focused = st.handle === followHandle;
+        // Use the cast's given names in the crowded portrait overview. The
+        // button keeps its full Follow name and restores the full visible handle
+        // in All mode and close-up.
+        const compact = compactFoundry && st.residentId;
+        const name = compact ? st.residentId[0].toUpperCase() + st.residentId.slice(1) : st.handle;
+        if (st.nameSpan.textContent !== name) st.nameSpan.textContent = name;
+        const minHeight = compact ? "24px" : "";
+        if (st.labelEl.style.minHeight !== minHeight) st.labelEl.style.minHeight = minHeight;
         // Protect hats and goggles in the wide view as well as the close-up.
         const head = new Vector3(0, 1.93, 0).applyMatrix4(st.root.matrixWorld).project(camera);
         const outside = Math.abs(head.z) > 1 || Math.abs(head.x) > 1 || Math.abs(head.y) > 1;

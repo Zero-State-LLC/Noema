@@ -1468,12 +1468,15 @@ function mount(frame, opts) {
     els.sort((a, b) => Number(b.dataset.priority || 0) - Number(a.dataset.priority || 0));
     const fr = frame.getBoundingClientRect();
     const compact = fr.width < 520;
+    // Keep north above the dense row of captions on narrow maps.
+    if (compass) compass.element.style.marginTop = compact ? "-54px" : "";
     const distant = camera.position.distanceTo(controls.target) > model.radius * 1.28;
-    const placed = Array.from(frame.querySelectorAll(".stage3d-reset, .stage3d-layers"))
+    const placed = Array.from(frame.querySelectorAll(".stage3d-reset, .stage3d-layers, .stage3d-help, .stage3d-compass"))
       .map(control => control.getBoundingClientRect()).filter(rect => rect.width && rect.height);
+    const help = frame.querySelector(".stage3d-help")?.getBoundingClientRect();
     const siteNameplates = new Map();
-    const padX = 7;
-    const padY = 5;
+    const padX = compact ? 3 : 7;
+    const padY = compact ? 3 : 5;
     const overlaps = (a, b) =>
       a.left < b.right + padX && a.right > b.left - padX && a.top < b.bottom + padY && a.bottom > b.top - padY;
     const overlapArea = (a, b) => {
@@ -1533,7 +1536,10 @@ function mount(frame, opts) {
 
       if (!clear) {
         // First try structured clean offsets around anchor
-        for (const [cx0, cy0] of candidates) {
+        // Move past the bottom hint before shifting a caption up onto its facade.
+        const offsets = help?.width && overlaps(box, help)
+          ? [[help.right + padX + 1 - base.left, oy], ...candidates] : candidates;
+        for (const [cx0, cy0] of offsets) {
           const [tx, ty] = clampOffset(base, cx0, cy0, maxShift);
           const tb = { left: base.left + tx, right: base.right + tx, top: base.top + ty, bottom: base.bottom + ty };
           let area = 0;
@@ -1579,6 +1585,26 @@ function mount(frame, opts) {
           if (score < bestScore) {
             bestScore = score; bestOx = ox; bestOy = oy; bestBox = box;
           }
+        }
+      }
+      if (!clear && compact && !isName) {
+        // A narrow map may have only one strip left between captions. Try
+        // the edges of occupied boxes before folding a district into a dot.
+        const xs = [base.left], ys = [base.top];
+        for (const p of placed) {
+          xs.push(p.left - padX - base.width - 1, p.right + padX + 1);
+          ys.push(p.top - padY - base.height - 1, p.bottom + padY + 1);
+        }
+        let closest = Infinity;
+        for (const left of xs) for (const top of ys) {
+          const dx = Math.round(left - base.left), dy = Math.round(top - base.top);
+          const distance = Math.hypot(dx, dy);
+          if (distance >= closest || distance > maxShift) continue;
+          const rect = { left: base.left + dx, top: base.top + dy, right: base.right + dx, bottom: base.bottom + dy };
+          if (rect.left < fr.left + 6 || rect.right > fr.right - 6 || rect.top < fr.top + 6 || rect.bottom > fr.bottom - 6 ||
+            placed.some(p => overlaps(rect, p))) continue;
+          closest = distance;
+          ox = dx; oy = dy; box = rect; clear = true;
         }
       }
       const siteId = el.dataset.siteId || "";
@@ -1702,7 +1728,7 @@ function mount(frame, opts) {
     }
     // Keep the low Vault roof visible beside the elevated Exchange.
     if (site.id === "room.infrastructure-vault") {
-      lx = -1.8; ly = 0.86; lz = -0.35;
+      lx = -0.48; ly = 2.45; lz = -1.15;
     } else if (site.id === "room.foundry-corridor") {
       ly = 1.48; lz = -1.42;
     }
