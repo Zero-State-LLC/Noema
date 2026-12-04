@@ -3,7 +3,7 @@ import { assetSlots } from "./watch-asset-slots.js";
 import { coveredByControls, crossesLabel, crossesStem, residentStem } from "./watch-room-leaders.js";
 import { craneTruss, gateApproach, markerHeight } from "./watch-edge-architecture.js";
 import { movePulse, replayClock } from "./watch-room-replay.js";
-import { arrivalPose, roomPositions } from "./watch-room-blocking.js";
+import { arrivalPose, blocksFollowView, roomPositions } from "./watch-room-blocking.js";
 /**
  * WATCH Full-Screen Cutaway 3D Room Diorama Renderer (Noema-Specs specify/watch-single-3d-stage.md D7).
  * Lazy-loaded as /assets/watch-room-stage.js (sharing /assets/three-vendor.js) ONLY when a spectator
@@ -3524,11 +3524,18 @@ function mount(frame, opts) {
         cameraRay.set(pos, ray.normalize());
         return cameraRay.intersectObject(authoredRoom, true).length === 0;
       };
-      for (const yaw of workstation ? [1.72, -1.72, 2.1, -2.1, 1.3, -1.3] : [0.53, -0.53, 0.95, -0.95, 1.5, -1.5, 2.1, -2.1]) {
+      let fallback;
+      const neighbors = [...agentStates.values()].filter(other => other !== st);
+      for (const yaw of workstation ? [1.72, 2.1, 2.42, -2.1, -2.42, -1.72, 1.3, -1.3] : [0.53, -0.53, 0.95, -0.95, 1.5, -1.5, 2.1, -2.1]) {
         const candidate = offset.clone().applyAxisAngle(up, st.tyaw + yaw);
         const position = target.clone().add(candidate);
-        if (visibleFrom(subject, position)) return { target, position };
+        if (!visibleFrom(subject, position)) continue;
+        if (workstation && !visibleFrom(target, position)) continue;
+        fallback ??= position;
+        if (!neighbors.some(other => blocksFollowView(subject, position, other) ||
+          (workstation && blocksFollowView(target, position, other)))) return { target, position };
       }
+      if (fallback) return { target, position: fallback };
       offset.y += 3.0;
     }
     return { target, position: target.clone().add(offset) };

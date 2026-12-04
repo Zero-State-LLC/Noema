@@ -47,3 +47,12 @@ export function arrivalPose(x, z, animate, rank) {
   // preserve at least 0.82 units even beside a stationary neighbor.
   return [x, Math.min(5.95, z + 0.26 + (rank % 3) * 0.06)];
 }
+
+// A standing neighbor can hide the work even when the architecture is clear.
+export function blocksFollowView(subject, camera, neighbor) {
+  const dx = camera.x - subject.x, dz = camera.z - subject.z;
+  const x = neighbor.x - subject.x, z = neighbor.z - subject.z;
+  const t = (x * dx + z * dz) / (dx * dx + dz * dz);
+  return t > 0 && t < 1 && subject.y + t * (camera.y - subject.y) < 2.08 &&
+    Math.hypot(x - t * dx, z - t * dz) < 0.83;
+}

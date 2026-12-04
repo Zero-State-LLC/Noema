@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { arrivalPose, roomPositions } from "../src/watch-room-blocking.js";
+import { arrivalPose, blocksFollowView, roomPositions } from "../src/watch-room-blocking.js";
 
 it("reserves distinct standing positions for crowded and shared workstations", () => {
   for (const target of [null, { x: 0, z: 0 }, { x: 7, z: 6 }]) {
@@ -73,4 +73,13 @@ it("moves an idle resident clear of the Foundry bench when its anchor loads late
   const reserve = roomPositions([], [bench]);
   const [x, z] = reserve(null, { tx: 4.3, tz: 3.8 });
   expect(Math.hypot(x - bench.x, z - bench.z)).toBeGreaterThanOrEqual(1.85);
+});
+
+it("avoids a resident in the repair sightline but allows clear and elevated views", () => {
+  const subject = { x: 1, y: 1.16, z: 2 };
+  const camera = { x: 6, y: 3.66, z: 2 };
+  expect(blocksFollowView(subject, camera, { x: 2.3, z: 2.2 })).toBe(true);
+  expect(blocksFollowView(subject, camera, { x: 2.3, z: 3.2 })).toBe(false);
+  expect(blocksFollowView(subject, camera, { x: 0, z: 2 })).toBe(false);
+  expect(blocksFollowView(subject, camera, { x: 4, z: 2 })).toBe(false);
 });
