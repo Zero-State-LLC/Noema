@@ -1,3 +1,4 @@
+import { plantRepairBoot, repairContact } from "./watch-repair-contact.js";
 import { clipForEvent, currentResidents, districtAsset, propForClip, residentAsset, roomEventCursor } from "./watch-asset-contract.js";
 import { assetSlots } from "./watch-asset-slots.js";
 import { coveredByControls, crossesLabel, crossesStem, residentStem } from "./watch-room-leaders.js";
@@ -718,9 +719,31 @@ function mount(frame, opts) {
   let authoredShell = null;
   let roomVisual = null;
   const furniture = [];
+  const portals = [];
+  const cutaways = [];
+  const sight = new Raycaster();
+  const look = new Vector3();
+
+  function updateCutaways() {
+    if (!cutaways.length) return;
+    const followed = agentStates.get(followHandle);
+    for (const part of cutaways) {
+      let blocked = false;
+      if (followed && !spectatorMoved && followed.targetEnt) {
+        // Probe the full working envelope, including the side of the tool hand.
+        for (const dx of [-0.5, 0, 0.5]) {
+          look.set(followed.x + dx, 1, followed.z).sub(camera.position);
+          sight.far = look.length();
+          sight.set(camera.position, look.normalize());
+          if (sight.intersectObject(part, true).length) { blocked = true; break; }
+        }
+      }
+      part.visible = !blocked;
+    }
+  }
   // Low cutaway rails leave the foreground readable from the isometric camera.
-  // Keep a portal-width gap even when the public exit is temporarily unavailable.
-  function dressBalcony(parent, tint) {
+  // Only disclosed exits get an opening on a cutaway edge.
+  function dressBalcony(parent, tint, exits) {
     const metal = [], glass = [];
     const iron = 0x344052, brass = 0xe2a75b, bronze = 0x965629;
     for (const east of [false, true]) {
@@ -733,12 +756,16 @@ function mount(frame, opts) {
       part(0, -0.28, end * 2, 0.38, 0.55, iron);
       for (const y of [-0.12, -0.45]) part(0, y, end * 2, 0.045, 0.59, brass);
       for (const sign of [-1, 1]) {
-        const start = 1.68;
+        const start = exits.some(exit => {
+          const dir = normKey(exit?.direction);
+          return exit?.to_room_id && (east ? dir === "east" || dir === "e" : dir === "south" || dir === "s");
+        }) ? 1.68 : 0;
         const mid = sign * (start + end) / 2;
         for (const y of [0.32, 0.68]) {
           part(mid, y, end - start, 0.055, 0.065, y > 0.5 ? brass : bronze);
         }
         for (let i = 0; i <= 4; i++) {
+          if (!start && sign === 1 && !i) continue;
           if (east && sign === 1 && i === 4) continue; // shared corner
           const at = sign * (start + (end - start) * i / 4);
           const lamp = i % 2 === 0;
@@ -854,14 +881,14 @@ function mount(frame, opts) {
   }
 
   let inlayTexture, gallery;
-  function dressGallery(parent, kind) {
+  function dressGallery(parent, kind, exits) {
     for (const x of [-6.4,6.4]) {
       addHalo(parent,x,0.047,-5.02,3.65,0xffab44,0.49);
       addLightShaft(parent,x,1.09,-5.02,0.09,1.33,2.16,0xffb550,0.11);
     }
     const warm = ["foundry","generator","storage","archive","civic"].includes(kind);
     const tint = warm ? 0xffa044 : 0x70c8ed;
-    dressBalcony(parent, warm ? 0xffdc93 : 0xbdeeff);
+    dressBalcony(parent, warm ? 0xffdc93 : 0xbdeeff, exits);
     for (const x of [-5,5]) {
       const open = kind === "outer" || kind === "transit";
       const height = ["foundry","vault","frontier"].includes(kind) ? 3.15 : 2.59;
@@ -2000,6 +2027,7 @@ function mount(frame, opts) {
 
   /** Clickable Cardinal Exit Portals (`room.exits[]`) placed along matching architectural edges. */
   function buildExitPortals(g, exits) {
+    portals.length = 0;
     const byEdge = new Map();
     for (const ex of exits || []) {
       if (!ex || !ex.to_room_id) continue;
@@ -2140,6 +2168,7 @@ function mount(frame, opts) {
         const chip = new CSS2DObject(btn);
         chip.position.set(0, chipY, isVert ? 0 : 0.25);
         pg.add(chip);
+        portals.push({ group: pg, edge, destination: ex.to_room_id });
 
         g.add(pg);
       });
@@ -2431,6 +2460,20 @@ function mount(frame, opts) {
     furniture.length = 0;
     if (!roomVisual) return;
     authoredRoom.updateMatrixWorld(true);
+    // A model can position a disclosed route, but cannot create one.
+    const anchors = [];
+    roomVisual.root.traverse(node => {
+      if (node.userData.semantic === "public exit") anchors.push(node);
+    });
+    for (const { group, edge, destination } of portals) {
+      const matching = anchors.filter(node => node.userData.direction === edge &&
+        node.userData.targetRoomId === destination);
+      if (matching.length !== 1) continue;
+      matching[0].getWorldPosition(group.position);
+      // Retain our public chip and hit targets. The GLB supplies the doorway.
+      for (const child of group.children) child.visible = !!child.isCSS2DObject;
+      if (edge === "up" || edge === "down") furniture.push(group.position.clone());
+    }
     // Furniture exists even when the public snapshot omits its interactive entity.
     const active = new Set(Array.from(entityPositions.values(), e => normKey(e.label)));
     roomVisual.root.traverse(node => {
@@ -3026,6 +3069,13 @@ function mount(frame, opts) {
         entry.parts.push({ mesh: mote, t0: i / 6, ax: state.x, az: state.z, bx: targetPos.x, bz: targetPos.z });
       }
     } else if (cat === "weld") {
+      if (state.residentId === "rivet" && act.verb === "repair" &&
+          currentRoomId === "room.foundry-corridor" && normKey(act.target_label) === "dynamo") {
+        // Keep the entire effect local to the jaw. Hide it during travel,
+        // tool loading, preparation, release and out-of-reach approaches.
+        entry.worker = state;
+        vg.visible = false;
+      }
       // Bright amber welding-arc beam + localized warm weld PointLight + rising spark shower
       const wx = targetPos ? targetPos.x : state.x + Math.sin(state.yaw) * 1.1;
       const wz = targetPos ? targetPos.z : state.z + Math.cos(state.yaw) * 1.1;
@@ -3041,22 +3091,26 @@ function mount(frame, opts) {
       arcBeam.rotation.y = Math.atan2(dx, dz);
       arcBeam.rotation.x = Math.PI / 2;
       arcBeam.raycast = () => {};
-      arcBeam.visible = !targetPos?.face;
+      arcBeam.visible = !entry.worker && !targetPos?.face;
       vg.add(arcBeam);
 
       const weldLight = new PointLight(0xffaa30, 3.2, 7.5, 1.5);
-      weldLight.position.set(wx, 1.15, wz);
+      if (entry.worker) weldLight.position.set(0, 0, 0.068);
+      else weldLight.position.set(wx, 1.15, wz);
       vg.add(weldLight);
 
       const flash = new Mesh(shared.oct, new MeshBasicMaterial({
         color: 0xfff0c0, transparent: true, opacity: 0.9, blending: AdditiveBlending, depthWrite: false,
       }));
       flash.scale.setScalar(0.24);
-      flash.position.set(wx, 0.9, wz);
+      if (!entry.worker) flash.position.set(wx, 0.9, wz);
       flash.raycast = () => {};
       vg.add(flash);
 
-      addHalo(vg, wx, 0.16, wz, 3.0, 0xffa62e, 0.58);
+      if (entry.worker) {
+        const glint = addHalo(vg, 0, 0, 0.012, 0.55, 0xffb243, 0.76);
+        if (glint) glint.rotation.x = 0;
+      } else addHalo(vg, wx, 0.16, wz, 3.0, 0xffa62e, 0.58);
       const sparkMat = new MeshBasicMaterial({
         color: 0xffe28a, transparent: true, opacity: 0.96, blending: AdditiveBlending, depthWrite: false,
       });
@@ -3345,6 +3399,7 @@ function mount(frame, opts) {
         st.rig.mechanicalFrame.visible = !visual;
         st.visual = visual;
         st.propSocket = null;
+        st.repairBoot = null;
         st.actionRemaining = 0;
         st.completedRepair = false;
         if (!visual) return;
@@ -3917,6 +3972,8 @@ function mount(frame, opts) {
             st.pendingAction = null;
             st.actionRemaining = st.visual.play(clip, true) || 0;
             st.clipDuration = st.actionRemaining;
+            st.firstActionStep = dt;
+            st.repairBoot = clip === "repair" ? st.visual.root.getObjectByName("mixamorigRightFoot") : null;
             if (st.targetEnt && followHandle === st.handle && !spectatorMoved) {
               const view = agentFocusView(st);
               easeTo(view.target, view.position, 420);
@@ -3935,27 +3992,14 @@ function mount(frame, opts) {
           }
           st.visual.play(walking ? "walk" : "idle");
           st.visual.update(dt);
-          if (st.spanner?.parent && st.targetEnt?.face && st.actionRemaining > 0) {
-            // The authored hub projects 17 cm along Z, with a 1.39 room scale.
-            // Keep the four-second clip's approach and release. Correct the active stroke only.
-            const socket = st.spanner.parent;
-            const hub = st.targetEnt.face.clone();
-            hub.z += 0.17 * 1.39;
-            const stroke = Math.max(0, Math.min(1, (st.clipDuration - st.actionRemaining - 0.55) / 0.45, (st.actionRemaining - 0.6) / 0.45));
-            const hand = socket.getWorldPosition(new Vector3());
-            const goal = hand.clone().sub(hub).normalize().multiplyScalar(0.22).add(hub);
-            goal.lerp(hand, 1 - stroke);
-            for (let iteration = 0; stroke > 0 && iteration < 5; iteration++) {
-              let bone = socket.parent;
-              for (let i = 0; i < 3 && bone?.isBone; i++, bone = bone.parent) {
-                const from = bone.worldToLocal(socket.getWorldPosition(new Vector3())).normalize();
-                const to = bone.worldToLocal(goal.clone()).normalize();
-                const turn = bone.quaternion.clone().setFromUnitVectors(from, to);
-                bone.quaternion.multiply(turn);
-              }
+          st.contact = null;
+          if ((st.repairBoot || st.spanner?.parent) && st.actionRemaining > 0) {
+            // Use the mixer time advanced on this frame, including the first tick.
+            const phase = (st.clipDuration - st.actionRemaining + st.firstActionStep) / st.clipDuration;
+            plantRepairBoot(st.repairBoot, phase);
+            if (st.spanner?.parent && st.targetEnt?.face && roomVisual) {
+              st.contact = repairContact(st.spanner, st.targetEnt.face, roomVisual.root.scale.z, phase);
             }
-            const aim = socket.worldToLocal(hub);
-            st.spanner.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), aim.normalize());
           }
         }
         // Stride bob + subtle forward lean & lateral roll when walking; gentle breathing + working sway when idle
@@ -3999,6 +4043,21 @@ function mount(frame, opts) {
               p.bz + (p.az - p.bz) * t,
             );
           }
+        } else if (v.kind === "weld" && v.worker) {
+          const point = v.worker.contact;
+          v.group.visible = !!point;
+          if (!point) continue;
+          v.group.position.copy(point);
+          const elapsed = v.worker.clipDuration - v.worker.actionRemaining + v.worker.firstActionStep;
+          const pulse = Math.sin(elapsed * 22) ** 2;
+          v.flash.scale.setScalar(0.035 + 0.03 * pulse);
+          v.weldLight.intensity = 0.14 + 0.15 * pulse;
+          for (const p of v.parts) {
+            const t = (elapsed * 3.2 + p.phase) % 1;
+            p.mesh.position.set(Math.cos(p.ang) * 0.19 * t,
+              t * (0.24 + 0.13 * Math.sin(p.ang) - 0.54 * t), 0.21 * t);
+            p.mesh.scale.setScalar(0.022 * (1 - t));
+          }
         } else if (v.kind === "weld") {
           for (const p of v.parts) {
             const t = (sec * 1.95 + p.phase) % 1;
@@ -4032,6 +4091,7 @@ function mount(frame, opts) {
     }
     // Portrait framing moves the camera back. Keep the same optical depth at the deck.
     scene.fog.density = (currentRoomId === "room.foundry-corridor" ? 0.014 : 0.011) * Math.min(1, 28 / camera.position.distanceTo(controls.target));
+    updateCutaways();
     renderer.render(scene, camera);
     labels.render(scene, camera);
     if (declutterDirty || tween) {
@@ -4123,9 +4183,10 @@ function mount(frame, opts) {
       gallery = new Group();
       roomGroup.add(gallery);
       gallery.visible = !!roomVisual;
-      dressGallery(gallery, theme.kind);
+      dressGallery(gallery, theme.kind, room.exits || []);
       if (roomVisual) authoredShell.visible = false;
       assetModels.set(authoredRoom, districtAsset(roomId, "room"), visual => {
+        cutaways.length = 0;
         roomVisual = visual;
         gallery.visible = !!visual;
         authoredShell.visible = !visual;
@@ -4133,6 +4194,9 @@ function mount(frame, opts) {
         visual.root.userData.watchDistrict = roomId;
         visual.root.scale.set(1.31, 1, 1.39);
         visual.root.traverse(node => {
+          if (node.userData.cutaway === true && ["cutaway_east_post", "cutaway_dynamo_pipe"].includes(node.name)) {
+            cutaways.push(node);
+          }
           if (node.isMesh) node.receiveShadow = true;
         });
         alignAuthoredWorkstations();

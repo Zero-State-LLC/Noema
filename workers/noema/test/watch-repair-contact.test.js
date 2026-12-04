@@ -1,0 +1,94 @@
+import { readFileSync } from "node:fs";
+import { expect, it } from "vitest";
+import { AnimationMixer, Group, Vector3 } from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+import { plantRepairBoot, repairContact } from "../src/watch-repair-contact.js";
+
+// Keep the exact production vertices, skin, animation and transforms. Blank
+// materials in-place to avoid requiring a browser image decoder in Node.
+async function fixture(name) {
+  const bytes = readFileSync(new URL("../public/assets/" + name + ".glb", import.meta.url));
+  const json = bytes.subarray(20, 20 + bytes.readUInt32LE(12));
+  const doc = JSON.parse(json.toString());
+  doc.materials = doc.materials.map(() => ({}));
+  json.fill(32);
+  json.write(JSON.stringify(doc));
+  return new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length), "",
+  );
+}
+
+it.each(["room", "inspection"])("keeps both %s spanner jaw rims on the work face during Rivet's stroke", async tier => {
+  const room = (await fixture("world/foundry-corridor-room")).scene;
+  room.scale.set(1.31, 1, 1.39);
+  const pivot = room.getObjectByName("mechanismDynamo").getWorldPosition(new Vector3());
+  const face = pivot.clone();
+  face.z += 0.17 * room.scale.z;
+  const { scene, animations } = await fixture("residents/rivet/" + tier);
+  const rig = new Group();
+  rig.position.set(pivot.x + 0.23, 0, pivot.z + 0.86);
+  rig.rotation.y = Math.atan2(-0.23, -0.86);
+  rig.add(scene);
+  const mixer = new AnimationMixer(scene);
+  const clip = animations.find(c => c.name === "repair");
+  mixer.clipAction(clip).play();
+  const socket = scene.getObjectByName("socket_tool_grip");
+  const tool = (await fixture("props/spanner")).scene;
+  socket.add(tool);
+  const tips = [];
+  tool.traverse(node => { if (node.isMesh && node.name.startsWith("tip")) tips.push(node); });
+  expect(tips).toHaveLength(2);
+  const foot = scene.getObjectByName("mixamorigRightFoot");
+  const boot = [];
+  scene.traverse(node => {
+    if (!node.isSkinnedMesh) return;
+    const skin = node.geometry.attributes.skinIndex;
+    for (let i = 0; i < skin.count; i++) {
+      if (/RightToeBase|RightFoot/.test(node.skeleton.bones[skin.getX(i)].name)) boot.push([node, i]);
+    }
+  });
+  expect(boot.length).toBeGreaterThan(0);
+  const hands = [];
+  for (let frame = 0; frame < 96; frame++) {
+    const phase = frame / 96;
+    mixer.setTime(clip.duration * phase);
+    plantRepairBoot(foot, phase);
+    scene.updateMatrixWorld(true);
+    let sole = Infinity;
+    for (const [mesh, i] of boot) {
+      sole = Math.min(sole, mesh.getVertexPosition(i, new Vector3()).applyMatrix4(mesh.matrixWorld).y);
+    }
+    expect(sole).toBeGreaterThan(-0.001);
+    expect(sole).toBeLessThan(0.006);
+    const point = repairContact(tool, pivot, room.scale.z, phase);
+    if (phase < 0.27 || phase > 0.73) {
+      expect(point).toBeNull();
+      continue;
+    }
+    hands.push(socket.getWorldPosition(new Vector3()));
+    expect(point).not.toBeNull();
+    let nearest = Infinity;
+    for (const tip of tips) {
+      tip.updateWorldMatrix(true, false);
+      let gap = Infinity;
+      const vertices = tip.geometry.attributes.position;
+      for (let i = 0; i < vertices.count; i++) {
+        const v = new Vector3().fromBufferAttribute(vertices, i).applyMatrix4(tip.matrixWorld);
+        gap = Math.min(gap, v.z - face.z);
+        nearest = Math.min(nearest, point.distanceTo(v));
+      }
+      expect(Math.abs(gap)).toBeLessThan(0.001);
+    }
+    expect(nearest).toBeLessThan(0.001);
+    expect(point.distanceTo(face)).toBeLessThan(0.06);
+  }
+  expect(hands).toHaveLength(45);
+  expect(Math.max(...hands.map(p => p.distanceTo(hands[0])))).toBeGreaterThan(0.06);
+  // A blocked service spot must not stretch the skeleton or emit a false hit.
+  rig.position.z += 2;
+  mixer.setTime(clip.duration / 2);
+  const hand = socket.getWorldPosition(new Vector3());
+  expect(repairContact(tool, pivot, room.scale.z, 0.5)).toBeNull();
+  expect(socket.getWorldPosition(new Vector3()).distanceTo(hand)).toBeLessThan(1e-6);
+});

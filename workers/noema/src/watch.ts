@@ -1138,7 +1138,7 @@ export function watchHtml(opts?: { mode?: string }): string {
       };
     }
     function syncStage() {
-      if (!stage3d.api || state.mode !== "3d") return;
+      if (!stage3d.api || state.mode !== "3d" || state.activePlaceId) return;
       if (state.last && state.last.projection === "public") stage3d.api.update(state.last, stageContext());
     }
     function mountStage() {
@@ -1864,10 +1864,11 @@ export function watchHtml(opts?: { mode?: string }): string {
       state.roomSelectedEntity = "";
       state.roomRenderSig = "";
       disposeRoomStage();
-      stage3d.setPaused(state.paused);
       const overlay = $("watch-room-overlay");
       if (overlay) overlay.hidden = true;
       if (document.body && document.body.classList) document.body.classList.remove("is-room-open");
+      stage3d.setPaused(state.paused);
+      syncStage();
       if (pushUrl !== false) syncPlaceUrl("");
       const pSel = $("watch-place-select");
       if (pSel) pSel.value = "";

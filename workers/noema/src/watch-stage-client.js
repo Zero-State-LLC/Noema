@@ -1281,7 +1281,7 @@ function mount(frame, opts) {
 
   function request() {
     if (disposed || contextLost || frameId) return;
-    if (document.hidden) { dirty = true; return; }
+    if (document.hidden || document.body?.classList.contains("is-room-open")) { dirty = true; return; }
     frameId = requestAnimationFrame(draw);
   }
 
@@ -1300,6 +1300,7 @@ function mount(frame, opts) {
   function draw(now) {
     frameId = 0;
     if (disposed) return;
+    if (document.body?.classList.contains("is-room-open")) { dirty = true; return; }
     let busy = false;
     if (tween) {
       const t = tween.ms > 0 ? Math.min(1, (now - tween.start) / tween.ms) : 1;
@@ -1895,6 +1896,8 @@ function mount(frame, opts) {
       assetModels.set(entry.mesh, url, visual => {
         for (const node of entry.fallback) node.visible = !visual;
         if (!visual) return;
+        visual.play("idle");
+        visual.update(0);
         visual.root.scale.setScalar(0.33);
         visual.root.userData.watchResident = resident.resident_id;
       });
