@@ -3211,21 +3211,31 @@ function mount(frame, opts) {
   }
 
   function agentFocusView(st) {
-    const target = new Vector3(st.tx, 1.22, st.tz);
+    const subject = new Vector3(st.tx, 1.16, st.tz);
+    const target = subject.clone();
     const portrait = camera.aspect < 1;
-    const offset = new Vector3(4.8, portrait ? 6.1 : 4.5, 5.3);
+    const offset = new Vector3(0, portrait ? 4.2 : 2.75, portrait ? 6.2 : 5.35);
     if (roomVisual) {
+      const workstation = st.targetEnt ? new Vector3(st.targetEnt.x, 0.9, st.targetEnt.z) : null;
+      if (workstation) {
+        target.lerp(workstation, 0.24);
+        offset.z += portrait ? 0.9 : 0.45;
+      }
       authoredRoom.updateMatrixWorld(true);
       const cameraRay = new Raycaster();
-      for (const yaw of [0, 0.8, -0.8, 1.6, -1.6, Math.PI]) {
-        const candidate = offset.clone().applyAxisAngle(new Vector3(0, 1, 0), yaw);
-        cameraRay.set(target, candidate.clone().normalize());
-        cameraRay.far = candidate.length();
-        if (!cameraRay.intersectObject(authoredRoom, true).length) {
-          return { target, position: target.clone().add(candidate) };
-        }
+      const up = new Vector3(0, 1, 0);
+      const visibleFrom = (point, pos) => {
+        const ray = pos.clone().sub(point);
+        cameraRay.far = ray.length();
+        cameraRay.set(point, ray.normalize());
+        return cameraRay.intersectObject(authoredRoom, true).length === 0;
+      };
+      for (const yaw of [0.53, -0.53, 0.95, -0.95, 1.5, -1.5, 2.1, -2.1]) {
+        const candidate = offset.clone().applyAxisAngle(up, st.tyaw + yaw);
+        const position = target.clone().add(candidate);
+        if (visibleFrom(subject, position)) return { target, position };
       }
-      offset.y += 2.5;
+      offset.y += 3.0;
     }
     return { target, position: target.clone().add(offset) };
   }
@@ -3272,7 +3282,10 @@ function mount(frame, opts) {
 
   function pause(on) {
     paused = !!on;
-    if (!paused) request();
+    if (!paused) {
+      lastFrameAt = 0;
+      request();
+    }
   }
 
   let lastWidth = 0, lastHeight = 0;
@@ -3341,8 +3354,10 @@ function mount(frame, opts) {
         // In close-up, avoid clamping unseen neighbors into a stack of edge labels.
         const x = (head.x + 1) * fr.width / 2;
         const y = (1 - head.y) * fr.height / 2;
+        const isNeighbor = st.handle !== followHandle;
+        const nearEdge = fr.width < 520 && (x < 30 || x > fr.width - 30);
         const clipped = !!followHandle && labelMode === "focus" &&
-          (outside || (st.handle !== followHandle && coveredByControls(fr.left + x, fr.top + y, toolbar)));
+          (outside || (isNeighbor && (nearEdge || coveredByControls(fr.left + x, fr.top + y, toolbar))));
         st.labelEl.inert = clipped;
         st.labelEl.style.opacity = clipped ? "0" : "";
         if (outside || clipped) continue;
@@ -3520,7 +3535,7 @@ function mount(frame, opts) {
   function draw(now) {
     frameId = 0;
     if (disposed) return;
-    const dt = lastFrameAt ? Math.min(0.05, (now - lastFrameAt) * 0.001) : 0.016;
+    const dt = lastFrameAt ? Math.min(0.25, (now - lastFrameAt) * 0.001) : 0.016;
     lastFrameAt = now;
     const sec = now * 0.001;
     let busy = false;
@@ -3593,6 +3608,10 @@ function mount(frame, opts) {
             const { clip, event } = st.pendingAction;
             st.pendingAction = null;
             st.actionRemaining = st.visual.play(clip, true) || 0;
+            if (st.targetEnt && followHandle === st.handle && !spectatorMoved) {
+              const view = agentFocusView(st);
+              easeTo(view.target, view.position, 420);
+            }
             const prop = propForClip(clip);
             st.propSocket = prop && st.visual.root.getObjectByName(prop.socket);
             if (st.actionRemaining && st.propSocket) {
@@ -3856,6 +3875,7 @@ function mount(frame, opts) {
   const onContextRestored = () => {
     clearTimeout(contextTimeout);
     contextLost = false;
+    lastFrameAt = 0;
     shadowsDirty = true;
     declutterDirty = true;
     request();
