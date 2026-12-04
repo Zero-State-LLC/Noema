@@ -6,7 +6,7 @@ const districts = new Set(manifest.districts);
 export function districtAsset(roomId, tier) {
   const slug = String(roomId).replace(/^room\./, "");
   return districts.has(slug) && (tier === "room" || tier === "overview")
-    ? `/assets/world/${slug}-${tier}.glb?v=${manifest.version}` : "";
+    ? `/assets/world/${slug}-${tier}.glb?v=${tier === "room" ? manifest.roomVersion : manifest.version}` : "";
 }
 
 export function residentAsset(id, tier) {

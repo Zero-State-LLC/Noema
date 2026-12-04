@@ -72,3 +72,12 @@ describe("WATCH authored asset contract", () => {
     slots.close();
   });
 });
+
+it("versions interior replacements independently of unchanged district overview models", () => {
+  const room = new URL(districtAsset("room.archive", "room"), "https://noema.guru");
+  const overview = new URL(districtAsset("room.archive", "overview"), "https://noema.guru");
+  const version = room.searchParams.get("v");
+  expect(version).toBeTruthy();
+  expect(version).not.toBe("undefined");
+  expect(version).not.toEqual(overview.searchParams.get("v"));
+});

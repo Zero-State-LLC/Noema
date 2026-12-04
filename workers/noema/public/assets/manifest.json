@@ -649,15 +649,19 @@
     },
     {
       "path": "assets/world/archive-room.glb",
-      "sha256": "12c4d176d2d9ffc061f53b5f25eecb5dde034c9544e698599c36a794e89d8064",
-      "bytes": 1458388,
-      "triangles": 18132,
-      "meshes": 14,
-      "materials": 14,
-      "images": 24,
+      "sha256": "c8e514d3e51760f1076fb29e5713e1c83e5d466ee092bcccaaf14cfe24e8a1e6",
+      "bytes": 837868,
+      "triangles": 33692,
+      "meshes": 15,
+      "materials": 15,
+      "images": 26,
       "clips": [],
       "bones": [],
-      "extensions": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
       "review": "pending"
     },
     {
@@ -675,15 +679,19 @@
     },
     {
       "path": "assets/world/civic-exchange-room.glb",
-      "sha256": "94b4ca4d8ccde124a053a37a50db9b1f96c3f637a669014e2ca03614661dda0e",
-      "bytes": 1262676,
-      "triangles": 15672,
+      "sha256": "d67929c27607fb7c0c1d4f964b4a4b873025ffa9a0364b17f5a1efd84c21e363",
+      "bytes": 740688,
+      "triangles": 29856,
       "meshes": 13,
       "materials": 13,
       "images": 22,
       "clips": [],
       "bones": [],
-      "extensions": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
       "review": "pending"
     },
     {
@@ -701,17 +709,21 @@
     },
     {
       "path": "assets/world/foundry-corridor-room.glb",
-      "sha256": "f669d01665aed70677c052bea1f2e1409749dabf5c421e63a2068b305028eff2",
-      "bytes": 1960716,
-      "triangles": 28448,
-      "meshes": 21,
-      "materials": 16,
-      "images": 26,
+      "sha256": "61cdf72bb589de8f75456ee8704c0ea3dbd353f5acfa809963a51d944b3453e3",
+      "bytes": 1002168,
+      "triangles": 44008,
+      "meshes": 22,
+      "materials": 17,
+      "images": 28,
       "clips": [
         "Operate Dynamo"
       ],
       "bones": [],
-      "extensions": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
       "review": "pending"
     },
     {
@@ -744,15 +756,19 @@
     },
     {
       "path": "assets/world/frontier-gate-room.glb",
-      "sha256": "58f90073271d21bf8637630917865fd507e9e53dd73ca9234874b76e05abfa4a",
-      "bytes": 1077324,
-      "triangles": 13508,
+      "sha256": "0b5998d5484bc9abe246496a79f7fe9b8129cee96891b7adc322638543d60d83",
+      "bytes": 679588,
+      "triangles": 27692,
       "meshes": 13,
       "materials": 13,
       "images": 22,
       "clips": [],
       "bones": [],
-      "extensions": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
       "review": "pending"
     },
     {
@@ -770,18 +786,22 @@
     },
     {
       "path": "assets/world/generator-hall-room.glb",
-      "sha256": "d979f68d04e7baab6137f1e7e265f2126a03e0028c8a7196ad8a360bde19e3e9",
-      "bytes": 1282824,
-      "triangles": 18360,
-      "meshes": 16,
-      "materials": 12,
-      "images": 20,
+      "sha256": "78f1ec61aa225d1040fc6a3aee909f68b7d1315b06955b9f9f24d025bbf2064b",
+      "bytes": 787416,
+      "triangles": 33920,
+      "meshes": 19,
+      "materials": 15,
+      "images": 26,
       "clips": [
         "Operate Turbine 01",
         "Operate Turbine 02"
       ],
       "bones": [],
-      "extensions": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
       "review": "pending"
     },
     {
@@ -799,15 +819,19 @@
     },
     {
       "path": "assets/world/infrastructure-vault-room.glb",
-      "sha256": "509beaf5f66c4799e75159260a08ac344e5b96e2970cc726efdd40abec95ad66",
-      "bytes": 1306368,
-      "triangles": 17012,
-      "meshes": 12,
-      "materials": 12,
-      "images": 20,
+      "sha256": "576688540953e6a317576bc5fdaee60150b05064cbdfb6b1bb45fee3ae6774a7",
+      "bytes": 776992,
+      "triangles": 32572,
+      "meshes": 13,
+      "materials": 13,
+      "images": 22,
       "clips": [],
       "bones": [],
-      "extensions": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
       "review": "pending"
     },
     {
@@ -838,15 +862,19 @@
     },
     {
       "path": "assets/world/outer-works-room.glb",
-      "sha256": "426b7876b2665c6913193d7b197b35b39651fa3d053c55dff04f0c0ea5f8dd3e",
-      "bytes": 764672,
-      "triangles": 8900,
-      "meshes": 12,
-      "materials": 12,
-      "images": 20,
+      "sha256": "aaf8fb32e5aeb0f9902502bcaec15624541286d8e74aba74d04c2fc92276b358",
+      "bytes": 507384,
+      "triangles": 19708,
+      "meshes": 13,
+      "materials": 13,
+      "images": 22,
       "clips": [],
       "bones": [],
-      "extensions": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
       "review": "pending"
     },
     {
@@ -864,15 +892,19 @@
     },
     {
       "path": "assets/world/relay-quarter-room.glb",
-      "sha256": "9179a1ed8329d40d047738bad32582340dd48bfd4f23321db7c786dc36333609",
-      "bytes": 1214840,
-      "triangles": 16120,
-      "meshes": 13,
-      "materials": 13,
-      "images": 22,
+      "sha256": "8d216aa7e8b7bb66b851d78afdaee8d2031df7da03358564132cb6f5ff44fabe",
+      "bytes": 742436,
+      "triangles": 31680,
+      "meshes": 14,
+      "materials": 14,
+      "images": 24,
       "clips": [],
       "bones": [],
-      "extensions": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
       "review": "pending"
     },
     {
@@ -890,15 +922,19 @@
     },
     {
       "path": "assets/world/storage-district-room.glb",
-      "sha256": "789c72d65195f5b301a85ad8b6fd320a2255b4f75a09685ba9dd1f9203ad8d55",
-      "bytes": 1311600,
-      "triangles": 16368,
-      "meshes": 11,
-      "materials": 11,
-      "images": 18,
+      "sha256": "1e12b66e6e4a76814ff754940ac5b42e78d90eedfec3049c899044ef0a2034b2",
+      "bytes": 752052,
+      "triangles": 30552,
+      "meshes": 12,
+      "materials": 12,
+      "images": 20,
       "clips": [],
       "bones": [],
-      "extensions": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
       "review": "pending"
     },
     {
@@ -1046,15 +1082,19 @@
     },
     {
       "path": "assets/world/transit-ring-room.glb",
-      "sha256": "3bafd10b14d5614e100729f8ce207259e69969be30d689efe8003665aa001334",
-      "bytes": 941660,
-      "triangles": 11940,
+      "sha256": "359a9123d212747557f457e2c0f7f7b0ac4e42c6834f0804b3cd5133366e13d0",
+      "bytes": 547760,
+      "triangles": 22748,
       "meshes": 11,
       "materials": 11,
       "images": 18,
       "clips": [],
       "bones": [],
-      "extensions": [],
+      "extensions": [
+        "EXT_meshopt_compression",
+        "EXT_texture_webp",
+        "KHR_mesh_quantization"
+      ],
       "review": "pending"
     }
   ]
