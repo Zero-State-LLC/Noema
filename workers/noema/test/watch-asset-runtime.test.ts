@@ -119,3 +119,19 @@ it("retains a loaded resident through slow tier switches and clears it on an ide
   expect(holder.add).toHaveBeenCalledTimes(2);
   expect(module.dispose).toHaveBeenCalledTimes(3);
 });
+
+it("plays a new public inspection once even when the world sequence stays fixed", () => {
+  const cursor = roomEventCursor();
+  const room = "room.relay-quarter";
+  const move = { sequence: 6, occurred_at: 10000, kind: "deed", resident_id: "perigee", verb: "move" };
+  const scan = { ...move, occurred_at: 10700, kind: "posture", resident_id: "aphelia", verb: "inspect", target_label: "Field encoder" };
+  expect(cursor(room, "live", [move], 10000)).toEqual([]);
+  expect(cursor(room, "live", [scan, scan, move], 10701)).toEqual([scan]);
+  expect(cursor(room, "live", [scan, move], 10750)).toEqual([]);
+  expect(cursor(room, "live", [], 10800)).toEqual([]);
+  expect(cursor(room, "live", [scan], 10801)).toEqual([]);
+  expect(cursor(room, "live", [{ ...scan, sequence: 5, occurred_at: 10830 }], 10850)).toEqual([]);
+  expect(cursor(room, "live", [{ ...move, occurred_at: 10900 }], 10900)).toEqual([]);
+  expect(cursor(room, "stale", [scan], 10910)).toEqual([]);
+  expect(cursor(room, "live", [{ ...scan, occurred_at: 11000 }], 11000)).toEqual([]);
+});

@@ -1,11 +1,11 @@
 import { rimHeight, serviceGalleries } from "./watch-room-foundations.js";
-import { plantRepairBoot, repairContact } from "./watch-repair-contact.js";
+import { plantRepairBoot, repairContact, repairView } from "./watch-repair-contact.js";
 import { clipForEvent, currentResidents, districtAsset, propForClip, residentAsset, roomEventCursor } from "./watch-asset-contract.js";
 import { assetSlots } from "./watch-asset-slots.js";
 import { coveredByControls, crossesLabel, crossesStem, residentStem } from "./watch-room-leaders.js";
 import { craneTruss, gateApproach, markerHeight } from "./watch-edge-architecture.js";
 import { movePulse, replayClock } from "./watch-room-replay.js";
-import { arrivalPose, blocksFollowView, roomPositions } from "./watch-room-blocking.js";
+import { arrivalPose, authoredStation, blocksFollowView, roomPositions } from "./watch-room-blocking.js";
 /**
  * WATCH Full-Screen Cutaway 3D Room Diorama Renderer (Noema-Specs specify/watch-single-3d-stage.md D7).
  * Lazy-loaded as /assets/watch-room-stage.js (sharing /assets/three-vendor.js) ONLY when a spectator
@@ -2543,7 +2543,7 @@ function mount(frame, opts) {
     // Furniture exists even when the public snapshot omits its interactive entity.
     const active = new Set(Array.from(entityPositions.values(), e => normKey(e.label)));
     roomVisual.root.traverse(node => {
-      const key = normKey(node.name).replace(":", "");
+      const key = authoredStation(node);
       if (key.startsWith("workstation") && !active.has(key.slice("workstation".length))) {
         furniture.push(node.getWorldPosition(new Vector3()));
       }
@@ -2552,7 +2552,7 @@ function mount(frame, opts) {
       const name = normKey(entity.label);
       let anchor;
       roomVisual.root.traverse(node => {
-        const key = normKey(node.name).replace(":", "");
+        const key = authoredStation(node);
         if (key === `workstation${name}`) anchor = node;
         if (currentRoomId === "room.foundry-corridor" && name === "dynamo" && key === "mechanismdynamo") {
           entity.face = node.getWorldPosition(new Vector3());
@@ -3652,6 +3652,12 @@ function mount(frame, opts) {
       const grip = face?.clone().add(new Vector3(0.10, -0.10, 0.16));
       let fallback;
       const neighbors = [...agentStates.values()].filter(other => other !== st);
+      if (face && st.repairBoot && st.actionRemaining > 0) {
+        const shot = repairView(st.targetEnt.face, portrait);
+        if ([subject, shot.target, face, grip].every(point => visibleFrom(point, shot.position)) &&
+          !neighbors.some(other => blocksFollowView(subject, shot.position, other) ||
+            blocksFollowView(grip, shot.position, other))) return shot;
+      }
       for (const yaw of workstation ? [1.72, 2.1, 2.42, -2.1, -2.55, -2.42, -1.72, 1.3, -1.3] : [0.53, -0.53, 0.95, -0.95, 1.5, -1.5, 2.1, -2.1]) {
         const candidate = offset.clone().applyAxisAngle(up, st.tyaw + yaw);
         const position = target.clone().add(candidate);
@@ -4049,7 +4055,14 @@ function mount(frame, opts) {
             st.repairBoot = clip === "repair" ? st.visual.root.getObjectByName("mixamorigRightFoot") : null;
             if (st.targetEnt && followHandle === st.handle && !spectatorMoved) {
               const view = agentFocusView(st);
-              easeTo(view.target, view.position, 420);
+              if (clip === "repair" && st.targetEnt.face) {
+                // Cut on arrival. Interpolating from the walk camera sweeps
+                // through the arcade and misses the beginning of the repair.
+                tween = null;
+                controls.target.copy(view.target);
+                camera.position.copy(view.position);
+                declutterDirty = true;
+              } else easeTo(view.target, view.position, 420);
             }
             const prop = propForClip(clip);
             st.propSocket = prop && st.visual.root.getObjectByName(prop.socket);
@@ -4157,6 +4170,8 @@ function mount(frame, opts) {
       if (!document.hidden) busy = true;
     }
 
+    const mechanic = agentStates.get(followHandle);
+    controls.minDistance = mechanic?.repairBoot && mechanic.targetEnt?.face ? 2.45 : 3.8;
     if (controls.enableDamping) controls.update();
     if (shadowsDirty) {
       renderer.shadowMap.needsUpdate = true;

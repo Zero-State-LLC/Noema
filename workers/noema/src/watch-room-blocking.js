@@ -56,3 +56,10 @@ export function blocksFollowView(subject, camera, neighbor) {
   return t > 0 && t < 1 && subject.y + t * (camera.y - subject.y) < 2.08 &&
     Math.hypot(x - t * dx, z - t * dz) < 0.83;
 }
+
+// GLTFLoader removes punctuation and substitutes underscores in Object3D.name.
+// Preserve the authored anchor name for labels with spaces, punctuation or digits.
+export function authoredStation(node) {
+  const raw = node.userData?.name || node.name || "";
+  return raw.trim().toLowerCase().replace(/^workstation:/, "workstation").replace(/^mechanism:/, "mechanism");
+}

@@ -646,6 +646,8 @@ function mount(frame, opts) {
     scar: new BoxGeometry(PLATE - 0.56, 0.02, PLATE - 0.56),
     beacon: new CylinderGeometry(PLATE * 0.46, PLATE * 0.60, 1.35, 24, 1, true),
     pipRing: new RingGeometry(0.18, 0.25, 16),
+    // Stay clear of adjacent feet even at maximum focus and pulse scale.
+    apronRing: new RingGeometry(0.105, 0.145, 20),
     pip: new CylinderGeometry(0.11, 0.19, 0.36, 8),
     pipCollar: new TorusGeometry(0.125, 0.022, 6, 12),
     pipHead: new OctahedronGeometry(0.13, 0),
@@ -1866,6 +1868,7 @@ function mount(frame, opts) {
         pip.userData.handle = tok.handle;
         pip.userData.head = drone.head;
         pip.userData.verbRing = drone.groundRing;
+        if (site.id === "room.foundry-corridor") drone.groundRing.geometry = shared.apronRing;
         layer.add(pip);
 
         const npel = document.createElement("div");
@@ -1947,6 +1950,7 @@ function mount(frame, opts) {
         const drone = buildAutomaton(agentAccent(""), false, "");
         drone.root.userData.head = drone.head;
         drone.root.userData.verbRing = drone.groundRing;
+        if (site.id === "room.foundry-corridor") drone.groundRing.geometry = shared.apronRing;
         layer.add(drone.root);
         unnamedList[u] = { mesh: drone.root, mats: drone.mats };
       }

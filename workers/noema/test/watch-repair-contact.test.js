@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { AnimationMixer, Group, Raycaster, Vector3 } from "three";
+import { AnimationMixer, Group, PerspectiveCamera, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
-import { plantRepairBoot, repairContact } from "../src/watch-repair-contact.js";
+import { plantRepairBoot, repairContact, repairView } from "../src/watch-repair-contact.js";
 
 // Keep the exact production vertices, skin, animation and transforms. Blank
 // materials in-place to avoid requiring a browser image decoder in Node.
@@ -50,6 +50,12 @@ it.each(["room", "inspection"])("keeps both %s spanner jaw rims on the work face
   });
   expect(boot.length).toBeGreaterThan(0);
   const hands = [];
+  const portrait = tier === "room";
+  const view = repairView(pivot, portrait);
+  const camera = new PerspectiveCamera(36, portrait ? 390 / 844 : 800 / 480, 0.1, 200);
+  camera.position.copy(view.position);
+  camera.lookAt(view.target);
+  camera.updateMatrixWorld();
   for (let frame = 0; frame < 96; frame++) {
     const phase = frame / 96;
     mixer.setTime(clip.duration * phase);
@@ -62,6 +68,20 @@ it.each(["room", "inspection"])("keeps both %s spanner jaw rims on the work face
     expect(sole).toBeGreaterThan(-0.001);
     expect(sole).toBeLessThan(0.006);
     const point = repairContact(tool, pivot, room.scale.z, phase);
+    // Check the actual silhouette at arrival, descent, contact and recovery.
+    if ([0, 16, 48, 80, 95].includes(frame)) {
+      rig.updateMatrixWorld(true);
+      const vertex = new Vector3();
+      let extent = 0;
+      scene.traverse(mesh => {
+        if (!mesh.isSkinnedMesh) return;
+        for (let i = 0; i < mesh.geometry.attributes.position.count; i++) {
+          mesh.getVertexPosition(i, vertex).applyMatrix4(mesh.matrixWorld).project(camera);
+          extent = Math.max(extent, Math.abs(vertex.x), Math.abs(vertex.y));
+        }
+      });
+      expect(extent, tier + " frame " + frame).toBeLessThan(1);
+    }
     if (phase < 0.27 || phase > 0.73) {
       expect(point).toBeNull();
       continue;
@@ -94,6 +114,52 @@ it.each(["room", "inspection"])("keeps both %s spanner jaw rims on the work face
 });
 
 it("keeps a clear desktop and portrait service view through the Foundry arcade", async () => {
+  const room = (await fixture("world/foundry-corridor-room")).scene;
+  room.scale.set(1.31, 1, 1.39);
+  room.updateMatrixWorld(true);
+  const pivot = room.getObjectByName("mechanismDynamo").getWorldPosition(new Vector3());
+  const face = pivot.clone().add(new Vector3(0, 0, 0.17 * room.scale.z + 0.012));
+  const grip = face.clone().add(new Vector3(0.10, -0.10, 0.16));
+  const subject = new Vector3(pivot.x + 0.23, 1.16, pivot.z + 0.86);
+  const boot = subject.clone().add(new Vector3(0, -0.93, 0.52));
+  const brow = subject.clone().add(new Vector3(0, 0.16, -0.28));
+  for (const aspect of [800 / 480, 390 / 844]) {
+    const { target, position } = repairView(pivot, aspect < 1);
+    const camera = new PerspectiveCamera(36, aspect, 0.1, 200);
+    camera.position.copy(position);
+    camera.lookAt(target);
+    camera.updateMatrixWorld();
+    expect(position.distanceTo(target)).toBeGreaterThan(2.45);
+    expect(position.x).toBeGreaterThan(subject.x + 2);
+    for (const point of [subject, target, face, grip, boot, brow]) {
+      const ray = point.clone().sub(position);
+      const far = ray.length();
+      const hits = new Raycaster(position, ray.normalize(), 0, far).intersectObject(room, true);
+      expect(hits.map(hit => hit.object.name)).toEqual([]);
+      const projected = point.clone().project(camera);
+      expect(Math.max(Math.abs(projected.x), Math.abs(projected.y))).toBeLessThan(0.96);
+    }
+    expect(Math.abs(face.clone().project(camera).x - brow.clone().project(camera).x)).toBeGreaterThan(0.12);
+  }
+});
+
+it.each([
+  ["relay-quarter", "field encoder"],
+  ["generator-hall", "turbine 01"],
+  ["storage-district", "delivery cart"],
+  ["archive", "gallery steps"],
+  ["outer-works", "survey plans"],
+])("matches public names against the unsanitized %s anchor", async (room, name) => {
+  const { authoredStation } = await import("../src/watch-room-blocking.js");
+  const { scene } = await fixture("world/" + room + "-room");
+  const hits = [];
+  scene.traverse(node => {
+    if (authoredStation(node) === "workstation" + name) hits.push(node);
+  });
+  expect(hits).toHaveLength(1);
+  expect(hits[0].name).not.toContain(" ");
+});
+it("retains the wide fallback desktop and portrait service view through the Foundry arcade", async () => {
   const room = (await fixture("world/foundry-corridor-room")).scene;
   room.scale.set(1.31, 1, 1.39);
   room.updateMatrixWorld(true);

@@ -1,3 +1,4 @@
+import { roomEventCursor } from "../src/watch-asset-contract.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { enrichEntity } from "../src/actions";
 import { durableEnrollmentStore, requestAgentEnrollment } from "../src/enrollment";
@@ -87,6 +88,23 @@ describe("WATCH public resident binding", () => {
 
       const rivet = controllers[2].access_token;
       expect(await (await h.command(rivet, "HARVEST", { entity_id: "entity.salvage", amount: 1 })).json()).toMatchObject({ ok: true });
+      const baseline = await snapshot();
+      // Reading public equipment does not increment the world sequence.
+      const events = (state: Record<string, any>) =>
+        state.rooms.find((room: { room_id: string }) => room.room_id === "room.a").room_activity;
+      const cursor = roomEventCursor();
+      expect(cursor("room.a", "live", events(baseline), now)).toEqual([]);
+      now += 700;
+      expect(await (await h.command(controllers[0].access_token, "INSPECT", { target_id: "entity.dynamo" })).json())
+        .toMatchObject({ ok: true });
+      const inspected = await snapshot();
+      console.log("TRACE", now, JSON.stringify([events(baseline)[0],events(inspected)[0]]));
+      expect(inspected.sequence).toBe(baseline.sequence);
+      expect(cursor("room.a", "live", events(inspected), now)).toEqual([
+        expect.objectContaining({ resident_id: "aphelia", verb: "inspect", target_label: "Dynamo" }),
+      ]);
+      expect(cursor("room.a", "live", events(inspected), now)).toEqual([]);
+
       expect(await (await h.command(rivet, "REPAIR", { entity_id: "entity.dynamo" })).json()).toMatchObject({ ok: true });
       const repaired = await snapshot();
       expect(repaired.rooms.find((room: { room_id: string }) => room.room_id === "room.a").room_activity).toEqual(expect.arrayContaining([

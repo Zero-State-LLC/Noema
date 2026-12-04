@@ -72,17 +72,34 @@ export function roomEventCursor() {
   let roomId;
   let high = 0;
   let ready = false;
+  let latestTime = 0;
   return (id, freshness, events, now) => {
     const eligible = events.filter(event => Number.isSafeInteger(event?.sequence) && event.sequence > 0);
     const next = Math.max(0, ...eligible.map(event => event.sequence));
     const live = freshness === "live";
-    const fresh = ready && live && roomId === id
-      ? eligible.filter(event => event.sequence > high &&
-          Number.isFinite(event.occurred_at) && event.occurred_at <= now && now - event.occurred_at <= 15000)
-      : [];
+    // Public posture records (e.g. INSPECT) can reuse the last world
+    // sequence. Accept a strictly newer timestamp on that frontier only.
+    // A baseline, a stale snapshot and an older sequence cannot trigger it.
+    const continuing = ready && live && roomId === id;
+    const seen = new Set();
+    const fresh = [];
+    let newest = roomId === id ? latestTime : 0;
+    for (const event of eligible) {
+      const at = event.occurred_at;
+      if (!Number.isFinite(at) || at > now) continue;
+      newest = Math.max(newest, at);
+      const posture = event.kind === "posture" && event.resident_id &&
+        event.sequence === high && latestTime > 0 && at > latestTime;
+      if (!continuing || now - at > 15000 || !(event.sequence > high || posture)) continue;
+      const key = JSON.stringify([event.sequence, at, event.resident_id, event.verb, event.target_label]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      fresh.push(event);
+    }
+    latestTime = newest;
     high = roomId === id ? Math.max(high, next) : next;
     roomId = id;
     ready = live;
-    return fresh.sort((a, b) => a.sequence - b.sequence);
+    return fresh.sort((a, b) => a.sequence - b.sequence || a.occurred_at - b.occurred_at);
   };
 }
