@@ -718,6 +718,57 @@ function mount(frame, opts) {
   let authoredShell = null;
   let roomVisual = null;
   const furniture = [];
+  // Low cutaway rails leave the foreground readable from the isometric camera.
+  // Keep a portal-width gap even when the public exit is temporarily unavailable.
+  function dressBalcony(parent, tint) {
+    const metal = [], glass = [];
+    const iron = 0x344052, brass = 0xe2a75b, bronze = 0x965629;
+    for (const east of [false, true]) {
+      const edge = (east ? ROOM_W : ROOM_D) / 2 - 0.19;
+      const end = (east ? ROOM_D : ROOM_W) / 2 - 0.19;
+      const part = (along, y, length, height, depth, color, light = false) => {
+        const x = east ? edge : along, z = east ? along : edge;
+        (light ? glass : metal).push([x, y, z, east ? depth : length, height, east ? length : depth, color]);
+      };
+      part(0, -0.28, end * 2, 0.38, 0.55, iron);
+      for (const y of [-0.12, -0.45]) part(0, y, end * 2, 0.045, 0.59, brass);
+      for (const sign of [-1, 1]) {
+        const start = 1.68;
+        const mid = sign * (start + end) / 2;
+        for (const y of [0.32, 0.68]) {
+          part(mid, y, end - start, 0.055, 0.065, y > 0.5 ? brass : bronze);
+        }
+        for (let i = 0; i <= 4; i++) {
+          if (east && sign === 1 && i === 4) continue; // shared corner
+          const at = sign * (start + (end - start) * i / 4);
+          const lamp = i % 2 === 0;
+          part(at, 0.36, 0.11, 0.76, 0.11, iron);
+          part(at, 0.09, 0.21, 0.18, 0.21, bronze);
+          part(at, 0.73, 0.19, 0.09, 0.19, brass);
+          if (!lamp) continue;
+          part(at, 0.91, 0.155, 0.27, 0.155, tint, true);
+          part(at, 1.07, 0.24, 0.055, 0.24, bronze);
+          part(at, 1.13, 0.12, 0.075, 0.12, brass);
+        }
+      }
+    }
+    const transform = new Object3D();
+    for (const parts of [metal, glass]) {
+      const material = parts === glass ? new MeshBasicMaterial({ toneMapped: false })
+        : new MeshStandardMaterial({ roughness: 0.42, metalness: 0.46 });
+      const batch = new InstancedMesh(shared.unitBox, material, parts.length);
+      parts.forEach(([x, y, z, w, h, d, color], i) => {
+        transform.position.set(x, y, z);
+        transform.scale.set(w, h, d);
+        transform.updateMatrix();
+        batch.setMatrixAt(i, transform.matrix);
+        batch.setColorAt(i, new Color(color));
+      });
+      batch.raycast = () => {};
+      parent.add(batch);
+    }
+  }
+
   let inlayTexture, gallery;
   function dressGallery(parent, kind) {
     for (const x of [-6.4,6.4]) {
@@ -726,6 +777,7 @@ function mount(frame, opts) {
     }
     const warm = ["foundry","generator","storage","archive","civic"].includes(kind);
     const tint = warm ? 0xffa044 : 0x70c8ed;
+    dressBalcony(parent, warm ? 0xffdc93 : 0xbdeeff);
     for (const x of [-5,5]) {
       const open = kind === "outer" || kind === "transit";
       const height = ["foundry","vault","frontier"].includes(kind) ? 3.15 : 2.59;
@@ -3983,6 +4035,7 @@ function mount(frame, opts) {
         });
         alignAuthoredWorkstations();
         // Resolve idle placements on async load without consuming any activity.
+        declutterDirty = true;
         const reserve = roomPositions([...entityPositions.values(), ...Array.from(agentStates.values())
           .filter(st => st.targetEnt).map(st => ({ x: st.tx, z: st.tz }))], furniture);
         for (const st of agentStates.values()) {
