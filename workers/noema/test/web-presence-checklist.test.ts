@@ -337,7 +337,8 @@ describe("analytics", () => {
       expect(script, path).toContain("https://static.cloudflareinsights.com");
       expect(script, path).toContain("https://www.googletagmanager.com");
       expect(script, path).not.toContain("*");
-      expect(script, path).not.toContain("unsafe-eval");
+      const evalTokens = script.split(/\s+/).filter(token => token.includes("unsafe-eval"));
+      expect(evalTokens, path).toEqual(path === "/watch" ? ["'wasm-unsafe-eval'"] : []);
       // Automatic setup reports to this origin's /cdn-cgi/rum.
       expect(connect, path).toContain("'self'");
       expect(connect, path).toContain("https://*.google-analytics.com");

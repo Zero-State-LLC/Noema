@@ -80,7 +80,12 @@ describe("HTML CSP allows exactly the pinned font hosts", () => {
       "https://www.googletagmanager.com",
     ]);
     expect(directive(csp, "script-src")).not.toContain("*");
-    expect(directive(csp, "script-src")).not.toContain("unsafe-eval");
+    // Pin the complete WATCH directive. The mesh decoder needs WebAssembly,
+    // while the separate JavaScript 'unsafe-eval' permission stays forbidden.
+    expect(directive(csp, "script-src").split(/\s+/)).toEqual([
+      "script-src", "'self'", "'wasm-unsafe-eval'", "'unsafe-inline'",
+      "https://static.cloudflareinsights.com", "https://www.googletagmanager.com",
+    ]);
     expect(directive(csp, "img-src")).not.toContain("https://");
     expect(directive(csp, "connect-src")).toContain("https://*.google-analytics.com");
     expect(directive(csp, "connect-src")).toContain("https://*.analytics.google.com");
