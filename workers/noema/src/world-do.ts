@@ -1,3 +1,4 @@
+import { isResidentAgent, isWatchResidentId, type WatchResidentBinding } from "./watch-resident";
 import { publishObservationIdentity } from "./observation-identity";
 import { enrichEntity, normalizeStructuredCommand } from "./actions";
 import { isHiddenRoom } from "./construction";
@@ -28,6 +29,8 @@ import { publicRumorPulses } from "./rumor";
 import { publicEmergencyPulseRoom, publicEmergencyPulses, WATCH_EMERGENCY_PULSE } from "./emergency";
 import { enforcePrincipalWorldScope, requireAgentPlayer } from "./auth";
 import {
+  PRESENCE_IDLE_MS,
+  isPresentNow,
   applyControllingSession,
   applyWorldLifecycle,
   commandForOps,
@@ -420,6 +423,7 @@ export class NoemaWorldDO {
     freshness: string | undefined;
     status: string;
     epoch: number;
+    presenceUntil: number;
     snapshot: ReturnType<typeof buildWatchLive>;
   } | null = null;
   private watchCacheEpoch = 0;
@@ -486,7 +490,8 @@ export class NoemaWorldDO {
         this.watchSnapshotCache.sequence === this.world!.sequence &&
         this.watchSnapshotCache.freshness === marker &&
         this.watchSnapshotCache.status === this.meta!.status &&
-        this.watchSnapshotCache.epoch === this.watchCacheEpoch
+        this.watchSnapshotCache.epoch === this.watchCacheEpoch &&
+        Date.now() <= this.watchSnapshotCache.presenceUntil
       ) {
         return Promise.resolve(this.watchSnapshotCache.snapshot);
       }
@@ -499,7 +504,9 @@ export class NoemaWorldDO {
     return pending;
   }
 
-  private toWatchPlayers(): WatchPlayerIn[] {
+  private residentBindingWrite = Promise.resolve();
+  private async toWatchPlayers(): Promise<WatchPlayerIn[]> {
+    const bindings = await this.state.storage.get<Record<string, WatchResidentBinding>>("watch_resident_bindings");
     return Object.entries(this.world!.players || {}).map(([player_id, p]) => ({
       player_id,
       handle: p.handle,
@@ -508,7 +515,8 @@ export class NoemaWorldDO {
       last_seen_ms: p.last_seen_ms,
       actor_kind: inferActorKind(player_id, p.actor_kind, p.controller_type),
       controller_type: p.controller_type,
-      public_activity: p.public_activity,
+      public_activity: bindings?.[player_id]?.enabled ?? p.public_activity,
+      watch_resident: bindings?.[player_id],
       practice: p.practice,
       focus: p.focus,
     }));
@@ -590,7 +598,7 @@ export class NoemaWorldDO {
     await this.load();
     if (!(await this.verifyCommandProjection())) throw new CommandProjectionUnavailable();
     const digestEvents = (await this.state.storage.get<DigestEvent[]>("digest_events")) || [];
-    const players = this.toWatchPlayers();
+    const players = await this.toWatchPlayers();
     const hasFilters = Boolean((filters?.tier && filters.tier.length) || filters?.room_id || filters?.cycle !== undefined);
     // Keep full window (bounded at 400) when filtering so older MAJOR/room/cycle events remain reachable,
     // and include full parent lookup window so cause_summary can resolve explicit public parents.
@@ -617,7 +625,7 @@ export class NoemaWorldDO {
     const startEpoch = this.watchCacheEpoch;
     const marker = this.watchFreshnessMarker(this.meta!);
     const digestEvents = (await this.state.storage.get<DigestEvent[]>("digest_events")) || [];
-    const players = this.toWatchPlayers();
+    const players = await this.toWatchPlayers();
     const allDigestSourceEvents = this.toWatchSourceEvents(digestEvents);
     const events = allDigestSourceEvents.slice(-80);
     const historySpan = computePublicHistorySpan({
@@ -641,7 +649,18 @@ export class NoemaWorldDO {
       epistemic: r.epistemic,
       author_id: r.author_player_id,
     }));
+    const now = Date.now();
+    let presenceUntil = Infinity;
+    for (const player of players) {
+      const room = player.room_id ? this.world!.rooms[player.room_id] : undefined;
+      const canAppear = player.actor_kind === "live" ||
+        (player.watch_resident?.enabled && isResidentAgent(player.player_id, player));
+      if (!canAppear || !room || isHiddenRoom(room) ||
+          player.last_seen_ms === undefined || !isPresentNow(player, now)) continue;
+      presenceUntil = Math.min(presenceUntil, player.last_seen_ms + PRESENCE_IDLE_MS);
+    }
     const snap = buildWatchLive({
+      now,
       world_id: this.world!.world_id,
       cycle: this.world!.cycle,
       sequence: this.world!.sequence,
@@ -721,6 +740,7 @@ export class NoemaWorldDO {
         freshness: marker,
         status: this.meta!.status,
         epoch: startEpoch,
+        presenceUntil,
         snapshot: snap,
       };
     }
@@ -1542,6 +1562,12 @@ export class NoemaWorldDO {
       const compactionReceipts =
         (await this.state.storage.get<CompactionReceipt[]>(COMPACTION_RECEIPTS_STORAGE_KEY)) || [];
       const rollbackEvidence = await buildRollbackEvidence(this.world!, digestEvents);
+      const bindings = await this.state.storage.get<Record<string, WatchResidentBinding>>("watch_resident_bindings");
+      const describeBinding = (player: ReturnType<typeof listLivePlayers>[number]) => {
+        const binding = bindings?.[player.player_id];
+        return binding ? { ...player, public_activity: binding.enabled, resident_id: binding.id } : player;
+      };
+      const livePlayers = listLivePlayers(this.world!.players).map(describeBinding);
       return Response.json({
         world_id: this.world!.world_id,
         world_name: this.world!.world_name,
@@ -1549,9 +1575,9 @@ export class NoemaWorldDO {
         sequence: this.world!.sequence,
         persisted_player_count: Object.keys(this.world!.players || {}).length,
         players_present: countLivePlayers(this.world!.players),
-        player_ids: listLivePlayers(this.world!.players).map((p) => p.player_id),
-        live_players: listLivePlayers(this.world!.players),
-        system_actors: listSystemActors(this.world!.players),
+        player_ids: livePlayers.map((p) => p.player_id),
+        live_players: livePlayers,
+        system_actors: listSystemActors(this.world!.players).map(describeBinding),
         rooms: roomList.map((r) => ({
           room_id: r.room_id,
           name: r.name,
@@ -1598,11 +1624,17 @@ export class NoemaWorldDO {
     }
 
     if (request.method === "POST" && path.endsWith("/operator/player/public-activity")) {
-      this.bindAdminGenesisWorld(request);
+      if (request.headers.get("x-noema-world-id") === this.env.ISOLATED_WATCH_WORLD_ID) {
+        const denied = await this.bindIsolatedWatch(request);
+        if (denied) return denied;
+      } else {
+        this.bindAdminGenesisWorld(request);
+      }
       await this.load();
       const body = (await request.json().catch(() => ({}))) as {
         player_id?: unknown;
         public_activity?: unknown;
+        resident_id?: unknown;
       };
       const playerId = typeof body.player_id === "string" ? body.player_id.trim() : "";
       if (!playerId || typeof body.public_activity !== "boolean") {
@@ -1611,22 +1643,62 @@ export class NoemaWorldDO {
           { status: 400 },
         );
       }
-      const player = this.world!.players[playerId];
+      const player = Object.hasOwn(this.world!.players, playerId) ? this.world!.players[playerId] : undefined;
       if (!player) {
         return Response.json(
           { error: { code: "PLAYER_NOT_FOUND", message: "player not found" } },
           { status: 404 },
         );
       }
-      player.public_activity = Boolean(body.public_activity);
-      await this.save();
-      await this.pushWatchSnapshot().catch(() => {});
-      return Response.json({
-        ok: true,
-        world_id: this.world!.world_id,
-        player_id: playerId,
-        public_activity: player.public_activity,
+      const update = this.residentBindingWrite.then(async () => {
+        const bindings = await this.state.storage.get<Record<string, WatchResidentBinding>>("watch_resident_bindings") ?? {};
+        const existing = bindings[playerId];
+        const residentId = body.resident_id;
+        const publicActivity = body.public_activity === true;
+        if (residentId !== undefined) {
+          if (!isWatchResidentId(residentId) || !publicActivity) {
+            return Response.json(
+              { error: { code: "INVALID_REQUEST", message: "resident_id requires a canonical id and public_activity=true" } },
+              { status: 400 },
+            );
+          }
+          if (!player.entered || !isResidentAgent(playerId, player)) {
+            return Response.json(
+              { error: { code: "INELIGIBLE_RESIDENT", message: "resident binding requires an entered Agent Player outside the maintenance and tester roles" } },
+              { status: 409 },
+            );
+          }
+          if ((existing && existing.id !== residentId) ||
+            Object.entries(bindings).some(([id, candidate]) => id !== playerId && candidate.id === residentId)) {
+            return Response.json(
+              { error: { code: "RESIDENT_BINDING_CONFLICT", message: "resident identity is already assigned" } },
+              { status: 409 },
+            );
+          }
+        }
+        const id = existing?.id ?? (isWatchResidentId(residentId) ? residentId : undefined);
+        if (id) {
+          if (!existing || existing.enabled !== publicActivity) {
+            bindings[playerId] = { id, enabled: publicActivity, after_sequence: this.world!.sequence };
+            await this.state.storage.put("watch_resident_bindings", bindings);
+            this.invalidateWatchCache();
+          }
+        } else {
+          // Existing RFC-0134 visibility control for Players without a character binding.
+          player.public_activity = publicActivity;
+          await this.save();
+        }
+        await this.pushWatchSnapshot().catch(() => {});
+        return Response.json({
+          ok: true,
+          world_id: this.world!.world_id,
+          player_id: playerId,
+          public_activity: publicActivity,
+          ...(publicActivity && id ? { resident_id: id } : {}),
+        });
       });
+      this.residentBindingWrite = update.then(() => {}, () => {});
+      return update;
     }
 
     if (request.method === "POST" && path.endsWith("/admin-lifecycle")) {

@@ -3,6 +3,7 @@
  * Derived projection only. Never world truth. Never a writer.
  */
 
+import { isResidentAgent, isWatchResidentId, type WatchResidentBinding, type WatchResidentId } from "./watch-resident";
 import { isHiddenRoom } from "./construction";
 import { hasSecretOrEmail, leakCheckViews } from "./leak-patterns";
 import { ensureCulture, siteMarks, traditionStatus, type CultureState, type TraditionStatus } from "./culture";
@@ -32,6 +33,7 @@ import {
 export const WATCH_LIVE_PIN = "watch-live/1.0";
 
 export type WatchTier = "NORMAL" | "NOTABLE" | "MAJOR";
+type WatchRepairOutcome = "improved" | "fully_recovered";
 
 export type WatchEvent = {
   sequence: number;
@@ -45,6 +47,8 @@ export type WatchEvent = {
   detail?: string;
   /** §6: public handle of the acting Player; omitted (never "A player") when not public. */
   actor_label?: string;
+  resident_id?: WatchResidentId;
+  repair_outcome?: WatchRepairOutcome;
   /** §4.A.1 / Gate D C5: server-derived public consequence; omitted when unprovable. */
   consequence?: string;
   /** RFC-0134: lowercase canonical presentation verb token. */
@@ -109,6 +113,8 @@ export type WatchRoomActivity = {
   tier: WatchTier;
   verb: string;
   actor_label?: string;
+  resident_id?: WatchResidentId;
+  repair_outcome?: WatchRepairOutcome;
   target_label?: string;
   listener_label?: string;
   line: string;
@@ -154,6 +160,7 @@ export type WatchPlayerIn = PresencePlayer & {
   player_id: string;
   practice?: PracticeState;
   focus?: FocusState;
+  watch_resident?: WatchResidentBinding;
 };
 
 export type HeldHeadline = Pick<WatchEvent, "sequence" | "tier" | "projection_id" | "line"> &
@@ -1026,10 +1033,28 @@ function resolvePublicTargetLabel(
   return undefined;
 }
 
+function repairOutcome(event: WatchSourceEvent): WatchRepairOutcome | undefined {
+  if (!isRepairUpdate(event) || event.payload?.in_progress === true) return undefined;
+  const { from, to } = event.payload ?? {};
+  if (typeof from !== "number" || typeof to !== "number" ||
+      !Number.isFinite(from) || from < 0 || !(to > from) || to > 100) return undefined;
+  return to === 100 ? "fully_recovered" : "improved";
+}
+
+function residentForEvent(
+  bindings: ReadonlyMap<string, WatchResidentBinding>,
+  playerId: string | undefined,
+  sequence: number,
+): WatchResidentId | undefined {
+  const binding = playerId ? bindings.get(playerId) : undefined;
+  return binding && Number.isSafeInteger(sequence) && sequence > binding.after_sequence ? binding.id : undefined;
+}
+
 function sourceToWatchEvent(
   ev: WatchSourceEvent,
   publicRooms: Record<string, WatchRoomIn>,
   players: WatchPlayerIn[] = [],
+  bindings: ReadonlyMap<string, WatchResidentBinding> = new Map(),
 ): WatchEvent | null {
   const projectionId = projectionIdForEvent(ev.event_type, ev.payload);
   if (!projectionId) return null;
@@ -1068,6 +1093,13 @@ function sourceToWatchEvent(
       (isRepairUpdate(ev)
         ? publicOccupantLabel({ handle: typeof ev.payload?.last_repair_handle === "string" ? ev.payload.last_repair_handle : "" }, roomRefs)
         : null);
+  const isMessage = /^MESSAGE(?:_DELIVERED)?$/i.test(ev.event_type);
+  const hiddenScope = typeof ev.payload?.target_entity_id === "string" && !entityHome(ev.payload.target_entity_id, publicRooms);
+  const eventRoom = scopeId ? entityHome(scopeId, publicRooms)?.room.room_id : publicWatchRoomId(ev, publicRooms);
+  const residentId = actor && publicRoomId && eventRoom === publicRoomId && !isMessage && !hiddenScope && !hasHiddenRoomReference(ev.payload, publicRooms)
+    ? residentForEvent(bindings, ev.player_id, ev.sequence)
+    : undefined;
+  const repair = residentId && repairOutcome(ev);
   const consequence = consequenceForEvent(located, publicRooms);
   const verb = verbForEvent(located, projectionId);
   // RFC-0132 pins RESTORE/VEST/PROMOTE recent_events items free of entity labels/class names.
@@ -1093,6 +1125,8 @@ function sourceToWatchEvent(
     room_id: publicRoomId,
     occurred_at: typeof ev.at === "number" ? ev.at : undefined,
     ...(actor ? { actor_label: actor } : {}),
+    ...(residentId ? { resident_id: residentId } : {}),
+    ...(repair ? { repair_outcome: repair } : {}),
     ...(consequence ? { consequence } : {}),
     ...(verb ? { verb } : {}),
     ...(targetLabel ? { target_label: targetLabel } : {}),
@@ -1198,6 +1232,7 @@ function buildRoomActivityMap(
   publicRooms: Record<string, WatchRoomIn>,
   allPlayers: WatchPlayerIn[],
   livePlayers: WatchPlayerIn[],
+  bindings: ReadonlyMap<string, WatchResidentBinding>,
 ): Map<string, WatchRoomActivity[]> {
   const roomRefs = Object.values(publicRooms);
   const playerById = new Map<string, WatchPlayerIn>();
@@ -1288,6 +1323,23 @@ function buildRoomActivityMap(
   };
 
   const rawEntries: RoomActivityEntry[] = [];
+  const append = (entry: RoomActivityEntry, event?: WatchSourceEvent, playerId = event?.player_id): void => {
+    if (!isSafeActivity(entry.item)) return;
+    const scopeId = entityScopeId(event?.payload) ||
+      (typeof event?.payload?.target_entity_id === "string" ? event.payload.target_entity_id : undefined);
+    const origin = event
+      ? (scopeId ? entityHome(scopeId, publicRooms)?.room.room_id : publicWatchRoomId(event, publicRooms))
+      : undefined;
+    const residentId = entry.item.actor_label && origin === entry.room_id
+      ? residentForEvent(bindings, playerId, entry.item.sequence)
+      : undefined;
+    if (residentId) {
+      entry.item.resident_id = residentId;
+      const repair = event && repairOutcome(event);
+      if (repair) entry.item.repair_outcome = repair;
+    }
+    rawEntries.push(entry);
+  };
 
   for (const ev of events) {
     const eventType = String(ev.event_type || "").toUpperCase();
@@ -1380,7 +1432,7 @@ function buildRoomActivityMap(
           ...(speech ? { speech } : {}),
           kind: "speech",
         };
-        if (isSafeActivity(item)) rawEntries.push({ room_id: roomId, message_id: mid, item });
+        append({ room_id: roomId, message_id: mid, item }, ev, effSenderId);
         continue;
       }
 
@@ -1399,7 +1451,7 @@ function buildRoomActivityMap(
           line: we.line,
           kind: "deed",
         };
-        if (isSafeActivity(item)) rawEntries.push({ room_id: we.room_id, message_id: mid, item });
+        append({ room_id: we.room_id, message_id: mid, item });
       }
       continue;
     }
@@ -1434,7 +1486,7 @@ function buildRoomActivityMap(
         line,
         kind: "posture",
       };
-      if (isSafeActivity(item)) rawEntries.push({ room_id: roomId, item });
+      append({ room_id: roomId, item }, ev);
       continue;
     }
 
@@ -1459,7 +1511,7 @@ function buildRoomActivityMap(
             : `A memorial was raised at ${site}`,
           kind: "deed",
         };
-        if (isSafeActivity(item)) rawEntries.push({ room_id: roomId, item });
+        append({ room_id: roomId, item }, ev);
         continue;
       }
       if (String(payload.entity_type || "").toUpperCase() === "OBJECT") {
@@ -1481,7 +1533,7 @@ function buildRoomActivityMap(
           line: actorLabel ? `${actorLabel} fabricated gear at ${site}` : `Equipment fabricated at ${site}`,
           kind: "deed",
         };
-        if (isSafeActivity(item)) rawEntries.push({ room_id: roomId, item });
+        append({ room_id: roomId, item }, ev);
         continue;
       }
       const home = entityHome(scopeId, publicRooms);
@@ -1501,7 +1553,7 @@ function buildRoomActivityMap(
           : `Construction underway at ${home.room.name}`,
         kind: "deed",
       };
-      if (isSafeActivity(item)) rawEntries.push({ room_id: home.room.room_id, item });
+      append({ room_id: home.room.room_id, item }, ev);
       continue;
     }
 
@@ -1524,7 +1576,7 @@ function buildRoomActivityMap(
             : `Public sensors flagged an incident at ${site}`,
         kind: "deed",
       };
-      if (isSafeActivity(item)) rawEntries.push({ room_id: roomId, item });
+      append({ room_id: roomId, item }, ev);
       continue;
     }
 
@@ -1568,7 +1620,7 @@ function buildRoomActivityMap(
           line,
           kind: "deed",
         };
-        if (isSafeActivity(item)) rawEntries.push({ room_id: home.room.room_id, item });
+        append({ room_id: home.room.room_id, item }, ev);
         continue;
       }
       if (op === "RECHARGE") {
@@ -1591,7 +1643,7 @@ function buildRoomActivityMap(
             : `Power was drawn at ${home.room.name}`,
           kind: "deed",
         };
-        if (isSafeActivity(item)) rawEntries.push({ room_id: home.room.room_id, item });
+        append({ room_id: home.room.room_id, item }, ev);
         continue;
       }
       if (op === "REMEDIATE") {
@@ -1611,7 +1663,7 @@ function buildRoomActivityMap(
           line: actorLabel ? `${actorLabel} remediated a scar at ${site}` : `Ecological remediation occurred at ${site}`,
           kind: "deed",
         };
-        if (isSafeActivity(item)) rawEntries.push({ room_id: roomId, item });
+        append({ room_id: roomId, item }, ev);
         continue;
       }
       if (op === "BUILD_CONTRIBUTE") {
@@ -1632,7 +1684,7 @@ function buildRoomActivityMap(
             : `Collaborative build progressed at ${home.room.name}`,
           kind: "deed",
         };
-        if (isSafeActivity(item)) rawEntries.push({ room_id: home.room.room_id, item });
+        append({ room_id: home.room.room_id, item }, ev);
         continue;
       }
       if (op === "REPURPOSE") {
@@ -1651,7 +1703,7 @@ function buildRoomActivityMap(
           line: `A public work was repurposed at ${home.room.name}`,
           kind: "deed",
         };
-        if (isSafeActivity(item)) rawEntries.push({ room_id: home.room.room_id, item });
+        append({ room_id: home.room.room_id, item }, ev);
         continue;
       }
       if (op === "ABANDON" || payload.unclaimed === true) {
@@ -1670,7 +1722,7 @@ function buildRoomActivityMap(
           line: `A public work was abandoned at ${home.room.name}`,
           kind: "deed",
         };
-        if (isSafeActivity(item)) rawEntries.push({ room_id: home.room.room_id, item });
+        append({ room_id: home.room.room_id, item }, ev);
         continue;
       }
     }
@@ -1691,7 +1743,7 @@ function buildRoomActivityMap(
         line: actorLabel ? `${actorLabel} fulfilled a civic contract at ${site}` : `A civic contract was fulfilled at ${site}`,
         kind: "deed",
       };
-      if (isSafeActivity(item)) rawEntries.push({ room_id: roomId, item });
+      append({ room_id: roomId, item }, ev);
       continue;
     }
 
@@ -1723,7 +1775,7 @@ function buildRoomActivityMap(
         line: actorLabel ? `${actorLabel} committed supplies at ${site}` : `Supplies committed at ${site}`,
         kind: "deed",
       };
-      if (isSafeActivity(item)) rawEntries.push({ room_id: roomId, item });
+      append({ room_id: roomId, item }, ev);
       continue;
     }
 
@@ -1748,7 +1800,7 @@ function buildRoomActivityMap(
       line: we.line,
       kind: "deed",
     };
-    if (isSafeActivity(item)) rawEntries.push({ room_id: locatedRoomId, item });
+    append({ room_id: locatedRoomId, item }, ev);
   }
 
   // Deduplicate MESSAGE + MESSAGE_DELIVERED sharing the same message_id (prefer speech / richer entry).
@@ -1891,17 +1943,54 @@ export function buildWatchLive(input: {
     publicRooms[r.room_id] = r;
   }
 
-  const live = livePublicPlayers(input.players || [], now);
+  const allPlayers = input.players || [];
+  const live = livePublicPlayers(allPlayers, now);
+  const bindingCounts = new Map<WatchResidentId, number>();
+  for (const player of allPlayers) {
+    const id = player.watch_resident?.id;
+    if (isWatchResidentId(id)) bindingCounts.set(id, (bindingCounts.get(id) ?? 0) + 1);
+  }
+  const residentBindings = new Map<string, WatchResidentBinding>();
+  const labelCounts = new Map<string, number>();
+  const roomRefs = Object.values(publicRooms);
+  for (const player of allPlayers) {
+    const label = publicPlayerLabel(player, roomRefs)?.toLowerCase();
+    if (label) labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+  }
+  for (const player of allPlayers) {
+    if (!isPresentNow(player, now) || !isResidentAgent(player.player_id, player) ||
+        !player.room_id || !publicRooms[player.room_id] || !publicPlayerLabel(player, roomRefs)) continue;
+    const binding = player.watch_resident;
+    if (player.public_activity === true && binding?.enabled === true &&
+        Number.isSafeInteger(binding.after_sequence) && binding.after_sequence >= 0 &&
+        bindingCounts.get(binding.id) === 1) {
+      residentBindings.set(player.player_id, binding);
+    }
+  }
+  const liveIds = new Set(live.map((player) => player.player_id));
+  const visible = allPlayers.filter((player) => liveIds.has(player.player_id) || residentBindings.has(player.player_id));
   const byRoom = new Map<string, WatchPlayerIn[]>();
-  for (const p of live) {
+  for (const p of visible) {
     if (!p.room_id || !publicRooms[p.room_id]) continue;
     const list = byRoom.get(p.room_id) || [];
     list.push(p);
     byRoom.set(p.room_id, list);
   }
 
+  // Only public occupants can collide in the roster. Keep hidden rooms
+  // from changing a public label. Event attribution remains stricter.
+  const publicCounts = new Map<string, number>();
+  for (const occupants of byRoom.values()) for (const player of occupants) {
+    const key = publicPlayerLabel(player, roomRefs)?.toLowerCase();
+    if (key) publicCounts.set(key, (publicCounts.get(key) ?? 0) + 1);
+  }
+  const rosterLabel = (player: WatchPlayerIn) => {
+    const name = publicPlayerLabel(player, roomRefs);
+    return name && (residentBindings.has(player.player_id) || publicCounts.get(name.toLowerCase()) === 1) ? name : null;
+  };
+
   const rawFromEvents = (input.events || [])
-    .map((ev) => sourceToWatchEvent(ev, publicRooms, live))
+    .map((ev) => sourceToWatchEvent(ev, publicRooms, live, residentBindings))
     .filter((e): e is WatchEvent => Boolean(e));
   const publicEventBySeq = new Map<number, WatchEvent>();
   for (const ev of rawFromEvents) {
@@ -1934,8 +2023,9 @@ export function buildWatchLive(input: {
   const roomActivityByRoom = buildRoomActivityMap(
     input.events || [],
     publicRooms,
-    input.players || [],
+    allPlayers,
     live,
+    residentBindings,
   );
 
   const publicScarsByRoom = new Map<string, { strength: number; fossilized: boolean }>();
@@ -1978,12 +2068,12 @@ export function buildWatchLive(input: {
     REVIVED: 5,
   };
 
-  const roomRefs = Object.values(publicRooms);
   const infraBands = { ok: 0, degraded: 0, failed: 0 };
   let traditionsActiveCount = 0;
   const roomsOut = Object.values(publicRooms).map((r) => {
-    const here = byRoom.get(r.room_id) || [];
-    const labels = here.map((p) => publicPlayerLabel(p, roomRefs)).filter((h): h is string => Boolean(h));
+    const occupants = byRoom.get(r.room_id) || [];
+    const here = occupants.filter((p) => liveIds.has(p.player_id));
+    const labels = here.map(rosterLabel).filter((h): h is string => Boolean(h));
     const exits = (r.exits || []).filter((x) => x.hidden !== true && Boolean(publicRooms[x.to_room_id]));
     const publicEntities = (r.entities || []).filter(isPublicEntity);
     // WATCH-LIGHTWEIGHT-SPECTATOR pins this projection to public entity fields
@@ -2037,7 +2127,7 @@ export function buildWatchLive(input: {
       })),
       players_present: here.length,
       player_glyph: glyphForPlayer(),
-      active: here.length > 0 || recentHere,
+      active: occupants.length > 0 || recentHere,
     };
     if (traces.length) row.traces = traces;
     if (labels.length) row.public_player_labels = labels;
@@ -2097,15 +2187,19 @@ export function buildWatchLive(input: {
     if (mBand) row.market_band = mBand;
     const cBand = roomCrimeBand(r.room_id, input.crime_residues, input.crime_detections, input.cycle);
     if (cBand) row.crime_band = cBand;
-    if (input.items && here.length) {
-      const occs = here
-        .map((p) => {
-          const label = publicPlayerLabel(p, roomRefs);
-          if (!label) return null;
-          const equipped_categories = equippedCategoriesForWatch(input.items, p.player_id);
-          return equipped_categories.length ? { label, equipped_categories } : null;
-        })
-        .filter((x): x is { label: string; equipped_categories: Array<"tool" | "weapon" | "rig"> } => Boolean(x));
+    if (occupants.length) {
+      const occs = occupants.flatMap((p) => {
+        const label = rosterLabel(p);
+        if (!label) return [];
+        const residentId = residentBindings.get(p.player_id)?.id;
+        const equippedCategories = input.items ? equippedCategoriesForWatch(input.items, p.player_id) : [];
+        if (!residentId && !equippedCategories.length) return [];
+        return [{
+          label,
+          ...(residentId ? { resident_id: residentId } : {}),
+          ...(equippedCategories.length ? { equipped_categories: equippedCategories } : {}),
+        }];
+      });
       if (occs.length) row.occupants = occs;
     }
     return row;
@@ -2233,34 +2327,43 @@ export function buildWatchLive(input: {
     publicAgreementsOut.push(entry);
   }
 
+  const actorKey = (row: { resident_id?: WatchResidentId; actor_label?: string }): string | undefined => {
+    if (row.resident_id) return `resident:${row.resident_id}`;
+    const label = row.actor_label?.toLowerCase();
+    return label && labelCounts.get(label) === 1 ? `label:${label}` : undefined;
+  };
   const latestActionByActor = new Map<string, WatchEvent>();
   // Scan the full event window (matching roomActivityByRoom) rather than the top-16
   // feed slice so active inhabitants never appear with last_action: null while holding
   // activity-derived posture verbs.
   const actionWindow = [...fromEvents].sort((a, b) => b.sequence - a.sequence);
   for (const ev of actionWindow) {
-    if (ev.actor_label && !latestActionByActor.has(ev.actor_label)) {
-      latestActionByActor.set(ev.actor_label, ev);
+    const key = actorKey(ev);
+    if (key && !latestActionByActor.has(key)) {
+      latestActionByActor.set(key, ev);
     }
   }
   const latestActivityByActor = new Map<string, WatchRoomActivity>();
   for (const acts of roomActivityByRoom.values()) {
     for (const act of acts) {
-      if (!act.actor_label) continue;
-      const prev = latestActivityByActor.get(act.actor_label);
+      const key = actorKey(act);
+      if (!key) continue;
+      const prev = latestActivityByActor.get(key);
       if (!prev || act.sequence > prev.sequence) {
-        latestActivityByActor.set(act.actor_label, act);
+        latestActivityByActor.set(key, act);
       }
     }
   }
-  const agents = live.flatMap((p) => {
+  const agents = visible.flatMap((p) => {
     if (!p.room_id || !publicRooms[p.room_id]) return [];
-    const label = publicPlayerLabel(p, roomRefs);
+    const label = rosterLabel(p);
     if (!label) return [];
     const rid = p.room_id;
     const isPublic = isPublicActivityPlayer(p.player_id, p);
-    const lastEv = latestActionByActor.get(label);
-    const lastAct = isPublic ? latestActivityByActor.get(label) : undefined;
+    const residentId = residentBindings.get(p.player_id)?.id;
+    const key = actorKey({ resident_id: residentId, actor_label: label });
+    const lastEv = key ? latestActionByActor.get(key) : undefined;
+    const lastAct = isPublic && key ? latestActivityByActor.get(key) : undefined;
     const useAct = Boolean(lastAct && (!lastEv || lastAct.sequence >= lastEv.sequence));
     const sameSeq = Boolean(useAct && lastAct && lastEv && lastAct.sequence === lastEv.sequence);
     const lastVerb = useAct ? lastAct!.verb : lastEv?.verb;
@@ -2273,9 +2376,9 @@ export function buildWatchLive(input: {
       : (lastEv?.occurred_at ?? null);
     const equippedCats = input.items ? equippedCategoriesForWatch(input.items, p.player_id) : [];
     const office = officeByPlayerId.get(p.player_id);
-    const rawTitle = publicTitleLine(label, p.practice, input.cycle, p.player_id);
+    const rawTitle = liveIds.has(p.player_id) ? publicTitleLine(label, p.practice, input.cycle, p.player_id) : undefined;
     const publicTitle = rawTitle ? sanitizePublicSpeech(rawTitle)?.slice(0, 120) : undefined;
-    const rawFocus = publicFocusLine(label, p.focus, p.practice, input.cycle, p.player_id);
+    const rawFocus = liveIds.has(p.player_id) ? publicFocusLine(label, p.focus, p.practice, input.cycle, p.player_id) : undefined;
     const publicFocus = rawFocus ? sanitizePublicSpeech(rawFocus)?.slice(0, 120) : undefined;
     return [
       {
@@ -2286,6 +2389,7 @@ export function buildWatchLive(input: {
         last_action_at: lastActionAt,
         active: true,
         public_activity: isPublic,
+        ...(residentId ? { resident_id: residentId } : {}),
         ...(lastVerb ? { last_verb: lastVerb } : {}),
         ...(lastTargetLabel ? { last_target_label: lastTargetLabel } : {}),
         ...(equippedCats.length ? { equipped_categories: equippedCats } : {}),
@@ -2432,7 +2536,28 @@ export function computePublicHistorySpan(input: {
     if (!r || isHiddenRoom(r)) continue;
     publicRooms[r.room_id] = r;
   }
-  const live = livePublicPlayers(input.players || [], now);
+  const allPlayers = input.players || [];
+  const live = livePublicPlayers(allPlayers, now);
+  const bindingCounts = new Map<WatchResidentId, number>();
+  for (const player of allPlayers) {
+    const id = player.watch_resident?.id;
+    if (isWatchResidentId(id)) bindingCounts.set(id, (bindingCounts.get(id) ?? 0) + 1);
+  }
+  const residentBindings = new Map<string, WatchResidentBinding>();
+  const labelCounts = new Map<string, number>();
+  for (const player of live) {
+    if (!player.room_id || !publicRooms[player.room_id]) continue;
+    const label = publicPlayerLabel(player, Object.values(publicRooms));
+    if (!label) continue;
+    const normalizedLabel = label.toLowerCase();
+    labelCounts.set(normalizedLabel, (labelCounts.get(normalizedLabel) ?? 0) + 1);
+    const binding = player.watch_resident;
+    if (player.public_activity === true && binding?.enabled === true &&
+        Number.isSafeInteger(binding.after_sequence) && binding.after_sequence >= 0 &&
+        bindingCounts.get(binding.id) === 1) {
+      residentBindings.set(player.player_id, binding);
+    }
+  }
   let minSeq = Infinity;
   let maxSeq = -Infinity;
   let minCyc = Infinity;
@@ -2535,7 +2660,28 @@ export function projectPublicWatchHistory(input: {
       ? input.filter_cycle
       : undefined;
 
-  const live = livePublicPlayers(input.players || [], now);
+  const allPlayers = input.players || [];
+  const live = livePublicPlayers(allPlayers, now);
+  const bindingCounts = new Map<WatchResidentId, number>();
+  for (const player of allPlayers) {
+    const id = player.watch_resident?.id;
+    if (isWatchResidentId(id)) bindingCounts.set(id, (bindingCounts.get(id) ?? 0) + 1);
+  }
+  const residentBindings = new Map<string, WatchResidentBinding>();
+  const labelCounts = new Map<string, number>();
+  for (const player of live) {
+    if (!player.room_id || !publicRooms[player.room_id]) continue;
+    const label = publicPlayerLabel(player, Object.values(publicRooms));
+    if (!label) continue;
+    const normalizedLabel = label.toLowerCase();
+    labelCounts.set(normalizedLabel, (labelCounts.get(normalizedLabel) ?? 0) + 1);
+    const binding = player.watch_resident;
+    if (player.public_activity === true && binding?.enabled === true &&
+        Number.isSafeInteger(binding.after_sequence) && binding.after_sequence >= 0 &&
+        bindingCounts.get(binding.id) === 1) {
+      residentBindings.set(player.player_id, binding);
+    }
+  }
   const allPublic = (input.events || [])
     .map((ev) => sourceToWatchEvent(ev, publicRooms, live))
     .filter((e): e is WatchEvent => Boolean(e));

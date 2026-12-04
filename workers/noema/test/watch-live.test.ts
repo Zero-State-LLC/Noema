@@ -2707,3 +2707,25 @@ describe("H7 stream and pause controls", () => {
     } finally { client.restore(); }
   });
 });
+
+describe("WATCH projected name collisions", () => {
+  it.each(["Moss", "a".repeat(32)])("retains anonymous occupancy for a shared label %s", (prefix) => {
+    const suffix = prefix.length === 32;
+    const players = [
+      livePlayer("player.one", prefix + (suffix ? "A" : ""), "room.market"),
+      livePlayer("player.two", prefix + (suffix ? "B" : ""), "room.market"),
+      livePlayer("player.three", "Vale", "room.market"),
+    ];
+    const snapshot = (roster: typeof players) => buildWatchLive({
+      world_id: "w", sequence: 2, cycle: 1, rooms: rooms(), now: NOW, events: [], players: roster,
+    });
+    const result = snapshot(players);
+    expect(result.players_present).toBe(3);
+    expect(result.rooms).toContainEqual(expect.objectContaining({
+      room_id: "room.market", players_present: 3, public_player_labels: ["Vale"],
+    }));
+    expect(result.agents).toMatchObject([{ label: "Vale" }]);
+    expect(snapshot([players[0], { ...players[1], room_id: "room.vault" }]).agents)
+      .toMatchObject([{ label: prefix }]);
+  });
+});

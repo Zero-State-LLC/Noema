@@ -1252,13 +1252,17 @@ export default {
         const body = (await request.json().catch(() => ({}))) as {
           player_id?: unknown;
           public_activity?: unknown;
+          resident_id?: unknown;
           world_id?: string;
         };
         const playerId = typeof body.player_id === "string" ? body.player_id.trim() : "";
         if (!playerId || typeof body.public_activity !== "boolean") {
           return cors(err("INVALID_REQUEST", "player_id and boolean public_activity required", 400));
         }
-        const target = resolveAdminOperatorWorldId(body.world_id, env);
+        const isolated = isolatedWatchWorldId(env.NOEMA_ENV, env.ISOLATED_WATCH_WORLD_ID, env.DEFAULT_WORLD_ID);
+        const target = isolated && body.world_id === isolated
+          ? { ok: true as const, do_name: isolated }
+          : resolveAdminOperatorWorldId(body.world_id, env);
         if (!target.ok) return cors(err(target.code, target.message, 400));
         const id = env.WORLD_DO.idFromName(target.do_name);
         const stub = env.WORLD_DO.get(id);
@@ -1267,7 +1271,8 @@ export default {
           headers: { "content-type": "application/json", "x-noema-world-id": target.do_name },
           body: JSON.stringify({
             player_id: playerId,
-            public_activity: Boolean(body.public_activity),
+            public_activity: body.public_activity,
+            resident_id: body.resident_id,
             admin_session_id: admin.session_id,
           }),
         });
