@@ -404,6 +404,26 @@ export function layoutPublicTopology(
     }
   }
 
+  // The Reach has a three-stop northern route above a two-stop central
+  // route. Greedy traversal parks Generator on the Foundry and sends the
+  // Relay bridge through it. Reserve at least 1.5 cells (6 stage units)
+  // between terrace centres. Public exits alone still determine all edges.
+  const reach = new Map<string, [number, number]>([
+    ["room.infrastructure-vault", [-3, -1.75]],
+    ["room.relay-quarter", [-1.5, -1.75]],
+    ["room.generator-hall", [0, -1.75]],
+    ["room.foundry-corridor", [1.5, -1.75]],
+    ["room.storage-district", [-3, 0]],
+    ["room.civic-exchange", [-1.5, 0]],
+    ["room.transit-ring", [1.5, 0]],
+    ["room.outer-works", [3, 0]],
+    ["room.archive", [-1.5, 1.75]],
+    ["room.frontier-gate", [1.5, 1.75]],
+  ]);
+  if (pos.size && [...pos.keys()].every(id => reach.has(id))) {
+    for (const id of pos.keys()) pos.set(id, reach.get(id)!);
+  }
+
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;

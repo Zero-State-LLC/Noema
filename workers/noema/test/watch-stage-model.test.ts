@@ -215,3 +215,41 @@ describe("camera rules (D4)", () => {
     expect(stageCameraTarget({}, {}, "m", true)).toBe("");
   });
 });
+
+it("separates all Reach terraces and keeps bridges clear of unrelated sites", () => {
+  const links = [
+    ["storage-district", "east", "civic-exchange"], ["storage-district", "north", "infrastructure-vault"],
+    ["relay-quarter", "down", "infrastructure-vault"], ["relay-quarter", "east", "generator-hall"],
+    ["generator-hall", "east", "foundry-corridor"], ["foundry-corridor", "south", "transit-ring"],
+    ["civic-exchange", "north", "relay-quarter"], ["civic-exchange", "down", "archive"],
+    ["civic-exchange", "east", "transit-ring"], ["transit-ring", "east", "outer-works"],
+    ["transit-ring", "south", "frontier-gate"], ["outer-works", "south", "frontier-gate"],
+  ];
+  const opposite: Record<string, string> = { east: "west", north: "south", south: "north", down: "up" };
+  links.push(...links.map(([a, dir, b]) => [b, opposite[dir], a]));
+  const names = [...new Set(links.flatMap(([a, , b]) => [a, b]))];
+  const rooms = names.map(name => ({
+    name, room_id: "room." + name,
+    exits: links.filter(([a]) => a === name).map(([, direction, b]) => ({
+      direction, to_room_id: "room." + b, to_room_name: b,
+    })),
+  }));
+  const { sites, routes } = buildStageModel({ rooms });
+  expect(sites).toHaveLength(10);
+  expect(routes).toHaveLength(12);
+  expect(buildStageModel({ rooms: [...rooms].reverse() }).sites).toEqual(sites);
+  for (const a of sites) for (const b of sites) {
+    if (a !== b) expect(Math.max(Math.abs(a.x - b.x), Math.abs(a.z - b.z))).toBeGreaterThanOrEqual(6 - 1e-9);
+  }
+  const site = (id: string) => sites.find(s => s.id === id)!;
+  for (const { from, to } of routes) {
+    const a = site(from), b = site(to);
+    const dx = b.x - a.x, dz = b.z - a.z;
+    for (const p of sites) {
+      if (p === a || p === b) continue;
+      const t = Math.min(1, Math.max(0, ((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz)));
+      expect(Math.hypot(p.x - a.x - t * dx, p.z - a.z - t * dz)).toBeGreaterThan(4);
+    }
+  }
+  expect(site("room.generator-hall").x).toBeLessThan(site("room.foundry-corridor").x);
+});
