@@ -54,3 +54,18 @@ throughout. Run once with reduced motion and once with motion enabled.
 
 This check covers browser layout and selection continuity. Physical rotation,
 touch input and live moving-agent tracking require separate evidence.
+
+### Exit clearance during Follow
+
+Keep Activity open in Focus mode with eight public residents and one east
+exit. Follow Mica in Outer Works and include 812 × 375 and 844 × 390 in
+the sweep. Check the compact marker before moving the pointer over it.
+
+- Compare the exit rectangle with visible resident nameplates. Exclude inert
+  offscreen labels. No visible nameplate should intersect the exit.
+- Check that the center hit resolves to the exit button. Its accessible name
+  must include both the direction and the public destination.
+- Hover the exit and compare its rectangle with the original. Its position
+  and size must remain stable. The destination must fit inside the room frame.
+- Click through to Frontier Gate and use Enter on the return exit. Confirm
+  that the room title returns to Outer Works.

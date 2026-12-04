@@ -1,4 +1,4 @@
-import { crossesLabel, crossesStem, residentStem } from "./watch-room-leaders.js";
+import { coveredByControls, crossesLabel, crossesStem, residentStem } from "./watch-room-leaders.js";
 import { craneTruss, gateApproach, markerHeight } from "./watch-edge-architecture.js";
 import { movePulse, replayClock } from "./watch-room-replay.js";
 import { arrivalPose, roomPositions } from "./watch-room-blocking.js";
@@ -1845,7 +1845,8 @@ function mount(frame, opts) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "room3d-portal";
-        btn.dataset.priority = "18";
+        // Reserve navigation before ordinary names (28), after the followed resident (38).
+        btn.dataset.priority = "32";
         btn.dataset.exitRoomId = ex.to_room_id;
         const dirSpan = document.createElement("span");
         dirSpan.className = "room3d-portal-dir";
@@ -1855,6 +1856,7 @@ function mount(frame, opts) {
         destSpan.textContent = ` → ${ex.to_room_name || ex.to_room_id}`;
         btn.append(dirSpan, destSpan);
         btn.title = `Step ${ex.direction} into ${ex.to_room_name || ex.to_room_id}`;
+        btn.setAttribute("aria-label", dirSpan.textContent + destSpan.textContent);
         btn.addEventListener("click", (ev) => {
           ev.stopPropagation();
           onNavigateRoom(ex.to_room_id);
@@ -3247,12 +3249,13 @@ function mount(frame, opts) {
         const head = new Vector3(0, 1.42, 0).applyMatrix4(st.root.matrixWorld).project(camera);
         const outside = Math.abs(head.z) > 1 || Math.abs(head.x) > 1 || Math.abs(head.y) > 1;
         // In close-up, avoid clamping unseen neighbors into a stack of edge labels.
-        const clipped = outside && !!followHandle && labelMode === "focus";
-        st.labelEl.inert = clipped;
-        st.labelEl.style.opacity = clipped ? "0" : "";
-        if (outside) continue;
         const x = (head.x + 1) * fr.width / 2;
         const y = (1 - head.y) * fr.height / 2;
+        const clipped = !!followHandle && labelMode === "focus" &&
+          (outside || (st.handle !== followHandle && coveredByControls(fr.left + x, fr.top + y, toolbar)));
+        st.labelEl.inert = clipped;
+        st.labelEl.style.opacity = clipped ? "0" : "";
+        if (outside || clipped) continue;
         anchors.set(st.labelEl, { x, y, accent: hexCss(st.accent) });
         // Reserve the projected silhouette before placing any names. In the
         // overhead view a name's default position falls across its own head.
@@ -3318,11 +3321,12 @@ function mount(frame, opts) {
         if (stems.some(([x, y, x2, y2]) => crossesLabel(x, y, x2, y2, candidate))) return true;
         if (!anchor) return false;
         const x = fr.left + anchor.x, y = fr.top + anchor.y;
-        const bx = (candidate.left + candidate.right) / 2;
-        const by = (candidate.top + candidate.bottom) / 2;
-        if (placed.some(p => (!p.resident || (followHandle && p.owner !== el)) && crossesLabel(x, y, bx, by, p))) return true;
+        // The capsule edge can be far from the center of a long nameplate.
+        // Check the segment that will actually be drawn.
         const line = residentStem(x, y, candidate, fr.right, fr.bottom);
-        return line && stems.some(([a, b, c, d]) => crossesStem(...line, a, b, c, d));
+        if (!line) return false;
+        if (placed.some(p => (!p.resident || (followHandle && p.owner !== el)) && crossesLabel(...line, p))) return true;
+        return stems.some(([a, b, c, d]) => crossesStem(...line, a, b, c, d));
       };
       const distant = followHandle && anchor && Math.abs(fr.top + anchor.y - (box.top + box.bottom) / 2) > 75;
       let clear = !distant && !placed.some((p) => overlaps(box, p)) && !obstructed(box);
@@ -3332,8 +3336,13 @@ function mount(frame, opts) {
       let bestScore = Infinity;
 
       if (!clear) {
+        const headY = anchor ? fr.top + anchor.y - base.top : 0;
         const candidates = followHandle && anchor
-          ? [[-64, fr.top + anchor.y - base.top + 10], [64, fr.top + anchor.y - base.top + 10], [-74, fr.top + anchor.y - base.bottom], ...offsets]
+          ? [
+              [-64, headY + 10], [64, headY + 10],
+              [-58, headY - base.height / 2], [58, headY - base.height / 2],
+              [-74, headY - base.height], ...offsets,
+            ]
           : offsets;
         for (const [cx0, cy0] of candidates) {
           const [tx, ty] = clamp(base, cx0, cy0, maxShift);
@@ -3378,6 +3387,11 @@ function mount(frame, opts) {
       const fbox = clear ? box : bestBox;
       if (Math.abs(fx) >= 1) el.style.marginLeft = Math.round(fx) + "px";
       if (Math.abs(fy) >= 1) el.style.marginTop = Math.round(fy) + "px";
+      if (el.classList.contains("room3d-portal")) {
+        // Expand toward the interior without moving the pointer target.
+        el.classList.toggle("align-end", fbox.left + fbox.right > fr.left + fr.right);
+        el.classList.toggle("below", fbox.top < fr.top + 48);
+      }
       const stem = anchor && residentStem(anchor.x, anchor.y, {
         left: fbox.left - fr.left, right: fbox.right - fr.left,
         top: fbox.top - fr.top, bottom: fbox.bottom - fr.top,

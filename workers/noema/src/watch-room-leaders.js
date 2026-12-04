@@ -41,3 +41,8 @@ export function crossesStem(ax, ay, bx, by, cx, cy, dx, dy) {
   return side(ax, ay, bx, by, cx, cy) * side(ax, ay, bx, by, dx, dy) < 0 &&
     side(cx, cy, dx, dy, ax, ay) * side(cx, cy, dx, dy, bx, by) < 0;
 }
+
+// Use the same eight-pixel gutter as the nameplate layout around controls.
+export function coveredByControls(x, y, rect) {
+  return !!rect && x >= rect.left - 8 && x < rect.right + 8 && y >= rect.top - 8 && y < rect.bottom + 8;
+}
