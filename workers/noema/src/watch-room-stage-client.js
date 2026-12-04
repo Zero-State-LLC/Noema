@@ -544,6 +544,20 @@ export function inspectionFace(room, name, scale) {
   return null;
 }
 
+// Open the near booking hall first, then the central shed, then the far hall.
+// Use an angular dead band so small pointer reversals do not flicker the roofs.
+const stationBays = new Map([
+  ["cutaway_station_west", -1], ["cutaway_station_shed", 0], ["cutaway_station_east", 1],
+]);
+export function stationBayVisible(name, direction, visible) {
+  const side = stationBays.get(name);
+  if (side === undefined) return visible;
+  const margin = visible ? 0.035 : -0.035;
+  const behind = -direction.z + side * direction.x * 0.23;
+  return direction.y > 0.79 + margin || behind < 0.31 + margin;
+}
+
+
 // Aphelia inspects the lower half of the fixed theodolite dial. The room
 // anchor marks standing space, not the front of the instrument.
 export function surveyInspection(root, station, phase) {
@@ -847,7 +861,12 @@ function mount(frame, opts) {
   function updateCutaways() {
     if (!cutaways.length) return;
     const followed = agentStates.get(followHandle);
+    const direction = look.subVectors(camera.position, controls.target).normalize();
     for (const part of cutaways) {
+      if (stationBays.has(part.name)) {
+        part.visible = stationBayVisible(part.name, direction, part.visible);
+        continue;
+      }
       // A narrow service view can see the mechanic through the arch while
       // the post and riser still mask the machine at the edge of the frame.
       const serviceView = followed?.repairBoot && followed.targetEnt?.face &&
@@ -4528,7 +4547,9 @@ function mount(frame, opts) {
         visual.root.userData.watchDistrict = roomId;
         visual.root.scale.set(1.31, 1, 1.39);
         visual.root.traverse(node => {
-          if (node.userData.cutaway === true && ["cutaway_east_post", "cutaway_dynamo_pipe"].includes(node.name)) {
+          if (node.userData.cutaway === true && (
+            ["cutaway_east_post", "cutaway_dynamo_pipe"].includes(node.name) ||
+            (roomId === "room.transit-ring" && stationBays.has(node.name)))) {
             cutaways.push(node);
           }
           if (node.isMesh) node.receiveShadow = true;
