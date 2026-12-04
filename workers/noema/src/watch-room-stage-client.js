@@ -1537,6 +1537,35 @@ function mount(frame, opts) {
       const furnaceCore = makeBox(1.8, 0.75, 0.25, amberGlow, false);
       furnaceCore.position.set(-4.2, 0.68, -2.32);
       g.add(furnaceCore);
+      // A brass pressure door frames the hot opening. Keep the apron clear.
+      for (const radius of [0.81, 0.92]) {
+        const rim = new Mesh(shared.torus, brass);
+        rim.scale.set(radius, 0.62 * radius, radius);
+        rim.position.set(-4.2, 0.68, -2.15);
+        g.add(rim);
+      }
+      for (const side of [-1, 1]) {
+        const pipeX = -4.2 + side * 1.17;
+        const riser = makeCyl(0.12, 0.12, 2.4, brass, false, true);
+        riser.position.set(pipeX, 1.2, -2.28);
+        g.add(riser);
+        for (const y of [0.2, 1.34, 2.32]) {
+          const flange = makeCyl(0.18, 0.18, 0.1, steel, false, true);
+          flange.position.set(pipeX, y, -2.28);
+          g.add(flange);
+        }
+        // Guard the long edges while leaving both approaches open.
+        const x = cx + 0.6 + side * 0.76;
+        for (const dz of [-0.98, 0.98]) {
+          const post = makeCyl(0.038, 0.055, 0.72, steel, false, true);
+          post.position.set(x, 0.69, cz + dz);
+          g.add(post);
+        }
+        const rail = makeCyl(0.045, 0.045, 2.05, brass, false, true);
+        rail.rotation.x = Math.PI / 2;
+        rail.position.set(x, 1.05, cz);
+        g.add(rail);
+      }
       // Overhead traveling gantry crane beam
       const craneRail = makeBox(13.2, 0.28, 0.36, brass, true);
       craneRail.position.set(0, 3.85, cz);
