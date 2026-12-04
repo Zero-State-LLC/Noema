@@ -2168,12 +2168,17 @@ function mount(frame, opts) {
       const name = normKey(entity.label);
       let anchor;
       roomVisual.root.traverse(node => {
-        if (normKey(node.name) === `workstation${name}`) anchor = node;
+        const key = normKey(node.name).replace(":", "");
+        if (key === `workstation${name}`) anchor = node;
+        if (currentRoomId === "room.foundry-corridor" && name === "dynamo" && key === "mechanismdynamo") {
+          entity.face = node.getWorldPosition(new Vector3());
+        }
       });
       if (!anchor) continue;
       const point = anchor.getWorldPosition(new Vector3());
-      entity.x = point.x;
-      entity.z = point.z;
+      entity.x = entity.face?.x ?? point.x;
+      entity.z = entity.face?.z ?? point.z;
+      if (entity.face) entity.serviceSpot = [entity.x + 0.23, entity.z + 1.26];
       entity.group.position.set(point.x, point.y, point.z);
       for (const child of entity.group.children) child.visible = child === entity.labelObject;
     }
@@ -3230,7 +3235,7 @@ function mount(frame, opts) {
         cameraRay.set(pos, ray.normalize());
         return cameraRay.intersectObject(authoredRoom, true).length === 0;
       };
-      for (const yaw of [0.53, -0.53, 0.95, -0.95, 1.5, -1.5, 2.1, -2.1]) {
+      for (const yaw of workstation ? [1.72, -1.72, 2.1, -2.1, 1.3, -1.3] : [0.53, -0.53, 0.95, -0.95, 1.5, -1.5, 2.1, -2.1]) {
         const candidate = offset.clone().applyAxisAngle(up, st.tyaw + yaw);
         const position = target.clone().add(candidate);
         if (visibleFrom(subject, position)) return { target, position };
@@ -3760,6 +3765,23 @@ function mount(frame, opts) {
       hearth.intensity = baseHearthInt;
       fillLight.color.setHex(bands.scar === "deep" ? 0x9b6dff : theme.accent);
 
+      // Reuse the existing light budget. Reset all overrides when leaving the Foundry.
+      const forge = roomId === "room.foundry-corridor";
+      sun.intensity = forge ? 1.08 : 2.75;
+      hemi.intensity = forge ? 0.76 : 0.98;
+      rim.intensity = forge ? 1.22 : 0.87;
+      scene.fog.density = forge ? 0.023 : 0.011;
+      hearth.position.set(...(forge ? [-5.04, 1.18, -2.48] : [0, 3.4, -1.6]));
+      coveBounce.position.set(...(forge ? [4.12, 2.45, -1.1] : [-5.4, 3.6, -4.8]));
+      coveBounce.intensity = forge ? 12.5 : 5.4;
+      fillLight.position.set(...(forge ? [-1.1, 3.6, 2.2] : [4.5, 2.8, 3.5]));
+      fillLight.intensity = forge ? 6.4 : 3.35;
+      if (forge) {
+        if (bands.scar !== "deep") fillLight.color.setHex(0xffcb91);
+        hearth.color.setHex(bands.pressure === "high" ? 0xff5814 : 0xff862e);
+        baseHearthInt += 14;
+        hearth.intensity = baseHearthInt;
+      }
       const fallbackShell = new Group();
       roomGroup.add(fallbackShell);
       buildCutawayShell(fallbackShell, theme, bands);

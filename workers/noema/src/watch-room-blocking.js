@@ -13,7 +13,7 @@ export function roomPositions(entities = []) {
   const taken = Array.from(entities, ({ x, z }) => [x, z]);
   const free = ([x, z]) => taken.every(([a, b]) => Math.hypot(x - a, z - b) >= 1.2);
   return (target, previous) => {
-    const choices = [];
+    const choices = target?.serviceSpot ? [target.serviceSpot] : [];
     if (previous && previous.targetEnt?.x === target?.x && previous.targetEnt?.z === target?.z) {
       choices.push([previous.tx, previous.tz]);
     }
