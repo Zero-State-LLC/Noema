@@ -29,8 +29,8 @@
           4.36845
         ]
       ],
-      "bytes": 874112,
-      "sha256": "bd3272c5171ab95b840c5c05712cdf11e68be458295fda937ccb33be95b639a9",
+      "bytes": 855216,
+      "sha256": "80a1db515cbf4b8d17fd254e266c9964866e0bbe1c3c50d08dee212306859985",
       "drawPrimitives": 10,
       "triangles": 12976,
       "materials": [
@@ -85,8 +85,8 @@
           4.85
         ]
       ],
-      "bytes": 1285860,
-      "sha256": "6c7689226e12b1d5e9845db039ccf1ba160b5c49ece3bed3ec1935154c4df3ef",
+      "bytes": 1262676,
+      "sha256": "94b4ca4d8ccde124a053a37a50db9b1f96c3f637a669014e2ca03614661dda0e",
       "drawPrimitives": 13,
       "triangles": 15672,
       "materials": [
@@ -114,7 +114,8 @@
             -4.730000019073486
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.relay-quarter"
+          "targetRoomId": "room.relay-quarter",
+          "direction": "north"
         },
         {
           "name": "exit:east",
@@ -124,7 +125,8 @@
             0
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.transit-ring"
+          "targetRoomId": "room.transit-ring",
+          "direction": "east"
         },
         {
           "name": "exit:west",
@@ -134,7 +136,8 @@
             0
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.storage-district"
+          "targetRoomId": "room.storage-district",
+          "direction": "west"
         },
         {
           "name": "exit:down",
@@ -144,7 +147,8 @@
             3.319999933242798
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.archive"
+          "targetRoomId": "room.archive",
+          "direction": "down"
         },
         {
           "name": "workstation:exchange",
@@ -203,8 +207,8 @@
           4.36845
         ]
       ],
-      "bytes": 629656,
-      "sha256": "ab783f9a1c60f613613cac44208fc32dc0f1781e587972b71f568a5589015298",
+      "bytes": 610916,
+      "sha256": "bacaf0fbd0e7e760d940e75dc3a377bf9692a9962630feee89bee6a065fcf5ce",
       "drawPrimitives": 10,
       "triangles": 9340,
       "materials": [
@@ -258,8 +262,8 @@
           4.93
         ]
       ],
-      "bytes": 1238220,
-      "sha256": "780760959be2264976831971cb6af1cd00f0041014e52c796d8567fe6dd77d59",
+      "bytes": 1214840,
+      "sha256": "9179a1ed8329d40d047738bad32582340dd48bfd4f23321db7c786dc36333609",
       "drawPrimitives": 13,
       "triangles": 16120,
       "materials": [
@@ -287,7 +291,8 @@
             4.730000019073486
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.civic-exchange"
+          "targetRoomId": "room.civic-exchange",
+          "direction": "south"
         },
         {
           "name": "exit:down",
@@ -297,7 +302,8 @@
             3.319999933242798
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.infrastructure-vault"
+          "targetRoomId": "room.infrastructure-vault",
+          "direction": "down"
         },
         {
           "name": "exit:east",
@@ -307,7 +313,8 @@
             0
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.generator-hall"
+          "targetRoomId": "room.generator-hall",
+          "direction": "east"
         },
         {
           "name": "workstation:console:-3.85",
@@ -365,8 +372,8 @@
           4.36845
         ]
       ],
-      "bytes": 552636,
-      "sha256": "b5e5630cfc9f8d7aa769819c3e0bf53c78f3cd046b7a98c6bae0b62ce9a64b68",
+      "bytes": 537852,
+      "sha256": "9991d00f253debf7703b104dd030e6c65ef87b9c95154d4d6728e893010a4512",
       "drawPrimitives": 9,
       "triangles": 9312,
       "materials": [
@@ -548,8 +555,8 @@
           4.36845
         ]
       ],
-      "bytes": 504472,
-      "sha256": "93a013dba9e8861acb3299524bf6d0a10db4fdb26e45ca9fe5bce6aa0719922b",
+      "bytes": 491952,
+      "sha256": "d07e0200c6d1b8f1b40e68f0f279c777543abf94379e74759439fced03530990",
       "drawPrimitives": 8,
       "triangles": 7676,
       "materials": [
@@ -602,8 +609,8 @@
           4.93
         ]
       ],
-      "bytes": 960600,
-      "sha256": "a024fbdbecbf90eb537734553b4f11a84df98ed1145635b4ed4764fc04a1a4ec",
+      "bytes": 941660,
+      "sha256": "3bafd10b14d5614e100729f8ce207259e69969be30d689efe8003665aa001334",
       "drawPrimitives": 11,
       "triangles": 11940,
       "materials": [
@@ -629,7 +636,8 @@
             0
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.civic-exchange"
+          "targetRoomId": "room.civic-exchange",
+          "direction": "west"
         },
         {
           "name": "exit:north",
@@ -639,7 +647,8 @@
             -4.730000019073486
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.foundry-corridor"
+          "targetRoomId": "room.foundry-corridor",
+          "direction": "north"
         },
         {
           "name": "exit:east",
@@ -649,7 +658,8 @@
             0
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.outer-works"
+          "targetRoomId": "room.outer-works",
+          "direction": "east"
         },
         {
           "name": "exit:south",
@@ -659,7 +669,8 @@
             4.730000019073486
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.frontier-gate"
+          "targetRoomId": "room.frontier-gate",
+          "direction": "south"
         },
         {
           "name": "workstation:transit:-1",
@@ -718,8 +729,8 @@
           4.36845
         ]
       ],
-      "bytes": 487856,
-      "sha256": "66461c1cd0d7e3d508a307dc12f0ba078262ab5a4db5d86c87b003169247f0dc",
+      "bytes": 473212,
+      "sha256": "630710e26ce51ed333b34a683190191a893c771d134dece2f7a665898ec32bd2",
       "drawPrimitives": 8,
       "triangles": 7548,
       "materials": [
@@ -770,8 +781,8 @@
           4.93
         ]
       ],
-      "bytes": 1327568,
-      "sha256": "e61cf496a5be54e4a7bc8efc94d0701160017166a125f3203e2ba5659911fec1",
+      "bytes": 1306368,
+      "sha256": "509beaf5f66c4799e75159260a08ac344e5b96e2970cc726efdd40abec95ad66",
       "drawPrimitives": 12,
       "triangles": 17012,
       "materials": [
@@ -798,7 +809,8 @@
             3.319999933242798
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.relay-quarter"
+          "targetRoomId": "room.relay-quarter",
+          "direction": "up"
         },
         {
           "name": "exit:south",
@@ -808,7 +820,8 @@
             4.730000019073486
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.storage-district"
+          "targetRoomId": "room.storage-district",
+          "direction": "south"
         },
         {
           "name": "workstation:pressure",
@@ -856,8 +869,8 @@
           4.36845
         ]
       ],
-      "bytes": 783796,
-      "sha256": "c86257ee669dc9a381310492ac7e9a0913f18925fa46cd02b6cac4d8ac6cf78e",
+      "bytes": 773292,
+      "sha256": "f227b75558ed18e0263b39cabd91a29bac5fcf87acaad92ca176a8d03a00d236",
       "drawPrimitives": 6,
       "triangles": 12304,
       "materials": [
@@ -905,8 +918,8 @@
           4.85
         ]
       ],
-      "bytes": 1484252,
-      "sha256": "8176c45af7a5d7c4a4ad12620fce3899817464600254ee263dca5a5451394dd1",
+      "bytes": 1458388,
+      "sha256": "12c4d176d2d9ffc061f53b5f25eecb5dde034c9544e698599c36a794e89d8064",
       "drawPrimitives": 14,
       "triangles": 18132,
       "materials": [
@@ -935,7 +948,8 @@
             3.319999933242798
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.civic-exchange"
+          "targetRoomId": "room.civic-exchange",
+          "direction": "up"
         },
         {
           "name": "workstation:ledger:-3.98",
@@ -1000,8 +1014,8 @@
           4.36845
         ]
       ],
-      "bytes": 384176,
-      "sha256": "d3143322d18c7e6b221cd9edf21b00bd29b63960cf52d7e75f358c6329b4016a",
+      "bytes": 369120,
+      "sha256": "fd45830d77b7c4c6ec8608122816ecc8f47cec070656b6bc62e8a3dd0f8f90a9",
       "drawPrimitives": 7,
       "triangles": 5688,
       "materials": [
@@ -1051,8 +1065,8 @@
           4.93
         ]
       ],
-      "bytes": 785772,
-      "sha256": "db7fde13254ec9fa4de9a0a2a2b0f39d004613e7e9891161b88fc80c3370d0f5",
+      "bytes": 764672,
+      "sha256": "426b7876b2665c6913193d7b197b35b39651fa3d053c55dff04f0c0ea5f8dd3e",
       "drawPrimitives": 12,
       "triangles": 8900,
       "materials": [
@@ -1079,7 +1093,8 @@
             0
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.transit-ring"
+          "targetRoomId": "room.transit-ring",
+          "direction": "west"
         },
         {
           "name": "exit:south",
@@ -1089,7 +1104,8 @@
             4.730000019073486
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.frontier-gate"
+          "targetRoomId": "room.frontier-gate",
+          "direction": "south"
         },
         {
           "name": "workstation:survey",
@@ -1137,8 +1153,8 @@
           4.36845
         ]
       ],
-      "bytes": 575776,
-      "sha256": "e8b9340ef05534908f9522149957f1112d9be25a18872d0f9c639da54138159d",
+      "bytes": 562780,
+      "sha256": "573c66077f52fdfbc8e345ff22f9aa95f4e4544a0b7a436b6258faf6fa9dde0c",
       "drawPrimitives": 7,
       "triangles": 8592,
       "materials": [
@@ -1275,8 +1291,8 @@
           4.36845
         ]
       ],
-      "bytes": 673008,
-      "sha256": "3d72774d5fc9b2b2f3295cac7d700cfb9febc186d5a264bdd9a60b1d43973857",
+      "bytes": 656068,
+      "sha256": "bc5533091077753cabe6684c8dce12b912a394ec048247fc3aba9b4624b9f833",
       "drawPrimitives": 9,
       "triangles": 10232,
       "materials": [
@@ -1328,8 +1344,8 @@
           4.85
         ]
       ],
-      "bytes": 1303928,
-      "sha256": "10fddd02480d08db9625696111099993b1a605220768082b6c14338e2494a3cb",
+      "bytes": 1282824,
+      "sha256": "d979f68d04e7baab6137f1e7e265f2126a03e0028c8a7196ad8a360bde19e3e9",
       "drawPrimitives": 16,
       "triangles": 18360,
       "materials": [
@@ -1359,7 +1375,8 @@
             0
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.relay-quarter"
+          "targetRoomId": "room.relay-quarter",
+          "direction": "west"
         },
         {
           "name": "exit:east",
@@ -1369,7 +1386,8 @@
             0
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.foundry-corridor"
+          "targetRoomId": "room.foundry-corridor",
+          "direction": "east"
         },
         {
           "name": "mechanism:Turbine 01",
@@ -1453,8 +1471,8 @@
           4.36845
         ]
       ],
-      "bytes": 431572,
-      "sha256": "ac0ec0920e0b7949cbb120a9961cd463a4617253e0e46cc1519d075697f2c160",
+      "bytes": 419216,
+      "sha256": "3c8da3f664352362ccd15413c78c2289331fd6ccbf02e63d848114aa24cd037d",
       "drawPrimitives": 7,
       "triangles": 7004,
       "materials": [
@@ -1470,7 +1488,8 @@
       "anchors": [],
       "roomId": "room.frontier-gate",
       "exits": {
-        "north": "room.outer-works"
+        "north": "room.transit-ring",
+        "north:outer-works": "room.outer-works"
       },
       "review": "EXPORTED",
       "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",
@@ -1592,8 +1611,8 @@
           1.2
         ]
       ],
-      "bytes": 204484,
-      "sha256": "cc8159515e678b76b3a33f31f5d46b098945c4d84b60565a067ac59f6566ff70",
+      "bytes": 198404,
+      "sha256": "b721f4c9527a54aea8d1419ac0294607317a8ce41b78ecc317fe7cebaf32d1ed",
       "drawPrimitives": 3,
       "triangles": 2252,
       "materials": [
@@ -1655,8 +1674,8 @@
           6.01313
         ]
       ],
-      "bytes": 205608,
-      "sha256": "9d8806e47767a3bc9d809b9d14e36c084c0aeb6c9d4f1303b72bc0909618d528",
+      "bytes": 201076,
+      "sha256": "25b3764a0d18eccf9c95780479978a56dea684c79972f9e1124cc5e08bf2768b",
       "drawPrimitives": 2,
       "triangles": 4056,
       "materials": [
@@ -1698,8 +1717,8 @@
           0.53694
         ]
       ],
-      "bytes": 82164,
-      "sha256": "c5741b07b1d34b75c8b8a515a6fe759ce816731e63432e4359a27360e5ed6bf5",
+      "bytes": 77632,
+      "sha256": "ae9199269c0704e6c89bd598c8702240a3d18eaf14b45184f5030c750c85ec2a",
       "drawPrimitives": 2,
       "triangles": 1224,
       "materials": [
@@ -1741,8 +1760,8 @@
           0.53694
         ]
       ],
-      "bytes": 82164,
-      "sha256": "8424eb0cf5755e49c4dfa584b71c971d23db13ff4b1a889757e67a61eb88a4f7",
+      "bytes": 77632,
+      "sha256": "946e33dbb39d9b0737a01e04edd68bf6922ef9a1160ac8100daa18f79ed6bfdf",
       "drawPrimitives": 2,
       "triangles": 1224,
       "materials": [
@@ -1784,8 +1803,8 @@
           1.53694
         ]
       ],
-      "bytes": 82164,
-      "sha256": "39268a677ab86bff5396f0420995231538a4ab2e48ddd8fd4622556d122491e8",
+      "bytes": 77632,
+      "sha256": "16dbbd882eaaa7efbb2cf5fe899086dab926dd807358fd93866b2b905cda10fe",
       "drawPrimitives": 2,
       "triangles": 1224,
       "materials": [
@@ -1827,8 +1846,8 @@
           0.53694
         ]
       ],
-      "bytes": 82164,
-      "sha256": "b5437bede6433ee38c6c1e8bbaf780826df86cdfb16d198c46e01de7b1bfaaf1",
+      "bytes": 77632,
+      "sha256": "f99c4e08631b836d0591b7140ea74ceca650dc6dc45757796cf2b21b77744dcc",
       "drawPrimitives": 2,
       "triangles": 1224,
       "materials": [
@@ -1870,8 +1889,8 @@
           1.95866
         ]
       ],
-      "bytes": 87528,
-      "sha256": "12300205f20312a393559bdd0307e2afbc2de0a93c4b89422fc00eb0d19c0957",
+      "bytes": 82996,
+      "sha256": "2ae7968d872c79c1e781551bb00b9a9380ab75d6ffc9ebfb7cf07d19c631dfb4",
       "drawPrimitives": 2,
       "triangles": 1328,
       "materials": [
@@ -1913,8 +1932,8 @@
           1.00532
         ]
       ],
-      "bytes": 143500,
-      "sha256": "a37379fe33ce7cee3bf763b679bdc6b195276191b77eb0b518c10d35270346f1",
+      "bytes": 138968,
+      "sha256": "56dd5694f69057fdb99a9693f6b58a3b4d5805234dc798d6010b45a05bc4f228",
       "drawPrimitives": 2,
       "triangles": 2484,
       "materials": [
@@ -1956,8 +1975,8 @@
           0.99706
         ]
       ],
-      "bytes": 143500,
-      "sha256": "3bc0624deab3c1beba726f392cea63bbe2b1760f7eb55f4ddf6d4e745d513e55",
+      "bytes": 138968,
+      "sha256": "81db2866f579e53b65594c3d07711b7fba0739faf2668767a267d2b8d09bf001",
       "drawPrimitives": 2,
       "triangles": 2484,
       "materials": [
@@ -1999,8 +2018,8 @@
           1.64
         ]
       ],
-      "bytes": 51212,
-      "sha256": "3086210d5cef3da4a0a768879e96b70777d8617c9ff5c0aa429daa628657536c",
+      "bytes": 47096,
+      "sha256": "a1c841f9b2163d0c4ab16982a044a76952e4a9af08286758314df5d75947d792",
       "drawPrimitives": 2,
       "triangles": 264,
       "materials": [
@@ -2052,8 +2071,8 @@
           2.1
         ]
       ],
-      "bytes": 276600,
-      "sha256": "feff53b9eb638b733416669d7a36c8f996e43e169ba9feb7c3ed131f45fd84ba",
+      "bytes": 260080,
+      "sha256": "e5dc1c9605256f0ed73a8b0185cb706387526f20755b3fd20c16c08888a2d38f",
       "drawPrimitives": 9,
       "triangles": 2632,
       "materials": [
@@ -2094,7 +2113,7 @@
         [
           -5.65,
           -0.24,
-          -4.2
+          -4.22
         ],
         [
           5.65,
@@ -2102,22 +2121,25 @@
           4.2
         ]
       ],
-      "bytes": 727540,
-      "sha256": "345a1713a18dffc0ac0371c216f7cd7cc3865f2dc3c9490a453425c660b7a47e",
-      "drawPrimitives": 16,
-      "triangles": 9608,
+      "bytes": 1273784,
+      "sha256": "5311f9aa612e8a73a38d1ee460e0f0e80acce3c8cad76d40af203dacc72b5c16",
+      "drawPrimitives": 20,
+      "triangles": 18828,
       "materials": [
         "Aged brass",
+        "Brushed steel",
         "Cast iron",
         "Slate",
         "Refractory brick",
         "Molten metal",
         "Basalt",
         "Ivory ceramic",
-        "Brushed steel",
-        "Blued iron",
-        "Petrol teal enamel",
+        "Amber glass",
+        "Oxidized copper",
         "Copper windings",
+        "Petrol teal enamel",
+        "Polished brass",
+        "Blued iron",
         "Weathered wood"
       ],
       "animations": [
@@ -2203,8 +2225,8 @@
           2.70243
         ]
       ],
-      "bytes": 456804,
-      "sha256": "268833bafc92a9e6e2ba8b4cde8340a6ed054b629ee8a45c310342868b874e9f",
+      "bytes": 419748,
+      "sha256": "bdbc4e95b3c4d635892480df75150f752be592722d26b9fa8737172ef263ec0d",
       "drawPrimitives": 20,
       "triangles": 5920,
       "materials": [
