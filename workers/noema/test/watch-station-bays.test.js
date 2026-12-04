@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { stationBayVisible, stationSpanBlocked } from "../src/watch-room-stage-client.js";
+import { stationBayVisible, stationSpanBlocked, stationLabelPriority } from "../src/watch-room-stage-client.js";
 
 const bays = ["west", "shed", "east"].map(side => "cutaway_station_" + side);
 
@@ -52,4 +52,13 @@ it("clears the West beam only for a resident behind the opening at beam height",
   expect(blocked(-16, 4.5, 2.9)).toBe(false);
   expect(blocked(-16, 4.5, 2.9, true)).toBe(true);
   expect(blocked(-16, 4.5, 3.2, true)).toBe(false);
+});
+
+it("prioritizes a lone idle station name without changing follow, crowds or work", () => {
+  const room = "room.transit-ring";
+  expect(stationLabelPriority(room, 1, null, false)).toBe("33");
+  expect(stationLabelPriority(room, 2, null, false)).toBe("28");
+  expect(stationLabelPriority(room, 1, {}, false)).toBe("28");
+  expect(stationLabelPriority("room.archive", 1, null, false)).toBe("28");
+  expect(stationLabelPriority(room, 1, null, true)).toBe("38");
 });

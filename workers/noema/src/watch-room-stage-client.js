@@ -549,6 +549,13 @@ export function inspectionFace(room, name, scale) {
 const stationBays = new Map([
   ["cutaway_station_west", -1], ["cutaway_station_shed", 0], ["cutaway_station_east", 1],
 ]);
+// Place a lone idle name just ahead of the exit chips (32). Otherwise the
+// full-width name can jump between opposite sides of the same doorway.
+export function stationLabelPriority(room, count, target, followed) {
+  if (followed) return "38";
+  return room === "room.transit-ring" && count === 1 && !target ? "33" : "28";
+}
+
 export function stationSpanBlocked(camera, gate, resident, open) {
   if (camera.x >= gate.x || resident.x <= gate.x) return false;
   const t = (gate.x - camera.x) / (resident.x - camera.x);
@@ -3685,7 +3692,7 @@ function mount(frame, opts) {
       // Update nameplate visual state & verb micro-tag
       st.labelEl.classList.toggle("is-followed", isFollowed);
       st.labelEl.setAttribute("aria-pressed", String(isFollowed));
-      st.labelEl.dataset.priority = isFollowed ? "38" : "28";
+      st.labelEl.dataset.priority = stationLabelPriority(currentRoomId, ordered.length, targetEnt, isFollowed);
       st.rig.ringMat.opacity = isFollowed ? 0.96 : 0.62;
       const vText = verbLabel(effVerb);
       const clock = replayClock(act?.occurred_at);
@@ -4139,7 +4146,10 @@ function mount(frame, opts) {
           : anchor && currentRoomId === "room.transit-ring"
             ? [[0, headY - base.height - 6], [0, headY - base.height - 36],
                 [-64, headY - base.height - 12], [64, headY - base.height - 12], ...offsets]
-            : anchor ? [[0, headY - base.height - 6], ...offsets] : offsets;
+            : anchor ? [[0, headY - base.height - 6], ...offsets]
+            : currentRoomId === "room.transit-ring" && el.classList.contains("room3d-portal")
+              ? [[0, -6], [0, -12], [0, -18], [0, -24], [0, -30], ...offsets]
+              : offsets;
         for (const [cx0, cy0] of candidates) {
           const [tx, ty] = clamp(base, cx0, cy0, maxShift);
           const tb = { left: base.left + tx, right: base.right + tx, top: base.top + ty, bottom: base.bottom + ty };
