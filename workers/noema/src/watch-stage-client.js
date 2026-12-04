@@ -1,3 +1,5 @@
+import { currentResidents, districtAsset, residentAsset } from "./watch-asset-contract.js";
+import { assetSlots } from "./watch-asset-slots.js";
 /**
  * WATCH Chamber stage renderer (Noema-Specs specify/watch-single-3d-stage.md).
  * Bundled to /assets/watch-stage.js and loaded only when the spectator picks 3D.
@@ -692,6 +694,10 @@ function mount(frame, opts) {
   let lastWorldSig = "";
   let lastTopoSig = "";
   let disposed = false;
+  let contextLost = false;
+  let contextTimeout = 0;
+  let residents = new Map();
+  const assetModels = assetSlots(request, () => import(WATCH_GLTF_URL));
   let hoveredSiteId = "";
   let hoveredHandle = "";
   const groups = new Map();
@@ -1271,7 +1277,7 @@ function mount(frame, opts) {
   }
 
   function request() {
-    if (disposed || frameId) return;
+    if (disposed || contextLost || frameId) return;
     if (document.hidden) { dirty = true; return; }
     frameId = requestAnimationFrame(draw);
   }
@@ -1731,6 +1737,7 @@ function mount(frame, opts) {
   }
 
   function disposeTokenEntry(layer, tok) {
+    assetModels.clear(tok.mesh);
     if (!tok) return;
     for (let i = travels.length - 1; i >= 0; i--) {
       if (travels[i].destMesh === tok.mesh) {
@@ -1848,6 +1855,16 @@ function mount(frame, opts) {
           baseRingOpacity: ringOpacity,
         };
       }
+      const resident = residents.get(tok.handle);
+      const url = resident?.room_id === site.id ? residentAsset(resident.resident_id, "overview") : "";
+      // Capture only the original silhouette so ring and nameplate remain live.
+      entry.fallback ||= entry.mesh.children.filter(node => node !== entry.mesh.userData.verbRing);
+      assetModels.set(entry.mesh, url, visual => {
+        for (const node of entry.fallback) node.visible = !visual;
+        if (!visual) return;
+        visual.root.scale.setScalar(0.33);
+        visual.root.userData.watchResident = resident.resident_id;
+      });
       entry.mesh.position.set(xOffset, baseY, zOffset);
       entry.mesh.userData.baseY = baseY;
       entry.mesh.userData.phase = i * 1.15;
@@ -2240,7 +2257,20 @@ function mount(frame, opts) {
 
     // Room-specific miniature architectural landmark
     const py = 0.32;
-    addRoomLandmark(deckGroup, site, py);
+    const fallbackLandmark = new Group();
+    deckGroup.add(fallbackLandmark);
+    addRoomLandmark(fallbackLandmark, site, py);
+    const authoredLandmark = new Group();
+    authoredLandmark.position.set(0, py, 0);
+    deckGroup.add(authoredLandmark);
+    if (!partial) assetModels.set(authoredLandmark, districtAsset(site.id, "overview"), visual => {
+      fallbackLandmark.visible = !visual;
+      if (!visual) return;
+      visual.root.scale.setScalar(0.25);
+      visual.root.userData.watchDistrict = site.id;
+      setSitePick(visual.root, site.id);
+      shadowsDirty = true;
+    });
 
     if (site.traces > 0) {
       const mark = new Mesh(shared.trace, new MeshStandardMaterial({
@@ -2488,6 +2518,7 @@ function mount(frame, opts) {
   }
 
   function clearWorld() {
+    assetModels.clear(world);
     detachTravels();
     for (const m of moments) {
       if (m.timer) clearTimeout(m.timer);
@@ -3005,6 +3036,14 @@ function mount(frame, opts) {
     // D6 route travel reads the previous scene's handle sites before the rebuild.
     const prevHandleSites = handleSites;
     model = buildStageModel(live, ctx);
+    residents = currentResidents(live?.agents);
+    for (const site of model.sites) {
+      const bound = [...residents.values()].filter(agent => agent.room_id === site.id);
+      const canonicalLabels = new Set(bound.map(agent => agent.label));
+      const existing = new Map(site.tokens.map(token => [token.handle, token]));
+      site.handles = [...canonicalLabels, ...site.handles.filter(handle => !canonicalLabels.has(handle))];
+      site.tokens = site.handles.slice(0, 6).map(handle => existing.get(handle) || { handle, line: "" });
+    }
     const sunkenSites = new Set();
     for (const r of model.routes) {
       const dir = String(r.direction || "").toLowerCase();
@@ -3024,6 +3063,7 @@ function mount(frame, opts) {
     });
     const worldSig = JSON.stringify({
       topoSig,
+      residents: [...residents.values()].map(a => [a.label, a.room_id, a.resident_id]),
       activity: activity.sig,
       sites: model.sites.map((s) => [
         s.id, s.name, s.active, s.players, s.unnamed, s.more,
@@ -3219,8 +3259,23 @@ function mount(frame, opts) {
   if (resetBtn) resetBtn.addEventListener("click", onReset);
   const onVisible = () => { if (!document.hidden && dirty) { dirty = false; request(); } };
   document.addEventListener("visibilitychange", onVisible);
-  const onContextLost = (ev) => { ev.preventDefault(); onLost(); };
+  const onContextLost = (ev) => {
+    ev.preventDefault();
+    contextLost = true;
+    if (frameId) cancelAnimationFrame(frameId);
+    frameId = 0;
+    clearTimeout(contextTimeout);
+    contextTimeout = setTimeout(onLost, 3000);
+  };
+  const onContextRestored = () => {
+    clearTimeout(contextTimeout);
+    contextLost = false;
+    shadowsDirty = true;
+    declutterDirty = true;
+    request();
+  };
   canvas.addEventListener("webglcontextlost", onContextLost);
+  canvas.addEventListener("webglcontextrestored", onContextRestored);
   const ro = typeof ResizeObserver === "function" ? new ResizeObserver(size) : null;
   if (ro) ro.observe(frame);
   else window.addEventListener("resize", size);
@@ -3229,6 +3284,7 @@ function mount(frame, opts) {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    assetModels.close();
     if (pendingDive && pendingDive.timer) clearTimeout(pendingDive.timer);
     pendingDive = null;
     if (frameId) cancelAnimationFrame(frameId);
@@ -3270,7 +3326,9 @@ function mount(frame, opts) {
     canvas.removeEventListener("pointerdown", onDown);
     canvas.removeEventListener("pointerup", onUp);
     canvas.removeEventListener("dblclick", onDblClick);
+    clearTimeout(contextTimeout);
     canvas.removeEventListener("webglcontextlost", onContextLost);
+    canvas.removeEventListener("webglcontextrestored", onContextRestored);
     frame.removeEventListener("keydown", onKey);
     controls.stopListenToKeyEvents();
     document.removeEventListener("visibilitychange", onVisible);

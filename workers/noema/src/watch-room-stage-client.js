@@ -1,3 +1,5 @@
+import { clipForEvent, currentResidents, districtAsset, propForClip, residentAsset, roomEventCursor } from "./watch-asset-contract.js";
+import { assetSlots } from "./watch-asset-slots.js";
 import { coveredByControls, crossesLabel, crossesStem, residentStem } from "./watch-room-leaders.js";
 import { craneTruss, gateApproach, markerHeight } from "./watch-edge-architecture.js";
 import { movePulse, replayClock } from "./watch-room-replay.js";
@@ -658,6 +660,13 @@ function mount(frame, opts) {
   let selectedEntity = "";
   let paused = false;
   let disposed = false;
+  let contextLost = false;
+  let contextTimeout = 0;
+  const assetModels = assetSlots(() => { shadowsDirty = true; request(); }, () => import(WATCH_GLTF_URL));
+  const observeEvents = roomEventCursor();
+  let authoredRoom = null;
+  let authoredShell = null;
+  let roomVisual = null;
   let dirty = false;
   let shadowsDirty = true;
   let declutterDirty = true;
@@ -814,6 +823,7 @@ function mount(frame, opts) {
   }
 
   function disposeGroup(grp) {
+    assetModels.clear(grp);
     const mats = new Set();
     grp.traverse((o) => {
       if (o.isCSS2DObject && o.element && o.element.parentNode) o.element.remove();
@@ -2147,8 +2157,26 @@ function mount(frame, opts) {
       eg.add(obj);
 
       g.add(eg);
-      entityPositions.set(normKey(ent.label), { x: ex, z: ez, label: ent.label, trimMat: trim.material, isSel, tagEl });
+      entityPositions.set(normKey(ent.label), { x: ex, z: ez, label: ent.label, group: eg, labelObject: obj, trimMat: trim.material, isSel, tagEl });
     });
+  }
+
+  function alignAuthoredWorkstations() {
+    if (!roomVisual) return;
+    authoredRoom.updateMatrixWorld(true);
+    for (const entity of entityPositions.values()) {
+      const name = normKey(entity.label);
+      let anchor;
+      roomVisual.root.traverse(node => {
+        if (normKey(node.name) === `workstation${name}`) anchor = node;
+      });
+      if (!anchor) continue;
+      const point = anchor.getWorldPosition(new Vector3());
+      entity.x = point.x;
+      entity.z = point.z;
+      entity.group.position.set(point.x, point.y, point.z);
+      for (const child of entity.group.children) child.visible = child === entity.labelObject;
+    }
   }
 
   /** Architectural Wall Trace Plaques (`room.traces[]`, up to 4) mounted along North & West cutaway walls. */
@@ -2655,7 +2683,7 @@ function mount(frame, opts) {
     equipGroup.add(toolProp, weaponProp, rigProp);
     bodyGroup.add(equipGroup);
 
-    return { root, bodyGroup, headGroup, armGroup, floatProp, ringMat, groundRing, accent, equipProps: { tool: toolProp, weapon: weaponProp, rig: rigProp } };
+    return { root, bodyGroup, mechanicalFrame: frame, headGroup, armGroup, floatProp, ringMat, groundRing, accent, equipProps: { tool: toolProp, weapon: weaponProp, rig: rigProp } };
   }
 
   /** Build diegetic verb VFX for an acting agent (beams, weld sparks, charter sigils, scanner cones, speech arcs). */
@@ -2863,7 +2891,7 @@ function mount(frame, opts) {
 
     const roomId = room.room_id;
     const roomAgents = Array.isArray(live && live.agents)
-      ? live.agents.filter((a) => a && a.room_id === roomId && a.label)
+      ? live.agents.filter((a) => a && a.room_id === roomId && a.label && a.active !== false)
       : [];
     const byHandle = new Map();
     for (const a of roomAgents) byHandle.set(a.label, a);
@@ -2877,6 +2905,14 @@ function mount(frame, opts) {
       : (Array.isArray(live && live.recent_events)
           ? live.recent_events.filter((e) => e && e.room_id === roomId)
           : []);
+    const residents = currentResidents(live.agents);
+    const freshActs = new Map();
+    for (const event of observeEvents(roomId, live.freshness, rawActivity, Date.now())) {
+      const resident = residents.get(event.actor_label);
+      if (resident?.room_id === roomId && resident.resident_id === event.resident_id && clipForEvent(event)) {
+        freshActs.set(event.actor_label, event);
+      }
+    }
     const sortedActs = [...rawActivity].sort((a, b) => (b.sequence || 0) - (a.sequence || 0));
     const latestActByActor = new Map();
     const latestSpeechByActor = new Map();
@@ -2911,8 +2947,14 @@ function mount(frame, opts) {
     // First pass: resolve target positions & build/update rigs
     ordered.forEach((handle, idx) => {
       const info = byHandle.get(handle) || {};
-      const act = latestActByActor.get(handle) || null;
-      const speechAct = latestSpeechByActor.get(handle) || null;
+      const candidate = residents.get(handle);
+      const residentId = candidate?.room_id === roomId ? candidate.resident_id : "";
+      const nextAct = (residentId ? freshActs : latestActByActor).get(handle) || null;
+      const previous = agentStates.get(handle);
+      const ongoing = residentId && previous?.residentId === residentId && live.freshness === "live"
+        && (previous.pendingAction || previous.actionRemaining > 0) && observedAt - previous.effAct?.occurred_at < 15000;
+      const act = nextAct || (ongoing ? previous.effAct : null);
+      const speechAct = residentId ? (act?.speech ? act : null) : latestSpeechByActor.get(handle) || null;
       const effVerb = (act && act.verb) || (speechAct ? "message" : "");
       const effTargetLabel = (act && act.target_label) || "";
       const targetEnt = effTargetLabel ? entityPositions.get(normKey(effTargetLabel)) : null;
@@ -2993,6 +3035,40 @@ function mount(frame, opts) {
         if (reduce) { st.x = tx; st.z = tz; st.yaw = st.tyaw; st.root.position.set(tx, 0, tz); }
       }
 
+      const tier = isFollowed && frame.clientWidth >= 760 ? "inspection" : "room";
+      const modelUrl = residentAsset(residentId, tier);
+      if (!residentId || st.residentId !== residentId || live.freshness !== "live") {
+        st.visual?.reset();
+        if (st.visual) { st.visual.play("idle"); st.visual.update(0); }
+        if (st.propSocket) assetModels.clear(st.propSocket);
+        st.pendingAction = null;
+        st.actionRemaining = 0;
+        st.completedRepair = false;
+      }
+      st.residentId = residentId;
+      if (!reduce && nextAct && residentId) {
+        st.pendingAction = { event: nextAct, clip: clipForEvent(nextAct) };
+      }
+      assetModels.set(st.root, modelUrl, visual => {
+        st.rig.bodyGroup.visible = !visual;
+        st.rig.mechanicalFrame.visible = !visual;
+        st.visual = visual;
+        st.propSocket = null;
+        st.actionRemaining = 0;
+        st.completedRepair = false;
+        if (!visual) return;
+        visual.root.userData.watchResident = residentId;
+        visual.root.traverse(node => {
+          if (!node.isMesh) return;
+          node.castShadow = true;
+          node.receiveShadow = true;
+          node.userData.agentHandle = handle;
+        });
+        // Take the first frame immediately so reduced-motion views render the resting pose.
+        visual.play("idle");
+        visual.update(0);
+      });
+
       // Update nameplate visual state & verb micro-tag
       st.labelEl.classList.toggle("is-followed", isFollowed);
       st.labelEl.setAttribute("aria-pressed", String(isFollowed));
@@ -3000,7 +3076,7 @@ function mount(frame, opts) {
       st.rig.ringMat.opacity = isFollowed ? 0.96 : 0.62;
       const vText = verbLabel(effVerb);
       const clock = replayClock(act?.occurred_at);
-      const detail = vText ? [`Replay: ${vText}`, clock].filter(Boolean).join("\n") : "";
+      const detail = vText ? [residentId ? vText : `Replay: ${vText}`, clock].filter(Boolean).join("\n") : "";
       st.verbSpan.textContent = detail;
       if (detail) st.labelEl.setAttribute("aria-description", detail.replace("\n", " at "));
       else st.labelEl.removeAttribute("aria-description");
@@ -3135,8 +3211,22 @@ function mount(frame, opts) {
   }
 
   function agentFocusView(st) {
-    const target = new Vector3(st.tx, 1.25, st.tz);
-    const offset = new Vector3(5.6, 4.9, 6.2);
+    const target = new Vector3(st.tx, 1.22, st.tz);
+    const portrait = camera.aspect < 1;
+    const offset = new Vector3(4.8, portrait ? 6.1 : 4.5, 5.3);
+    if (roomVisual) {
+      authoredRoom.updateMatrixWorld(true);
+      const cameraRay = new Raycaster();
+      for (const yaw of [0, 0.8, -0.8, 1.6, -1.6, Math.PI]) {
+        const candidate = offset.clone().applyAxisAngle(new Vector3(0, 1, 0), yaw);
+        cameraRay.set(target, candidate.clone().normalize());
+        cameraRay.far = candidate.length();
+        if (!cameraRay.intersectObject(authoredRoom, true).length) {
+          return { target, position: target.clone().add(candidate) };
+        }
+      }
+      offset.y += 2.5;
+    }
     return { target, position: target.clone().add(offset) };
   }
 
@@ -3214,7 +3304,7 @@ function mount(frame, opts) {
   }
 
   function request() {
-    if (disposed || frameId) return;
+    if (disposed || contextLost || frameId) return;
     if (document.hidden) { dirty = true; return; }
     frameId = requestAnimationFrame(draw);
   }
@@ -3488,6 +3578,34 @@ function mount(frame, opts) {
           st.yaw += Math.atan2(Math.sin(st.tyaw - st.yaw), Math.cos(st.tyaw - st.yaw)) * Math.min(1, dt * 5);
         }
         st.root.rotation.y = st.yaw;
+        if (st.visual && lastLive?.freshness === "live") {
+          if (st.actionRemaining > 0) {
+            st.actionRemaining -= dt;
+            if (st.actionRemaining <= 0) {
+              if (st.propSocket) assetModels.clear(st.propSocket);
+              if (st.completedRepair) roomVisual?.play("operate dynamo");
+              st.propSocket = null;
+              st.completedRepair = false;
+            }
+          }
+          if (st.pendingAction && eventNow - st.pendingAction.event.occurred_at > 15000) st.pendingAction = null;
+          if (!walking && st.pendingAction && !(st.actionRemaining > 0)) {
+            const { clip, event } = st.pendingAction;
+            st.pendingAction = null;
+            st.actionRemaining = st.visual.play(clip, true) || 0;
+            const prop = propForClip(clip);
+            st.propSocket = prop && st.visual.root.getObjectByName(prop.socket);
+            if (st.actionRemaining && st.propSocket) {
+              assetModels.set(st.propSocket, prop.url, () => {});
+            }
+            st.completedRepair = st.actionRemaining > 0 && clip === "repair" &&
+              event.repair_outcome === "fully_recovered" &&
+              currentRoomId === "room.foundry-corridor" &&
+              /dynamo/i.test(event.target_label || "");
+          }
+          st.visual.play(walking ? "walk" : "idle");
+          st.visual.update(dt);
+        }
         // Stride bob + subtle forward lean & lateral roll when walking; gentle breathing + working sway when idle
         st.rig.bodyGroup.position.y = 0.09 + (walking
           ? Math.abs(Math.sin(sec * 9.5 + st.phase)) * 0.035
@@ -3512,6 +3630,7 @@ function mount(frame, opts) {
           controls.target.lerp(new Vector3(st.x, 1.25, st.z), Math.min(1, dt * 4));
         }
       }
+      roomVisual?.update(dt);
       if (anyWalking) {
         shadowsDirty = true;
         declutterDirty = true;
@@ -3573,6 +3692,7 @@ function mount(frame, opts) {
   function update(live, roomId, nextCtx) {
     if (disposed || !live || !roomId) return;
     lastLive = live;
+    if (live.freshness !== "live") roomVisual?.reset();
     lastCtx = nextCtx || {};
     const prevRoomId = currentRoomId;
     const prevFollow = followHandle;
@@ -3621,10 +3741,35 @@ function mount(frame, opts) {
       hearth.intensity = baseHearthInt;
       fillLight.color.setHex(bands.scar === "deep" ? 0x9b6dff : theme.accent);
 
-      buildCutawayShell(roomGroup, theme, bands);
-      buildRoomCenterpiece(roomGroup, theme);
+      const fallbackShell = new Group();
+      roomGroup.add(fallbackShell);
+      buildCutawayShell(fallbackShell, theme, bands);
+      buildRoomCenterpiece(fallbackShell, theme);
+      authoredShell = fallbackShell;
+      if (!authoredRoom) {
+        authoredRoom = new Group();
+        scene.add(authoredRoom);
+      }
+      if (roomVisual) authoredShell.visible = false;
+      assetModels.set(authoredRoom, districtAsset(roomId, "room"), visual => {
+        roomVisual = visual;
+        authoredShell.visible = !visual;
+        if (!visual) return;
+        visual.root.userData.watchDistrict = roomId;
+        visual.root.scale.set(1.31, 1, 1.39);
+        visual.root.traverse(node => {
+          if (node.isMesh) node.receiveShadow = true;
+        });
+        alignAuthoredWorkstations();
+        const followed = agentStates.get(followHandle);
+        if (followed && !spectatorMoved) {
+          const view = agentFocusView(followed);
+          easeTo(view.target, view.position, 360);
+        }
+      });
       buildExitPortals(roomGroup, room.exits || []);
       buildEntities(roomGroup, room.entities || []);
+      alignAuthoredWorkstations();
       buildTracePlaques(roomGroup, room.traces || []);
       buildDeepTimeProps(roomGroup, room, bands);
       shadowsDirty = true;
@@ -3700,8 +3845,23 @@ function mount(frame, opts) {
   const onVisible = () => { if (!document.hidden && dirty) { dirty = false; request(); } };
   document.addEventListener("visibilitychange", onVisible);
 
-  const onContextLost = (ev) => { ev.preventDefault(); onLost(); };
+  const onContextLost = (ev) => {
+    ev.preventDefault();
+    contextLost = true;
+    if (frameId) cancelAnimationFrame(frameId);
+    frameId = 0;
+    clearTimeout(contextTimeout);
+    contextTimeout = setTimeout(onLost, 3000);
+  };
+  const onContextRestored = () => {
+    clearTimeout(contextTimeout);
+    contextLost = false;
+    shadowsDirty = true;
+    declutterDirty = true;
+    request();
+  };
   canvas.addEventListener("webglcontextlost", onContextLost);
+  canvas.addEventListener("webglcontextrestored", onContextRestored);
 
   const ro = typeof ResizeObserver === "function" ? new ResizeObserver(size) : null;
   if (ro) ro.observe(frame);
@@ -3712,8 +3872,10 @@ function mount(frame, opts) {
     if (disposed) return;
     disposed = true;
     if (frameId) cancelAnimationFrame(frameId);
+    assetModels.close();
     clearDynamic();
     clearRoomShell();
+    if (authoredRoom) scene.remove(authoredRoom);
     disposeGroup(envGroup);
     if (sun.shadow && typeof sun.shadow.dispose === "function") sun.shadow.dispose();
     if (typeof hemi.dispose === "function") hemi.dispose();
@@ -3738,7 +3900,9 @@ function mount(frame, opts) {
     canvas.removeEventListener("pointerdown", onDown);
     canvas.removeEventListener("pointerup", onUp);
     frame.removeEventListener("keydown", onKeyPreset);
+    clearTimeout(contextTimeout);
     canvas.removeEventListener("webglcontextlost", onContextLost);
+    canvas.removeEventListener("webglcontextrestored", onContextRestored);
     document.removeEventListener("visibilitychange", onVisible);
     if (resetBtn) resetBtn.removeEventListener("click", onReset);
     if (ro) ro.disconnect();

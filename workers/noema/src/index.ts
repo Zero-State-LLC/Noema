@@ -126,7 +126,13 @@ export { NoemaWorldDO, StudyAdminDO };
 const HTML_CSP =
   "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' wss: http://127.0.0.1:* http://localhost:* https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
-function html(body: string, status = 200, cache = "no-store"): Response {
+// WATCH decodes same-origin glTF assets and their embedded textures in the browser.
+const WATCH_HTML_CSP = HTML_CSP
+  .replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'")
+  .replace("img-src 'self' data:", "img-src 'self' data: blob:")
+  .replace("connect-src 'self'", "connect-src 'self' blob:");
+
+function html(body: string, status = 200, cache = "no-store", csp = HTML_CSP): Response {
   return new Response(body, {
     status,
     headers: {
@@ -135,7 +141,7 @@ function html(body: string, status = 200, cache = "no-store"): Response {
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY",
       "referrer-policy": "no-referrer",
-      "content-security-policy": HTML_CSP,
+      "content-security-policy": csp,
       "strict-transport-security": "max-age=31536000; includeSubDomains",
     },
   });
@@ -395,7 +401,7 @@ export default {
         return html(playCallbackHtml());
       }
       if (request.method === "GET" && path === "/watch") {
-        return html(watchHtml({ mode: parseWatchMode(url.search, "", "") }));
+        return html(watchHtml({ mode: parseWatchMode(url.search, "", "") }), 200, "no-store", WATCH_HTML_CSP);
       }
       if (request.method === "GET" && path === "/watch/map") {
         const dest = new URL("/watch", url);
