@@ -890,9 +890,9 @@
     },
     {
       "path": "assets/world/outer-works-room.glb",
-      "sha256": "140b27aa16902932f7ed81d472aea774901224945049e9f8a2fd8981a48e1777",
-      "bytes": 956940,
-      "triangles": 39532,
+      "sha256": "41fab1d83c21877795fe658f77e79028168e04b752e2abbae1ce1d500db9fa82",
+      "bytes": 1051404,
+      "triangles": 44204,
       "meshes": 17,
       "materials": 17,
       "images": 30,
