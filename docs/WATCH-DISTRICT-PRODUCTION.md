@@ -4,7 +4,7 @@ Candidate based on dd09fe0. The visual target remains the canyon town and the wo
 
 ## Inventory and evidence
 
-The 10 overview and 10 interior GLBs replace their previous versions in place. Skyline transfer falls from 5,749,624 to 2,225,328 bytes. Interiors increase from 7,374,352 to 7,796,344 bytes. All 57 GLBs total 56,279,744 bytes. Of those, 44 have a direct runtime binding and 13 are library assets. Follow workers/noema/scripts/watch-asset-audit.md to regenerate the inventory and verify sources. Retain the editable Foundry, nine-room and skyline archives with the production evidence. Check rights independently of file integrity. No additional Meshy jobs submitted. The historical ledger records 180 of 250 authorized credits.
+The 10 overview and 10 interior GLBs replace their previous versions in place. Skyline transfer falls from 5,749,624 to 2,225,328 bytes. Interiors increase from 7,374,352 to 8,337,060 bytes. All 57 GLBs total 56,820,460 bytes. Of those, 44 have a direct runtime binding and 13 are library assets. Follow workers/noema/scripts/watch-asset-audit.md to regenerate the inventory and verify sources. Retain the editable Foundry, nine-room, four-room revision and skyline archives with the production evidence. Check rights independently of file integrity. No additional Meshy jobs submitted. The historical ledger records 180 of 250 authorized credits.
 
 ## Qualification and release
 

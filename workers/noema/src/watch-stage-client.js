@@ -2101,6 +2101,28 @@ function mount(frame, opts) {
           lights.push([x+side*0.251,0.36+h*0.48,z+dz,0.016,h*0.44,0.105,0xffce82]);
         }
       }
+      // Step the Archive and Vault retaining structures into the surrounding
+      // basin. Keep the axial landing strips clear of the corner buttresses.
+      if (isSunken) {
+        const vault = site.id === "room.infrastructure-vault";
+        for (const sx of [-1,1]) for (const sz of [-1,1]) {
+          for (let tier=0; tier<3; tier++) {
+            const edge = 1.61 + 0.15*tier;
+            const h = 0.94 - tier*0.19;
+            const rock = [0x594950,0x463d49,0x373747][tier];
+            for (const along of [0.72,1.13]) {
+              const step = along > 1 ? 0.07 : 0;
+              posts.push([sx*edge,(h+step)/2-0.06,sz*along,0.34,h+step,0.415,rock],
+                [sx*along,(h+step)/2-0.06,sz*edge,0.415,h+step,0.34,rock]);
+            }
+          }
+          const pier = vault ? 0x526574 : 0xb59467;
+          posts.push([sx*1.61,0.64,sz*1.61,0.37,1.05,0.37,pier],
+            [sx*1.61,1.16,sz*1.61,0.45,0.07,0.45,0xbc874e],
+            [sx*1.61,1.25,sz*1.61,0.23,0.13,0.23,0x283547]);
+          lights.push([sx*1.61,1.36,sz*1.61,0.12,0.14,0.12,0xffce80]);
+        }
+      }
       // Copper nosing and recessed warm openings on the exposed cliff face.
       if (!isSunken) for (const sign of [-1,1]) {
         posts.push([sign*0.99,0.282,1.624,1.29,0.067,0.06,0xc8924d]);

@@ -85,10 +85,10 @@
           4.84977
         ]
       ],
-      "bytes": 832292,
-      "sha256": "135a0cb3a372c1c2bcda161cddd2f7d18ac26a7880eb54aaf4b9164bad8b43ea",
-      "drawPrimitives": 13,
-      "triangles": 35144,
+      "bytes": 917688,
+      "sha256": "800cae5c6fed73b4ac5a9af1876db8b10be9e6a7050386d9755cdbd72b95d833",
+      "drawPrimitives": 15,
+      "triangles": 39712,
       "materials": [
         "Basalt",
         "Blued iron",
@@ -102,7 +102,9 @@
         "Polished brass",
         "Petrol teal enamel",
         "Embroidered fabric",
-        "Weathered wood"
+        "Weathered wood",
+        "Oxidized copper",
+        "Copper windings"
       ],
       "animations": [],
       "anchors": [
@@ -165,6 +167,33 @@
             3.97,
             0,
             -1.58
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:drapery",
+          "position": [
+            -3.72,
+            0,
+            2.51
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:merchant counter -1",
+          "position": [
+            -2.222,
+            0,
+            -1.88
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:merchant counter 1",
+          "position": [
+            2.222,
+            0,
+            -1.88
           ],
           "semantic": "inspection anchor"
         }
@@ -611,10 +640,10 @@
           4.930323
         ]
       ],
-      "bytes": 655848,
-      "sha256": "4630d8d87bfbc2d4023be27a730521690e79d04c6b5df99c599dae42323114e5",
-      "drawPrimitives": 13,
-      "triangles": 27404,
+      "bytes": 847720,
+      "sha256": "63697528b43c2ce456acaca87c13086bda5252698c325ef48fe098bf39910bbb",
+      "drawPrimitives": 14,
+      "triangles": 35064,
       "materials": [
         "Basalt",
         "Blued iron",
@@ -628,7 +657,8 @@
         "Weathered wood",
         "Petrol teal enamel",
         "Oxidized copper",
-        "Ivory ceramic"
+        "Ivory ceramic",
+        "Embroidered fabric"
       ],
       "animations": [],
       "anchors": [
@@ -691,6 +721,15 @@
             3.68,
             0.52,
             -1.57
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:coach",
+          "position": [
+            -3.055856,
+            0,
+            2.953684
           ],
           "semantic": "inspection anchor"
         }
@@ -775,20 +814,20 @@
       "convention": "+Y up, +X east, -Z north",
       "bounds": [
         [
-          -5.95,
-          -0.369972,
-          -4.850269
+          -6.08,
+          -0.369951,
+          -4.850237
         ],
         [
-          5.95,
-          3.971002,
-          4.930269
+          6.08,
+          4.724951,
+          4.930237
         ]
       ],
-      "bytes": 719940,
-      "sha256": "5de4ffd7508c9f7b9daac7461e27bec0145b8d92a85e7c39e093a1f0ed628050",
+      "bytes": 936344,
+      "sha256": "4077197f72e6c0b69b332f2601d48a7ae652b33d9558ae5c9ad393d90eb90aa4",
       "drawPrimitives": 14,
-      "triangles": 29368,
+      "triangles": 39088,
       "materials": [
         "Basalt",
         "Blued iron",
@@ -1074,10 +1113,10 @@
           4.929931
         ]
       ],
-      "bytes": 606476,
-      "sha256": "63b7aa98ddd8632b91eb71781108f47a603b95f70589a02acae7cea80de9e1b3",
-      "drawPrimitives": 14,
-      "triangles": 23912,
+      "bytes": 653520,
+      "sha256": "7d4c31a1ba08ece2616ce91c6e83ea260e4752c3a56aa56f05d74f851a4c705e",
+      "drawPrimitives": 15,
+      "triangles": 25784,
       "materials": [
         "Basalt",
         "Blued iron",
@@ -1092,7 +1131,8 @@
         "Petrol teal enamel",
         "Weathered wood",
         "Ivory ceramic",
-        "Embroidered fabric"
+        "Embroidered fabric",
+        "Oxidized copper"
       ],
       "animations": [],
       "anchors": [

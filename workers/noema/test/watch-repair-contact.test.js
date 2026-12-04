@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { AnimationMixer, Group, Vector3 } from "three";
+import { AnimationMixer, Group, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { plantRepairBoot, repairContact } from "../src/watch-repair-contact.js";
@@ -91,4 +91,25 @@ it.each(["room", "inspection"])("keeps both %s spanner jaw rims on the work face
   const hand = socket.getWorldPosition(new Vector3());
   expect(repairContact(tool, pivot, room.scale.z, 0.5)).toBeNull();
   expect(socket.getWorldPosition(new Vector3()).distanceTo(hand)).toBeLessThan(1e-6);
+});
+
+it("keeps a clear desktop and portrait service view through the Foundry arcade", async () => {
+  const room = (await fixture("world/foundry-corridor-room")).scene;
+  room.scale.set(1.31, 1, 1.39);
+  room.updateMatrixWorld(true);
+  const pivot = room.getObjectByName("mechanismDynamo").getWorldPosition(new Vector3());
+  const face = pivot.clone().add(new Vector3(0, 0, 0.17 * room.scale.z + 0.012));
+  const grip = face.clone().add(new Vector3(0.10, -0.10, 0.16));
+  const subject = new Vector3(pivot.x + 0.23, 1.16, pivot.z + 0.86);
+  const target = subject.clone().lerp(new Vector3(pivot.x, 0.9, pivot.z), 0.24);
+  const yaw = Math.atan2(-0.23, -0.86) - 2.55;
+  for (const offset of [new Vector3(0, 2.75, 5.8), new Vector3(0, 4.2, 7.1)]) {
+    const camera = offset.applyAxisAngle(new Vector3(0, 1, 0), yaw).add(target);
+    for (const point of [subject, target, face, grip]) {
+      const ray = point.clone().sub(camera);
+      const far = ray.length();
+      const hits = new Raycaster(camera, ray.normalize(), 0, far).intersectObject(room, true);
+      expect(hits.map(hit => hit.object.name)).toEqual([]);
+    }
+  }
 });
