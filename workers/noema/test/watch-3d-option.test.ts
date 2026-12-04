@@ -119,6 +119,7 @@ function snapshot(over: Record<string, unknown> = {}): Record<string, unknown> {
 
 async function boot(opts: { search?: string; stored?: string | null; webgl2?: boolean; html?: string; frame?: Record<string, unknown>; wide?: boolean; map?: Record<string, unknown>; reduce?: boolean } = {}) {
   const webgl2 = opts.webgl2 !== false;
+  let probes = 0;
   const byId = new Map<string, Node>();
   const head = makeNode("head", webgl2);
   const stage = makeNode("section", webgl2);
@@ -136,7 +137,15 @@ async function boot(opts: { search?: string; stored?: string | null; webgl2?: bo
       }
       return byId.get(id)!;
     },
-    createElement: (tag: string) => makeNode(tag, webgl2),
+    createElement: (tag: string) => {
+      const node = makeNode(tag, webgl2);
+      const context = node.getContext;
+      if (context) node.getContext = (kind) => {
+        if (kind === "webgl2") probes++;
+        return context(kind);
+      };
+      return node;
+    },
     createElementNS: (_ns: string, tag: string) => makeNode(tag, webgl2),
     createTextNode: (s: string) => { const t = makeNode("#text", webgl2); t.textContent = s; return t; },
     querySelector: (sel: string) => (sel === ".watch-stage" ? stage : null),
@@ -200,6 +209,7 @@ async function boot(opts: { search?: string; stored?: string | null; webgl2?: bo
     win,
     body: doc.body,
     fetched,
+    probeCount: () => probes,
     stageScripts: () => head.children.filter((c) => c.tagName === "script" && String(c.src || "").includes("watch-stage")),
     async click(id: string) {
       doc.getElementById(id).fire("click");
@@ -406,6 +416,23 @@ describe("driven WATCH client with the 3D stage", () => {
       expect(c.$("watch-stage3d").hidden).toBe(true);
       expect(c.$("watch-stage-places").hidden).toBe(false);
       expect(c.$("watch-stage3d-fallback").textContent).toBe(STAGE_LOW_NOISE_LINE);
+    } finally {
+      c.restore();
+    }
+  });
+
+  it("shares one successful WebGL capability check across stage changes", async () => {
+    const c = await boot({ search: "?mode=3d", wide: true });
+    try {
+      c.installStage();
+      c.stageScripts()[0].fire("load");
+      await c.flush();
+      for (let i = 0; i < 3; i++) {
+        await c.click("watch-low-noise-btn");
+        await c.click("watch-low-noise-btn");
+      }
+      expect(c.stageCalls.filter(x => x.kind === "mount")).toHaveLength(4);
+      expect(c.probeCount()).toBe(1);
     } finally {
       c.restore();
     }

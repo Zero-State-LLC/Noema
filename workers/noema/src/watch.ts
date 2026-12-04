@@ -1121,10 +1121,16 @@ export function watchHtml(opts?: { mode?: string }): string {
       paintStageFallback(STAGE_FALLBACK_LINE);
       if (!lowNoiseOn()) observatory.ensure();
     }
+    // A throwaway WebGL context per room can evict the live town canvas.
+    // Cache only capability. Mount failures and context loss still use the
+    // stage-specific fallback handlers.
+    let webglAvailable = false;
     function stageGlUsable() {
+      if (webglAvailable) return true;
       try {
         const c = document.createElement("canvas");
-        return !!(c && c.getContext && c.getContext("webgl2"));
+        webglAvailable = !!(c && c.getContext && c.getContext("webgl2"));
+        return webglAvailable;
       } catch (e) {
         return false;
       }

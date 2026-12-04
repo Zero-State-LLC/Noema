@@ -1122,12 +1122,12 @@
     },
     {
       "path": "assets/world/transit-ring-room.glb",
-      "sha256": "79913cd4514289a2d6bf1447c1426b9e9be83291be2924ab22d612e741f38c61",
-      "bytes": 836460,
-      "triangles": 34460,
-      "meshes": 15,
-      "materials": 15,
-      "images": 26,
+      "sha256": "de6e45b8c3d1ccd14d4231827edb5bf8c0cdd4cf1ad2cce4bd4a82bca636c3e0",
+      "bytes": 795120,
+      "triangles": 34128,
+      "meshes": 14,
+      "materials": 14,
+      "images": 24,
       "clips": [],
       "bones": [],
       "extensions": [
