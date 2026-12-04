@@ -139,6 +139,32 @@ function makeHaloTexture() {
 }
 
 /** Nocturnal midnight-slate backdrop sky cylinder with crisp pinprick stars. */
+// A brass inlay below the walkable surface. It carries no activity data.
+function makeInlay() {
+  const c = makeCanvas(512,512);
+  if (!c) return null;
+  const {canvas,ctx2d: pen} = c;
+  pen.translate(256,256);
+  pen.fillStyle = "#142e34";
+  pen.beginPath(); pen.arc(0,0,245,0,Math.PI*2); pen.fill();
+  pen.strokeStyle = "#d8aa68";
+  for (const radius of [243,232,197,188,68,56]) {
+    pen.lineWidth = radius === 232 ? 7 : 3;
+    pen.beginPath(); pen.arc(0,0,radius,0,Math.PI*2); pen.stroke();
+  }
+  for (let i=0; i<64; i++) {
+    pen.rotate(Math.PI/32);
+    pen.fillStyle = i%4 ? "#aa824e" : "#f5d292";
+    pen.fillRect(-2,202,4,i%4 ? 10 : 23);
+    if (i%4) continue;
+    pen.beginPath(); pen.moveTo(-19,69); pen.lineTo(0,i%8 ? 123 : 179);
+    pen.lineTo(19,69); pen.closePath(); pen.fill();
+  }
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  return texture;
+}
+
 function makeSkyTexture() {
   const c = makeCanvas(256, 256);
   if (!c) return null;
@@ -667,6 +693,26 @@ function mount(frame, opts) {
   let authoredRoom = null;
   let authoredShell = null;
   let roomVisual = null;
+  let inlayTexture, gallery;
+  function dressGallery(parent, kind) {
+    for (const x of [-6.4,6.4]) {
+      addHalo(parent,x,0.047,-5.02,3.65,0xffab44,0.49);
+      addLightShaft(parent,x,1.09,-5.02,0.09,1.33,2.16,0xffb550,0.11);
+    }
+    if (!["civic","archive","transit"].includes(kind)) return;
+    inlayTexture ??= makeInlay();
+    if (!inlayTexture) return;
+    const inlay = new Mesh(shared.plane, new MeshStandardMaterial({
+      map: inlayTexture, roughness: 0.52, metalness: 0.35, alphaTest: 0.5,
+    }));
+    const size = kind === "civic" ? 4.8 : 3.55;
+    inlay.scale.set(size,size,1);
+    inlay.rotation.x = -Math.PI/2;
+    inlay.position.set(0,0.024,0.47);
+    inlay.receiveShadow = true;
+    inlay.raycast = () => {};
+    parent.add(inlay);
+  }
   let dirty = false;
   let shadowsDirty = true;
   let declutterDirty = true;
@@ -3817,9 +3863,14 @@ function mount(frame, opts) {
         authoredRoom = new Group();
         scene.add(authoredRoom);
       }
+      gallery = new Group();
+      roomGroup.add(gallery);
+      gallery.visible = !!roomVisual;
+      dressGallery(gallery, theme.kind);
       if (roomVisual) authoredShell.visible = false;
       assetModels.set(authoredRoom, districtAsset(roomId, "room"), visual => {
         roomVisual = visual;
+        gallery.visible = !!visual;
         authoredShell.visible = !visual;
         if (!visual) return;
         visual.root.userData.watchDistrict = roomId;
@@ -3953,6 +4004,7 @@ function mount(frame, opts) {
     if (typeof fillLight.dispose === "function") fillLight.dispose();
     if (typeof coveBounce.dispose === "function") coveBounce.dispose();
     for (const geo of Object.values(shared)) geo.dispose();
+    inlayTexture?.dispose();
     if (haloTexture) haloTexture.dispose();
     if (shaftTexture) shaftTexture.dispose();
     if (skyTexture) skyTexture.dispose();
