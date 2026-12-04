@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { crossesLabel, crossesStem, residentStem } from "../src/watch-room-leaders.js";
+import { coveredByControls, crossesLabel, crossesStem, residentStem } from "../src/watch-room-leaders.js";
 
 const chip = { left: 40, right: 100, top: 30, bottom: 50 };
 it("ends on the nearest capsule edge without covering the resident", () => {
@@ -30,4 +30,20 @@ it("avoids crossed leader paths but permits parallel and shared endpoints", () =
   expect(crossesStem(0, 0, 20, 20, 20, 0, 0, 20)).toBe(true);
   expect(crossesStem(0, 0, 20, 20, 10, 0, 30, 20)).toBe(false);
   expect(crossesStem(0, 0, 20, 20, 20, 20, 20, 0)).toBe(false);
+});
+
+it("keeps neighbors beside the toolbar visible at the same height", () => {
+  const strip = { left: 14, top: 262, right: 329, bottom: 308 };
+  expect(coveredByControls(320, 285, strip)).toBe(true);
+  expect(coveredByControls(335, 285, strip)).toBe(true);
+  expect(coveredByControls(340, 285, strip)).toBe(false);
+  expect(coveredByControls(170, 240, strip)).toBe(false);
+  expect(coveredByControls(320, 285, null)).toBe(false);
+});
+
+it("checks the line to the rounded edge when the center path misses a neighbor", () => {
+  const neighbor = { left: 48, right: 52, top: 64, bottom: 72 };
+  const [x, y, endX, endY] = residentStem(50, 90, chip, 160, 120)!;
+  expect(crossesLabel(50, 90, 70, 40, neighbor)).toBe(false);
+  expect(crossesLabel(x, y, endX, endY, neighbor)).toBe(true);
 });
