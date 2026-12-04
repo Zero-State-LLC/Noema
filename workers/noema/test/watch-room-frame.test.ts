@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { basaltOutcrop, districtFrame } from "../src/watch-room-stage-client.js";
+import { basaltOutcrop, districtFrame, inspectionAngle } from "../src/watch-room-stage-client.js";
 // @ts-expect-error Three is packaged as a JavaScript dependency in the browser.
 import { BoxGeometry, Matrix4 } from "three";
 
@@ -35,4 +35,14 @@ describe("WATCH static cutaway architecture", () => {
     }
     geometry.dispose();
   });
+});
+
+it("shows the station cue only during the inspection and tracks clip time", () => {
+  const target = { x: 4, z: -1 };
+  const worker = { x: 4, z: 1, clipDuration: 2.5, actionRemaining: 2.5 };
+  expect(inspectionAngle({ ...worker, pendingAction: {} }, target)).toBeNull();
+  expect(inspectionAngle(worker, target)).toBe(0);
+  expect(inspectionAngle({ ...worker, actionRemaining: 1.5 }, target)).toBeCloseTo(0.55);
+  expect(inspectionAngle({ ...worker, actionRemaining: 0 }, target)).toBeNull();
+  expect(inspectionAngle({ ...worker, actionRemaining: -0.02 }, target)).toBeNull();
 });

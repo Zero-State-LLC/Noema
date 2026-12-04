@@ -482,6 +482,12 @@ function verbLabel(verb) {
   }
 }
 
+export function inspectionAngle(worker, target) {
+  if (worker.pendingAction || !(worker.actionRemaining > 0)) return null;
+  return Math.atan2(worker.x - target.x, worker.z - target.z)
+    + (worker.clipDuration - worker.actionRemaining) * 0.55;
+}
+
 function verbCategory(verb) {
   const v = normKey(verb);
   if (v === "harvest" || v === "commit_supply" || v === "production" || v === "recharge") return "harvest";
@@ -698,6 +704,7 @@ function mount(frame, opts) {
     residentRing: new RingGeometry(0.937, 1.0, 56),
     ring: new RingGeometry(0.76, 1.0, 28),
     plane: new PlaneGeometry(1, 1),
+    scanArc: new RingGeometry(0.72, 0.76, 32, 0, Math.PI * 0.68),
     scanCone: new ConeGeometry(1.15, 2.5, 16, 1, true),
     brazierBowl: new LatheGeometry([
       new Vector2(0.06, 0.0), new Vector2(0.16, 0.05), new Vector2(0.24, 0.14),
@@ -3208,6 +3215,22 @@ function mount(frame, opts) {
       inner.raycast = () => {};
       vg.add(inner);
       entry.parts.push({ mesh: outer, spin: 0.9 }, { mesh: inner, spin: -0.65 });
+    } else if (cat === "scan" && targetPos && state.residentId) {
+      // A bound inspection starts after the walk. Keep the cue on the
+      // instrument and leave the line of sight to the resident clear.
+      entry.kind = "inspection";
+      entry.worker = state;
+      vg.visible = false;
+      vg.position.set(targetPos.x, (targetPos.group?.position.y ?? 0) + 0.07, targetPos.z);
+      const material = new MeshBasicMaterial({
+        color: 0xffca74, transparent: true, opacity: 0.58, depthWrite: false,
+      });
+      for (const side of [0, Math.PI]) {
+        const arc = new Mesh(shared.scanArc, material);
+        arc.rotation.set(-Math.PI / 2, 0, side);
+        arc.raycast = () => {};
+        vg.add(arc);
+      }
     } else if (cat === "scan") {
       // Crisp translucent cyan fan scanner cone + glowing target floor scan ring + telemetry pips
       const coneMat = new MeshBasicMaterial({
@@ -4160,6 +4183,10 @@ function mount(frame, opts) {
           if (v.weldLight) v.weldLight.intensity = 2.6 + Math.abs(Math.sin(sec * 16)) * 1.4;
         } else if (v.kind === "charter") {
           for (const p of v.parts) p.mesh.rotation.z = sec * p.spin;
+        } else if (v.kind === "inspection") {
+          const angle = inspectionAngle(v.worker, v.group.position);
+          v.group.visible = angle !== null;
+          if (angle !== null) v.group.rotation.y = angle;
         } else if (v.kind === "scan") {
           for (const p of v.parts) {
             p.mesh.rotation.y = p.baseYaw + Math.sin(sec * 1.45) * 0.5;
