@@ -1464,7 +1464,10 @@ function mount(frame, opts) {
     const els = Array.from(labelRoot.querySelectorAll(".stage3d-label, .stage3d-nameplate"));
     els.sort((a, b) => Number(b.dataset.priority || 0) - Number(a.dataset.priority || 0));
     const fr = frame.getBoundingClientRect();
-    const placed = [];
+    const compact = fr.width < 520;
+    const distant = camera.position.distanceTo(controls.target) > model.radius * 1.28;
+    const placed = Array.from(frame.querySelectorAll(".stage3d-reset, .stage3d-layers"))
+      .map(control => control.getBoundingClientRect()).filter(rect => rect.width && rect.height);
     const siteNameplates = new Map();
     const padX = 7;
     const padY = 5;
@@ -1501,10 +1504,18 @@ function mount(frame, opts) {
       el.style.marginLeft = "";
       el.style.marginTop = "";
       if (el.style.display === "none" || el.style.visibility === "hidden") continue;
+      const title = el.querySelector("[data-full-name]");
+      if (title) {
+        const overview = distant && el.dataset.siteId !== ctx.selectedId && el.dataset.siteId !== ctx.followRoomId;
+        const caption = compact && overview ? title.dataset.shortName : title.dataset.fullName;
+        const text = caption + (overview && title.dataset.count ? " · " + title.dataset.count : "");
+        if (title.textContent !== text) title.textContent = text;
+        el.style.padding = compact && overview ? "5px 6px" : "";
+      }
       const base = el.getBoundingClientRect();
       if (base.width <= 0 || base.height <= 0) continue;
       const isName = el.classList.contains("stage3d-nameplate");
-      if (isName && Number(el.dataset.priority) < 26 && camera.position.distanceTo(controls.target) > model.radius * 1.28 && el.dataset.handle !== hoveredHandle && el.dataset.siteId !== ctx.followRoomId && el.dataset.siteId !== ctx.selectedId) {
+      if (isName && distant && el.dataset.handle !== hoveredHandle && el.dataset.siteId !== ctx.followRoomId && el.dataset.siteId !== ctx.selectedId) {
         el.classList.add("is-tucked");
         continue;
       }
@@ -1600,6 +1611,15 @@ function mount(frame, opts) {
     el.replaceChildren();
     const name = document.createElement("span");
     name.textContent = site.name;
+    name.dataset.fullName = site.name;
+    const short = { "Civic Exchange": "Exchange", "Relay Quarter": "Relay",
+      "Foundry Corridor": "Foundry", "Generator Hall": "Generator",
+      "Storage District": "Storage", "Infrastructure Vault": "Vault",
+      "Outer Works": "Works", "Transit Ring": "Transit", "Frontier Gate": "Gate" };
+    const alias = short[site.name];
+    name.dataset.shortName = alias && !model.sites.some(other => other.id !== site.id && other.name === alias)
+      ? alias : site.name;
+    if (site.handles.length) name.dataset.count = String(site.handles.length);
     el.append(name);
     if (speaking) {
       const sp = document.createElement("span");
@@ -1676,6 +1696,12 @@ function mount(frame, opts) {
       if (dz > 0.5 && dx > 0.5 && dist < 4.2) {
         lx = -0.45;
       }
+    }
+    // Keep the low Vault roof visible beside the elevated Exchange.
+    if (site.id === "room.infrastructure-vault") {
+      lx = -1.8; ly = 0.86; lz = -0.35;
+    } else if (site.id === "room.foundry-corridor") {
+      ly = 1.48; lz = -1.42;
     }
     obj.position.set(lx, ly, lz);
     return { obj, el };
@@ -2359,7 +2385,7 @@ function mount(frame, opts) {
     if (!partial) assetModels.set(authoredLandmark, districtAsset(site.id, "overview"), visual => {
       fallbackLandmark.visible = !visual;
       if (!visual) return;
-      visual.root.scale.set(0.395, 0.51, 0.395);
+      visual.root.scale.set(0.395, site.id === "room.infrastructure-vault" ? 0.73 : 0.51, 0.395);
       visual.root.traverse(node => {
         if (!node.isMesh) return;
         node.castShadow = node.receiveShadow = true;
