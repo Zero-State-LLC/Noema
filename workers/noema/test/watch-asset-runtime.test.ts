@@ -81,3 +81,41 @@ it("versions interior replacements independently of unchanged district overview 
   expect(version).not.toBe("undefined");
   expect(version).not.toEqual(overview.searchParams.get("v"));
 });
+
+it("retains a loaded resident through slow tier switches and clears it on an identity change", async () => {
+  const release: Array<() => void> = [];
+  const module = {
+    load: () => new Promise(resolve => release.push(() => resolve({}))),
+    instantiate: () => ({ root: {}, dispose: vi.fn() }),
+    dispose: vi.fn(),
+  };
+  const slots = assetSlots(vi.fn(), async () => module);
+  const holder = { add: vi.fn(), remove: vi.fn() };
+  const ready = vi.fn();
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+  const room = "/assets/residents/rivet/room.glb?v=a";
+  const close = "/assets/residents/rivet/inspection.glb?v=a";
+  slots.set(holder, room, ready);
+  await tick();
+  release.shift()!();
+  await tick();
+  slots.set(holder, close, ready);
+  await tick();
+  expect(holder.remove).not.toHaveBeenCalled();
+  slots.set(holder, room, ready);
+  release.shift()!();
+  await tick();
+  expect(holder.add).toHaveBeenCalledTimes(1);
+  slots.set(holder, close, ready);
+  await tick();
+  expect(holder.add).toHaveBeenCalledTimes(2);
+  expect(holder.remove).toHaveBeenCalledTimes(1);
+  slots.set(holder, "/assets/residents/tallow/room.glb?v=a", ready);
+  expect(holder.remove).toHaveBeenCalledTimes(2);
+  await tick();
+  slots.close();
+  release.shift()!();
+  await tick();
+  expect(holder.add).toHaveBeenCalledTimes(2);
+  expect(module.dispose).toHaveBeenCalledTimes(3);
+});
