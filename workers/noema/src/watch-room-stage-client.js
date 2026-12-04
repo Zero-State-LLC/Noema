@@ -3741,7 +3741,8 @@ function mount(frame, opts) {
       for (const st of agentStates.values()) {
         // End close-up leaders above the head instead of drawing through the face.
         const focused = st.handle === followHandle;
-        const head = new Vector3(0, focused ? 1.93 : 1.42, 0).applyMatrix4(st.root.matrixWorld).project(camera);
+        // Protect hats and goggles in the wide view as well as the close-up.
+        const head = new Vector3(0, 1.93, 0).applyMatrix4(st.root.matrixWorld).project(camera);
         const outside = Math.abs(head.z) > 1 || Math.abs(head.x) > 1 || Math.abs(head.y) > 1;
         // In close-up, avoid clamping unseen neighbors into a stack of edge labels.
         const x = (head.x + 1) * fr.width / 2;
@@ -3841,7 +3842,7 @@ function mount(frame, opts) {
               [-58, headY - base.height / 2], [58, headY - base.height / 2],
               [-74, headY - base.height], ...offsets,
             ]
-          : offsets;
+          : anchor ? [[0, headY - base.height - 6], ...offsets] : offsets;
         for (const [cx0, cy0] of candidates) {
           const [tx, ty] = clamp(base, cx0, cy0, maxShift);
           const tb = { left: base.left + tx, right: base.right + tx, top: base.top + ty, bottom: base.bottom + ty };
