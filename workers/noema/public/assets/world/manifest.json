@@ -418,24 +418,26 @@
           4.93
         ]
       ],
-      "bytes": 1416040,
-      "sha256": "2dfc0ea831e2ea5a43064e565dbffad5155818d1f3487612747a0392a4e37d2f",
-      "drawPrimitives": 18,
-      "triangles": 19228,
+      "bytes": 1960716,
+      "sha256": "f669d01665aed70677c052bea1f2e1409749dabf5c421e63a2068b305028eff2",
+      "drawPrimitives": 21,
+      "triangles": 28448,
       "materials": [
         "Aged brass",
+        "Brushed steel",
         "Cast iron",
         "Basalt",
         "Blued iron",
         "Slate",
-        "Brushed steel",
         "Amber glass",
         "Emissive optics",
         "Refractory brick",
         "Molten metal",
         "Ivory ceramic",
-        "Petrol teal enamel",
+        "Oxidized copper",
         "Copper windings",
+        "Petrol teal enamel",
+        "Polished brass",
         "Weathered wood"
       ],
       "animations": [
@@ -450,7 +452,8 @@
             4.730000019073486
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.transit-ring"
+          "targetRoomId": "room.transit-ring",
+          "direction": "south"
         },
         {
           "name": "exit:west",
@@ -460,7 +463,8 @@
             0
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.generator-hall"
+          "targetRoomId": "room.generator-hall",
+          "direction": "west"
         },
         {
           "name": "workstation:smelter",
@@ -1184,8 +1188,8 @@
           4.85
         ]
       ],
-      "bytes": 1330580,
-      "sha256": "9d900f201402978331d6c74241a7639501574b5e6ec8f8ed8e165a97b82e0070",
+      "bytes": 1311600,
+      "sha256": "789c72d65195f5b301a85ad8b6fd320a2255b4f75a09685ba9dd1f9203ad8d55",
       "drawPrimitives": 11,
       "triangles": 16368,
       "materials": [
@@ -1211,7 +1215,8 @@
             0
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.civic-exchange"
+          "targetRoomId": "room.civic-exchange",
+          "direction": "east"
         },
         {
           "name": "exit:north",
@@ -1221,14 +1226,15 @@
             -4.730000019073486
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.infrastructure-vault"
+          "targetRoomId": "room.infrastructure-vault",
+          "direction": "north"
         },
         {
           "name": "workstation:dispatch",
           "position": [
             0,
             0,
-            -2.299999952316284
+            4.400000095367432
           ],
           "semantic": "inspection anchor"
         }
@@ -1497,10 +1503,10 @@
           4.85
         ]
       ],
-      "bytes": 1144560,
-      "sha256": "bb8c4fd13c9e555fb472d7fd81ffd5157f5d479824250137389e0efa7939c793",
+      "bytes": 1077324,
+      "sha256": "58f90073271d21bf8637630917865fd507e9e53dd73ca9234874b76e05abfa4a",
       "drawPrimitives": 13,
-      "triangles": 14196,
+      "triangles": 13508,
       "materials": [
         "Basalt",
         "Blued iron",
@@ -1521,12 +1527,24 @@
         {
           "name": "exit:north",
           "position": [
-            0,
+            -1.4199999570846558,
             0,
             -4.730000019073486
           ],
           "semantic": "public exit",
-          "targetRoomId": "room.outer-works"
+          "targetRoomId": "room.transit-ring",
+          "direction": "north"
+        },
+        {
+          "name": "exit:north:outer-works",
+          "position": [
+            1.4199999570846558,
+            0,
+            -4.730000019073486
+          ],
+          "semantic": "public exit",
+          "targetRoomId": "room.outer-works",
+          "direction": "north"
         },
         {
           "name": "workstation:boundary",
@@ -1540,7 +1558,8 @@
       ],
       "roomId": "room.frontier-gate",
       "exits": {
-        "north": "room.outer-works"
+        "north": "room.transit-ring",
+        "north:outer-works": "room.outer-works"
       },
       "review": "EXPORTED",
       "reference": "Nocturnal Clockwork Town on Basalt Mesa-1.webp",

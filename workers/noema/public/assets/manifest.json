@@ -701,12 +701,12 @@
     },
     {
       "path": "assets/world/foundry-corridor-room.glb",
-      "sha256": "2dfc0ea831e2ea5a43064e565dbffad5155818d1f3487612747a0392a4e37d2f",
-      "bytes": 1416040,
-      "triangles": 19228,
-      "meshes": 18,
-      "materials": 14,
-      "images": 22,
+      "sha256": "f669d01665aed70677c052bea1f2e1409749dabf5c421e63a2068b305028eff2",
+      "bytes": 1960716,
+      "triangles": 28448,
+      "meshes": 21,
+      "materials": 16,
+      "images": 26,
       "clips": [
         "Operate Dynamo"
       ],
@@ -744,9 +744,9 @@
     },
     {
       "path": "assets/world/frontier-gate-room.glb",
-      "sha256": "bb8c4fd13c9e555fb472d7fd81ffd5157f5d479824250137389e0efa7939c793",
-      "bytes": 1144560,
-      "triangles": 14196,
+      "sha256": "58f90073271d21bf8637630917865fd507e9e53dd73ca9234874b76e05abfa4a",
+      "bytes": 1077324,
+      "triangles": 13508,
       "meshes": 13,
       "materials": 13,
       "images": 22,
@@ -890,8 +890,8 @@
     },
     {
       "path": "assets/world/storage-district-room.glb",
-      "sha256": "9d900f201402978331d6c74241a7639501574b5e6ec8f8ed8e165a97b82e0070",
-      "bytes": 1330580,
+      "sha256": "789c72d65195f5b301a85ad8b6fd320a2255b4f75a09685ba9dd1f9203ad8d55",
+      "bytes": 1311600,
       "triangles": 16368,
       "meshes": 11,
       "materials": 11,
