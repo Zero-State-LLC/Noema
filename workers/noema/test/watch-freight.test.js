@@ -35,8 +35,8 @@ it("keeps the storage arrival between the rails and respects occupied spots", ()
 it("keeps idle residents clear of the Outer Works canopy without displacing service work", () => {
   const room = "room.outer-works";
   const place = roomPositions([], [], room);
-  expect(place(null)).toEqual([0.3, 0.8]);
-  expect(place(null)).not.toEqual([0.3, 0.8]);
-  expect(roomPositions([], [{x:0.3,z:0.8}], room)(null)).not.toEqual([0.3, 0.8]);
+  expect(place(null)).toEqual([1.4, 0.45]);
+  expect(place(null)).not.toEqual([1.4, 0.45]);
+  expect(roomPositions([], [{x:1.4,z:0.45}], room)(null)).not.toEqual([1.4, 0.45]);
   expect(roomPositions([], [], room)({x:3,z:-1,serviceSpot:[3,0]})).toEqual([3,0]);
 });

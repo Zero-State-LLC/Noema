@@ -152,7 +152,7 @@ function makeHaloTexture() {
 
 /** Nocturnal midnight-slate backdrop sky cylinder with crisp pinprick stars. */
 // A brass inlay below the walkable surface. It carries no activity data.
-function makeInlay() {
+function makeInlay(survey = false) {
   const c = makeCanvas(512,512);
   if (!c) return null;
   const {canvas,ctx2d: pen} = c;
@@ -168,6 +168,16 @@ function makeInlay() {
     pen.rotate(Math.PI/32);
     pen.fillStyle = i%4 ? "#aa824e" : "#f5d292";
     pen.fillRect(-2,202,4,i%4 ? 10 : 23);
+    if (survey) {
+      if (i % 8) continue;
+      const tip = i % 16 ? 110 : 182;
+      for (const side of [-1, 1]) {
+        pen.fillStyle = side < 0 ? "#bd793b" : "#ffe2a0";
+        pen.beginPath(); pen.moveTo(0, 26); pen.lineTo(side * 24, 66);
+        pen.lineTo(0, tip); pen.closePath(); pen.fill();
+      }
+      continue;
+    }
     if (i%4) continue;
     pen.beginPath(); pen.moveTo(-19,69); pen.lineTo(0,i%8 ? 123 : 179);
     pen.lineTo(19,69); pen.closePath(); pen.fill();
@@ -1168,7 +1178,7 @@ function mount(frame, opts) {
 
   }
 
-  let inlayTexture, gallery;
+  let inlayTexture, surveyTexture, gallery;
   const workshopSides = [];
   function dressGallery(parent, kind, exits) {
     if (kind === "frontier") dressFrontierRoad(parent, exits);
@@ -1215,16 +1225,17 @@ function mount(frame, opts) {
       const trough = addHalo(parent,-5.04,0.42,-0.78,4.7,0xff812d,0.41);
       if (trough) trough.scale.x = 1.34;
     }
-    if (!["civic","archive","transit"].includes(kind)) return;
-    inlayTexture ??= makeInlay();
-    if (!inlayTexture) return;
+    const survey = kind === "outer";
+    if (!survey && !["civic","archive","transit"].includes(kind)) return;
+    const map = survey ? (surveyTexture ??= makeInlay(true)) : (inlayTexture ??= makeInlay());
+    if (!map) return;
     const inlay = new Mesh(shared.plane, new MeshStandardMaterial({
-      map: inlayTexture, roughness: 0.52, metalness: 0.35, alphaTest: 0.5,
+      map, roughness: 0.52, metalness: 0.35, alphaTest: 0.5,
     }));
     const size = kind === "civic" ? 4.8 : 3.55;
     inlay.scale.set(size,size,1);
     inlay.rotation.x = -Math.PI/2;
-    inlay.position.set(0,0.024,0.47);
+    inlay.position.set(0, survey ? 0.035 : 0.024, 0.47);
     inlay.receiveShadow = true;
     inlay.raycast = () => {};
     parent.add(inlay);
@@ -4936,6 +4947,7 @@ function mount(frame, opts) {
     for (const geo of Object.values(shared)) geo.dispose();
     deckFinish?.dispose();
     inlayTexture?.dispose();
+    surveyTexture?.dispose();
     if (haloTexture) haloTexture.dispose();
     if (shaftTexture) shaftTexture.dispose();
     if (skyTexture) skyTexture.dispose();
