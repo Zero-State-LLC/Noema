@@ -662,6 +662,11 @@ export function adminHtml(accessAdmin = false): string {
   const followOperatorWatch = ${followOperatorWatch.toString()};
   const phosphorSnapshotFromOperatorWatch = ${phosphorSnapshotFromOperatorWatch.toString()};
   const useAccess = ${accessAdmin};
+  document.getElementById("logout").addEventListener("click", () => {
+    sessionStorage.removeItem("noema.admin.token");
+    sessionStorage.removeItem("noema.admin.session");
+    location.href = useAccess ? "/cdn-cgi/access/logout" : "/admin/login";
+  });
   let token = sessionStorage.getItem("noema.admin.token");
   if (useAccess) {
     sessionStorage.removeItem("noema.admin.token");
@@ -1367,11 +1372,6 @@ export function adminHtml(accessAdmin = false): string {
     }
   });
   $("refresh").addEventListener("click", load);
-  $("logout").addEventListener("click", () => {
-    sessionStorage.removeItem("noema.admin.token");
-    sessionStorage.removeItem("noema.admin.session");
-    location.href = useAccess ? "/cdn-cgi/access/logout" : "/admin/login";
-  });
   $("reseed-confirm").addEventListener("change", (e) => {
     $("reseed").disabled = !e.target.checked;
   });
