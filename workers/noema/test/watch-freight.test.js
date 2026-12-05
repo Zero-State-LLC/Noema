@@ -40,3 +40,11 @@ it("keeps idle residents clear of the Outer Works canopy without displacing serv
   expect(roomPositions([], [{x:1.4,z:0.45}], room)(null)).not.toEqual([1.4, 0.45]);
   expect(roomPositions([], [], room)({x:3,z:-1,serviceSpot:[3,0]})).toEqual([3,0]);
 });
+
+it("reserves the Vault center away from the Up portal only when free", () => {
+  const room = "room.infrastructure-vault";
+  const place = roomPositions([], [], room);
+  expect(place(null)).toEqual([0.1, 0.55]);
+  expect(place(null)).not.toEqual([0.1, 0.55]);
+  expect(roomPositions([], [{x:0,z:0}], room)(null)).not.toEqual([0.1, 0.55]);
+});

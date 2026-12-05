@@ -1,5 +1,6 @@
 // Permanent emblems on the rear lintel, independent of market and world state.
 export function hallCrest(kind, metal, glass) {
+  if (kind === "vault") return vaultLintel(metal, glass);
   if (kind !== "archive" && kind !== "civic") return;
   const archive = kind === "archive";
   const gold = 0xe9ac55, iron = 0x24313b, bronze = 0x925532;
@@ -47,5 +48,29 @@ export function hallCrest(kind, metal, glass) {
       bar(x,cy-0.47,0.51,0.15,gold,-6.36);
     }
     bar(0,cy-0.79,0.76,0.15,gold);
+  }
+}
+
+// A fixed stepped lintel echoes the teeth of the Vault wheel. The lamps
+// are architectural lighting and never indicate whether the door is open.
+function vaultLintel(metal, glass) {
+  const brass = 0xe2a251, iron = 0x243542;
+  const beam = (x,y,w,h,color,z=-6.48) => metal.push([x,y,z,w,h,0.15,color]);
+  for (const side of [-1,1]) {
+    const x = side*2.71;
+    beam(x,2.28,.32,4.56,iron,-5.32);
+    metal.push([x,4.56,-5.9,.52,.2,1.34,brass]);
+    for (const y of [.3,1.87,3.18,4.56]) beam(x,y,.54,.13,brass,-5.21);
+    for (const dx of [-.19,.19]) beam(x+dx,2.52,.055,1.2,brass,-5.15);
+    for (let i=0;i<3;i++) glass.push([x,2.13+i*.39,-5.18,.29,.32,.06,0xffcb79]);
+  }
+  beam(0,4.74,6.06,.33,iron);
+  beam(0,4.6,6.13,.085,brass,-6.39);
+  beam(0,4.93,6.26,.105,brass,-6.39);
+  for (let i=-4;i<=4;i++) {
+    const h = 1.26-Math.abs(i)*.21;
+    beam(i*.36,4.94+h/2,.33,h,iron);
+    beam(i*.36,4.94+h,.35,.09,brass,-6.4);
+    glass.push([i*.36,4.96+h/2,-6.36,.12,h-.18,.06,0xffdb92]);
   }
 }
