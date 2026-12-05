@@ -6,7 +6,7 @@ WATCH#1105 and SDK#91 merged with green checks. m06#377 completed28 accepted out
 
 ## noema.guru and whitepaper upgrade: recommendations (2026-12-05 UTC)
 
-Baseline, findings and shippable slices S0–S8 for the public pages (WATCH excluded) and a ten-point parity review of Whitepaper Working Edition 0.2: [baseline and recommendations](docs/redesign/baseline-and-recommendations.md). S0 and S2 are built on branch `feat/site-s2-quick-wins` and not deployed: self-hosted fonts, AVIF art, five tabs at 360 px, JSON-LD, `/llms.txt`, page-weight and host budgets, axe on all five pages ([evidence](docs/redesign/evidence/2026-12-05/README.md)). S1, S3–S7 wait on the owner decisions listed there.
+Baseline, findings and shippable slices S0–S8 for the public pages (WATCH excluded) and a ten-point parity review of Whitepaper Working Edition 0.2: [baseline and recommendations](docs/redesign/baseline-and-recommendations.md). S0 and S2 are live on noema.guru as Worker `35d2a356-4a2f-47ff-9071-bd895ad3ca69` (#1109, deployed 2026-12-05T23:07Z, pin #1110): self-hosted fonts, AVIF art, five tabs at 360 px, JSON-LD, `/llms.txt`, page-weight and host budgets, axe on all five pages ([evidence](docs/redesign/evidence/2026-12-05/README.md)). S1, S3–S7 wait on the owner decisions listed there.
 
 ## Current #733 checkpoint (2026-11-02 UTC)
 
