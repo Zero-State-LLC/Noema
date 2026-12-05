@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { publicFollowModel, watchProgress } from "../src/watch-follow";
+import { publicFollowModel, watchProgress, unnamedPlayers } from "../src/watch-follow";
 import { URL } from "node:url";
 import { readFileSync } from "node:fs";
 import { transformSync } from "esbuild";
@@ -59,4 +59,22 @@ describe("public inhabitant follow", () => {
       expect(watchProgress(caughtUp, { world_id: "w", cycle: 6, sequence: 13 }, 500).progressAt).toBe(500);
     }
   });
+});
+
+it("follows a bound public system resident with no player census entry only on unique agreement", () => {
+  const occupant = { label: "Rivet", resident_id: "rivet" };
+  const room = { room_id: "room.a", occupants: [occupant] };
+  const agent = { ...occupant, active: true, public_activity: true, room_id: room.room_id };
+  const data = { projection: "public", rooms: [room], agents: [agent] };
+  expect(unnamedPlayers({ ...room, players_present: 1 })).toBe(1);
+  expect(unnamedPlayers({ ...room, players_present: 1, public_player_labels: ["Rivet"] })).toBe(0);
+  expect(publicFollowModel(data, "Rivet").roomId).toBe("room.a");
+  for (const change of [
+    { rooms: [{ ...room, occupants: [occupant, occupant] }] },
+    { rooms: [{ ...room, hidden: true }] },
+    { rooms: [room, { ...room, room_id: "room.b" }] },
+    { agents: [{ ...agent, public_activity: false }] },
+    { agents: [{ ...agent, resident_id: "other" }] },
+    { agents: [agent, { ...agent, label: "Other" }] },
+  ]) expect(publicFollowModel({ ...data, ...change }, "Rivet").roomId).toBe("");
 });

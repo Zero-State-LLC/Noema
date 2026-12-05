@@ -1,3 +1,4 @@
+import { unnamedPlayers } from "./watch-follow.ts";
 import { hallView } from "./watch-hall-view.js";
 import { hallCrest } from "./watch-hall-crests.js";
 import { freightPorch } from "./watch-freight.js";
@@ -2843,7 +2844,8 @@ function mount(frame, opts) {
         + (isScar ? " is-scar" : "");
       tagEl.dataset.priority = isSel ? "24" : (isFailed || isDegraded || isInProgress ? "14" : "10");
       tagEl.dataset.entityLabel = ent.label;
-      tagEl.textContent = statusBits.length ? `${ent.label} [${statusBits.join(" · ")}]` : ent.label;
+      const caption = ent.displayCount > 1 ? `${ent.label} × ${ent.displayCount}` : ent.label;
+      tagEl.textContent = statusBits.length ? `${caption} [${statusBits.join(" · ")}]` : caption;
       tagEl.title = statusBits.length
         ? `${ent.label} (${ent.entity_type || "workstation"} · ${statusBits.join(", ")})`
         : `${ent.label} (${ent.entity_type || "workstation"})`;
@@ -3958,7 +3960,7 @@ function mount(frame, opts) {
       dynamicGroup.remove(prevRoot);
     }
     unnamedRigs = [];
-    const unnamed = Math.max(0, (room.players_present || 0) - activeHandles.length);
+    const unnamed = unnamedPlayers(room);
     for (let u = 0; u < Math.min(unnamed, 4); u++) {
       const sp = reserve(null, null);
       const rig = buildAutomatonRig("", false);
@@ -4731,7 +4733,7 @@ function mount(frame, opts) {
       tradition: room.tradition_status ? `${room.tradition_status}:${Boolean(room.tradition_inherited)}:${Boolean(room.tradition_schism)}` : "",
       selectedEntity,
       exits: (room.exits || []).map((x) => `${x.direction}:${x.to_room_id}:${x.to_room_name}`),
-      entities: (room.entities || []).map((e) => `${e.label}:${e.entity_type}:${e.condition_band || ""}:${Boolean(e.in_progress)}:${Boolean(e.unclaimed)}:${Boolean(e.scar)}`),
+      entities: (room.entities || []).map((e) => `${e.label}:${e.displayCount || 1}:${e.entity_type}:${e.condition_band || ""}:${Boolean(e.in_progress)}:${Boolean(e.unclaimed)}:${Boolean(e.scar)}`),
       traces: (room.traces || []).slice(0, 4).map((t) => (typeof t === "string" ? t : `${t.kind}:${t.text}`)),
     });
 

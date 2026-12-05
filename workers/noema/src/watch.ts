@@ -471,6 +471,29 @@ body.is-low-noise #watch-low-noise{display:block}
 ${STAGE_VIEW_CSS}
 `;
 
+// Only collapse indistinguishable public monuments. Keep the source snapshot
+// and original labels intact for selection, activity matching and replay.
+export function displayWorks(entities: Record<string, unknown>[]) {
+  const seen = new Map<string, Record<string, unknown>>();
+  const result: Record<string, unknown>[] = [];
+  for (const entity of entities) {
+    if (entity?.entity_type !== "MONUMENT" || !entity.label) {
+      result.push(entity);
+      continue;
+    }
+    const key = JSON.stringify(entity);
+    const prior = seen.get(key);
+    if (prior) {
+      prior.displayCount = Number(prior.displayCount || 1) + 1;
+    } else {
+      const copy = { ...entity };
+      seen.set(key, copy);
+      result.push(copy);
+    }
+  }
+  return result;
+}
+
 export function watchHtml(opts?: { mode?: string }): string {
   const mode: WatchMode = parseWatchMode(opts?.mode ? "?mode=" + opts.mode : "", "", "");
   const body = `
@@ -1315,7 +1338,10 @@ export function watchHtml(opts?: { mode?: string }): string {
       if (!room3d.api || !state.activePlaceId) return;
       if (!state.last || state.last.projection !== "public") return;
       try {
-        room3d.api.update(state.last, state.activePlaceId, {
+        const rooms = (state.last.rooms || []).map(room =>
+          room?.room_id === state.activePlaceId && Array.isArray(room.entities)
+            ? { ...room, entities: displayWorks(room.entities) } : room);
+        room3d.api.update({ ...state.last, rooms }, state.activePlaceId, {
           map: state.mapLast,
           followHandle: state.roomFollowHandle || "",
           selectedEntity: state.roomSelectedEntity || "",
@@ -1568,9 +1594,9 @@ export function watchHtml(opts?: { mode?: string }): string {
       const textMode = lowNoiseOn() || state.mode === "text" || room3d.failed;
       const agents = r ? roomAgentsFor(state.last, r) : [];
       const activity = r ? roomActivityItemsFor(state.last, r) : [];
-      const ents = r && Array.isArray(r.entities) ? r.entities : [];
+      const ents = r && Array.isArray(r.entities) ? displayWorks(r.entities) : [];
       const traces = r && Array.isArray(r.traces) ? r.traces : [];
-      const unnamedCount = Math.max(0, Number(r && r.players_present || 0) - agents.length);
+      const unnamedCount = unnamedPlayers(r);
       const sig = JSON.stringify([
         state.activePlaceId,
         r ? (r.name || "") : "",
@@ -1586,7 +1612,7 @@ export function watchHtml(opts?: { mode?: string }): string {
         agents.map((a) => a.handle + ":" + a.resident + ":" + a.verb + ":" + a.target + ":" + a.action),
         unnamedCount,
         activity.map((a) => a && [a.sequence, a.kind, a.actor_label, a.listener_label, a.verb, a.target_label, a.occurred_at, a.line, a.speech]),
-        ents.map((e) => e ? (e.label + ":" + (e.condition_band || "") + ":" + Boolean(e.in_progress) + ":" + Boolean(e.unclaimed) + ":" + Boolean(e.scar)) : ""),
+        ents.map((e) => e ? (workLabel(e) + ":" + (e.condition_band || "") + ":" + Boolean(e.in_progress) + ":" + Boolean(e.unclaimed) + ":" + Boolean(e.scar)) : ""),
         traces.map((t) => (t && t.text) || ""),
       ]);
       if (sig === state.roomRenderSig) {
@@ -1731,7 +1757,7 @@ export function watchHtml(opts?: { mode?: string }): string {
             const e = ents[i];
             if (!e || !e.label) continue;
             const chip = el("span", "room-work-chip" + (state.roomSelectedEntity === e.label ? " is-selected" : ""));
-            chip.append(glyphNode(e.glyph || "event"), document.createTextNode(String(e.label)));
+            chip.append(glyphNode(e.glyph || "event"), document.createTextNode(workLabel(e)));
             appendEntityBandChips(chip, e);
             eWrap.append(chip);
           }
@@ -1791,7 +1817,7 @@ export function watchHtml(opts?: { mode?: string }): string {
           for (let i = 0; i < ents.length; i++) {
             const e = ents[i];
             if (!e || !e.label) continue;
-            const chip = el("span", "room-work-chip", String(e.label));
+            const chip = el("span", "room-work-chip", workLabel(e));
             appendEntityBandChips(chip, e);
             eWrap.append(chip);
           }
@@ -2539,6 +2565,10 @@ export function watchHtml(opts?: { mode?: string }): string {
       }
     }
 
+    const displayWorks = ${displayWorks.toString()};
+    function workLabel(e) {
+      return String(e.label || "") + (e.displayCount > 1 ? " × " + e.displayCount : "");
+    }
     function render(data) {
       renderPublicRecent(data);
       state.last = data;
@@ -2797,7 +2827,7 @@ export function watchHtml(opts?: { mode?: string }): string {
             fBtnRow.append(enterBtn);
           }
           box.append(fBtnRow);
-          const ents = Array.isArray(r.entities) ? r.entities : [];
+          const ents = Array.isArray(r.entities) ? displayWorks(r.entities) : [];
           const eLine = el("p", "watch-ents");
           if (!ents.length) {
             eLine.append(document.createTextNode("no visible objects"));
@@ -2805,7 +2835,7 @@ export function watchHtml(opts?: { mode?: string }): string {
             ents.forEach(e => {
               const item = el("span", "watch-exit");
               item.append(glyphNode(e.glyph || "event"));
-              item.append(document.createTextNode(e.label || ""));
+              item.append(document.createTextNode(workLabel(e)));
               appendEntityBandChips(item, e);
               eLine.append(item);
             });

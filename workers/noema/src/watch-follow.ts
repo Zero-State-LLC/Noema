@@ -19,10 +19,23 @@ export function publicFollowModel(data: any, label = ""): { roomId: string; agen
       homes.set(label, { count: (old?.count || 0) + 1, roomId: r.room_id });
     }
   }
+  // Bound system residents appear in public occupants but not the Player census.
+  // Require unique corroboration by both identity and label across public rooms.
+  const occupants: any[] = [];
+  for (const r of rooms) {
+    if (!Array.isArray(r.occupants)) continue;
+    if (r.occupants.length > 128) return empty;
+    for (const o of r.occupants) if (o?.resident_id) occupants.push({ room: r.room_id, id: o.resident_id, label: o.label });
+  }
   const agents = roster.filter((a: any) => {
     if (!a || typeof a.label !== "string" || !a.label.trim() || a.label.trim() !== a.label || a.label.length > 64) return false;
     const home = homes.get(a.label);
-    return labels.get(a.label) === 1 && home?.count === 1 && home.roomId === a.room_id && sites.get(a.room_id) === 1;
+    if (labels.get(a.label) !== 1 || sites.get(a.room_id) !== 1) return false;
+    if (home) return home.count === 1 && home.roomId === a.room_id;
+    if (a.public_activity !== true || a.active !== true || typeof a.resident_id !== "string" || !a.resident_id) return false;
+    if (roster.filter((row: any) => row?.resident_id === a.resident_id).length !== 1) return false;
+    const matches = occupants.filter(o => o.label === a.label || o.id === a.resident_id);
+    return matches.length === 1 && matches[0].label === a.label && matches[0].id === a.resident_id && matches[0].room === a.room_id;
   });
   const actor = agents.find((a: any) => a.label === label);
   if (label && !actor) return { ...empty, agents };
@@ -58,6 +71,12 @@ export function watchProgress(previous: any, data: any, now: number): any {
     unchanged: !!hasHead && data.cycle === previous.cycle && data.sequence === previous.sequence, uncertain: false };
 }
 
+// System residents have public occupants but never consume a Player slot.
+export function unnamedPlayers(room: any): number {
+  const labels = Array.isArray(room?.public_player_labels) ? room.public_player_labels : [];
+  return Math.max(0, Number(room?.players_present || 0) - new Set(labels).size);
+}
+
 export function watchFollowInlineSource(): string {
-  return [publicFollowModel, watchProgress].map((fn) => fn.toString()).join("\n");
+  return [publicFollowModel, watchProgress, unnamedPlayers].map((fn) => fn.toString()).join("\n");
 }
