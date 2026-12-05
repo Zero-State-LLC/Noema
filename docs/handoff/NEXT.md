@@ -1,3 +1,17 @@
+# Cross-repo release checkpoint — 2026-12-05
+
+Approved deployment run47550032734 succeeded from `be937e4087e9a97235f2238d5b21248664d9820f`. Live Worker `356116b2-c53d-46fd-8a6a-6f1cf3a09f8f` deployed2026-12-05T17:51:07.478017Z; `/ready` ACTIVE/HEALTHY,ready=true,play_blocked=false. Baked Specs `8ac14aef140d22415f07ed41d57da7b12bc83ad4`, official SDK0.3.5. Generated pin PR#1106 records provenance. Rollback target: previous Worker `1318f1d2-b8ec-4633-a800-55e497d87320`.
+
+WATCH #1105 merged as `be937e4087e9a97235f2238d5b21248664d9820f` after all required CI checks passed (run47547714974). Local REVIEW passed691 tests with31 optional skips. Final matched native Brave158.1.100.59/macOS captures at1440×900 and390×844,DPR2 show world details below the map and the mobile overview within the first screen; text fallback exposes world/cycle/sequence by default. These preview captures do not establish physical-device, assistive-technology, independent-rating or rights acceptance.
+
+SDK #91 merged normally as `122deafd8efc1fb04515c86414b5d3b6f5684108` from qualified head `a3a43227b983a6ff1dea86c26597741db13959d4`. No new package published; advertised SDK0.3.5 and source-candidate provenance remain distinct.
+
+Approved m06 Orin#377 head `04f29a1dc59a74a32a293f2868afcd58f84dec65` completed session7efc54ce0768:28 turns,28 accepted outcomes,25 INSPECT,3 WAIT,zero MOVE andzero rejection. Canonical room remained Civic Exchange, consistent with public WATCH. This verifies avoiding explicit unavailable routes, not successful movement. m01 remains#374 `bf971173788856640ead830609ca62faef5ad5e0`; m02–m05 unchanged. Prior m06 configuration and package are retained; rollback restores its previous drop-in and uses the repository's m06-only rolling restart with fresh-turn verification.
+
+Next: world operator must verify authoritative policy owner/mode/expiry and intended all-route restriction via approved read-only access. Do not force movement or relax policy. Successful settled MOVE remains the fleet gate. Independent179-row ratings, physical-device/AT measurements and18 resident-export rights evidence remain pending. Preserve release thresholds. Orin#374/#376/#377 stay draft pending physical qualification.
+
+---
+
 # NEXT: WATCH first-view layout — 2026-12-05
 
 The candidate moves secondary world metadata and civilization health into a native disclosure immediately below the map, as required by Specs `docs/WATCH-VISUAL-DIRECTION.md` §3. Freshness, runtime state, Refresh and Pause remain visible above it. Text mode expands the details initially. Public counts and world topology are unchanged.
