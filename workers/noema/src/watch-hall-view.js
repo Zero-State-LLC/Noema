@@ -20,8 +20,15 @@ export function hallView(eye, target, room, out) {
   if (horizontal < 0.01) return false;
   const t = Math.max(0, Math.min(1, (0.60 - z / horizontal) / 1.14));
   const rear = t*t*(3-2*t);
-  const pitch = (22 + lift*rear) * Math.PI/180;
-  if (!rear || Math.atan2(y,horizontal) >= pitch) return false;
+  // The dispatch canopy crosses the aisle just west of the front view.
+  // Ease over it, returning to the original pitch before the default heading.
+  let rise = lift*rear;
+  if (room === "room.storage-district") {
+    const offset = (Math.atan2(x,z)*180/Math.PI + 12) / 40;
+    if (Math.abs(offset) < 1) rise += 10 * (1 - offset*offset)**2;
+  }
+  const pitch = (22 + rise) * Math.PI/180;
+  if (!rise || Math.atan2(y,horizontal) >= pitch) return false;
   const radius = Math.hypot(y,horizontal);
   const scale = radius*Math.cos(pitch)/horizontal;
   out.set(target.x+x*scale, target.y+radius*Math.sin(pitch), target.z+z*scale);

@@ -26,7 +26,8 @@ it.each([
     const dir = out.clone().sub(target);
     expect(dir.x*Math.cos(a)-dir.z*Math.sin(a)).toBeCloseTo(0,8);
     if (previous) expect(out.distanceTo(previous)).toBeLessThan(0.5);
-    if (i===0 || i===360) expect(changed).toBe(false);
+    if (i===43) expect(changed).toBe(false);
+    if (i===0 || i===360) expect(changed).toBe(room === "room.storage-district");
     if (i===180) expect(Math.asin(dir.y / dir.length()) * 180 / Math.PI).toBeCloseTo(rearPitch, 8);
     previous = out.clone();
   }
@@ -37,4 +38,16 @@ it("leaves steep, vertical and unrelated views alone", () => {
   expect(hallView(new Vector3(0,24,-5),target,"room.archive",out)).toBe(false);
   expect(hallView(new Vector3(0,20,0),target,"room.archive",out)).toBe(false);
   expect(hallView(new Vector3(0,5,-15),target,"room.transit-ring",out)).toBe(false);
+});
+
+it("clears the Storage desk at both approaches without lowering a manual orbit", () => {
+  const target = new Vector3(), out = new Vector3();
+  for (const degrees of [-18, -4, 11]) {
+    const a = degrees * Math.PI / 180;
+    const eye = new Vector3(16*Math.sin(a), 6.5, 16*Math.cos(a));
+    expect(hallView(eye, target, "room.storage-district", out)).toBe(true);
+    expect(out.y).toBeGreaterThan(7.5);
+    eye.y = 14;
+    expect(hallView(eye, target, "room.storage-district", out)).toBe(false);
+  }
 });
