@@ -1,3 +1,4 @@
+import { freightPorch } from "./watch-freight.js";
 import { workstationLight } from "./watch-workstation-light.js";
 import { idleGlance } from "./watch-idle-glance.js";
 import { workshopArcade } from "./watch-workshop-arcade.js";
@@ -940,6 +941,7 @@ function mount(frame, opts) {
   // Only disclosed exits get an opening on a cutaway edge.
   function dressBalcony(parent, tint, exits, kind) {
     const metal = kind === "storage" ? storageTransfer() : [], glass = [];
+    metal.push(...freightPorch(kind));
     const iron = 0x344052, brass = 0xe2a75b, bronze = 0x965629;
     for (const east of [false, true]) {
       const edge = (east ? ROOM_W : ROOM_D) / 2 - 0.19;
