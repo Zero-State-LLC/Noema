@@ -1,3 +1,15 @@
+# NEXT: WATCH first-view layout — 2026-12-05
+
+The candidate moves secondary world metadata and civilization health into a native disclosure immediately below the map, as required by Specs `docs/WATCH-VISUAL-DIRECTION.md` §3. Freshness, runtime state, Refresh and Pause remain visible above it. Text mode expands the details initially. Public counts and world topology are unchanged.
+
+A separate fixture teardown repair detaches the H7 fake socket's close callback before closing it, preventing a reconnect timer from accessing the restored global document. The unchanged base reproduced this uncaught error after all128 assertions passed. No assertion, payload or timeout was changed. After repair, the three targeted WATCH files pass128/128 with no unhandled errors. The isolated M4 file also passes9/9. Earlier5000ms DOM timeouts occurred during heavy native browser activity; contention is supported, not established as the sole cause. DefectNoema#1104 retains that history.
+
+Native browser checks verified click expansion and Space collapse. Earlier matched390x844/1440x900 captures document the header-disclosure iteration; recapture the final below-map placement before visual sign-off. Asset audit passes57GLBs,24exit anchors,zero errors/stale receipts and allfive negative checks. Full review gate and TypeScript verification remain in progress. No new Worker deployment occurred; production remains1318f1d2 from8bba6852.
+
+m06 now runs approved Orin377 at04f29a1dc59a74a32a293f2868afcd58f84dec65 with SDK a3a43227b983a6ff1dea86c26597741db13959d4. Fresh turns avoid allfour unavailable exits before any MOVE. Complete session7efc54ce0768 and canonical movement qualification remain pending. Four-resident expansion stays closed. Independent179-row ratings, physical-device/AT results and rights evidence remain open.
+
+---
+
 # Approved HTTP recovery expectation correction
 
 Owner instructed continuation after the exact #1101 correction request. HTTP recovery with unavailable authoritative head must return SETTLEMENT_RESYNC; raw SQL still must report DUPLICATE_EVENT_CONFLICT. Changed only that HTTP expectation, retaining replay equality, held acknowledgement, RPC count, revision, ledger/payment checks and all deadlines. Prior bbe707b5 full Worker CI passed3913tests with3skips plus81journeychecks; SQL51checks passed. Monitor new exact-head CI before landing. No production deployment or live movement acceptance.
