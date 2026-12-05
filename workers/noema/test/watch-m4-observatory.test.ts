@@ -614,10 +614,11 @@ describe("M4 DOM Verification (Provenance, Civ Health, Modal Focus Trap, Unified
       expect(worksText).toContain("in progress");
       expect(worksText).toContain("scar");
 
-      // Follow-move chip offers 1-click jump to Tallow in Relay Deck
+      // The spectator is elsewhere; known resident location is not proof of a MOVE.
       const moveChip = d.getElementById("watch-room-follow-move") as any;
       expect(moveChip.hidden).toBe(false);
-      expect(moveChip.textContent).toContain("Tallow moved to Relay Deck — Follow →");
+      expect(moveChip.textContent).toContain("Tallow is in Relay Deck — Follow →");
+      expect(moveChip.getAttribute("aria-label")).toBe("Go to followed resident's site");
 
       // Shift+Tab from first focusable wraps inside modal; Escape exits and restores focus
       d.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true }));

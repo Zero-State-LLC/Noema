@@ -1663,11 +1663,12 @@ export function watchHtml(opts?: { mode?: string }): string {
 
       const followMoveBtn = $("watch-room-follow-move");
       if (followMoveBtn) {
-        const movedElsewhere = Boolean(followedHandle && followedHome && followedHome !== state.activePlaceId);
-        followMoveBtn.hidden = !movedElsewhere;
-        if (movedElsewhere) {
+        const residentElsewhere = Boolean(followedHandle && followedHome && followedHome !== state.activePlaceId);
+        followMoveBtn.hidden = !residentElsewhere;
+        if (residentElsewhere) {
           const destName = roomName(rooms, followedHome) || "another site";
-          followMoveBtn.textContent = followedHandle + " moved to " + destName + " — Follow →";
+          // A spectator can navigate away without the resident moving.
+          followMoveBtn.textContent = followedHandle + " is in " + destName + " — Follow →";
           followMoveBtn.onclick = () => enterRoom(followedHome, true);
         } else {
           followMoveBtn.textContent = "";
