@@ -1,0 +1,25 @@
+import { expect, it } from "vitest";
+import { hallCrest } from "../src/watch-hall-crests.js";
+
+it.each(["civic","archive"])("keeps the %s crest against the rear wall and clear of the lintel opening", kind => {
+  const metal = [], glass = [];
+  hallCrest(kind, metal, glass);
+  expect(metal.length + glass.length).toBeLessThan(128);
+  expect(glass.length).toBeGreaterThan(8);
+  for (const [x,y,z,w,h,d,color,angle=0] of [...metal,...glass]) {
+    expect([x,y,z,w,h,d,color,angle].every(Number.isFinite)).toBe(true);
+    expect(Math.min(w,h,d)).toBeGreaterThan(0);
+    expect(z+d/2).toBeLessThan(-6.2);
+    expect(z-d/2).toBeGreaterThan(-7);
+    const dx=(w*Math.abs(Math.cos(angle))+h*Math.abs(Math.sin(angle)))/2;
+    const dy=(w*Math.abs(Math.sin(angle))+h*Math.abs(Math.cos(angle)))/2;
+    if (y-dy < 3.45) expect(Math.abs(x)-dx).toBeGreaterThan(1.68);
+  }
+});
+
+it("leaves the existing gallery instances untouched in every other district", () => {
+  const metal = [[1]], glass = [[2]];
+  for (const kind of ["foundry","transit","relay","storage","generator","frontier","outer","vault"]) hallCrest(kind,metal,glass);
+  expect(metal).toEqual([[1]]);
+  expect(glass).toEqual([[2]]);
+});

@@ -36,6 +36,8 @@ export function roomPositions(entities = [], furniture = [], room) {
     }
     // Keep idle arrivals on the concourse, clear of the parked coach. Prior spots win.
     if (!target && room === "room.transit-ring") choices.push([1.45, -0.65]);
+    // Keep arrivals on the public medallion, away from the market cart canopy.
+    if (!target && room === "room.civic-exchange") choices.push([0, 0.65]);
     // Keep the first idle arrival in the aisle between the hoists, beyond the desk canopy.
     if (!target && room === "room.storage-district") choices.push([0.2, 0.8]);
     const spot = choices.find(free) || plaza.find(free) || plaza[taken.length % plaza.length];

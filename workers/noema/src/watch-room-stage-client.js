@@ -1,3 +1,4 @@
+import { hallCrest } from "./watch-hall-crests.js";
 import { freightPorch } from "./watch-freight.js";
 import { workstationLight } from "./watch-workstation-light.js";
 import { idleGlance } from "./watch-idle-glance.js";
@@ -890,6 +891,9 @@ function mount(frame, opts) {
     if (generatorWindows) {
       generatorWindows.visible = camera.position.z > (generatorWindows.visible ? -6.05 : -5.75);
     }
+    for (const {batch, bare, full} of crestBatches) {
+      batch.count = camera.position.z < (batch.count === full ? -6.12 : -5.86) ? bare : full;
+    }
     for (const side of workshopSides) {
       side.visible = !!followHandle && side.position.dot(camera.position) < 94;
     }
@@ -939,6 +943,7 @@ function mount(frame, opts) {
   }
   // Low cutaway rails leave the foreground readable from the isometric camera.
   // Only disclosed exits get an opening on a cutaway edge.
+  const crestBatches = [];
   function dressBalcony(parent, tint, exits, kind) {
     const metal = kind === "storage" ? storageTransfer() : [], glass = [];
     metal.push(...freightPorch(kind));
@@ -979,23 +984,32 @@ function mount(frame, opts) {
         }
       }
     }
-    galleryBatches(parent, metal, glass);
+    // Append the crest last so the rear cutaway needs no separate draw.
+    const counts = [metal.length, glass.length];
+    hallCrest(kind, metal, glass);
+    galleryBatches(parent, metal, glass, counts);
   }
 
-  function galleryBatches(parent, metal, glass) {
+  function galleryBatches(parent, metal, glass, counts) {
     const transform = new Object3D();
     for (const parts of [metal, glass]) {
       const material = parts === glass ? new MeshBasicMaterial({ toneMapped: false })
         : new MeshStandardMaterial({ roughness: 0.42, metalness: 0.46 });
       const batch = new InstancedMesh(shared.unitBox, material, parts.length);
-      parts.forEach(([x, y, z, w, h, d, color], i) => {
+      parts.forEach(([x, y, z, w, h, d, color, angle = 0], i) => {
         transform.position.set(x, y, z);
         transform.scale.set(w, h, d);
+        transform.rotation.z = angle;
         transform.updateMatrix();
         batch.setMatrixAt(i, transform.matrix);
         batch.setColorAt(i, new Color(color));
       });
       batch.raycast = () => {};
+      const bare = counts?.[parts === metal ? 0 : 1];
+      if (bare < parts.length) {
+        batch.computeBoundingSphere();
+        crestBatches.push({batch, bare, full: parts.length});
+      }
       parent.add(batch);
     }
   }
@@ -1447,6 +1461,7 @@ function mount(frame, opts) {
   }
 
   function clearRoomShell() {
+    crestBatches.length = 0;
     generatorWindows = null;
     updateRim = null;
     disposeGroup(roomGroup);

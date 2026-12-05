@@ -165,3 +165,13 @@ it("keeps Aphelia's idle camera just below the brim and inside the orbit limit",
     expect(Math.hypot(x, y, z)).toBeCloseTo(Math.hypot(...idleFollowOffset(portrait, "rivet")), 1);
   }
 });
+
+it("reserves Civic's medallion once and preserves merchant service positions", () => {
+  const room = "room.civic-exchange";
+  const reserve = roomPositions([], [], room);
+  expect(reserve(null, null)).toEqual([0, 0.65]);
+  expect(reserve(null, null)).not.toEqual([0, 0.65]);
+  expect(roomPositions([], [{x:0,z:0.65}], room)(null,null)).not.toEqual([0, 0.65]);
+  const stall = { x: 4, z: -2, serviceSpot: [4, -0.6] };
+  expect(roomPositions([], [], room)(stall, null)).toEqual(stall.serviceSpot);
+});
