@@ -60,3 +60,19 @@ describe("public inhabitant follow", () => {
     }
   });
 });
+
+it("follows a bound public system resident with no player census entry only on unique agreement", () => {
+  const occupant = { label: "Rivet", resident_id: "rivet" };
+  const room = { room_id: "room.a", occupants: [occupant] };
+  const agent = { ...occupant, active: true, public_activity: true, room_id: room.room_id };
+  const data = { projection: "public", rooms: [room], agents: [agent] };
+  expect(publicFollowModel(data, "Rivet").roomId).toBe("room.a");
+  for (const change of [
+    { rooms: [{ ...room, occupants: [occupant, occupant] }] },
+    { rooms: [{ ...room, hidden: true }] },
+    { rooms: [room, { ...room, room_id: "room.b" }] },
+    { agents: [{ ...agent, public_activity: false }] },
+    { agents: [{ ...agent, resident_id: "other" }] },
+    { agents: [agent, { ...agent, label: "Other" }] },
+  ]) expect(publicFollowModel({ ...data, ...change }, "Rivet").roomId).toBe("");
+});
