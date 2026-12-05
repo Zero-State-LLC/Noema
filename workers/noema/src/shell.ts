@@ -4,7 +4,7 @@
  */
 
 import { lowNoiseBootScript } from "./low-noise";
-import { ICON_LINKS, OG_IMAGE } from "./seo";
+import { ICON_LINKS, OG_IMAGE, jsonLdScript } from "./seo";
 import { FONT_LINKS, TOKEN_CSS } from "./theme/tokens";
 
 export const PRODUCT_CSS = `
@@ -177,6 +177,10 @@ code{color:var(--color-text-machine);font-size:.88em}
     mask-image:linear-gradient(to right,#000 calc(100% - var(--pad)),transparent);
   }
   .nav::-webkit-scrollbar{display:none}
+}
+@media(max-width:420px){
+  /* Five tabs need ~320px of label plus pad; spread them instead of a fixed gap so all fit from 360px up. */
+  .nav{gap:.5rem;justify-content:space-between}
 }
 @media(max-width:640px){
   .btn{min-height:44px}
@@ -367,6 +371,8 @@ export function productShell(opts: {
   bleed?: boolean;
   /** Canonical path for pages outside the primary nav (e.g. /privacy). */
   canonicalPath?: string;
+  /** schema.org data for this page, emitted as one JSON-LD block in <head>. */
+  jsonLd?: object;
 }): string {
   const nav = (href: string, label: string, key: ProductNav) =>
     `<a href="${href}"${opts.active === key ? ' aria-current="page"' : ""}>${label}</a>`;
@@ -406,7 +412,7 @@ export function productShell(opts: {
 <meta name="twitter:description" content="${desc}"/>
 <meta name="twitter:image" content="${ogImage}"/>
 <meta name="twitter:image:alt" content="${OG_IMAGE.alt}"/>
-<link rel="canonical" href="${canonicalUrl}"/>
+<link rel="canonical" href="${canonicalUrl}"/>${opts.jsonLd ? "\n" + jsonLdScript(opts.jsonLd) : ""}
 ${ICON_LINKS}
 ${FONTS}
 <style>${PRODUCT_CSS}${opts.extraCss || ""}</style>

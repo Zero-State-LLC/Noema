@@ -5,11 +5,14 @@ Still photography is atmospheric only. Live WATCH topology is the Phosphor canva
 | File | Use |
 |------|-----|
 | `hero-table.jpg` | Home full-bleed still (source of `og-table.jpg`) |
+| `hero-table.avif`, `hero-table.webp` | Same still re-encoded (avifenc q50 s4, cwebp q70 m6); Home serves them through `<picture>` with the JPEG as fallback |
 | `og-table.jpg` | Open Graph / Twitter card: 1200x630 crop of `hero-table.jpg` (hero's 38% vertical bias) |
 | `icon.svg`, `icon-192.png`, `icon-512.png` | Placeholder "N" mark (Syne 700, `--ink` on `--void`) for the favicon set and `site.webmanifest`; `favicon.ico` and `apple-touch-icon.png` sit at the public root |
 | `hero-phosphor.jpg` | Legacy Home still |
 | `play-chamber.jpg` | PLAY door atmosphere (not the Chamber) |
 | `study-traces.jpg` | STUDY still |
+| `study-traces.avif`, `study-traces.webp`, `study-traces-640.*` | Same still at 1280 and 640 px wide; `/study` serves them by `srcset`, eagerly, because the still is that page's largest paint |
+| `fonts/` | Self-hosted Syne and IBM Plex woff2 subsets with `OFL.txt` and a provenance `README.md`; `@font-face` rules live in `src/theme/font-faces.ts`, cached for a year (`immutable`), so a changed font needs a new file name |
 | `topology-bg.jpg` | Low-contrast page ground |
 | `anomaly-signal.jpg` | Isolated signal |
 | `og-social.jpg` | Legacy Open Graph crop — not the live card |

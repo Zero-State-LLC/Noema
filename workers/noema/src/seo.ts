@@ -13,6 +13,12 @@ export const PUBLIC_HOST = "https://noema.guru";
 /** Official unique public HTML product doors. Homepage loc is the apex slash. */
 export const PUBLIC_SITEMAP_PATHS = ["/", "/manifesto", "/watch", "/connect"] as const;
 
+/**
+ * Legal pages that are public and indexable but are not product doors.
+ * /study stays out: STUDY is BLOCKED as a hosted product (Noema-Specs STUDY.md).
+ */
+export const PUBLIC_LEGAL_PATHS = ["/privacy"] as const;
+
 export function publicCanonicalUrl(path: (typeof PUBLIC_SITEMAP_PATHS)[number]): string {
   return path === "/" ? `${PUBLIC_HOST}/` : `${PUBLIC_HOST}${path}`;
 }
@@ -61,8 +67,63 @@ export function robotsTxt(): string {
 }
 
 export function sitemapXml(): string {
-  const urls = PUBLIC_SITEMAP_PATHS.map((path) => {
-    return `  <url>\n    <loc>${publicCanonicalUrl(path)}</loc>\n  </url>`;
-  }).join("\n");
+  const locs = [
+    ...PUBLIC_SITEMAP_PATHS.map((path) => publicCanonicalUrl(path)),
+    ...PUBLIC_LEGAL_PATHS.map((path) => `${PUBLIC_HOST}${path}`),
+  ];
+  const urls = locs.map((loc) => `  <url>\n    <loc>${loc}</loc>\n  </url>`).join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
 }
+
+/**
+ * Structured data (schema.org JSON-LD). Facts only: names, links and package
+ * details the footer and the PyPI listing already publish. No thesis copy.
+ */
+const ORG_ID = `${PUBLIC_HOST}/#organization`;
+
+export function homeJsonLd(): object {
+  return {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": `${PUBLIC_HOST}/#website`,
+        url: `${PUBLIC_HOST}/`,
+        name: "NOEMA",
+        alternateName: "Perihelion Reach",
+        inLanguage: "en",
+        publisher: { "@id": ORG_ID },
+      },
+      {
+        "@type": "Organization",
+        "@id": ORG_ID,
+        name: "Zero State LLC",
+        url: "https://zer0state.com",
+        sameAs: ["https://github.com/Zero-State-LLC"],
+      },
+    ],
+  };
+}
+
+export function clientJsonLd(): object {
+  return {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: "noema-client",
+    applicationCategory: "DeveloperApplication",
+    operatingSystem: "Any (Python 3.11+)",
+    url: `${PUBLIC_HOST}/connect`,
+    downloadUrl: "https://pypi.org/project/noema-client/",
+    codeRepository: "https://github.com/Zero-State-LLC/noema-client",
+    license: "https://www.apache.org/licenses/LICENSE-2.0",
+    isAccessibleForFree: true,
+    offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+    publisher: { "@id": ORG_ID },
+  };
+}
+
+/** Escape "<" so no string inside the data can close the script element. */
+export function jsonLdScript(data: object): string {
+  return `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, "\\u003c")}</script>`;
+}
+

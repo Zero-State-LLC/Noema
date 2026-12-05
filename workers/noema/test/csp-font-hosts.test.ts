@@ -1,22 +1,17 @@
 /**
- * The public chrome asks for fonts its own CSP forbade.
+ * The CSP says exactly where fonts come from: this origin.
  *
  * HOSTED-FIRST-ENTRY pins the typography -- Syne for display, IBM Plex Sans and
- * Mono for interface and machine text -- and `theme/tokens.ts` requests them
- * from Google Fonts. The CSP allowed neither host, so the browser refused the
- * stylesheet and every public page rendered in system fallback. Observed live
- * on 2026-09-01 against Worker c681fd71: the token stack and a plain system
- * stack produced identical text widths to the hundredth of a pixel.
+ * Mono for interface and machine text. Until 2026-09-01 the pages asked Google
+ * Fonts for them while the CSP allowed neither Google host, so every public
+ * page rendered in system fallback (observed live against Worker c681fd71: the
+ * token stack and a plain system stack produced identical text widths to the
+ * hundredth of a pixel). The cause was font-src: absent, it inherited
+ * `default-src 'self'` and blocked the woff2 files.
  *
- * Two hosts are required and they are not interchangeable. fonts.googleapis.com
- * serves the @font-face stylesheet, so it belongs to style-src.
- * fonts.gstatic.com serves the woff2 files that stylesheet references, so it
- * belongs to font-src -- a directive that was absent entirely and therefore
- * inherited `default-src 'self'`. Allowing only the stylesheet host would have
- * left the fonts blocked and the page still in fallback.
- *
- * There was no test on this header before, which is how a policy that
- * contradicted the design system stayed live.
+ * Since 2026-12 the same files are served from public/assets/fonts/, so the
+ * Google hosts are gone from the policy. font-src stays declared, and these
+ * tests pin that no third-party font or stylesheet host comes back.
  */
 import { describe, expect, it } from "vitest";
 import worker from "../src/index";
@@ -35,30 +30,28 @@ function directive(csp: string, name: string): string {
   return found || "";
 }
 
-describe("HTML CSP allows exactly the pinned font hosts", () => {
+describe("HTML CSP admits fonts and stylesheets from this origin only", () => {
   it("serves a CSP on the public door", async () => {
     expect(await cspFor("/watch")).toContain("default-src 'self'");
   });
 
-  it("style-src admits the Google Fonts stylesheet host", async () => {
-    expect(directive(await cspFor("/watch"), "style-src")).toContain("https://fonts.googleapis.com");
+  it("style-src admits no third-party stylesheet host", async () => {
+    const styleSrc = directive(await cspFor("/watch"), "style-src");
+    expect(styleSrc.split(/\s+/)).toEqual(["style-src", "'self'", "'unsafe-inline'"]);
   });
 
-  it("font-src exists and admits the host serving the font files", async () => {
-    // The bug this guards: font-src absent inherits default-src 'self', so the
-    // woff2 files stay blocked even once the stylesheet is allowed.
-    const csp = await cspFor("/watch");
-    const fontSrc = directive(csp, "font-src");
+  it("font-src is declared, not inherited, and is this origin only", async () => {
+    // The 2026-09-01 bug: font-src absent inherits default-src 'self'. It is
+    // 'self' either way now, but the policy states it.
+    const fontSrc = directive(await cspFor("/watch"), "font-src");
     expect(fontSrc, "font-src must be declared, not inherited").not.toBe("");
-    expect(fontSrc).toContain("https://fonts.gstatic.com");
-    expect(fontSrc).toContain("'self'");
+    expect(fontSrc.split(/\s+/)).toEqual(["font-src", "'self'"]);
   });
 
-  it("the two hosts are not swapped between directives", async () => {
+  it("no Google Fonts host remains anywhere in the policy", async () => {
     const csp = await cspFor("/watch");
-    // gstatic serves files, not stylesheets; googleapis serves the stylesheet.
-    expect(directive(csp, "font-src")).not.toContain("fonts.googleapis.com");
-    expect(directive(csp, "style-src")).not.toContain("fonts.gstatic.com");
+    expect(csp).not.toContain("fonts.googleapis.com");
+    expect(csp).not.toContain("fonts.gstatic.com");
   });
 
   it("stays otherwise closed", async () => {
@@ -67,8 +60,8 @@ describe("HTML CSP allows exactly the pinned font hosts", () => {
     expect(csp).toContain("base-uri 'self'");
     expect(csp).toContain("form-action 'self'");
     expect(directive(csp, "default-src")).toBe("default-src 'self'");
-    // Widening for fonts must not become a wildcard in the directives it
-    // touched, and must not admit third-party image origins. connect-src
+    // The font and style directives carry no wildcard, and no third-party
+    // image origin is admitted. connect-src
     // keeps its pre-existing localhost port wildcards for dev, plus the
     // GA4 collect hosts.
     expect(directive(csp, "style-src")).not.toContain("*");
@@ -93,10 +86,10 @@ describe("HTML CSP allows exactly the pinned font hosts", () => {
   });
 
   it("applies to every HTML surface, not just /watch", async () => {
-    for (const path of ["/watch", "/connect"]) {
+    for (const path of ["/watch", "/connect", "/", "/manifesto", "/study"]) {
       const csp = await cspFor(path);
-      expect(directive(csp, "style-src"), path).toContain("https://fonts.googleapis.com");
-      expect(directive(csp, "font-src"), path).toContain("https://fonts.gstatic.com");
+      expect(directive(csp, "style-src"), path).not.toContain("https://");
+      expect(directive(csp, "font-src").split(/\s+/), path).toEqual(["font-src", "'self'"]);
     }
   });
 });

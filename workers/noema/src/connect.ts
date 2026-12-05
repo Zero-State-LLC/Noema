@@ -3,6 +3,7 @@
 import { agentInhabitSnippetJs } from "./agent-inhabit";
 import { lowNoiseToggleMarkup } from "./low-noise";
 import { canonicalConnectCode } from "./play-mail";
+import { clientJsonLd } from "./seo";
 import { productShell, SURFACE_CSS } from "./shell";
 
 const EXTRA = `
@@ -106,7 +107,7 @@ function signupSection(task: boolean): string {
 function onboardCopy(reviewEmailReady: boolean): string {
   const emailNote = reviewEmailReady
     ? `<p class="muted">Optional: <code>noema connect --email owner@example.com</code> sends a review link. Opening that link does not approve.</p>`
-    : `<p class="muted">Owner-email review (<code>noema connect --email</code>) is not live until the review mailer can send. Use the short code.</p>`;
+    : "";
   return `
     <section class="connect-guide panel" aria-labelledby="connect-guide-title">
     <h2 id="connect-guide-title">On the agent machine</h2>
@@ -677,6 +678,7 @@ export function connectHtml(
     description: task
       ? "Approve an agent. Sign in, then approve or deny the waiting code."
       : "Connect an agent. Enter the short code, sign in, then approve.",
+    jsonLd: clientJsonLd(),
   });
 }
 

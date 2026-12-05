@@ -104,15 +104,14 @@ import { buildVerifiedAdminRequest } from "./cf-access";
 
 export { NoemaWorldDO, StudyAdminDO };
 
-// The chrome asks for the typography HOSTED-FIRST-ENTRY pins -- Syne for
-// display, IBM Plex Sans/Mono for interface and machine text -- from Google
-// Fonts. Until 2026-09-01 this CSP blocked that request, so every public page
-// silently rendered in system fallback while the design system specified
-// otherwise. Both hosts are required and they are not interchangeable:
-// fonts.googleapis.com serves the @font-face stylesheet (style-src) and
-// fonts.gstatic.com serves the woff2 files it references (font-src). font-src
-// was absent entirely and inherited default-src 'self', so allowing only the
-// stylesheet host would still have blocked every font file.
+// The typography HOSTED-FIRST-ENTRY pins -- Syne for display, IBM Plex
+// Sans/Mono for interface and machine text -- is served from this origin
+// (public/assets/fonts/, @font-face in theme/font-faces.ts). Until 2026-12 it
+// came from Google Fonts, which needed fonts.googleapis.com in style-src and
+// fonts.gstatic.com in font-src; both hosts are gone. font-src stays declared
+// as 'self' so the policy says where fonts may come from instead of
+// inheriting it (before 2026-09-01 a missing font-src silently blocked every
+// font file and the pages rendered in system fallback).
 //
 // Cloudflare Web Analytics is injected by the zone (automatic setup). Its
 // beacon script loads from static.cloudflareinsights.com (script-src) and
@@ -125,7 +124,7 @@ export { NoemaWorldDO, StudyAdminDO };
 // *.google-analytics.com, *.analytics.google.com, and *.googletagmanager.com
 // (connect-src). img-src is not widened; collect does not need image beacons.
 const HTML_CSP =
-  "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' wss: http://127.0.0.1:* http://localhost:* https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+  "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' wss: http://127.0.0.1:* http://localhost:* https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 // WATCH decodes same-origin glTF assets and their embedded textures in the browser.
 const WATCH_HTML_CSP = HTML_CSP
@@ -194,7 +193,11 @@ async function serveStatic(request: Request, env: Env, path: string): Promise<Re
       const res = await env.ASSETS.fetch(assetRequest(origin, assetPath, method));
       if (res.status === 200) {
         const h = new Headers(res.headers);
-        if (assetPath.startsWith("/assets/")) {
+        if (assetPath.startsWith("/assets/fonts/") && assetPath.endsWith(".woff2")) {
+          // Versioned file names (public/assets/fonts/README.md): a new
+          // upstream version is a new URL, so the bytes at one never change.
+          h.set("cache-control", "public, max-age=31536000, immutable");
+        } else if (assetPath.startsWith("/assets/")) {
           h.set("cache-control", "public, max-age=3600");
         } else {
           h.set("cache-control", "public, max-age=60");

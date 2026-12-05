@@ -373,7 +373,7 @@ describe("callback", () => {
 describe("public SEO surfaces", () => {
   const env = { NOEMA_ENV: "production" } as unknown as Env;
 
-  it("lists only official unique public HTML doors on the apex host", () => {
+  it("lists the official public HTML doors and the privacy notice on the apex host", () => {
     expect([...PUBLIC_SITEMAP_PATHS]).toEqual(["/", "/manifesto", "/watch", "/connect"]);
     const xml = sitemapXml();
     expect(xml).toContain('xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"');
@@ -390,6 +390,8 @@ describe("public SEO surfaces", () => {
     expect(xml).not.toContain("/v1/");
     expect(xml).not.toContain("index.html");
     expect(xml).not.toContain("/memo");
+    expect(xml).toContain("<loc>https://noema.guru/privacy</loc>");
+    expect(xml.match(/<loc>/g)).toHaveLength(PUBLIC_SITEMAP_PATHS.length + 1);
   });
 
   it("robots allows crawlers, points at the apex sitemap, and hides operator/auth paths", () => {

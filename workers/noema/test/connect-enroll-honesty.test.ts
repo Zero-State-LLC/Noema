@@ -33,7 +33,9 @@ describe("PROMETHEUS Slice B — CONNECT enroll honesty", () => {
     expect(html).not.toContain("That is the primary path.");
     expect(html).not.toMatch(/one-click/i);
     expect(html).not.toContain("The primary path is one command:");
-    expect(html).toContain("not live until the review mailer can send");
+    // Without a working mailer the page does not offer owner-email review at all.
+    expect(html).not.toContain("--email");
+    expect(html).not.toContain("review mailer");
     expect(html).toMatch(/<pre id="cli-install"><code>pipx install noema-client\nnoema connect<\/code><\/pre>/);
     expect(html).not.toMatch(/<pre id="cli-install"><code>pipx install noema-client\nnoema connect --email/);
   });
@@ -83,7 +85,7 @@ describe("PROMETHEUS Slice B — CONNECT enroll honesty", () => {
     expect(html).toContain("Enter the short code");
     expect(html).not.toContain("Fallback: enter the short code");
     expect(html).not.toMatch(/one-click/i);
-    expect(html).toContain("not live until the review mailer can send");
+    expect(html).not.toContain("--email");
   });
 });
 

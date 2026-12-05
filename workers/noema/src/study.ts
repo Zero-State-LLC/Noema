@@ -20,7 +20,11 @@ export function studyHtml(): string {
       </p>
     </section>
     <figure class="study-art" id="study-art" aria-hidden="true">
-      <img src="/assets/study-traces.jpg" width="1600" height="900" alt="" loading="lazy"/>
+      <picture>
+        <source type="image/avif" srcset="/assets/study-traces-640.avif 640w, /assets/study-traces.avif 1280w" sizes="(max-width: 900px) 100vw, 50vw"/>
+        <source type="image/webp" srcset="/assets/study-traces-640.webp 640w, /assets/study-traces.webp 1280w" sizes="(max-width: 900px) 100vw, 50vw"/>
+        <img src="/assets/study-traces.jpg" width="1600" height="900" alt="" fetchpriority="high"/>
+      </picture>
       <svg class="study-trace-layer" id="study-trace-svg" viewBox="0 0 800 450" focusable="false" aria-hidden="true"></svg>
     </figure>
   </div>

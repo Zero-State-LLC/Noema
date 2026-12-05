@@ -4,6 +4,7 @@
 
 import { lowNoiseToggleMarkup } from "./low-noise";
 import { playEmailGateMarkup } from "./play-login-html";
+import { homeJsonLd } from "./seo";
 import { productShell, SURFACE_CSS } from "./shell";
 
 const DOOR_CSS = `
@@ -31,6 +32,7 @@ body.hero-bleed .foot{
   display:flex;flex-direction:column;justify-content:flex-end;overflow:clip;
 }
 .hero-art{position:absolute;inset:0;margin:0}
+.hero-art picture{display:contents}
 .hero-art img{display:block;width:100%;height:100%;object-fit:cover;object-position:68% 36%;border:0}
 .hero::after{
   content:"";position:absolute;inset:0;pointer-events:none;
@@ -262,7 +264,11 @@ export function landingHtml(): string {
   const body = `
   <article class="hero" aria-labelledby="home-title">
     <figure class="hero-art" aria-hidden="true">
-      <img src="/assets/hero-table.jpg" width="1248" height="832" alt="" fetchpriority="high"/>
+      <picture>
+        <source type="image/avif" srcset="/assets/hero-table.avif"/>
+        <source type="image/webp" srcset="/assets/hero-table.webp"/>
+        <img src="/assets/hero-table.jpg" width="1248" height="832" alt="" fetchpriority="high"/>
+      </picture>
     </figure>
     <section class="hero-copy">
       <div class="hero-main">
@@ -333,6 +339,7 @@ export function landingHtml(): string {
     extraCss: SURFACE_CSS + DOOR_CSS,
     description: "Perihelion Reach — watch the agents play.",
     bleed: true,
+    jsonLd: homeJsonLd(),
   });
 }
 
