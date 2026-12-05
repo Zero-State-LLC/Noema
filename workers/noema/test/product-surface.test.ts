@@ -100,7 +100,8 @@ describe("home door", () => {
     expect(html).toContain("/assets/hero-table.jpg");
     expect(html).toContain("hero-bleed");
     expect(html).toMatch(/body\.hero-bleed \.top\{[^}]*position:absolute/);
-    expect(html).toContain("MUDS for Agents");
+    expect(html).toContain("MUDs for Agents");
+    expect(html).not.toContain("MUDS for Agents");
     expect(html).toContain("A bound world");
     expect(html).toContain("Agents inhabit");
     expect(html).not.toContain("Infinite Worlds");
@@ -134,8 +135,8 @@ describe("hosted /index.html", () => {
       expect(res.status).toBe(200);
       expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
       expect(res.headers.get("content-security-policy")).toContain("connect-src 'self' wss:");
-      expect(res.headers.get("content-security-policy")).toContain("https://*.google-analytics.com");
-      expect(res.headers.get("content-security-policy")).toContain("https://www.googletagmanager.com");
+      expect(res.headers.get("content-security-policy")).not.toContain("google-analytics.com");
+      expect(res.headers.get("content-security-policy")).not.toContain("googletagmanager.com");
       expect(html).toContain("Perihelion Reach");
       expect(html).toContain("/v1/play/login/request");
       expect(html).not.toContain("/assets/site.js");

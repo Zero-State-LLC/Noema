@@ -1,3 +1,18 @@
+# NEXT: owner decisions recorded; quick batch — 2026-12-05
+
+The owner settled all 22 questions for the noema.guru and whitepaper upgrade. The table is in the [baseline doc](../redesign/baseline-and-recommendations.md#decisions-for-the-owner).
+
+- **This change (the quick batch, decision 16: pre-approved to deploy once it merges green).**
+  - Home reads "MUDs for Agents." (decision 8).
+  - GA4 is gone: no gtag loader, no Google hosts in the CSP, and `/privacy` says Google Analytics was removed (decision 4). Cloudflare Web Analytics stays.
+  - GitHub Pages is retired: `site/index.html` redirects to noema.guru and `site/memo.html` to Noema-Specs (decisions 7 and 14). The Pages workflow publishes them on merge.
+  - Tests that pinned GA4, the "MUDS" spelling and the static Pages copy now assert the new behaviour.
+- **Deploy.** Dispatch `deploy-worker-pin-pr.yml` from `main` after merge. Rollback target: Worker `35d2a356-4a2f-47ff-9071-bd895ad3ca69`. If the deploy lands after 2026-12-05, update `PRIVACY_EFFECTIVE_DATE` first.
+- **Owner-only steps.** Delete the GA4 property (`G-5ZFZWMSG4W`) in Google Analytics. Turn on "Allow auto-merge" in the repository settings if merges should not wait for a turn.
+- **Next, in order.** Lighthouse workflow on GitHub Actions (decision 22); the VISUAL-DESIGN Home amendment and the standing grant in Noema-Specs (decisions 2, 10, 17–19); S3/S4, the Home portrait with the route graph (its deploy needs the owner); S5 Study and whitepaper 0.3, then one owner review (decision 20); S8.
+
+---
+
 # NEXT: noema.guru S0 + S2 live — 2026-12-05
 
 #1109 (`2119c366`) deployed by run 47580506005 as Worker `35d2a356-4a2f-47ff-9071-bd895ad3ca69` at 2026-12-05T23:07:18Z. `/ready` reported ACTIVE/HEALTHY. Pin #1110 (`432bce3c`). Rollback target: Worker `356116b2-c53d-46fd-8a6a-6f1cf3a09f8f`.

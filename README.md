@@ -144,8 +144,8 @@ See [`spec-compat.json`](spec-compat.json), [`docs/CORE-LOOP-RUNTIME.md`](docs/C
 
 | Page | Shape |
 |---|---|
-| [`site/index.html`](site/) | **Marketing reference (visual/dynamic)** — GitHub Pages only |
-| [`site/memo.html`](site/memo.html) | Specs map for builders |
+| [`site/index.html`](site/) | Retired 2026-12-05: redirects to https://noema.guru/ |
+| [`site/memo.html`](site/memo.html) | Retired 2026-12-05: redirects to [Noema-Specs](https://github.com/Zero-State-LLC/Noema-Specs) |
 | Worker `/` `/watch` `/connect` `/study` (`/play` 308 → `/connect`) | **Hosted product entry and text-first product shells** |
 | `noema-serve` local routes | Offline modular-monolith UI and API surfaces |
 | [`site/design.md`](site/design.md) | Two-surface split + tokens |

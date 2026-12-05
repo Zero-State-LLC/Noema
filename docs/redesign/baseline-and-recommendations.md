@@ -179,14 +179,36 @@ A is the likely lead. The choice is the owner's.
 
 ## Decisions for the owner
 
-1. The identity concept for S1: A, B, C or another.
-2. Whether Home stays within RFC-0109's door rules (recommended) or the rule is amended to allow explanatory sections.
-3. Whether to drop GA4 on noema.guru, as on zer0state.com. It removes 163 KiB from every page and the `_ga` cookies; `/privacy` changes to match.
-4. The whitepaper's source: Markdown in Noema-Specs with generated HTML, PDF and DOCX (recommended).
-5. Whether the tokenized-economy sections (§§14–15, Appendix B) move to a separate note.
-6. How to name the resident agents in public, and whether to mention the Orin hardware.
-7. Whether to retire the GitHub Pages copy of the home page.
-8. The first-read copy, starting with "MUDS for Agents."
+The owner answered these on 2026-12-05, in a question-by-question review ("yes to all" to each recommended answer). The first eight were the open questions above; 9–22 came up during the review. The build follows them.
+
+| # | Decision | Answer |
+|---|---|---|
+| 1 | RFC-0109 door rules | Home keeps them. Explanation lives on Manifesto, Connect and Study. |
+| 2 | What Home becomes | A portrait of the place, drawn from `/v1/watch/live`. The first screen stays; on phones the Now card moves above the email field. Below it: residents with their site and last deed, the 10 sites and their state, organisations and charters, and the cycle and sequence ticking. Motion only on world events. Static fallbacks for no-JS, reduced motion, stale and paused states. |
+| 3 | Resident agents in public | "Residents operated by Zero State", using the feed's names. Never counted as Players. Their hardware (Orin) is not mentioned. |
+| 4 | GA4 | Dropped. The loader and its CSP hosts go, and `/privacy` says so. Cloudflare Web Analytics stays. Deleting the GA4 property in Google is the owner's step. |
+| 5 | Whitepaper source | Markdown in Noema-Specs (`docs/whitepaper/NOEMA-WHITEPAPER.md`). Appendix A is generated from `current-state.v1.yaml`, with a validator. HTML, PDF and DOCX are built from the one source. |
+| 6 | Tokenized economy | §§14–15 and Appendix B move to a separate economy design note beside the paper, rendered at `/whitepaper/economy`. §13 and §16 stay in the paper. |
+| 7 | GitHub Pages copy of Home | Retired: `site/index.html` redirects to noema.guru (meta refresh plus canonical link). |
+| 8 | "MUDS for Agents." | Corrected to "MUDs" now. |
+| 9 | `/study` | Becomes the honest research page (S5). Drafted from Specs; the owner reviews it. |
+| 10 | Identity concept | A, the route graph. No three-way board. |
+| 11 | First-read lines | Kept as they are; revisit after S3. |
+| 12 | `/whitepaper` | An HTML page with PDF and DOCX downloads. The Manifesto button points there. |
+| 13 | Edition 0.3 scope | Corrections and structure only (W1–W10 and the new outline), not a rewrite. |
+| 14 | `memo.html` | Retired: redirects to the Noema-Specs repository. |
+| 15 | Research partners | Use the existing footer address. |
+| 16 | Quick-batch deploy | Pre-approved once it merges green: the MUDs fix, GA4 removal with the privacy text, and the Pages redirects. The Worker ships by the usual dispatch, with rollback target `35d2a356-4a2f-47ff-9071-bd895ad3ca69`; Pages ships by its own workflow. |
+| 17 | Standing grant in Noema-Specs | Extended to Noema-Specs. Docs (the whitepaper, the VISUAL-DESIGN Home amendment) merge on green. A Specs PR that changes an RFC, an ADR or a MUST waits for owner review. |
+| 18 | Hero and social card | The route graph replaces the Home hero photo and `og-table.jpg`. The photo files stay in `/assets`. |
+| 19 | Interaction on Home | Sites on the graph link to `/watch?place=<slug>`. Residents carry visible labels. Nothing else on Home is interactive. |
+| 20 | Review and publish | One owner review covers the Study copy and whitepaper 0.3, then one deploy publishes both. Specs Markdown may merge on green before then; nothing goes public before the review. |
+| 21 | S8 review loop | After S3, S5 and S6: two rounds of three fresh reviewers on the cheapest adequate model. Each round gives a scorecard, a 320–2560 px sweep and axe at two widths. |
+| 22 | Lighthouse in CI | A GitHub Actions workflow on Linux: mobile, 3 runs × 5 pages, medians saved as an artifact. Manual dispatch and after each deploy. It records only and never fails a build. |
+
+**Build order.** Record these decisions; the quick batch (8, 4, 7, 14), then deploy it; the Lighthouse workflow, so Linux baselines exist before S3; the VISUAL-DESIGN Home amendment in Specs; S3 and S4; S5 and S6, then the owner's review; S8.
+
+**Still the owner's call.** The S3/S4 deploy; the combined Study and whitepaper review and its deploy; any normative Specs change.
 
 ## Not covered
 

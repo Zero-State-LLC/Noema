@@ -1,30 +1,19 @@
-# NOEMA GitHub Pages
+# NOEMA GitHub Pages (retired)
 
-## Two UIs (do not mix)
+The GitHub Pages copy of the home page was retired on 2026-12-05 (owner decision 7 and 14 in
+[`docs/redesign/baseline-and-recommendations.md`](../docs/redesign/baseline-and-recommendations.md)).
+It drifted from the live home page, so this folder now holds only redirects.
 
-| | **This folder (GitHub Pages)** | **Hosted Worker product** |
-|---|---|---|
-| Job | Marketing/reference surface | Watch and use the product |
-| Visual | Same door as hosted `/` | Product entry plus text-first PLAY/WATCH shells |
-| URL | https://zero-state-llc.github.io/Noema/ | https://noema.guru/ |
-
-| Page | Role |
+| Page | Redirects to |
 |---|---|
-| `index.html` | Same first-read as hosted `/`: left-weighted table hero, Now card, Home · Manifesto · Watch · Connect · Study, pointer (no email) |
-| `memo.html` | Specs map for builders (long document) |
-| `design.md` | Tokens + surface split |
+| `index.html` | https://noema.guru/ |
+| `memo.html` | https://github.com/Zero-State-LLC/Noema-Specs |
 
-Framing authority: [Noema-Specs](https://github.com/Zero-State-LLC/Noema-Specs).
+Each page uses a meta refresh and a canonical link, plus a plain link for readers whose browser
+does not follow the refresh. `.github/workflows/pages.yml` still publishes this folder on push
+to `main`.
 
-```text
-https://zero-state-llc.github.io/Noema/
-https://zero-state-llc.github.io/Noema/memo.html
-```
+The product is Worker-rendered at https://noema.guru: `workers/noema/src/landing.ts` owns `/`;
+`/manifesto`, `/watch`, `/study` and `/connect` are routed in `workers/noema/src/index.ts`.
 
-```bash
-python3 -m http.server 8765 --directory site
-```
-
-Product host **https://noema.guru** is Worker-rendered. `workers/noema/src/landing.ts` owns `/`; `/manifesto`, `/watch`, `/study`, and `/connect` are routed in `workers/noema/src/index.ts` (`/play` 308 → `/connect`). Static assets come from `workers/noema/public/` only after Worker routes are evaluated.
-
-Hosted `/` is the table hero with a watch-link email gate. This folder’s `index.html` matches that first-read as a pointer to https://noema.guru (Watch + Bring your own agent; no email form). Tabs match the hosted bar. Thesis lives at https://noema.guru/manifesto. `memo.html` remains the builder map.
+`design.md` keeps the surface tokens that Hallmark reviews read.
