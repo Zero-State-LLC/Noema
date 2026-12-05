@@ -26,6 +26,9 @@ const EXTRA = `
 body:has(.watch-stage) .top{padding:.65rem var(--pad)}
 body:has(.watch-stage) .wrap{width:min(88rem,calc(100% - 2*var(--pad)));padding-top:.75rem;padding-bottom:2rem}
 .watch-head{margin:0 0 .5rem}
+.watch-world-details{grid-column:1 / -1;margin:.15rem 0 0}
+.watch-world-details > summary{cursor:pointer;min-height:44px;box-sizing:border-box;padding:.65rem 0;color:var(--muted);font:.78rem/1.3 var(--font-interface)}
+.watch-world-details > summary:focus-visible{outline:2px solid var(--color-state-active);outline-offset:2px}
 .watch-head h1{
   margin:0 0 .15rem;max-width:none;
   font:550 clamp(1.2rem,2.2vw,1.5rem)/1.1 var(--font-display);
@@ -510,16 +513,6 @@ export function watchHtml(opts?: { mode?: string }): string {
       <button type="button" class="btn quiet" id="watch-pause" aria-pressed="false">Pause</button>
       <button type="button" class="btn quiet" id="watch-low-noise-btn" aria-pressed="false">Low noise</button>
     </div>
-    <div class="watch-state-plate" role="group" aria-label="World">
-      <div><span class="k">World</span><span class="v" id="watch-world">—</span></div>
-      <div><span class="k">Cycle</span><span class="v" id="watch-cycle">—</span></div>
-      <div><span class="k">Sequence</span><span class="v" id="watch-seq">—</span></div>
-    </div>
-    <dl class="watch-civ-health" id="watch-civ-health" aria-label="Civilization health"></dl>
-    <section class="watch-standing" id="watch-standing" aria-labelledby="watch-standing-label" hidden>
-      <h2 id="watch-standing-label">Public</h2>
-      <ul id="watch-standing-list"></ul>
-    </section>
   </header>
 
   <section class="watch-now-strip" id="watch-now-strip" aria-labelledby="watch-now-strip-label">
@@ -543,6 +536,19 @@ export function watchHtml(opts?: { mode?: string }): string {
         <button type="button" class="btn quiet" id="watch-return">Resume updates</button>
       </div>
       ${stageViewHtml()}
+    <details class="watch-world-details"${mode === "text" ? " open" : ""}>
+    <summary>World details &amp; civilization health</summary>
+    <div class="watch-state-plate" role="group" aria-label="World">
+      <div><span class="k">World</span><span class="v" id="watch-world">—</span></div>
+      <div><span class="k">Cycle</span><span class="v" id="watch-cycle">—</span></div>
+      <div><span class="k">Sequence</span><span class="v" id="watch-seq">—</span></div>
+    </div>
+    <dl class="watch-civ-health" id="watch-civ-health" aria-label="Civilization health"></dl>
+    <section class="watch-standing" id="watch-standing" aria-labelledby="watch-standing-label" hidden>
+      <h2 id="watch-standing-label">Public</h2>
+      <ul id="watch-standing-list"></ul>
+    </section>
+    </details>
       <div id="watch-inspection-error" class="obs-notice" role="status" hidden>
         <span>Inspection tools could not load. Places and recent public events remain available.</span>
         <button type="button" class="btn quiet" id="watch-retry-tools">Retry</button>

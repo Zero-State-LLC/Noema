@@ -2684,7 +2684,11 @@ describe("H7 stream and pause controls", () => {
       expect(textOf(list.children[0])).toBe("Wren repaired Relay 16");
       expect(client.dom.htmlWrites).toEqual([]);
     } finally {
-      for (const socket of sockets) socket.close();
+      for (const socket of sockets) {
+        // Teardown must not schedule a reconnect after restore removes this fake document.
+        socket.onclose = undefined;
+        socket.close();
+      }
       globals.WebSocket = originalSocket;
       client.restore();
     }
