@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { Vector3 } from "three";
 import { hallView } from "../src/watch-hall-view.js";
 
-it.each(["room.archive","room.civic-exchange"])("keeps radius, heading and the user's original orbit through %s", room => {
+it.each(["room.archive","room.civic-exchange","room.relay-quarter","room.generator-hall"])("keeps radius, heading and the user's original orbit through %s", room => {
   const target = new Vector3(-0.2,1.02,-0.35), out = new Vector3();
   let previous = null;
   for(let i=0;i<=360;i++) {
@@ -17,7 +17,7 @@ it.each(["room.archive","room.civic-exchange"])("keeps radius, heading and the u
     expect(dir.x*Math.cos(a)-dir.z*Math.sin(a)).toBeCloseTo(0,8);
     if (previous) expect(out.distanceTo(previous)).toBeLessThan(0.5);
     if (i===0 || i===360) expect(changed).toBe(false);
-    if (i===180) expect(dir.y).toBeGreaterThan(13);
+    if (i===180) expect(dir.y).toBeGreaterThan(room === "room.generator-hall" ? 12 : 13);
     previous = out.clone();
   }
 });

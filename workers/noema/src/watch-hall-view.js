@@ -1,14 +1,21 @@
-// Raise the Low view smoothly over the two rooflines. Leave OrbitControls'
+// Raise the Low view smoothly over tall rear walls. Leave OrbitControls'
 // underlying orbit untouched so the front view returns at its original pitch.
+const liftDegrees = new Map([
+  ["room.archive", 36],
+  ["room.civic-exchange", 30],
+  ["room.relay-quarter", 36],
+  ["room.generator-hall", 24],
+]);
+
 export function hallView(eye, target, room, out) {
-  const archive = room === "room.archive";
-  if (!archive && room !== "room.civic-exchange") return false;
+  const lift = liftDegrees.get(room);
+  if (!lift) return false;
   const x = eye.x-target.x, z = eye.z-target.z, y = eye.y-target.y;
   const horizontal = Math.hypot(x,z);
   if (horizontal < 0.01) return false;
   const t = Math.max(0, Math.min(1, (0.60 - z / horizontal) / 1.14));
   const rear = t*t*(3-2*t);
-  const pitch = (22 + (archive ? 36 : 30)*rear) * Math.PI/180;
+  const pitch = (22 + lift*rear) * Math.PI/180;
   if (!rear || Math.atan2(y,horizontal) >= pitch) return false;
   const radius = Math.hypot(y,horizontal);
   const scale = radius*Math.cos(pitch)/horizontal;
