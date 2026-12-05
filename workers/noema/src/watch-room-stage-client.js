@@ -1,3 +1,4 @@
+import { workshopArcade } from "./watch-workshop-arcade.js";
 import { roomResolution } from "./watch-room-resolution.js";
 import { dressFrontierRoad } from "./watch-frontier-road.js";
 import { hoodBounce } from "./watch-hood-bounce.js";
@@ -886,6 +887,9 @@ function mount(frame, opts) {
     if (generatorWindows) {
       generatorWindows.visible = camera.position.z > (generatorWindows.visible ? -6.05 : -5.75);
     }
+    for (const side of workshopSides) {
+      side.visible = !!followHandle && side.position.dot(camera.position) < 94;
+    }
     if (!cutaways.length) return;
     const followed = agentStates.get(followHandle);
     const direction = look.subVectors(camera.position, controls.target).normalize();
@@ -1144,6 +1148,7 @@ function mount(frame, opts) {
   }
 
   let inlayTexture, gallery;
+  const workshopSides = [];
   function dressGallery(parent, kind, exits) {
     if (kind === "frontier") dressFrontierRoad(parent, exits);
     for (const x of [-6.4,6.4]) {
@@ -1168,7 +1173,21 @@ function mount(frame, opts) {
         if (spill) spill.scale.x = 2.9;
       }
     }
+    workshopSides.length = 0;
     if (kind === "foundry") {
+      const { iron, lamps } = workshopArcade();
+      for (let i=0;i<4;i++) {
+        const side = new Group();
+        const lights = ironwork(shared.unitBox, lamps);
+        lights.material.emissive.setHex(0xff9c39);
+        lights.material.emissiveIntensity = 1.8;
+        side.add(ironwork(shared.unitBox, iron), lights);
+        side.rotation.y = i * Math.PI / 2;
+        side.position.set(Math.sin(side.rotation.y)*10, 0, Math.cos(side.rotation.y)*10);
+        side.visible = false;
+        parent.add(side);
+        workshopSides.push(side);
+      }
       dressDeck(parent);
       const furnace = addHalo(parent,-5.04,0.84,-2.51,3.6,0xff631a,0.61);
       if (furnace) furnace.rotation.x = 0;
