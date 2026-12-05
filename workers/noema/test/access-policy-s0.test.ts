@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { helpText, parseHumanCommand } from "../src/actions";
 import { ACCESS_POLICY_CATALOG_ID, parseAccessMode } from "../src/access-policy";
-import { applyWorldCommand, type WorldRuntime } from "../src/world-actions";
+import { applyWorldCommand, buildObservation, type WorldRuntime } from "../src/world-actions";
 import { DEFAULT_BUDGETS, cloneBudgets } from "../src/actions";
 import type { CommandEnvelope, PlayerPrincipal } from "../src/types";
 
@@ -58,6 +58,37 @@ function world(): WorldRuntime {
     unsettled: [],
   };
 }
+
+describe("structured MOVE access availability", () => {
+  it.each([
+    ["live EXIT DENY", "EXIT", "DENY", "*", 10, false],
+    ["live ROOM DENY", "ROOM", "DENY", "*", 10, false],
+    ["expired DENY", "EXIT", "DENY", "*", 9, true],
+    ["another player's DENY", "EXIT", "DENY", "player.other", 10, true],
+    ["unlisted ALLOW_ONLY", "EXIT", "ALLOW_ONLY", "player.other", 10, false],
+    ["listed ALLOW_ONLY", "EXIT", "ALLOW_ONLY", "player.walker", 10, true],
+  ] as const)("projects %s without revealing policy records", async (_name, scope, mode, applies_to, expires_cycle, available) => {
+    const w = world();
+    const p = principal("player.walker");
+    await run(w, p, "ENTER_WORLD");
+    w.cycle = 10;
+    w.players[p.player_id].budgets = cloneBudgets(DEFAULT_BUDGETS);
+    w.access_restrictions = [{ restriction_id: "private.policy", scope, mode, applies_to,
+      room_id: "room.hub", exit_id: scope === "EXIT" ? "east" : undefined, expires_cycle }];
+    const before = JSON.stringify(w);
+    const obs = buildObservation(w, p);
+    const move = obs.affordances?.find((a) => a.verb === "MOVE" && a.target_id === "east");
+    expect(move).toBeDefined();
+    expect(move?.available).toBe(available);
+    expect(obs.available_actions.includes("MOVE")).toBe(available);
+    expect(JSON.stringify(obs)).not.toContain("private.policy");
+    expect(JSON.stringify(obs)).not.toContain("player.other");
+    expect(JSON.stringify(w)).toBe(before);
+    const result = await run(w, p, "MOVE", { direction: "east" });
+    expect(result.ok).toBe(available);
+    if (!available) expect(result.error?.code).toBe("MOVE_REJECTED");
+  });
+});
 
 async function run(w: WorldRuntime, p: PlayerPrincipal, command: string, args: Record<string, unknown> = {}) {
   const envl: CommandEnvelope = {

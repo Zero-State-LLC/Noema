@@ -1180,7 +1180,17 @@ export function buildObservation(
     loreAttractors: w.lore_attractors,
     evidenceFragments: w.evidence_fragments,
   });
-  const affordances = rawAffordances.filter((a) => !isAdvisoryRuleDecisionAffordance(a));
+  const affordances = rawAffordances
+    .filter((a) => !isAdvisoryRuleDecisionAffordance(a))
+    .map((a) => {
+      // Keep visible routes discoverable, but use the executor's access decision
+      // for this Player. Never project policy records, parties or exceptions.
+      if (a.verb === "MOVE" && a.available &&
+          isAccessDenied(w, principal.player_id, room.room_id, a.target_id)) {
+        return { ...a, available: false, reason: "That route is restricted." };
+      }
+      return a;
+    });
   const available_actions = [
     ...new Set(
       affordances.filter((a) => a.available).map((a) => a.operation || a.verb),
