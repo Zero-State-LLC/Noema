@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { hallCrest } from "../src/watch-hall-crests.js";
 
-it.each(["civic","archive","vault"])("keeps the %s crest against the rear wall and clear of the lintel opening", kind => {
+it.each(["civic","archive","vault","relay"])("keeps the %s crest against the rear wall and clear of the lintel opening", kind => {
   const metal = [], glass = [];
   hallCrest(kind, metal, glass);
   expect(metal.length + glass.length).toBeLessThan(128);
@@ -20,7 +20,7 @@ it.each(["civic","archive","vault"])("keeps the %s crest against the rear wall a
 
 it("leaves the existing gallery instances untouched in every other district", () => {
   const metal = [[1]], glass = [[2]];
-  for (const kind of ["foundry","transit","relay","storage","generator","frontier","outer"]) hallCrest(kind,metal,glass);
+  for (const kind of ["foundry","transit","storage","generator","frontier","outer"]) hallCrest(kind,metal,glass);
   expect(metal).toEqual([[1]]);
   expect(glass).toEqual([[2]]);
 });

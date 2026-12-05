@@ -1,5 +1,6 @@
 // Permanent emblems on the rear lintel, independent of market and world state.
 export function hallCrest(kind, metal, glass) {
+  if (kind === "relay") return relayAerial(metal, glass);
   if (kind === "vault") return vaultLintel(metal, glass);
   if (kind !== "archive" && kind !== "civic") return;
   const archive = kind === "archive";
@@ -73,4 +74,32 @@ function vaultLintel(metal, glass) {
     beam(i*.36,4.94+h,.35,.09,brass,-6.4);
     glass.push([i*.36,4.96+h/2,-6.36,.12,h-.18,.06,0xffdb92]);
   }
+}
+
+// Fixed aerial behind the dish. The ceramic insulators are decorative,
+// independent of the connection state of the spectator or the relay.
+function relayAerial(metal, glass) {
+  const brass = 0xdda250, steel = 0x395560;
+  const bar = (x,y,w,h,color,angle=0) => metal.push([x,y,-6.59,w,h,.16,color,angle]);
+  bar(0,3.62,3.98,.28,steel);
+  bar(0,3.8,4.08,.09,brass);
+  for (const side of [-1,1]) {
+    bar(side*1.86,2.34,.21,2.68,steel);
+    bar(side*.49,5.52,.14,3.6,brass,side*.15);
+    for (let i=0;i<4;i++) {
+      const half = .76-i*.13;
+      bar(0,4.24+i*.78,Math.hypot(2*half,.78),.085,steel,side*Math.atan2(.78,2*half));
+    }
+  }
+  for (let tier=0;tier<3;tier++) {
+    const y=5.47+tier*.86, span=1.86-tier*.46;
+    bar(0,y,2*span,.12,brass);
+    for (const side of [-1,1]) {
+      const x=side*(span-.13);
+      bar(x,y+.13,.09,.44,steel);
+      for (const h of [.13,.27]) glass.push([x,y+h,-6.46,.21,.085,.1,0xaff5fa]);
+    }
+  }
+  bar(0,7.55,.12,.84,brass);
+  glass.push([0,8,-6.59,.23,.28,.2,0xffd28d]);
 }

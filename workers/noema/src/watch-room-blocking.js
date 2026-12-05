@@ -41,6 +41,7 @@ export function roomPositions(entities = [], furniture = [], room) {
     // Keep the first idle arrival in the aisle between the hoists, beyond the desk canopy.
     if (!target && room === "room.storage-district") choices.push([0.2, 0.8]);
     if (!target && room === "room.infrastructure-vault") choices.push([0.1, 0.55]);
+    if (!target && room === "room.relay-quarter") choices.push([1.4, -0.45], [-0.6, 0.45]);
     // Keep the idle position clear of the striped canopy in the west orbit.
     if (!target && room === "room.outer-works") choices.push([1.4, 0.45]);
     const spot = choices.find(free) || plaza.find(free) || plaza[taken.length % plaza.length];
