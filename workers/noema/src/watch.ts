@@ -1596,7 +1596,7 @@ export function watchHtml(opts?: { mode?: string }): string {
       const activity = r ? roomActivityItemsFor(state.last, r) : [];
       const ents = r && Array.isArray(r.entities) ? displayWorks(r.entities) : [];
       const traces = r && Array.isArray(r.traces) ? r.traces : [];
-      const unnamedCount = Math.max(0, Number(r && r.players_present || 0) - agents.length);
+      const unnamedCount = unnamedPlayers(r);
       const sig = JSON.stringify([
         state.activePlaceId,
         r ? (r.name || "") : "",

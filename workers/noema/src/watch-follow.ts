@@ -71,6 +71,12 @@ export function watchProgress(previous: any, data: any, now: number): any {
     unchanged: !!hasHead && data.cycle === previous.cycle && data.sequence === previous.sequence, uncertain: false };
 }
 
+// System residents have public occupants but never consume a Player slot.
+export function unnamedPlayers(room: any): number {
+  const labels = Array.isArray(room?.public_player_labels) ? room.public_player_labels : [];
+  return Math.max(0, Number(room?.players_present || 0) - new Set(labels).size);
+}
+
 export function watchFollowInlineSource(): string {
-  return [publicFollowModel, watchProgress].map((fn) => fn.toString()).join("\n");
+  return [publicFollowModel, watchProgress, unnamedPlayers].map((fn) => fn.toString()).join("\n");
 }

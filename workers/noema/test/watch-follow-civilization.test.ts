@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { publicFollowModel, watchProgress } from "../src/watch-follow";
+import { publicFollowModel, watchProgress, unnamedPlayers } from "../src/watch-follow";
 import { URL } from "node:url";
 import { readFileSync } from "node:fs";
 import { transformSync } from "esbuild";
@@ -66,6 +66,8 @@ it("follows a bound public system resident with no player census entry only on u
   const room = { room_id: "room.a", occupants: [occupant] };
   const agent = { ...occupant, active: true, public_activity: true, room_id: room.room_id };
   const data = { projection: "public", rooms: [room], agents: [agent] };
+  expect(unnamedPlayers({ ...room, players_present: 1 })).toBe(1);
+  expect(unnamedPlayers({ ...room, players_present: 1, public_player_labels: ["Rivet"] })).toBe(0);
   expect(publicFollowModel(data, "Rivet").roomId).toBe("room.a");
   for (const change of [
     { rooms: [{ ...room, occupants: [occupant, occupant] }] },

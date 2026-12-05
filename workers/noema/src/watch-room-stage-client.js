@@ -1,3 +1,4 @@
+import { unnamedPlayers } from "./watch-follow.ts";
 import { hallView } from "./watch-hall-view.js";
 import { hallCrest } from "./watch-hall-crests.js";
 import { freightPorch } from "./watch-freight.js";
@@ -3959,7 +3960,7 @@ function mount(frame, opts) {
       dynamicGroup.remove(prevRoot);
     }
     unnamedRigs = [];
-    const unnamed = Math.max(0, (room.players_present || 0) - activeHandles.length);
+    const unnamed = unnamedPlayers(room);
     for (let u = 0; u < Math.min(unnamed, 4); u++) {
       const sp = reserve(null, null);
       const rig = buildAutomatonRig("", false);
