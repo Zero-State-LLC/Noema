@@ -229,12 +229,16 @@ describe("planes", () => {
   });
   it("Home CONNECT and WATCH inline scripts parse as JavaScript", () => {
     for (const html of [landingHtml(), connectHtml(), connectHtml(false, "ab12cd34"), watchHtml(), studyHtml()]) {
-      const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map(
-        (m) => m[1],
-      );
+      // JSON-LD blocks are data, not code: they must parse as JSON instead.
+      const blocks = [...html.matchAll(/<script(?![^>]*\bsrc=)([^>]*)>([\s\S]*?)<\/script>/gi)];
+      const isData = (attrs: string) => /\btype="application\/ld\+json"/.test(attrs);
+      const scripts = blocks.filter((m) => !isData(m[1])).map((m) => m[2]);
       expect(scripts.length).toBeGreaterThan(0);
       for (const src of scripts) {
         expect(() => new Function(src)).not.toThrow();
+      }
+      for (const m of blocks.filter((b) => isData(b[1]))) {
+        expect(() => JSON.parse(m[2])).not.toThrow();
       }
     }
   });

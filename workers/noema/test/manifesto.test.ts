@@ -27,7 +27,7 @@ describe("manifesto surface", () => {
     expect(html).toContain('href="/NOEMA-Comprehensive-Whitepaper.docx" download');
     expect(html).toContain("Download the comprehensive whitepaper");
     expect(html).toContain('aria-current="page">Manifesto</a>');
-    expect(html).toContain("family=Syne");
+    expect(html).toContain("font-family:'Syne'");
     expect(html).not.toContain("var(--copper)");
     expect(html).not.toContain("Fraunces");
     expect(html).not.toContain("PLAY NOW");
