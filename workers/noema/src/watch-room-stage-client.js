@@ -1,9 +1,11 @@
+import { hoodBounce } from "./watch-hood-bounce.js";
 import { dispatchApron, rimHeight, serviceGalleries } from "./watch-room-foundations.js";
 import { plantRepairBoot, repairContact, repairLens, repairView, reach } from "./watch-repair-contact.js";
 import { clipForEvent, currentResidents, districtAsset, propForClip, residentAsset, roomEventCursor } from "./watch-asset-contract.js";
 import { assetSlots } from "./watch-asset-slots.js";
 import { coveredByControls, crossesLabel, crossesStem, residentStem } from "./watch-room-leaders.js";
 import { craneTruss, gateApproach, markerHeight } from "./watch-edge-architecture.js";
+import { storageTransfer } from "./watch-storage-transfer.js";
 import { movePulse, replayClock } from "./watch-room-replay.js";
 import { idleFollowOffset, arrivalPose, authoredStation, boardingSpot, gateWaypoint, gateHeight, blocksFollowView, roomPositions } from "./watch-room-blocking.js";
 /**
@@ -928,7 +930,7 @@ function mount(frame, opts) {
   // Low cutaway rails leave the foreground readable from the isometric camera.
   // Only disclosed exits get an opening on a cutaway edge.
   function dressBalcony(parent, tint, exits, kind) {
-    const metal = [], glass = [];
+    const metal = kind === "storage" ? storageTransfer() : [], glass = [];
     const iron = 0x344052, brass = 0xe2a75b, bronze = 0x965629;
     for (const east of [false, true]) {
       const edge = (east ? ROOM_W : ROOM_D) / 2 - 0.19;
@@ -3750,6 +3752,8 @@ function mount(frame, opts) {
         st.pendingAction = { event: nextAct, clip: clipForEvent(nextAct) };
       }
       assetModels.set(st.root, modelUrl, visual => {
+        st.hood?.dispose();
+        st.hood = null;
         st.rig.bodyGroup.visible = !visual;
         st.rig.mechanicalFrame.visible = !visual;
         st.surveyPose = null;
@@ -3765,6 +3769,9 @@ function mount(frame, opts) {
           node.castShadow = true;
           node.receiveShadow = true;
           node.userData.agentHandle = handle;
+          if (residentId === "vellum" && node.isSkinnedMesh && !st.hood) {
+            st.hood = hoodBounce(node, () => followHandle === handle && !st.targetEnt);
+          }
         });
         // Take the first frame immediately so reduced-motion views render the resting pose.
         visual.play("idle");

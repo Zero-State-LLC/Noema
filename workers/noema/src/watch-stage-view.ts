@@ -759,6 +759,18 @@ body.is-room-open{overflow:hidden}
   .room-bar:has(.room-follow-chip[hidden]):has(.room-follow-move[hidden]) .room-bar-center{display:contents}
   .room-bar-right{grid-area:commands;gap:.15rem}
   .room-bar-right .room-ctrl-btn{padding-inline:.4rem}
+  /* Keep both commands on one row. Long identities can use the height
+     of their touch target without pushing Activity onto a separate line. */
+  .room-bar-right:has(.room-follow-chip:not([hidden])){
+    display:grid;grid-template-columns:minmax(0,1fr) auto auto;
+  }
+  .room-bar-right .room-follow-chip{
+    min-width:0;white-space:normal;overflow-wrap:anywhere;text-wrap:balance;
+    line-height:1.2;padding-inline:.25rem;
+  }
+  .room-bar-right .room-follow-move{
+    grid-column:1/-1;max-width:100%;white-space:normal;overflow-wrap:anywhere;
+  }
   .room-title{grid-area:title}
   .room-bands{grid-area:bands;max-width:100%;padding-bottom:.3rem}
   .room-exits{grid-area:exits}
