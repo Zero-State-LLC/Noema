@@ -1,3 +1,4 @@
+import { workstationLight } from "./watch-workstation-light.js";
 import { idleGlance } from "./watch-idle-glance.js";
 import { workshopArcade } from "./watch-workshop-arcade.js";
 import { roomResolution } from "./watch-room-resolution.js";
@@ -4720,6 +4721,19 @@ function mount(frame, opts) {
         hearth.position.set(0, 3.15, -3.1);
         baseHearthInt += 6.2;
         hearth.intensity = baseHearthInt;
+      }
+      const pools = workstationLight(theme.kind);
+      if (pools) {
+        const { task, bounce, fill, sun: daylight } = pools;
+        sun.intensity = daylight;
+        rim.intensity = 1.52;
+        hearth.position.set(task[0], task[1], task[2]);
+        baseHearthInt += task[3];
+        hearth.intensity = baseHearthInt;
+        coveBounce.position.set(bounce[0], bounce[1], bounce[2]);
+        coveBounce.intensity = bounce[3];
+        fillLight.position.set(fill[0], fill[1], fill[2]);
+        fillLight.intensity = fill[3];
       }
       const fallbackShell = new Group();
       roomGroup.add(fallbackShell);
