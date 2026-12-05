@@ -62,27 +62,24 @@ describe("HTML CSP admits fonts and stylesheets from this origin only", () => {
     expect(directive(csp, "default-src")).toBe("default-src 'self'");
     // The font and style directives carry no wildcard, and no third-party
     // image origin is admitted. connect-src
-    // keeps its pre-existing localhost port wildcards for dev, plus the
-    // GA4 collect hosts.
+    // keeps its pre-existing localhost port wildcards for dev; Google
+    // Analytics was removed in 2026-12, so no collect host is admitted.
     expect(directive(csp, "style-src")).not.toContain("*");
     expect(directive(csp, "font-src")).not.toContain("*");
-    // Third-party script origins: the zone-injected Cloudflare Web Analytics
-    // beacon, and Google's gtag (exact host, no wildcard, no unsafe-eval).
+    // The only third-party script origin is the zone-injected Cloudflare Web
+    // Analytics beacon (exact host, no wildcard, no unsafe-eval).
     expect(directive(csp, "script-src").split(/\s+/).filter((s) => s.startsWith("https://"))).toEqual([
       "https://static.cloudflareinsights.com",
-      "https://www.googletagmanager.com",
     ]);
     expect(directive(csp, "script-src")).not.toContain("*");
     // Pin the complete WATCH directive. The mesh decoder needs WebAssembly,
     // while the separate JavaScript 'unsafe-eval' permission stays forbidden.
     expect(directive(csp, "script-src").split(/\s+/)).toEqual([
       "script-src", "'self'", "'wasm-unsafe-eval'", "'unsafe-inline'",
-      "https://static.cloudflareinsights.com", "https://www.googletagmanager.com",
+      "https://static.cloudflareinsights.com",
     ]);
     expect(directive(csp, "img-src")).not.toContain("https://");
-    expect(directive(csp, "connect-src")).toContain("https://*.google-analytics.com");
-    expect(directive(csp, "connect-src")).toContain("https://*.analytics.google.com");
-    expect(directive(csp, "connect-src")).toContain("https://*.googletagmanager.com");
+    expect(directive(csp, "connect-src")).not.toMatch(/google-analytics\.com|analytics\.google\.com|googletagmanager\.com/);
   });
 
   it("applies to every HTML surface, not just /watch", async () => {

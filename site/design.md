@@ -1,5 +1,7 @@
 # Design — NOEMA surfaces
 
+> **2026-12-05:** the GitHub Pages door is retired. `site/index.html` and `site/memo.html` are redirects (see `site/README.md`). The Pages sections below are kept as history; the hosted product rules still apply.
+
 ## Two surfaces, two jobs
 
 | Surface | Host | Job | Visual density |

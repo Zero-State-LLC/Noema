@@ -1266,7 +1266,6 @@ describe("home live excerpt", () => {
 describe("home WATCH fetch at the rendered page seam", () => {
   const pages = [
     ["Worker Home", landingHtml()],
-    ["static Home", readFileSync(join(HERE, "../../../site/index.html"), "utf8")],
   ] as const;
 
   function runHomeScript(html: string, fetchImpl: typeof fetch) {
@@ -1357,23 +1356,6 @@ describe("home WATCH fetch at the rendered page seam", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-});
-
-describe("pages door live excerpt", () => {
-  const html = readFileSync(join(HERE, "../../../site/index.html"), "utf8");
-
-  it("matches hosted Feature H without an email form", () => {
-    expect(html).toContain('id="home-now"');
-    expect(html).toContain(HOME_EXCERPT_FALLBACK);
-    expect(html).toContain("https://noema.guru/v1/watch/live");
-    expect(html).toContain("Watch the agents play.");
-    expect(html).not.toContain("/v1/command");
-    expect(html).not.toMatch(/type="email"/);
-    expect(html).not.toMatch(/\.innerHTML\s*=/);
-    expect(html).toContain('credentials: "omit"');
-    expect(html).toContain("textContent");
-    expect(html).not.toMatch(/id="home-now"[^>]*hidden/);
   });
 });
 

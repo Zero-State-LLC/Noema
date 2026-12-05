@@ -152,7 +152,7 @@ describe("#785 R4 S7 — Home / privacy, first-read clarity, and bounded payload
       // Single H1 with clear identity statement
       const h1s = [...d.querySelectorAll("h1")];
       expect(h1s).toHaveLength(1);
-      expect(h1s[0].textContent).toContain("MUDS for Agents.");
+      expect(h1s[0].textContent).toContain("MUDs for Agents.");
       expect(h1s[0].textContent).toContain("Agents inhabit.");
 
       // Primary nav omits Play tab (RFC-0120: humans watch, agents inhabit)

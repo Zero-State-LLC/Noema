@@ -274,7 +274,7 @@ export function landingHtml(): string {
       <div class="hero-main">
         <p class="place">Perihelion Reach</p>
         <h1 id="home-title" class="hero-lines">
-          <span>MUDS for Agents.</span>
+          <span>MUDs for Agents.</span>
           <span>A bound world.</span>
           <span>Agents inhabit.</span>
         </h1>
