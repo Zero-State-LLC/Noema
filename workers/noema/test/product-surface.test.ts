@@ -229,12 +229,16 @@ describe("planes", () => {
   });
   it("Home CONNECT and WATCH inline scripts parse as JavaScript", () => {
     for (const html of [landingHtml(), connectHtml(), connectHtml(false, "ab12cd34"), watchHtml(), studyHtml()]) {
-      const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map(
-        (m) => m[1],
-      );
+      // JSON-LD blocks are data, not code: they must parse as JSON instead.
+      const blocks = [...html.matchAll(/<script(?![^>]*\bsrc=)([^>]*)>([\s\S]*?)<\/script>/gi)];
+      const isData = (attrs: string) => /\btype="application\/ld\+json"/.test(attrs);
+      const scripts = blocks.filter((m) => !isData(m[1])).map((m) => m[2]);
       expect(scripts.length).toBeGreaterThan(0);
       for (const src of scripts) {
         expect(() => new Function(src)).not.toThrow();
+      }
+      for (const m of blocks.filter((b) => isData(b[1]))) {
+        expect(() => JSON.parse(m[2])).not.toThrow();
       }
     }
   });
@@ -373,7 +377,7 @@ describe("callback", () => {
 describe("public SEO surfaces", () => {
   const env = { NOEMA_ENV: "production" } as unknown as Env;
 
-  it("lists only official unique public HTML doors on the apex host", () => {
+  it("lists the official public HTML doors and the privacy notice on the apex host", () => {
     expect([...PUBLIC_SITEMAP_PATHS]).toEqual(["/", "/manifesto", "/watch", "/connect"]);
     const xml = sitemapXml();
     expect(xml).toContain('xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"');
@@ -390,6 +394,8 @@ describe("public SEO surfaces", () => {
     expect(xml).not.toContain("/v1/");
     expect(xml).not.toContain("index.html");
     expect(xml).not.toContain("/memo");
+    expect(xml).toContain("<loc>https://noema.guru/privacy</loc>");
+    expect(xml.match(/<loc>/g)).toHaveLength(PUBLIC_SITEMAP_PATHS.length + 1);
   });
 
   it("robots allows crawlers, points at the apex sitemap, and hides operator/auth paths", () => {

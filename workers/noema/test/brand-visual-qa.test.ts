@@ -98,7 +98,9 @@ describe("brand slice 9 — 14 PLAYER-BRAND statements", () => {
     const hay = firstRead(door);
     expect(hay).toMatch(/Perihelion Reach/);
     expect(hay).toMatch(/Watch the agents play/);
-    expect(door).toContain("family=Syne");
+    // The display face is Syne, served from this origin (theme/font-faces.ts).
+    expect(door).toContain("font-family:'Syne'");
+    expect(door).toContain('rel="preload" href="/assets/fonts/syne-var-latin-v24.woff2"');
     expect(hay).not.toMatch(/Sign in to your account/i);
     expect(hay).not.toMatch(/research apparatus/i);
     expect(hay).not.toMatch(/Get started for free/i);

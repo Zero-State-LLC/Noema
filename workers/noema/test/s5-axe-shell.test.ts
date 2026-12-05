@@ -5,7 +5,11 @@
 import { JSDOM } from "jsdom";
 import axe from "axe-core";
 import { describe, expect, it } from "vitest";
+import { connectHtml } from "../src/connect";
 import { landingHtml } from "../src/landing";
+import { manifestoHtml } from "../src/manifesto";
+import { privacyHtml } from "../src/privacy";
+import { studyHtml } from "../src/study";
 import { watchHtml } from "../src/watch";
 
 const DISABLED = ["color-contrast", "color-contrast-enhanced"];
@@ -39,4 +43,16 @@ describe("#783 axe shell", () => {
   it("Home shell has no serious or critical axe violations aside from unmeasured contrast", async () => {
     expect(await seriousViolations(landingHtml())).toEqual([]);
   });
+
+  // S0: the other public pages. Contrast is measured in a real browser (docs/redesign/evidence).
+  for (const [name, render] of [
+    ["Manifesto", () => manifestoHtml()],
+    ["Connect", () => connectHtml()],
+    ["Study", () => studyHtml()],
+    ["Privacy", () => privacyHtml()],
+  ] as const) {
+    it(`${name} has no serious or critical axe violations aside from unmeasured contrast`, async () => {
+      expect(await seriousViolations(render())).toEqual([]);
+    });
+  }
 });

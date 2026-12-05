@@ -9,7 +9,7 @@
 
 import { productShell, SURFACE_CSS } from "./shell";
 
-export const PRIVACY_EFFECTIVE_DATE = "2026-11-11";
+export const PRIVACY_EFFECTIVE_DATE = "2026-12-05";
 export const PARENT_PRIVACY_URL = "https://zer0state.com/privacy.html";
 
 const EXTRA = `
@@ -41,7 +41,7 @@ export function privacyHtml(): string {
     <ul>
       <li>You can read Home, Manifesto, Watch, Study and Connect without an account.</li>
       <li>The NOEMA service itself does not set first-party application cookies; on public noema.guru pages, Google Analytics (gtag) may set analytics cookies as described below.</li>
-      <li>Pages load their typefaces from Google Fonts (<code>fonts.googleapis.com</code> and <code>fonts.gstatic.com</code>), so your browser contacts Google when a page loads.</li>
+      <li>Typefaces are served from noema.guru itself; loading a page does not contact a font service.</li>
     </ul>
 
     <h2>Analytics</h2>

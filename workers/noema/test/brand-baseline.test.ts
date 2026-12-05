@@ -178,8 +178,9 @@ describe("brand slice 1 — player tokens", () => {
   it("player HTML has semantic tokens and no copper/Fraunces", () => {
     for (const html of [landingHtml(), watchHtml(), connectHtml(), studyHtml()]) {
       expect(html).toContain("--color-surface-world");
-      expect(html).toContain("IBM+Plex+Sans");
-      expect(html).toContain("family=Syne");
+      // Plex Sans and Syne are served from this origin (theme/font-faces.ts).
+      expect(html).toContain("font-family:'IBM Plex Sans'");
+      expect(html).toContain("font-family:'Syne'");
       expect(html).not.toContain("var(--copper)");
       expect(html).not.toContain("Fraunces");
       expect(html).not.toContain("Source Sans 3");

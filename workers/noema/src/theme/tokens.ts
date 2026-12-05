@@ -4,6 +4,8 @@
  * Presentation only. Do not invent world indices here.
  */
 
+import { FONT_FACE_CSS, FONT_PRELOADS } from "./font-faces";
+
 export const TOKEN = {
   surfaceWorld: "#0E1114",
   surfacePanel: "#161B20",
@@ -23,12 +25,16 @@ export const TOKEN = {
   borderSubtle: "#2A333C",
 } as const;
 
-export const FONT_HREF =
-  "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Syne:wght@500;600;700;800&display=swap";
-
-export const FONT_LINKS = `<link rel="preconnect" href="https://fonts.googleapis.com"/>
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
-<link href="${FONT_HREF}" rel="stylesheet"/>`;
+/**
+ * Typefaces are served from this origin (public/assets/fonts/), not Google
+ * Fonts: no third-party request, no render-blocking stylesheet. The @font-face
+ * rules ride in an inline <style>; the two Latin faces every page paints first
+ * are preloaded (fonts are fetched in CORS mode, hence crossorigin).
+ */
+export const FONT_LINKS = `${FONT_PRELOADS.map(
+  (href) => `<link rel="preload" href="${href}" as="font" type="font/woff2" crossorigin/>`,
+).join("\n")}
+<style>${FONT_FACE_CSS}</style>`;
 
 /** :root custom properties. No legacy --copper. */
 export const TOKEN_CSS = `:root{

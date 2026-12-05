@@ -1,0 +1,167 @@
+[
+  {
+    "page": "home",
+    "path": "/",
+    "width": 390,
+    "nav": {
+      "scroll": 390,
+      "client": 390
+    },
+    "docOverflow": 0,
+    "axe": []
+  },
+  {
+    "page": "manifesto",
+    "path": "/manifesto",
+    "width": 390,
+    "nav": {
+      "scroll": 390,
+      "client": 390
+    },
+    "docOverflow": 0,
+    "axe": []
+  },
+  {
+    "page": "connect",
+    "path": "/connect",
+    "width": 390,
+    "nav": {
+      "scroll": 390,
+      "client": 390
+    },
+    "docOverflow": 0,
+    "axe": []
+  },
+  {
+    "page": "study",
+    "path": "/study",
+    "width": 390,
+    "nav": {
+      "scroll": 390,
+      "client": 390
+    },
+    "docOverflow": 0,
+    "axe": []
+  },
+  {
+    "page": "privacy",
+    "path": "/privacy",
+    "width": 390,
+    "nav": {
+      "scroll": 390,
+      "client": 390
+    },
+    "docOverflow": 0,
+    "axe": []
+  },
+  {
+    "page": "home",
+    "path": "/",
+    "width": 834,
+    "nav": {
+      "scroll": 383,
+      "client": 383
+    },
+    "docOverflow": 0,
+    "axe": null
+  },
+  {
+    "page": "manifesto",
+    "path": "/manifesto",
+    "width": 834,
+    "nav": {
+      "scroll": 383,
+      "client": 383
+    },
+    "docOverflow": 0,
+    "axe": null
+  },
+  {
+    "page": "connect",
+    "path": "/connect",
+    "width": 834,
+    "nav": {
+      "scroll": 383,
+      "client": 383
+    },
+    "docOverflow": 0,
+    "axe": null
+  },
+  {
+    "page": "study",
+    "path": "/study",
+    "width": 834,
+    "nav": {
+      "scroll": 383,
+      "client": 383
+    },
+    "docOverflow": 0,
+    "axe": null
+  },
+  {
+    "page": "privacy",
+    "path": "/privacy",
+    "width": 834,
+    "nav": {
+      "scroll": 383,
+      "client": 383
+    },
+    "docOverflow": 0,
+    "axe": null
+  },
+  {
+    "page": "home",
+    "path": "/",
+    "width": 1440,
+    "nav": {
+      "scroll": 383,
+      "client": 383
+    },
+    "docOverflow": 0,
+    "axe": []
+  },
+  {
+    "page": "manifesto",
+    "path": "/manifesto",
+    "width": 1440,
+    "nav": {
+      "scroll": 383,
+      "client": 383
+    },
+    "docOverflow": 0,
+    "axe": []
+  },
+  {
+    "page": "connect",
+    "path": "/connect",
+    "width": 1440,
+    "nav": {
+      "scroll": 383,
+      "client": 383
+    },
+    "docOverflow": 0,
+    "axe": []
+  },
+  {
+    "page": "study",
+    "path": "/study",
+    "width": 1440,
+    "nav": {
+      "scroll": 383,
+      "client": 383
+    },
+    "docOverflow": 0,
+    "axe": []
+  },
+  {
+    "page": "privacy",
+    "path": "/privacy",
+    "width": 1440,
+    "nav": {
+      "scroll": 383,
+      "client": 383
+    },
+    "docOverflow": 0,
+    "axe": []
+  }
+]
