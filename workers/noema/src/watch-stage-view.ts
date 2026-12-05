@@ -753,7 +753,7 @@ body.is-room-open{overflow:hidden}
   .room-bar:has(.room-follow-chip[hidden]):has(.room-follow-move[hidden]){
     display:grid;grid-template-columns:minmax(0,1fr) auto;
     grid-template-areas:"place place" "title commands" "bands bands" "exits exits";
-    row-gap:0;
+    row-gap:.3rem;
   }
   .room-bar-left{grid-area:place}
   .room-bar:has(.room-follow-chip[hidden]):has(.room-follow-move[hidden]) .room-bar-center{display:contents}
