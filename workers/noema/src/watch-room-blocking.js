@@ -40,6 +40,8 @@ export function roomPositions(entities = [], furniture = [], room) {
     if (!target && room === "room.civic-exchange") choices.push([0, 0.65]);
     // Keep the first idle arrival in the aisle between the hoists, beyond the desk canopy.
     if (!target && room === "room.storage-district") choices.push([0.2, 0.8]);
+    // Keep the idle position clear of the striped canopy in the west orbit.
+    if (!target && room === "room.outer-works") choices.push([0.3, 0.8]);
     const spot = choices.find(free) || plaza.find(free) || plaza[taken.length % plaza.length];
     taken.push(spot);
     return spot;

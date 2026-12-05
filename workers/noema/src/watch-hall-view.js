@@ -5,6 +5,11 @@ const liftDegrees = new Map([
   ["room.civic-exchange", 30],
   ["room.relay-quarter", 36],
   ["room.generator-hall", 24],
+  ["room.foundry-corridor", 42],
+  ["room.outer-works", 24],
+  ["room.frontier-gate", 14],
+  ["room.storage-district", 30],
+  ["room.infrastructure-vault", 38],
 ]);
 
 export function hallView(eye, target, room, out) {
