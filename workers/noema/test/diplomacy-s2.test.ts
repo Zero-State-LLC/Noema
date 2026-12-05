@@ -7,7 +7,7 @@ import {
   parseAgreementType,
 } from "../src/diplomacy";
 import { scoreContest } from "../src/contest";
-import { applyWorldCommand, type WorldRuntime } from "../src/world-actions";
+import { applyWorldCommand, buildObservation, type WorldRuntime } from "../src/world-actions";
 import type { CommandEnvelope, PlayerPrincipal } from "../src/types";
 
 function principal(id: string): PlayerPrincipal {
@@ -144,6 +144,8 @@ describe("Diplomacy S2 live effects", () => {
         expires_cycle: 99,
       },
     ];
+    expect(buildObservation(w, a).affordances?.find((offer) => offer.verb === "MOVE" && offer.target_id === "east")?.available).toBe(true);
+    expect(buildObservation(w, c).affordances?.find((offer) => offer.verb === "MOVE" && offer.target_id === "east")?.available).toBe(false);
     expect((await run(w, a, "MOVE", { direction: "east" })).ok).toBe(true);
     expect((await run(w, c, "MOVE", { direction: "east" })).ok).toBe(false);
   });

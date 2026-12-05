@@ -1,3 +1,29 @@
+# Approved HTTP recovery expectation correction
+
+Owner instructed continuation after the exact #1101 correction request. HTTP recovery with unavailable authoritative head must return SETTLEMENT_RESYNC; raw SQL still must report DUPLICATE_EVENT_CONFLICT. Changed only that HTTP expectation, retaining replay equality, held acknowledgement, RPC count, revision, ledger/payment checks and all deadlines. Prior bbe707b5 full Worker CI passed3913tests with3skips plus81journeychecks; SQL51checks passed. Monitor new exact-head CI before landing. No production deployment or live movement acceptance.
+
+# WATCH release audit checkpoint — 2026-12-05
+
+## Structured MOVE access alignment
+
+Live-canary diagnosis exposed a second issue beyond Orin menu starvation: raw MOVE affordability was advertised as available even when the same Player's command was deterministically access-denied. Synthetic EXIT DENY, ROOM DENY and unlisted ALLOW_ONLY cases reproduced the false availability; expiry, other-player DENY and listed ALLOW_ONLY controls passed before the repair. buildObservation now keeps the visible route but uses the executor's existing isAccessDenied check to mark affordable denied moves unavailable with the already-observable generic refusal. No policy records, party identities, hidden routes or exception details are added. Energy refusal precedence and execution policy remain unchanged.
+
+Authority: Noema-Specs #505 at116667d5ef9953e4744693c16b1b2556007a0d55, docs/AGENT-PLAY.md and docs/PLAYER-ACTION-MAP.md: contextual Player-visible preconditions, shared canonical rules, no hidden-state disclosure. Existing contextual help already filters executor-denied routes. Keep raw deriveAffordances as affordability input; do not create another policy engine.
+
+Validation: focused red run3failed/3passed as expected; after repair62tests across access-policy-s0, diplomacy-s2, contextual-help-nonmutation and discovery-baseline-dictionary passed. Additional ACCESS-agreement projection assertion checks admitted party vs blocked nonparty. Typecheck result and final commit recorded in the release evidence directory. No live deployment or successful live MOVE claim. WATCH's separate twice-timeout lane remains held; this testing did not include those files.
+
+Candidate base: #1099 `e25470e0a0747bd4704ab3a573d3038c1a6210fc`. Production visual review used Worker `956cfa78-e9b5-445d-ae06-9fa4100fe90a`, Brave158.1.100.59 on macOS. Native app captures were inspected; pixel dimensions, CSS viewport and device pixel ratio still need an exact recorded measurement. Screenshots are in the session, not yet exported as durable matched before/after files. No independent scores or device performance claim.
+
+Observed in the running product: Follow selected Perigee, Enter site opened Civic Exchange, the resident portrait and foot ring were visible, and activity distinguished WAIT from INSPECT. Frontier Gate rendered both north exits with separate destinations, open sight lines and an unobstructed default skyline. No residents were present at Frontier, so resident/approach collision is unverified. The first-time page showed a six-resident map beside a separate zero public Player census; this distinction needs clarity review, not a world-count rewrite.
+
+Actual defect: after the spectator navigated from Civic Exchange to Frontier Gate, the return-to-resident cue claimed “Perigee-Surveyor moved to Civic Exchange,” though the resident had not moved. Local change uses “is in” and an accessible location-oriented label. Existing DOM expectation updated for the intended wording; event-driven movement and topology are unchanged. Do not infer movement from a difference between spectator view and resident location.
+
+Before this copy change, stage bundles rebuilt byte-identically, TypeScript passed,57models/44bindings/24exit anchors passed asset audit with0errors/0stale records, and all5negative cases passed. No authoring packs supplied (sourceMatched0), so source/rights gates remain open. WATCH suite663passed/2skipped/3timeouts; one-worker retry9passed/same3timeouts. User clearance is pending under the twice-failed working contract; do not retry the held timeout tests until cleared. Post-change validation and matched captures remain pending.
+
+Release still requires the full production matrix (160district judgments plus9experience scores, each threshold unchanged), desktop/mobile and reduced-motion checks, all room transitions, resident recognition/contact/camera checks, text/stale/accessibility checks, recordings, physical-device and rights evidence. Do not deploy this checkpoint.
+
+---
+
 # Next
 
 ## Offline PSR-2, PSR-1 Candidate Packet & v0.7 LEARN Spine Landed — Machine Handoff (2026-12-02 14:55Z)

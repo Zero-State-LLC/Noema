@@ -2,7 +2,7 @@
 import worker from '../src/index';
 import { NoemaWorldDO } from '../src/world-do';
 import { applyWorldCommand } from '../src/world-actions';
-import { fixtureWorld, WORLD } from '../test/agent-http-do-fixture';
+import { fixtureWorld, WORLD } from '../test/agent-http-world-fixture';
 
 export class SettlementOutcomeFixtureDO {
   private actual: NoemaWorldDO;

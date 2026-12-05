@@ -204,7 +204,7 @@ async function scenario(pg, script, mode, repair) {
       assert.equal(rpc.length, reject ? 2 : 1, 'pending duplicate must not dispatch another settlement RPC');
       assert.equal(rpc.length, rpcWhileHeld);
       if (reject) {
-        assert.equal(original.error?.code, 'DUPLICATE_EVENT_CONFLICT');
+        assert.equal(original.error?.code, 'SETTLEMENT_RESYNC');
         assert.equal(rpc[0].response.message, 'DUPLICATE_EVENT_CONFLICT');
         assert.ok(unavailableHeadReads > 0, 'rejection resync encounters the unavailable head');
       } else {
