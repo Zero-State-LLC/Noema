@@ -25,7 +25,35 @@ export function dressFrontierRoad(parent, exits) {
   }
   const north = new Set(exits.filter(e => e.direction === "north").map(e => e.to_room_id));
   for (const id of north) {
-    if (!frontierLane(id, 0)) continue;
+    const arch = frontierLane(id, 0);
+    if (!arch) continue;
+    // Enamel and brass set into the approach. Keep both lanes in the road
+    // batch and below the resident marker. Local north is negative Z.
+    const enamel = id === "room.transit-ring" ? 0x125362 : 0x803a28;
+    const gold = 0xe8ae60, ivory = 0xffdf9b;
+    function strip(x1,z1,x2,z2,width,tint,y=.043) {
+      const k = width / (2*Math.hypot(x2-x1,z2-z1));
+      const dx = (z2-z1)*k, dz = (x1-x2)*k;
+      const point = (x,z,side) => [arch[0]+x+side*dx,y,z+side*dz];
+      quad(point(x1,z1,1),point(x2,z2,1),point(x2,z2,-1),point(x1,z1,-1),tint);
+    }
+    strip(0,-5.7,0,2.3,1.64,enamel,.028);
+    for (const side of [-1,1]) {
+      strip(side*.8,-5.7,side*.8,2.3,.085,gold);
+      strip(side*.66,-5.7,side*.66,2.3,.035,gold);
+      for (const z of [-4.55,-2.9,-1.25]) {
+        strip(0,z,side*.35,z+.32,.11,ivory);
+      }
+      strip(side*.8,2.3,0,2.3,.085,gold);
+      strip(0,.02,side*.49,.72,.09,gold);
+      strip(side*.49,.72,0,1.42,.09,gold);
+    }
+    if (id === "room.transit-ring") {
+      for (const x of [-.105,.105]) strip(x,.42,x,1.02,.09,ivory);
+    } else {
+      strip(0,.33,0,1.11,.1,ivory);
+      strip(-.29,.72,.29,.72,.1,ivory);
+    }
     // Section coordinates run from the ravine wall, over the coping and twin
     // wheel tracks, to the opposite wall. Shared sections seal every bend.
     let previous;

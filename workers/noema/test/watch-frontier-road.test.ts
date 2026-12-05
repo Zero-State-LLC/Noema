@@ -36,3 +36,23 @@ it("draws only advertised approaches and never adds selection targets", () => {
   mesh.geometry.dispose();
   mesh.material.dispose();
 });
+
+it.each(north)("keeps the $to_room_id approach under its own arch and below the resident marker", exit => {
+  const group = new Group();
+  dressFrontierRoad(group, [exit, exit]);
+  const mesh = group.children[0];
+  const positions = mesh.geometry.attributes.position;
+  const center = frontierLane(exit.to_room_id, 0)![0];
+  const deck = [];
+  for (let i = 0; i < positions.count; i++) {
+    if (positions.getZ(i) <= -6.57) continue;
+    deck.push(positions.getZ(i));
+    expect(Math.abs(positions.getX(i) - center)).toBeLessThan(.9);
+    expect(positions.getY(i)).toBeGreaterThan(0);
+    expect(positions.getY(i)).toBeLessThan(.065);
+  }
+  expect(Math.min(...deck)).toBeCloseTo(-5.7);
+  expect(Math.max(...deck)).toBeGreaterThan(2);
+  mesh.geometry.dispose();
+  mesh.material.dispose();
+});
