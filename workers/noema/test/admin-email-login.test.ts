@@ -621,7 +621,9 @@ describe("admin login HTML", () => {
     expect(html).not.toMatch(/li\.innerHTML\s*=\s*"<strong>"\s*\+\s*label/);
     expect(html).toMatch(/strong\.textContent\s*=\s*strongText/);
     expect(html).toMatch(/pairLi\(m\.message,\s*m\.level\)/);
-    expect(html).toMatch(/pairLi\(label,\s*note\)/);
+    expect(html).toContain('pairLi(label, row.player_id, "actor")');
+    expect(html).toContain("details.textContent = presence");
+    expect(html).toContain("status.textContent = (isPublic");
   });
 
   it("escapes genesis preview fields before assigning innerHTML", () => {

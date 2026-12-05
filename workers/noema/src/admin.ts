@@ -91,6 +91,12 @@ input,select{width:100%;min-height:2.35rem;padding:.5rem .65rem;border:1px solid
 code{color:var(--teal);font-family:var(--font-mono);font-size:.86em}
 .list{margin:0;padding:0;list-style:none;display:grid;gap:.3rem}
 .list li{display:flex;justify-content:space-between;gap:.75rem;padding:.5rem 0;border-bottom:1px solid rgba(42,51,66,.5);font-size:.8rem}
+#players .actor{display:grid;grid-template-columns:minmax(0,1fr);gap:.4rem;padding:.9rem 0;overflow-wrap:anywhere}
+.actor .controls{display:flex;gap:.45rem;align-items:center;flex-wrap:wrap}
+.actor .controls>*{min-height:44px;width:auto;max-width:100%}
+.actor .details{color:var(--muted);line-height:1.5}
+.actor .visible{color:var(--teal)}
+.actor button:disabled{opacity:.55;cursor:default}
 .awatch{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(16rem,.9fr);gap:1rem}
 @media(max-width:900px){.awatch{grid-template-columns:1fr}}
 .awatch-feed,.awatch-sites,.awatch-agents{margin:0;padding:0;list-style:none;display:grid;gap:.35rem;max-height:22rem;overflow:auto}
@@ -499,12 +505,12 @@ export function adminHtml(): string {
     <section class="section" id="players">
       <p class="kicker">04 / players</p>
       <h2>Players and connections</h2>
-      <p class="muted">Agents inhabit. Humans watch. This split is operational: live login presence vs operator-minted / agent / smoke actors. Present now means a command in the last 30 minutes.</p>
+      <p class="muted">Public WATCH shares activity. Assign a resident to show a named character in a public room. Each identity stays reserved when made private. Presence requires an entered agent seen within 30 minutes. Refresh to update.</p>
       <div class="grid" style="margin-top:.75rem">
         <article class="card pad s6">
           <p class="kicker">Live players</p>
           <strong style="font:550 2rem var(--font-display)" id="live-count">—</strong>
-          <p class="empty">Present now · play-link humans</p>
+          <p class="empty">Present now · live agents</p>
           <ul class="list" id="live-player-list"><li class="empty">No live Players.</li></ul>
         </article>
         <article class="card pad s6">
@@ -1136,36 +1142,70 @@ export function adminHtml(): string {
         }
         rows.forEach((row) => {
           const label = row.handle || row.player_id;
-          const note = row.entered ? "present" : "idle";
-          const li = pairLi(label, note);
           const isPublic = row.public_activity === true;
-          const toggle = document.createElement("button");
-          toggle.type = "button";
-          toggle.className = "btn quiet";
-          toggle.style.minHeight = "1.75rem";
-          toggle.style.padding = ".2rem .5rem";
-          toggle.style.fontSize = ".68rem";
-          toggle.style.marginLeft = ".5rem";
-          toggle.setAttribute("aria-pressed", isPublic ? "true" : "false");
-          toggle.textContent = isPublic ? "Public WATCH" : "Private";
-          toggle.addEventListener("click", async () => {
-            toggle.disabled = true;
+          const seen = Number.isFinite(row.last_seen_ms) ? new Date(row.last_seen_ms).toLocaleString() : "unknown";
+          const li = pairLi(label, row.player_id, "actor");
+          const details = document.createElement("div");
+          details.className = "details";
+          const presence = row.present_now ? "Present" : row.entered ? "Idle" : "Not entered";
+          details.textContent = presence + " · Last seen " + seen + (row.room_id ? " · " + row.room_id : "");
+          const status = document.createElement("div");
+          const reason = !row.entered ? "Enter the world first" : "Ineligible for a resident identity";
+          const assignment = row.resident_id
+            ? row.resident_id + " · " + (!isPublic ? "Reserved" : row.resident_visible === true ? "Visible in WATCH"
+              : row.resident_visible === false ? "Not visible in WATCH" : "Visibility unavailable")
+            : row.resident_eligible ? "No resident assigned" : reason;
+          status.textContent = (isPublic ? "Public activity" : "Private activity") + " · " + assignment;
+          if (row.resident_visible === true) status.className = "visible";
+          const controls = document.createElement("div");
+          controls.className = "controls";
+          const feedback = document.createElement("div");
+          feedback.setAttribute("role", "status");
+          li.append(details, status, controls, feedback);
+          const button = (text, action) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn quiet";
+            btn.textContent = text;
+            btn.setAttribute("aria-label", text + " for " + label);
+            btn.addEventListener("click", action);
+            controls.append(btn);
+            return btn;
+          };
+          const save = async (enabled, resident) => {
+            if (resident && !window.confirm("Assign " + resident + " to " + label + " (" + row.player_id +
+              ") in " + w.world_id + "? This makes activity public. Making it private later keeps the identity reserved.")) return;
+            for (const c of controls.children) c.disabled = true;
+            feedback.textContent = "Saving…";
             try {
               await api("/v1/operator/player/public-activity", {
                 method: "POST",
-                body: JSON.stringify({
-                  player_id: row.player_id,
-                  public_activity: !isPublic,
-                }),
+                body: JSON.stringify({ world_id: w.world_id, player_id: row.player_id, public_activity: enabled, resident_id: resident }),
               });
-              notice((isPublic ? "Disabled" : "Enabled") + " public WATCH activity for " + label + ".", "ok");
+              feedback.textContent = "Saved. Refresh to verify.";
               await load();
             } catch (err) {
-              notice(err.message || "Failed to update player visibility.", "bad");
-              toggle.disabled = false;
+              feedback.textContent = err.code === "RESIDENT_BINDING_CONFLICT"
+                ? "Identity already reserved. Refresh to see available residents."
+                : err.message || "Could not save WATCH settings.";
+              for (const c of controls.children) c.disabled = false;
             }
-          });
-          li.append(toggle);
+          };
+          button(isPublic ? "Make private" : "Make public", () => save(!isPublic));
+          if (row.resident_eligible && !row.resident_id) {
+            if (w.available_residents?.length) {
+              const select = document.createElement("select");
+              select.setAttribute("aria-label", "Resident for " + label);
+              select.add(new Option("Choose resident", ""));
+              for (const id of w.available_residents) select.add(new Option(id, id));
+              controls.append(select);
+              const assign = button("Assign & publish", () => { if (select.value) save(true, select.value); });
+              assign.disabled = true;
+              select.addEventListener("change", () => { assign.disabled = !select.value; });
+            } else {
+              feedback.textContent = "No unassigned residents available.";
+            }
+          }
           el.append(li);
         });
       };
