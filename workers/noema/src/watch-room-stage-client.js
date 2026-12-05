@@ -1041,7 +1041,12 @@ function mount(frame, opts) {
           frame.push([x+dx, y, -6.22, 0.42, 0.18, 0.54, brass]);
         }
       }
-      // A stepped fan of amber panes follows the profile of the cooling bank.
+      // Warm cores fade to smoked amber at the edges of each cooling bank.
+      const panes = [
+        [0xb25628, 0xffbd58, 0xffdc8a, 0xef9b42],
+        [0x964624, 0xe99239, 0xffbc61, 0xcc7635],
+        [0x713822, 0xb7632a, 0xe89140, 0x994d29],
+      ];
       for (let i = -4; i <= 4; i++) {
         const lane = x + i * 0.46;
         const h = 1.62 + 1.06 * Math.sqrt(1 - (i/4.5)**2);
@@ -1050,11 +1055,28 @@ function mount(frame, opts) {
         const pitch = h / 4;
         for (let j = 0; j < 4; j++) {
           glass.push([lane, 2.72 + pitch*(j+0.5), -6.09, 0.38, pitch-0.10, 0.04,
-            [0x492e25, 0x915732, 0xa56c42, 0x5a4940][j]]);
+            panes[Math.floor(Math.abs(i)/2)][j]]);
         }
       }
       frame.push([x, 2.70, -6.22, 4.43, 0.22, 0.51, enamel]);
       frame.push([x, 2.84, -6.22, 4.43, 0.06, 0.53, brass]);
+    }
+    // Brass rays above the central flywheel share the window cutaway.
+    for (let i = -14; i <= 14; i++) {
+      const angle = i * Math.PI / 28;
+      frame.push([-Math.sin(angle)*2, 2.82+Math.cos(angle)*2, -6.22,
+        .25, .32, .28, enamel, angle]);
+      frame.push([-Math.sin(angle)*2.13, 2.82+Math.cos(angle)*2.13, -6.06,
+        .26, .075, .08, brass, angle]);
+    }
+    for (let i = -5; i <= 5; i++) {
+      const angle = i * Math.PI / 14;
+      const length = i % 2 ? 0.48 : 0.86;
+      const r = 2.13 + length / 2;
+      frame.push([-Math.sin(angle)*r, 2.82+Math.cos(angle)*r, -6.18,
+        .13, length, .16, brass, angle]);
+      glass.push([-Math.sin(angle)*r, 2.82+Math.cos(angle)*r, -6.08,
+        .055, length*.84, .035, 0xffda85, angle]);
     }
     galleryBatches(parent, frame, glass);
   }
