@@ -94,3 +94,13 @@ describe("WATCH Pass 4D: shaft feathering, edge-clamped labels, and compact Room
     expect(viewSrc).toContain(".room-place-select{min-height:38px;height:38px;");
   });
 });
+
+it("sets the Follow angle before updating controls, including single-frame cuts", () => {
+  const start = roomSrc.indexOf("function updateOrbit()");
+  const update = roomSrc.indexOf("controls.update();", start);
+  expect(start).toBeGreaterThan(0);
+  expect(update).toBeGreaterThan(start);
+  expect(roomSrc.slice(start, update)).toContain("controls.maxPolarAngle =");
+  // A direct call elsewhere would clamp the camera before the Follow limit.
+  expect(roomSrc.match(/controls\.update\(\);/g)).toHaveLength(1);
+});

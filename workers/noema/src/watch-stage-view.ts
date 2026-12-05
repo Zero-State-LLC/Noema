@@ -170,7 +170,7 @@ body:has(.watch-stage[data-mode="3d"]) .wrap{width:min(88rem,calc(100% - 2*var(-
 #watch-stage3d[hidden],#watch-stage3d [hidden]{display:none!important}
 body.is-low-noise #watch-stage3d{display:none!important}
 .stage3d-frame{
-  position:relative;height:clamp(420px,calc(100vh - 220px),780px);overflow:hidden;
+  position:relative;height:clamp(420px,calc(100vh - 304px),780px);overflow:hidden;
   background:var(--void);
   border:1px solid color-mix(in srgb,var(--line-hot) 56%,var(--line));
   border-radius:var(--r-lg,12px);
@@ -744,6 +744,36 @@ body.is-room-open{overflow:hidden}
   .room-place-select{flex:1 1 auto;max-width:none;min-width:0}
   .room-stage-ctrls{left:.5rem;right:.5rem;bottom:.5rem;justify-content:center}
   .room-stage-pill{padding:.22rem .48rem;font-size:.62rem}
+}
+/* Share the portrait command row with the district heading. Keep the full
+   follow strip when either resident action is present. */
+@media(max-width:560px) and (orientation:portrait){
+  .room-bar-right{flex-wrap:wrap;max-width:100%}
+  .room-title{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+  .room-bar:has(.room-follow-chip[hidden]):has(.room-follow-move[hidden]){
+    display:grid;grid-template-columns:minmax(0,1fr) auto;
+    grid-template-areas:"place place" "title commands" "bands bands" "exits exits";
+    row-gap:0;
+  }
+  .room-bar-left{grid-area:place}
+  .room-bar:has(.room-follow-chip[hidden]):has(.room-follow-move[hidden]) .room-bar-center{display:contents}
+  .room-bar-right{grid-area:commands;gap:.15rem}
+  .room-bar-right .room-ctrl-btn{padding-inline:.4rem}
+  /* Keep both commands on one row. Long identities can use the height
+     of their touch target without pushing Activity onto a separate line. */
+  .room-bar-right:has(.room-follow-chip:not([hidden])){
+    display:grid;grid-template-columns:minmax(0,1fr) auto auto;
+  }
+  .room-bar-right .room-follow-chip{
+    min-width:0;white-space:normal;overflow-wrap:anywhere;text-wrap:balance;
+    line-height:1.2;padding-inline:.25rem;
+  }
+  .room-bar-right .room-follow-move{
+    grid-column:1/-1;max-width:100%;white-space:normal;overflow-wrap:anywhere;
+  }
+  .room-title{grid-area:title}
+  .room-bands{grid-area:bands;max-width:100%;padding-bottom:.3rem}
+  .room-exits{grid-area:exits}
 }
 /* M4 Stage Layer Toggles, Follow-Move Chip, Entity Condition Chips & Observatory Panels */
 .stage3d-layers{

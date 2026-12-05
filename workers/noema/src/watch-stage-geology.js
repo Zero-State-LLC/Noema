@@ -107,3 +107,49 @@ export function clearOfRoutes(x, z, clearance, spans) {
     return (x-a.x-t*dx)**2 + (z-a.z-t*dz)**2 > clearance**2;
   });
 }
+
+// Irregular hexagonal columns retain the lower district walls. Leave a
+// continuous half-unit corridor along each cardinal approach.
+export function vaultColumns(random) {
+  const columns = [];
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    for (const swap of [false, true]) for (let i = 0; i < 3; i++) {
+      const along = 0.71 + i * 0.296;
+      for (let tier = 0; tier < 2; tier++) {
+        const outer = 1.571 + tier * 0.244 + random() * 0.053;
+        const radius = 0.173 + random() * 0.034;
+        const height = 0.82 - 0.33 * tier + random() * 0.23;
+        columns.push({ x: sx * (swap ? along : outer), z: sz * (swap ? outer : along),
+          radius, height, yaw: random() * Math.PI / 3, shade: Math.floor(random() * 4) });
+      }
+    }
+  }
+  return columns;
+}
+
+// One cylindrical wrap for every district foundation. Fold the strata around
+// the column and cut them with steep joints. Matching edges hide the UV seam.
+export function escarpmentAtlas(size, random) {
+  const pixels = new Uint8ClampedArray(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const t = y / (size - 1);
+    for (let x = 0; x < size - 1; x++) {
+      const a = x * Math.PI * 2 / (size - 1);
+      const joint = Math.sin(5*a + 1.6*Math.sin(3*a + t) + t*.9);
+      const bed = t + .023*Math.sin(2*a + t*4) + .009*Math.cos(7*a - t*3) + .012*Math.sign(joint);
+      const rust = Math.max(0, 1 - Math.abs(bed - .19)*21)
+        + .8*Math.max(0, 1 - Math.abs(bed - .48)*15);
+      const ledge = Math.sin(bed*56 + Math.cos(bed*25));
+      const shade = 211 + 15*ledge + 38*(random()-.5)
+        - (Math.abs(joint)<.16 ? 64 : 0) - (ledge<-.8 ? 38 : 0);
+      const i = (y*size+x)*4;
+      pixels[i] = shade + 56*rust;
+      pixels[i+1] = shade - 20*rust;
+      pixels[i+2] = shade - 48*rust;
+      pixels[i+3] = 255;
+    }
+    const start = y*size*4;
+    pixels.copyWithin(start + (size-1)*4, start, start+4);
+  }
+  return pixels;
+}

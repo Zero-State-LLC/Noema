@@ -1,9 +1,21 @@
+import { hallView } from "./watch-hall-view.js";
+import { hallCrest } from "./watch-hall-crests.js";
+import { freightPorch } from "./watch-freight.js";
+import { workstationLight } from "./watch-workstation-light.js";
+import { idleGlance } from "./watch-idle-glance.js";
+import { workshopArcade } from "./watch-workshop-arcade.js";
+import { roomResolution } from "./watch-room-resolution.js";
+import { dressFrontierRoad } from "./watch-frontier-road.js";
+import { hoodBounce } from "./watch-hood-bounce.js";
+import { canyonRidge, dispatchApron, rimHeight, serviceGalleries } from "./watch-room-foundations.js";
+import { plantRepairBoot, repairContact, repairLens, repairView, reach } from "./watch-repair-contact.js";
 import { clipForEvent, currentResidents, districtAsset, propForClip, residentAsset, roomEventCursor } from "./watch-asset-contract.js";
 import { assetSlots } from "./watch-asset-slots.js";
 import { coveredByControls, crossesLabel, crossesStem, residentStem } from "./watch-room-leaders.js";
 import { craneTruss, gateApproach, markerHeight } from "./watch-edge-architecture.js";
+import { storageTransfer } from "./watch-storage-transfer.js";
 import { movePulse, replayClock } from "./watch-room-replay.js";
-import { arrivalPose, roomPositions } from "./watch-room-blocking.js";
+import { idleFollowOffset, arrivalPose, authoredStation, boardingSpot, gateWaypoint, gateHeight, blocksFollowView, roomPositions } from "./watch-room-blocking.js";
 /**
  * WATCH Full-Screen Cutaway 3D Room Diorama Renderer (Noema-Specs specify/watch-single-3d-stage.md D7).
  * Lazy-loaded as /assets/watch-room-stage.js (sharing /assets/three-vendor.js) ONLY when a spectator
@@ -140,7 +152,7 @@ function makeHaloTexture() {
 
 /** Nocturnal midnight-slate backdrop sky cylinder with crisp pinprick stars. */
 // A brass inlay below the walkable surface. It carries no activity data.
-function makeInlay() {
+function makeInlay(survey = false) {
   const c = makeCanvas(512,512);
   if (!c) return null;
   const {canvas,ctx2d: pen} = c;
@@ -156,6 +168,16 @@ function makeInlay() {
     pen.rotate(Math.PI/32);
     pen.fillStyle = i%4 ? "#aa824e" : "#f5d292";
     pen.fillRect(-2,202,4,i%4 ? 10 : 23);
+    if (survey) {
+      if (i % 8) continue;
+      const tip = i % 16 ? 110 : 182;
+      for (const side of [-1, 1]) {
+        pen.fillStyle = side < 0 ? "#bd793b" : "#ffe2a0";
+        pen.beginPath(); pen.moveTo(0, 26); pen.lineTo(side * 24, 66);
+        pen.lineTo(0, tip); pen.closePath(); pen.fill();
+      }
+      continue;
+    }
     if (i%4) continue;
     pen.beginPath(); pen.moveTo(-19,69); pen.lineTo(0,i%8 ? 123 : 179);
     pen.lineTo(19,69); pen.closePath(); pen.fill();
@@ -166,27 +188,107 @@ function makeInlay() {
 }
 
 function makeSkyTexture() {
-  const c = makeCanvas(256, 256);
+  const c = makeCanvas(2048, 512);
   if (!c) return null;
-  const { canvas, ctx2d } = c;
-  const g = ctx2d.createLinearGradient(0, 0, 0, 256);
-  g.addColorStop(0, "#05080d");
-  g.addColorStop(0.45, "#090f18");
-  g.addColorStop(0.8, "#0e1724");
-  g.addColorStop(1, "#0b0f15");
-  ctx2d.fillStyle = g;
-  ctx2d.fillRect(0, 0, 256, 256);
+  const { canvas, ctx2d: pen } = c;
+  const wash = pen.createLinearGradient(0, 0, 0, 512);
+  for (const [y, tint] of [[0,"#070f22"],[0.38,"#203857"],[0.54,"#945c49"],[0.74,"#172539"],[1,"#111a28"]]) {
+    wash.addColorStop(y, tint);
+  }
+  pen.fillStyle = wash;
+  pen.fillRect(0, 0, 2048, 512);
   const rand = mulberry32(7331);
-  for (let i = 0; i < 140; i++) {
-    const x = rand() * 256;
-    const y = rand() * 170;
-    const b = rand();
-    const a = 0.22 + b * 0.7;
-    ctx2d.fillStyle = b > 0.72
-      ? `rgba(216,236,255,${a.toFixed(2)})`
-      : `rgba(176,198,224,${(a * 0.72).toFixed(2)})`;
-    const sz = b > 0.88 ? 1.6 : 1;
-    ctx2d.fillRect(x, y, sz, sz);
+  for (let i = 0; i < 920; i++) {
+    pen.fillStyle = "rgba(236,230,213," + (0.18 + rand() * 0.62) + ")";
+    pen.fillRect(rand()*2048, rand()*225, 1.15, 1.15);
+  }
+  // Wrap continuous, layered mesa profiles around the room. Keep distant
+  // details in this one texture so the horizon adds no geometry or draws.
+  for (let tier = 0; tier < 4; tier++) {
+    const base = 259 + tier * 31;
+    const rim = new Float32Array(2049);
+    let x = 0;
+    while (x < 2048) {
+      const span = Math.min(2048 - x, 42 + Math.floor(rand() * 112));
+      const height = 12 + rand() * 42;
+      const pitch = 0.12 + rand() * 0.24;
+      const shelf = 0.56 + rand() * 0.29;
+      for (let i = 0; i < span; i++) {
+        const t = i / span;
+        const grade = Math.min(1, t / pitch, (1 - t) / (1 - shelf));
+        const strata = Math.floor(grade * 5) * 0.16 + grade * 0.2;
+        rim[x+i] = base - height * strata - (i ? rand() * 1.8 : 0);
+      }
+      x += span;
+    }
+    rim[2048] = rim[0];
+    pen.save();
+    pen.beginPath();
+    for (let i = 0; i <= 2048; i++) pen.lineTo(i, rim[i]);
+    pen.lineTo(2048,512); pen.lineTo(0,512); pen.closePath(); pen.clip();
+    const haze = pen.createLinearGradient(0, base - 42, 0, base + 21);
+    haze.addColorStop(0, ["#58485a","#41394d","#313249","#232a3f"][tier]);
+    haze.addColorStop(1, ["#424762","#353b56","#282f47","#182338"][tier]);
+    pen.fillStyle = haze;
+    pen.fillRect(0, base - 60, 2048, 320);
+    // Vertical fissures terminate at the ledges. A narrow warm edge on
+    // the sunward side keeps the relief legible through the blue haze.
+    for (let i = 0; i < 2048;) {
+      const w = 1 + Math.floor(rand() * 8);
+      const y = rim[i], length = 5 + rand() * 40;
+      pen.fillStyle = "rgba(7,13,32," + (0.06 + rand() * 0.21) + ")";
+      pen.fillRect(i,y,w,length);
+      pen.fillStyle = "rgba(239,150,103," + (0.035 + rand() * 0.095) + ")";
+      pen.fillRect(i,y,0.9,length * 0.63);
+      pen.fillRect(i,y,w,1.1);
+      i += w;
+    }
+    for (let i = 0; i < 540; i++) {
+      const left = Math.floor(rand() * 2048);
+      pen.fillStyle = i%3 ? "rgba(9,19,38,.17)" : "rgba(255,186,132,.13)";
+      pen.fillRect(left,rim[left] + rand()*30,2+rand()*12,0.65);
+    }
+    pen.restore();
+    // Small settlements follow broad, level rims. No moving silhouettes,
+    // route markers or simulated events are painted into the landscape.
+    for (let i = 13; i < 2030; i += 17) {
+      if (Math.abs(rim[i+6] - rim[i-6]) > 3 || rand() > 0.48) continue;
+      const y = Math.ceil(rim[i]);
+      pen.fillStyle = "#192338";
+      pen.fillRect(i-6,y-3,13,5);
+      if (rand() < 0.38) {
+        pen.fillRect(i-2,y-10,4,10);
+        pen.fillRect(i-3,y-9,6,1);
+        pen.fillRect(i,y-14,0.7,5);
+        pen.fillStyle = "#e9a165";
+        pen.fillRect(i-1,y-8,2,2);
+      }
+      for (let j = -5; j < 6; j+=2) {
+        pen.fillStyle = "rgba(255,193,113," + (0.26+rand()*0.68) + ")";
+        pen.fillRect(i+j,y-2,1,1.35);
+      }
+    }
+  }
+  // Low terraces in the basin come into view below the cutaway horizon.
+  for (const [row, base] of [356,397,449].entries()) {
+    const haze = pen.createLinearGradient(0,base-44,0,base+18);
+    haze.addColorStop(0,"rgba(171,104,79,0)");
+    haze.addColorStop(1,"rgba(171,104,79,0.27)");
+    pen.fillStyle = haze;
+    pen.fillRect(0,base-44,2048,62);
+    for (let x=0; x<2048;) {
+      const w=8+Math.floor(rand()*36), top=base-Math.floor(rand()*23);
+      pen.fillStyle=["#212d42","#182339","#111b2b"][row];
+      pen.fillRect(x,top,w+1,512-top);
+      pen.fillRect(x+2,top-3,w-4,4);
+      if (rand()<0.43) {
+        pen.fillRect(x+3,top-11,3,10);
+        pen.fillStyle="rgba(255,181,99,0.62)";
+        pen.fillRect(x+4,top-12,1,1);
+        for(let k=3;k<w-1;k+=4) if(rand()<0.7) pen.fillRect(x+k,top+2,1.5,2);
+      }
+      x+=w;
+    }
   }
   const tex = new CanvasTexture(canvas);
   tex.colorSpace = SRGBColorSpace;
@@ -436,6 +538,96 @@ function verbLabel(verb) {
   }
 }
 
+// The unit resident ring is scaled per actor. Reserve a strip of floor
+// between the two markers even at a clamped approach near the room edge.
+export function inspectionRadius(worker, target, actorRadius) {
+  const distance = Math.hypot(worker.x - target.x, worker.z - target.z);
+  return Math.max(0, Math.min(0.76, distance - actorRadius - 0.14));
+}
+
+// Offsets in the authored room, converted from Blender to the stage axes.
+// Only the public inspection cue moves. The parked coach and reels stay still.
+export function inspectionFace(room, name, scale) {
+  if (room === "room.outer-works" && name === "survey") {
+    const dialZ = (2.47 + 0.172 - 3.14) * scale.z;
+    return { survey: true, x: 0, y: 1.25, z: dialZ + 0.004, dialZ, yaw: 0, radius: 0.115 };
+  }
+  if (room === "room.relay-quarter" && name === "field encoder") {
+    return { x: -0.48 * scale.x, y: 1.608, z: 0.513 * scale.z, yaw: 0, radius: 0.238 };
+  }
+  if (room === "room.transit-ring" && name === "coach") {
+    const a = Math.PI / 4 + (0.235 - 0.269) / 2;
+    const nx = Math.cos(a), nz = -Math.sin(a);
+    return { x: nx * 0.57 * scale.x, y: 1.539, z: nz * 0.57 * scale.z,
+      yaw: Math.atan2(nx / scale.x, nz / scale.z), radius: 0.186 };
+  }
+  return null;
+}
+
+// Open the near booking hall first, then the central shed, then the far hall.
+// Use an angular dead band so small pointer reversals do not flicker the roofs.
+const stationBays = new Map([
+  ["cutaway_station_west", -1], ["cutaway_station_shed", 0], ["cutaway_station_east", 1],
+]);
+// Place a lone idle name just ahead of the exit chips (32). Otherwise the
+// full-width name can jump between opposite sides of the same doorway.
+export function stationLabelPriority(room, count, target, followed) {
+  if (followed) return "38";
+  return room === "room.transit-ring" && count === 1 && !target ? "33" : "28";
+}
+
+export function stationSpanBlocked(camera, gate, resident, open) {
+  if (camera.x >= gate.x || resident.x <= gate.x) return false;
+  const t = (gate.x - camera.x) / (resident.x - camera.x);
+  const height = camera.y + t * (resident.y - camera.y);
+  const across = camera.z + t * (resident.z - camera.z) - gate.z;
+  const pad = open ? 0.15 : 0;
+  return Math.abs(across) < 1.38 + pad && height < gate.y + 2.52 + pad &&
+    height + 2.25 * t > gate.y + 2.0 - pad;
+}
+
+export function stationBayVisible(name, direction, visible) {
+  const side = stationBays.get(name);
+  if (side === undefined) return visible;
+  const margin = visible ? 0.035 : -0.035;
+  const behind = -direction.z + side * direction.x * 0.23;
+  return direction.y > 0.79 + margin || behind < 0.31 + margin;
+}
+
+
+// Aphelia inspects the lower half of the fixed theodolite dial. The room
+// anchor marks standing space, not the front of the instrument.
+export function surveyInspection(root, station, phase) {
+  const face = station?.inspectionFace;
+  if (!face?.survey || !(phase > 0 && phase < 1)) return null;
+  const hand = root?.getObjectByName("mixamorigRightHand");
+  const head = root?.getObjectByName("mixamorigHead");
+  if (!hand?.parent?.parent?.isBone || !head?.isBone) return null;
+  const bones = [hand.parent.parent, hand.parent, hand, head];
+  const original = bones.map(b => b.quaternion.clone());
+  const restore = () => bones.forEach((b, i) => b.quaternion.copy(original[i]));
+  const ramp = Math.min(1, phase / 0.32, (1 - phase) / 0.28);
+  const amount = ramp * ramp * (3 - 2 * ramp);
+  const sweep = Math.max(0, Math.min(1, (phase - 0.32) / 0.40));
+  // The longest skinned digit projects 204.4–204.5 mm along wrist +Y.
+  const wrist = new Vector3(station.x - 0.018 * Math.cos(sweep * Math.PI),
+    face.y - 0.033, station.z + face.dialZ + 0.2045);
+  if (!reach(hand, wrist, hand.parent)) return null;
+  const finger = new Vector3(0, 1, 0);
+  const forward = hand.worldToLocal(wrist.clone().add(new Vector3(0, 0, -1))).normalize();
+  hand.quaternion.multiply(hand.quaternion.clone().setFromUnitVectors(finger, forward));
+  // Turn toward the dial, which is 21 cm to the right of the service spot.
+  head.rotateY(-0.34).rotateX(0.22);
+  bones.forEach((bone, i) => bone.quaternion.slerp(original[i], 1 - amount));
+  return { restore, contact: ramp === 1, sweep };
+}
+
+export function inspectionAngle(worker, target) {
+  if (worker.pendingAction || !(worker.actionRemaining > 0)) return null;
+  return Math.atan2(worker.x - target.x, worker.z - target.z)
+    + (worker.clipDuration - worker.actionRemaining) * 0.55;
+}
+
 function verbCategory(verb) {
   const v = normKey(verb);
   if (v === "harvest" || v === "commit_supply" || v === "production" || v === "recharge") return "harvest";
@@ -498,7 +690,8 @@ function mount(frame, opts) {
   } catch (e) {}
 
   const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "low-power" });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const resolution = roomResolution(window.devicePixelRatio);
+  renderer.setPixelRatio(resolution.ratio);
   renderer.setClearColor(0x0b0f15, 1);
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.32;
@@ -518,12 +711,14 @@ function mount(frame, opts) {
 
   // Nocturnal void backdrop + ambient drifting starlight motes
   const envGroup = new Group();
+  let skyWall;
   if (skyTexture) {
     const sky = new Mesh(
-      new CylinderGeometry(46, 46, 36, 40, 1, true),
+      new CylinderGeometry(82, 82, 112, 64, 1, true),
       new MeshBasicMaterial({ map: skyTexture, side: BackSide, fog: false, depthWrite: false }),
     );
-    sky.position.y = 7;
+    skyWall = sky;
+    sky.position.y = 0;
     sky.raycast = () => {};
     envGroup.add(sky);
   }
@@ -623,13 +818,15 @@ function mount(frame, opts) {
   scene.add(coveBounce);
 
   const camera = new PerspectiveCamera(36, 1, 0.1, 200);
+  const lifted = camera.clone();
+  let viewCamera = camera;
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
   controls.screenSpacePanning = false;
   controls.minPolarAngle = (18 * Math.PI) / 180;
   controls.maxPolarAngle = (68 * Math.PI) / 180;
-  controls.minDistance = 5.2;
+  controls.minDistance = 3.8;
   controls.maxDistance = 46;
   controls.maxTargetRadius = 8.5;
   controls.listenToKeyEvents(frame);
@@ -647,8 +844,10 @@ function mount(frame, opts) {
     sphere: new SphereGeometry(0.5, 14, 10),
     torus: new TorusGeometry(1, 0.08, 10, 32),
     torusThin: new TorusGeometry(1, 0.036, 8, 32),
+    residentRing: new RingGeometry(0.937, 1.0, 56),
     ring: new RingGeometry(0.76, 1.0, 28),
     plane: new PlaneGeometry(1, 1),
+    scanArc: new RingGeometry(0.94, 1, 32, 0, Math.PI * 0.68),
     scanCone: new ConeGeometry(1.15, 2.5, 16, 1, true),
     brazierBowl: new LatheGeometry([
       new Vector2(0.06, 0.0), new Vector2(0.16, 0.05), new Vector2(0.24, 0.14),
@@ -693,22 +892,372 @@ function mount(frame, opts) {
   let authoredRoom = null;
   let authoredShell = null;
   let roomVisual = null;
-  let inlayTexture, gallery;
-  function dressGallery(parent, kind) {
+  const furniture = [];
+  const portals = [];
+  const cutaways = [];
+  const sight = new Raycaster();
+  const look = new Vector3();
+
+  function updateCutaways() {
+    // The rear windows are attached to the gallery, outside the exported GLB.
+    // Hide them on the approach from behind, with a small hysteresis band.
+    if (generatorWindows) {
+      generatorWindows.visible = camera.position.z > (generatorWindows.visible ? -6.05 : -5.75);
+    }
+    for (const {batch, bare, full} of crestBatches) {
+      batch.count = camera.position.z < (batch.count === full ? -6.12 : -5.86) ? bare : full;
+    }
+    for (const side of workshopSides) {
+      side.visible = !!followHandle && side.position.dot(camera.position) < 94;
+    }
+    if (!cutaways.length) return;
+    const followed = agentStates.get(followHandle);
+    const direction = look.subVectors(camera.position, controls.target).normalize();
+    for (const part of cutaways) {
+      if (part.name === "cutaway_station_span") {
+        const west = portals.find(p => p.edge === "west");
+        let blocked = false;
+        if (west) {
+          const near = Math.min(1, Math.max(0, (0.12 - direction.x) / 0.46));
+          const mix = near * near * (3 - 2 * near);
+          for (const child of west.group.children) if (child.isCSS2DObject) {
+            child.position.set(0, 2.65 - 2.33 * mix, 0.25 * (1 - mix));
+          }
+        }
+        if (west) for (const st of agentStates.values()) {
+          if (st.root.visible && stationSpanBlocked(camera.position, west.group.position, st.root.position, !part.visible)) {
+            blocked = true;
+            break;
+          }
+        }
+        part.visible = !blocked;
+        continue;
+      }
+      if (stationBays.has(part.name)) {
+        part.visible = stationBayVisible(part.name, direction, part.visible);
+        continue;
+      }
+      // A narrow service view can see the mechanic through the arch while
+      // the post and riser still mask the machine at the edge of the frame.
+      const serviceView = followed?.repairBoot && followed.targetEnt?.face &&
+        !spectatorMoved && camera.aspect < 1 && camera.position.distanceTo(controls.target) < 6;
+      let blocked = !!serviceView;
+      if (!blocked && followed && !spectatorMoved && followed.targetEnt) {
+        // Probe the full working envelope, including the side of the tool hand.
+        for (const dx of [-0.5, 0, 0.5]) {
+          look.set(followed.x + dx, 1, followed.z).sub(camera.position);
+          sight.far = look.length();
+          sight.set(camera.position, look.normalize());
+          if (sight.intersectObject(part, true).length) { blocked = true; break; }
+        }
+      }
+      part.visible = !blocked;
+    }
+  }
+  // Low cutaway rails leave the foreground readable from the isometric camera.
+  // Only disclosed exits get an opening on a cutaway edge.
+  const crestBatches = [];
+  function dressBalcony(parent, tint, exits, kind) {
+    const metal = kind === "storage" ? storageTransfer() : [], glass = [];
+    metal.push(...freightPorch(kind));
+    const iron = 0x344052, brass = 0xe2a75b, bronze = 0x965629;
+    for (const east of [false, true]) {
+      const edge = (east ? ROOM_W : ROOM_D) / 2 - 0.19;
+      const end = (east ? ROOM_D : ROOM_W) / 2 - 0.19;
+      const part = (along, y, length, height, depth, color, light = false) => {
+        const x = east ? edge : along, z = east ? along : edge;
+        (light ? glass : metal).push([x, y, z, east ? depth : length, height, east ? length : depth, color]);
+      };
+      part(0, -0.28, end * 2, 0.38, 0.55, iron);
+      for (const y of [-0.12, -0.45]) part(0, y, end * 2, 0.045, 0.59, brass);
+      const hasExit = exits.some(exit => {
+        const dir = normKey(exit?.direction);
+        return exit?.to_room_id && (east ? dir === "east" || dir === "e" : dir === "south" || dir === "s");
+      });
+      const dock = !east && kind === "storage" && !hasExit;
+      const start = hasExit ? 1.68 : dock ? 2.60 : 0;
+      if (dock) metal.push(...dispatchApron(edge, start, iron, brass, bronze));
+      for (const sign of [-1, 1]) {
+        const mid = sign * (start + end) / 2;
+        for (const y of [0.32, 0.68]) {
+          part(mid, y, end - start, 0.055, 0.065, y > 0.5 ? brass : bronze);
+        }
+        for (let i = 0; i <= 4; i++) {
+          if (!start && sign === 1 && !i) continue;
+          if (east && sign === 1 && i === 4) continue; // shared corner
+          const at = sign * (start + (end - start) * i / 4);
+          const lamp = i % 2 === 0 && !(dock && i === 0);
+          part(at, 0.36, 0.11, 0.76, 0.11, iron);
+          part(at, 0.09, 0.21, 0.18, 0.21, bronze);
+          part(at, 0.73, 0.19, 0.09, 0.19, brass);
+          if (!lamp) continue;
+          part(at, 0.91, 0.155, 0.27, 0.155, tint, true);
+          part(at, 1.07, 0.24, 0.055, 0.24, bronze);
+          part(at, 1.13, 0.12, 0.075, 0.12, brass);
+        }
+      }
+    }
+    // Append the crest last so the rear cutaway needs no separate draw.
+    const counts = [metal.length, glass.length];
+    hallCrest(kind, metal, glass);
+    galleryBatches(parent, metal, glass, counts);
+  }
+
+  function galleryBatches(parent, metal, glass, counts) {
+    const transform = new Object3D();
+    for (const parts of [metal, glass]) {
+      const material = parts === glass ? new MeshBasicMaterial({ toneMapped: false })
+        : new MeshStandardMaterial({ roughness: 0.42, metalness: 0.46 });
+      const batch = new InstancedMesh(shared.unitBox, material, parts.length);
+      parts.forEach(([x, y, z, w, h, d, color, angle = 0], i) => {
+        transform.position.set(x, y, z);
+        transform.scale.set(w, h, d);
+        transform.rotation.z = angle;
+        transform.updateMatrix();
+        batch.setMatrixAt(i, transform.matrix);
+        batch.setColorAt(i, new Color(color));
+      });
+      batch.raycast = () => {};
+      const bare = counts?.[parts === metal ? 0 : 1];
+      if (bare < parts.length) {
+        batch.computeBoundingSphere();
+        crestBatches.push({batch, bare, full: parts.length});
+      }
+      parent.add(batch);
+    }
+  }
+
+  // Separate the two banks of cooling fins from the distant skyline. These
+  // clerestories occupy the back sill only, clear of the central switchboard.
+  let generatorWindows;
+  function dressGeneratorWindows(parent) {
+    const frame = [], glass = [];
+    const enamel = 0x275259, brass = 0xd28a44, iron = 0x283541;
+    for (const side of [-1, 1]) {
+      const x = side * 5.06;
+      for (const dx of [-2.17, 2.17]) {
+        frame.push([x+dx, 2.36, -6.22, 0.31, 4.72, 0.44, enamel]);
+        for (const y of [0.18, 2.64, 4.61]) {
+          frame.push([x+dx, y, -6.22, 0.42, 0.18, 0.54, brass]);
+        }
+      }
+      // Warm cores fade to smoked amber at the edges of each cooling bank.
+      const panes = [
+        [0xb25628, 0xffbd58, 0xffdc8a, 0xef9b42],
+        [0x964624, 0xe99239, 0xffbc61, 0xcc7635],
+        [0x713822, 0xb7632a, 0xe89140, 0x994d29],
+      ];
+      for (let i = -4; i <= 4; i++) {
+        const lane = x + i * 0.46;
+        const h = 1.62 + 1.06 * Math.sqrt(1 - (i/4.5)**2);
+        frame.push([lane, 2.72 + h/2, -6.22, 0.46, h, 0.23, iron]);
+        frame.push([lane, 2.72 + h, -6.22, 0.46, 0.13, 0.43, brass]);
+        const pitch = h / 4;
+        for (let j = 0; j < 4; j++) {
+          glass.push([lane, 2.72 + pitch*(j+0.5), -6.09, 0.38, pitch-0.10, 0.04,
+            panes[Math.floor(Math.abs(i)/2)][j]]);
+        }
+      }
+      frame.push([x, 2.70, -6.22, 4.43, 0.22, 0.51, enamel]);
+      frame.push([x, 2.84, -6.22, 4.43, 0.06, 0.53, brass]);
+    }
+    // Brass rays above the central flywheel share the window cutaway.
+    for (let i = -14; i <= 14; i++) {
+      const angle = i * Math.PI / 28;
+      frame.push([-Math.sin(angle)*2, 2.82+Math.cos(angle)*2, -6.22,
+        .25, .32, .28, enamel, angle]);
+      frame.push([-Math.sin(angle)*2.13, 2.82+Math.cos(angle)*2.13, -6.06,
+        .26, .075, .08, brass, angle]);
+    }
+    for (let i = -5; i <= 5; i++) {
+      const angle = i * Math.PI / 14;
+      const length = i % 2 ? 0.48 : 0.86;
+      const r = 2.13 + length / 2;
+      frame.push([-Math.sin(angle)*r, 2.82+Math.cos(angle)*r, -6.18,
+        .13, length, .16, brass, angle]);
+      glass.push([-Math.sin(angle)*r, 2.82+Math.cos(angle)*r, -6.08,
+        .055, length*.84, .035, 0xffda85, angle]);
+    }
+    galleryBatches(parent, frame, glass);
+  }
+
+  let deckFinish;
+  function makeDeckFinish() {
+    const surface = makeCanvas(256, 256);
+    if (!surface) return null;
+    const { canvas, ctx2d: ctx } = surface;
+    const rand = mulberry32(1729);
+    const wash = ctx.createLinearGradient(0, 0, 198, 256);
+    for (const [stop, color] of [[0,"#a69787"],[0.36,"#dad3c7"],[0.7,"#c7bdb2"],[1,"#928579"]]) {
+      wash.addColorStop(stop, color);
+    }
+    ctx.fillStyle = wash;
+    ctx.fillRect(0, 0, 256, 256);
+    // Brushing and short scuffs break up highlights without a repeating grid of marks.
+    for (let i = 0; i < 3200; i++) {
+      ctx.fillStyle = rand() < 0.5 ? "rgba(42,30,23,0.08)" : "rgba(255,242,210,0.14)";
+      ctx.fillRect(rand()*280-24, rand()*256, rand()*46, 0.65);
+    }
+    ctx.strokeStyle = "#766454";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(2, 2, 252, 252);
+    ctx.strokeStyle = "#e6c899";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(4, 4, 248, 248);
+    for (const x of [13,243]) for (const y of [13,243]) {
+      for (const [radius, color] of [[5,"#47372a"],[3.8,"#d19a53"],[2.4,"#f4cf91"]]) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI*2);
+        ctx.fill();
+      }
+    }
+    const map = new CanvasTexture(canvas);
+    map.colorSpace = SRGBColorSpace;
+    map.anisotropy = 4;
+    return map;
+  }
+
+  function dressDeck(parent) {
+    deckFinish ??= makeDeckFinish();
+    if (!deckFinish) return;
+    // Follow the exported bay pitch and leave the cast drains and raised fillets exposed.
+    const plates = new InstancedMesh(shared.plane, new MeshStandardMaterial({
+      map: deckFinish, metalness: 0.41, roughness: 0.61,
+    }), 80);
+    const pose = new Object3D();
+    const rand = mulberry32(775);
+    for (let i = 0; i < 10; i++) for (let j = 0; j < 8; j++) {
+      pose.position.set((i-4.5)*1.17*1.31, 0.002, (j-3.5)*1.18*1.39);
+      const turn = Math.floor(rand()*4);
+      pose.rotation.set(-Math.PI/2, 0, turn*Math.PI/2);
+      pose.scale.set(1.13*1.31, 1.14*1.39, 1);
+      if (turn % 2) pose.scale.set(1.14*1.39, 1.13*1.31, 1);
+      pose.updateMatrix();
+      const index = i*8+j;
+      plates.setMatrixAt(index, pose.matrix);
+      const tint = i === 4 || i === 5 ? 0x897f79 : 0x666f7b;
+      plates.setColorAt(index, new Color(tint).multiplyScalar(0.83+rand()*0.29));
+    }
+    plates.receiveShadow = true;
+    plates.raycast = () => {};
+    parent.add(plates);
+    // Recessed transfer rails beneath the crane. Stop at the south aisle
+    // and leave a brass wear strip with a buffed edge along the casting bay.
+    const rails = [];
+    for (const x of [-3.06, 3.06]) {
+      rails.push([x, 0.008, 0, 0.25, 0.014, 9.74, 0x282522]);
+      for (const dx of [-0.088, 0.088]) {
+        rails.push([x+dx, 0.017, 0, 0.042, 0.009, 9.74, 0xd69248]);
+      }
+      for (let j = -12; j <= 12; j++) {
+        rails.push([x, 0.017, j*0.39, 0.128, 0.009, 0.095, 0x937960]);
+      }
+      for (const z of [-4.83, 4.83]) {
+        rails.push([x, 0.018, z, 0.37, 0.015, 0.16, 0xb17d47]);
+      }
+    }
+    // Scuffed crosshatching marks the open mouth of the casting channel.
+    for (let i = 0; i < 12; i++) {
+      rails.push([-3.42, 0.010, 1.38-i*0.34, 0.37, 0.015, 0.133, 0xe4aa54, 0.51]);
+    }
+    const apron = new InstancedMesh(shared.unitBox, new MeshStandardMaterial({
+      metalness: 0.58, roughness: 0.40,
+    }), rails.length);
+    rails.forEach(([x,y,z,w,h,d,tint,angle], i) => {
+      pose.position.set(x,y,z);
+      pose.scale.set(w,h,d);
+      pose.rotation.set(0, angle || 0, 0);
+      pose.updateMatrix();
+      apron.setMatrixAt(i, pose.matrix);
+      apron.setColorAt(i, new Color(tint));
+    });
+    apron.receiveShadow = true;
+    apron.raycast = () => {};
+    parent.add(apron);
+    const reflection = addHalo(parent, -3.94, 0.031, -0.55, 5.6, 0xff7326, 0.38);
+    if (reflection) reflection.scale.x = 3.35;
+    // Pendant shades hang from the lower flange of the travelling bridge.
+    const shade = new LatheGeometry([
+      [0.36, 0], [0.36, 0.04], [0.31, 0.06], [0.23, 0.16],
+      [0.13, 0.21], [0.085, 0.23], [0.085, 0.32], [0, 0.32],
+    ].map(([r,y]) => new Vector2(r,y)), 20);
+    const copper = new MeshStandardMaterial({ color: 0xc88947, roughness: 0.34, metalness: 0.55, side: DoubleSide });
+    const glow = new MeshBasicMaterial({ color: 0xffde99, toneMapped: false });
+    for (const x of [-2.6, 2.6]) {
+      const hood = new Mesh(shade, copper);
+      hood.position.set(x, 2.84, -3.43);
+      const stem = makeCyl(0.028, 0.028, 0.26, copper, true, false);
+      stem.position.set(x, 3.27, -3.43);
+      const bulb = new Mesh(shared.sphere, glow);
+      bulb.scale.set(0.64, 0.22, 0.64);
+      bulb.position.set(x, 2.84, -3.43);
+      parent.add(hood, stem, bulb);
+      const flare = addHalo(parent, x, 2.78, -3.36, 1.48, 0xffac49, 0.56);
+      if (flare) flare.rotation.x = 0;
+      addHalo(parent, x, 0.027, -3.43, 4.65, 0xffad4e, 0.32);
+    }
+
+  }
+
+  let inlayTexture, surveyTexture, gallery;
+  const workshopSides = [];
+  function dressGallery(parent, kind, exits) {
+    if (kind === "frontier") dressFrontierRoad(parent, exits);
     for (const x of [-6.4,6.4]) {
       addHalo(parent,x,0.047,-5.02,3.65,0xffab44,0.49);
       addLightShaft(parent,x,1.09,-5.02,0.09,1.33,2.16,0xffb550,0.11);
     }
-    if (!["civic","archive","transit"].includes(kind)) return;
-    inlayTexture ??= makeInlay();
-    if (!inlayTexture) return;
+    const warm = ["foundry","generator","storage","archive","civic"].includes(kind);
+    const tint = warm ? 0xffa044 : 0x70c8ed;
+    dressBalcony(parent, warm ? 0xffdc93 : 0xbdeeff, exits, kind);
+    if (kind === "generator") {
+      generatorWindows = new Group();
+      parent.add(generatorWindows);
+      dressGeneratorWindows(generatorWindows);
+    }
+    for (const x of [-5,5]) {
+      const open = kind === "outer" || kind === "transit";
+      const height = ["foundry","vault","frontier"].includes(kind) ? 3.15 : 2.59;
+      if (!open) {
+        const bloom = addHalo(parent,x,height+0.82,-5.73,5.4,tint,0.30);
+        if (bloom) bloom.rotation.x = 0;
+        const spill = addHalo(parent,x,0.039,-4.46,5.5,tint,0.26);
+        if (spill) spill.scale.x = 2.9;
+      }
+    }
+    workshopSides.length = 0;
+    if (kind === "foundry") {
+      const { iron, lamps } = workshopArcade();
+      for (let i=0;i<4;i++) {
+        const side = new Group();
+        const lights = ironwork(shared.unitBox, lamps);
+        lights.material.emissive.setHex(0xff9c39);
+        lights.material.emissiveIntensity = 1.8;
+        side.add(ironwork(shared.unitBox, iron), lights);
+        side.rotation.y = i * Math.PI / 2;
+        side.position.set(Math.sin(side.rotation.y)*10, 0, Math.cos(side.rotation.y)*10);
+        side.visible = false;
+        parent.add(side);
+        workshopSides.push(side);
+      }
+      dressDeck(parent);
+      const furnace = addHalo(parent,-5.04,0.84,-2.51,3.6,0xff631a,0.61);
+      if (furnace) furnace.rotation.x = 0;
+      const trough = addHalo(parent,-5.04,0.42,-0.78,4.7,0xff812d,0.41);
+      if (trough) trough.scale.x = 1.34;
+    }
+    const survey = kind === "outer";
+    if (!survey && !["civic","archive","transit"].includes(kind)) return;
+    const map = survey ? (surveyTexture ??= makeInlay(true)) : (inlayTexture ??= makeInlay());
+    if (!map) return;
     const inlay = new Mesh(shared.plane, new MeshStandardMaterial({
-      map: inlayTexture, roughness: 0.52, metalness: 0.35, alphaTest: 0.5,
+      map, roughness: 0.52, metalness: 0.35, alphaTest: 0.5,
     }));
     const size = kind === "civic" ? 4.8 : 3.55;
     inlay.scale.set(size,size,1);
     inlay.rotation.x = -Math.PI/2;
-    inlay.position.set(0,0.024,0.47);
+    inlay.position.set(0, survey ? 0.035 : 0.024, 0.47);
     inlay.receiveShadow = true;
     inlay.raycast = () => {};
     parent.add(inlay);
@@ -830,25 +1379,35 @@ function mount(frame, opts) {
    * Compass-aligned distant obsidian basin crags & exterior foundation shelf outside the cutaway.
    * Anchors every room in Perihelion Reach's dark volcanic basin without ever implying unpublished rooms.
    */
+  let updateRim;
   function buildExteriorContext(g, theme) {
-    const shelfMat = new MeshStandardMaterial({ color: 0x0b111a, roughness: 0.9, metalness: 0.16 });
+    const shelfMat = new MeshStandardMaterial({ color: 0x283245, roughness: 0.9, metalness: 0.16 });
     const rimRockMat = applyRimGlow(new MeshStandardMaterial({
-      color: 0x131d2b, vertexColors: true,
+      color: 0x384559, vertexColors: true,
       roughness: 0.86,
       metalness: 0.18,
     }), theme.accent, 0.18, 3.4);
 
-    // Subtle dark volcanic sub-basin ledge extending behind the cutaway shell
-    const ledge = makeBox(ROOM_W + 7.5, 0.22, ROOM_D + 7.5, shelfMat, false);
-    ledge.position.set(-1.6, -1.05, -1.6);
+    // The ledge and outer rock columns support the cutaway without covering exits.
+    const ledge = makeBox(ROOM_W + 0.24, 1.8, ROOM_D + 0.24, shelfMat, false);
+    ledge.position.set(0, -1.37, 0);
     ledge.raycast = () => {};
     g.add(ledge);
 
-    // Instanced distant obsidian canyon crags along North-West rear horizon (1 draw call)
-    const cragCount = 112;
+    const { stone, lamps } = serviceGalleries(theme.kind);
+    const lowerWindows = ironwork(shared.unitBox, lamps);
+    lowerWindows.material.emissive.setHex(0xffa04a);
+    lowerWindows.material.emissiveIntensity = theme.kind === "vault" ? 0.26 : 0.48;
+    g.add(ironwork(shared.unitBox, stone), lowerWindows);
+
+    // One instanced batch for the canyon and foundation.
+    const buried = theme.kind === "vault" || theme.kind === "archive";
+    const cragCount = buried ? 240 : 176;
     const crags = new InstancedMesh(basaltOutcrop(), rimRockMat, cragCount);
     const dummy = new Object3D();
     const rand = mulberry32(hashHandle(theme.kind) ^ 0x51a7);
+    const rim = [];
+    const spur = hashHandle(theme.kind) % 4;
     for (let i = 0; i < cragCount; i++) {
       const side = i % 2 === 0;
       const rx = side ? (-12.5 + rand() * 25) : (-12.5 - rand() * 5.2);
@@ -856,14 +1415,68 @@ function mount(frame, opts) {
       const sx = 1.2 + rand() * 2.4;
       const sy = 1.2 + rand() * 2.5 + (side ? -rz - 11 : -rx - 12) * 0.98;
       const sz = 1.2 + rand() * 2.2;
-      dummy.position.set(rx, -1.1 + sy * 0.36, rz);
-      dummy.rotation.set((rand() - 0.5) * 0.28, rand() * Math.PI * 2, (rand() - 0.5) * 0.28);
-      dummy.scale.set(sx, sy, sz);
+      // Keep even the tallest outcrop below the deck on a reverse orbit.
+      dummy.position.set(rx, -0.55 - sy * (0.75 + rand()*0.48), rz);
+      const foundation = i >= 112;
+      const ridge = !buried && canyonRidge(theme.kind, i);
+      if (ridge) {
+        const { x, z, h, top, width } = ridge;
+        rim.push({ i, x, z, h, top });
+        dummy.scale.set(width, h, width);
+        dummy.position.set(x, top - h * 0.68, z);
+      } else if (i >= 176) {
+        // A ring of rock outside the playable room. Keep the camera-facing
+        // half below the deck so it cannot obscure the cutaway.
+        const a=(i-176)*Math.PI/32;
+        const radius=18+rand()*4;
+        const x=radius*Math.cos(a), z=radius*Math.sin(a);
+        const h=8+rand()*6;
+        const top=4+rand()*5;
+        rim.push({i,x,z,h,top});
+        dummy.scale.set(5,h,5);
+        dummy.position.set(x,top-h*0.68,z);
+      } else if (foundation) {
+        const edge = Math.floor((i-112)/16), along = ((i-112)%16-7.5);
+        // Anchor irregular shoulders into a continuous, darker rock shelf.
+        // The top remains below the playable lip even at maximum height.
+        const height = 5.6 + rand()*4.5;
+        const shoulder = Math.cos(along*0.83 + edge) * 0.55 + rand()*0.44;
+        // A projecting spur interrupts the square foundation. Its descending
+        // ends remain below the arcade and leave the playable lip intact.
+        const toe = !buried && (edge === spur || edge === (spur+1)%4)
+          ? Math.max(0, 1 - Math.abs(along - (edge === spur ? 3 : -4)) / 5) : 0;
+        const reach = 0.5 + shoulder + toe * 2.25;
+        const ledgeTop = -0.55 - (1-shoulder)*1.15;
+        dummy.position.set(edge%2 ? (edge===1 ? -1 : 1)*(8.04+reach) : along*0.99,
+          ledgeTop-height*0.67, edge%2 ? along*0.87 : (edge===0 ? -1 : 1)*(7.04+reach));
+        dummy.scale.set(3.2+shoulder+toe*3,height,3.1+shoulder+toe*3);
+      } else dummy.scale.set(sx, sy, sz);
+      dummy.rotation.set(0, rand()*Math.PI*2, 0);
       dummy.updateMatrix();
       crags.setMatrixAt(i, dummy.matrix);
-      crags.setColorAt(i, new Color(rand() > 0.45 ? 0xcddfff : 0xffc49b).multiplyScalar(0.48 + rand() * 1.48));
+      const tint = new Color(rand() > 0.45 ? 0xcddfff : 0xffc49b).multiplyScalar(0.48 + rand() * 1.48);
+      if (ridge) tint.lerp(new Color(0x98b8ff).multiplyScalar(2.1), 0.77);
+      crags.setColorAt(i, tint);
     }
     crags.instanceMatrix.needsUpdate = true;
+    if (rim.length) {
+      let lastAngle = NaN;
+      // Reuse the instance storage. No per-frame geometry or new draw call.
+      crags.computeBoundingSphere();
+      crags.boundingSphere.radius += 10;
+      updateRim = () => {
+        const dx=camera.position.x-controls.target.x, dz=camera.position.z-controls.target.z;
+        const angle=Math.atan2(dz,dx);
+        if (Math.abs(angle-lastAngle)<0.002) return;
+        lastAngle = angle;
+        for (const {i,x,z,h,top} of rim) {
+          crags.getMatrixAt(i,dummy.matrix);
+          dummy.matrix.setPosition(x,rimHeight(x,z,dx,dz,top)-h*0.68,z);
+          crags.setMatrixAt(i,dummy.matrix);
+        }
+        crags.instanceMatrix.needsUpdate=true;
+      };
+    }
     crags.raycast = () => {};
     g.add(crags);
   }
@@ -884,6 +1497,9 @@ function mount(frame, opts) {
   }
 
   function clearRoomShell() {
+    crestBatches.length = 0;
+    generatorWindows = null;
+    updateRim = null;
     disposeGroup(roomGroup);
     scene.remove(roomGroup);
     roomGroup = new Group();
@@ -1115,7 +1731,7 @@ function mount(frame, opts) {
 
     // Instanced structural fasteners & grounded exterior basalt horizon context (Pass 4B)
     addInstancedHardware(g, brassMat);
-    buildExteriorContext(g, theme);
+
     g.add(...districtCornice(theme.kind, shared.unitBox, buttressMat, conduitGlow));
 
     // State-reactive Pressure Band: glowing amber recessed wall heat vents & floor warning louvers
@@ -1812,6 +2428,7 @@ function mount(frame, opts) {
 
   /** Clickable Cardinal Exit Portals (`room.exits[]`) placed along matching architectural edges. */
   function buildExitPortals(g, exits) {
+    portals.length = 0;
     const byEdge = new Map();
     for (const ex of exits || []) {
       if (!ex || !ex.to_room_id) continue;
@@ -1938,13 +2555,16 @@ function mount(frame, opts) {
         btn.dataset.exitRoomId = ex.to_room_id;
         const dirSpan = document.createElement("span");
         dirSpan.className = "room3d-portal-dir";
-        dirSpan.textContent = dirShort(ex.direction);
+        const direction = dirShort(ex.direction);
+        const destination = ex.to_room_name || ex.to_room_id;
+        dirSpan.textContent = list.length > 1
+          ? direction + " · " + destination.split(" ")[0] : direction;
         const destSpan = document.createElement("span");
         destSpan.className = "room3d-portal-dest";
         destSpan.textContent = ` → ${ex.to_room_name || ex.to_room_id}`;
         btn.append(dirSpan, destSpan);
         btn.title = `Step ${ex.direction} into ${ex.to_room_name || ex.to_room_id}`;
-        btn.setAttribute("aria-label", dirSpan.textContent + destSpan.textContent);
+        btn.setAttribute("aria-label", direction + destSpan.textContent);
         btn.addEventListener("click", (ev) => {
           ev.stopPropagation();
           onNavigateRoom(ex.to_room_id);
@@ -1952,6 +2572,7 @@ function mount(frame, opts) {
         const chip = new CSS2DObject(btn);
         chip.position.set(0, chipY, isVert ? 0 : 0.25);
         pg.add(chip);
+        portals.push({ group: pg, edge, destination: ex.to_room_id });
 
         g.add(pg);
       });
@@ -2240,23 +2861,60 @@ function mount(frame, opts) {
   }
 
   function alignAuthoredWorkstations() {
+    furniture.length = 0;
     if (!roomVisual) return;
     authoredRoom.updateMatrixWorld(true);
+    // A model can position a disclosed route, but cannot create one.
+    const anchors = [];
+    roomVisual.root.traverse(node => {
+      if (node.userData.semantic === "public exit") anchors.push(node);
+    });
+    for (const { group, edge, destination } of portals) {
+      const matching = anchors.filter(node => node.userData.direction === edge &&
+        node.userData.targetRoomId === destination);
+      if (matching.length !== 1) continue;
+      matching[0].getWorldPosition(group.position);
+      if (currentRoomId === "room.transit-ring" && edge === "west") {
+        for (const child of group.children) if (child.isCSS2DObject) child.position.set(0, 0.32, 0);
+      }
+      // Retain our public chip and hit targets. The GLB supplies the doorway.
+      for (const child of group.children) child.visible = !!child.isCSS2DObject;
+      if (edge === "up" || edge === "down") furniture.push(group.position.clone());
+    }
+    // Furniture exists even when the public snapshot omits its interactive entity.
+    const active = new Set(Array.from(entityPositions.values(), e => normKey(e.label)));
+    roomVisual.root.traverse(node => {
+      const key = authoredStation(node);
+      if (currentRoomId === "room.relay-quarter" && key === "workstationfield encoder") {
+        const bench = node.getWorldPosition(new Vector3());
+        furniture.push({ x: bench.x - 0.92, z: bench.z + 0.62, clearance: 1.19 });
+      }
+      if (currentRoomId === "room.storage-district" && key === "workstationdispatch") {
+        const bench = node.getWorldPosition(new Vector3());
+        furniture.push({ x: bench.x, z: bench.z - 1.06, clearance: 1.4 });
+      }
+      if (key.startsWith("workstation") && !active.has(key.slice("workstation".length))) {
+        furniture.push(node.getWorldPosition(new Vector3()));
+      }
+    });
     for (const entity of entityPositions.values()) {
       const name = normKey(entity.label);
       let anchor;
       roomVisual.root.traverse(node => {
-        const key = normKey(node.name).replace(":", "");
+        const key = authoredStation(node);
         if (key === `workstation${name}`) anchor = node;
         if (currentRoomId === "room.foundry-corridor" && name === "dynamo" && key === "mechanismdynamo") {
           entity.face = node.getWorldPosition(new Vector3());
         }
       });
       if (!anchor) continue;
+      entity.inspectionFace = inspectionFace(currentRoomId, name, roomVisual.root.scale);
       const point = anchor.getWorldPosition(new Vector3());
       entity.x = entity.face?.x ?? point.x;
       entity.z = entity.face?.z ?? point.z;
       if (entity.face) entity.serviceSpot = [entity.x + 0.23, entity.z + 0.86];
+      else if (entity.inspectionFace?.survey) entity.serviceSpot = [point.x - 0.21, point.z - 0.13];
+      else entity.serviceSpot = boardingSpot(currentRoomId, name, point);
       entity.group.position.set(point.x, point.y, point.z);
       for (const child of entity.group.children) child.visible = child === entity.labelObject;
     }
@@ -2464,12 +3122,12 @@ function mount(frame, opts) {
     const ringMat = new MeshBasicMaterial({
       color: accent,
       transparent: true,
-      opacity: isFollowed ? 0.95 : 0.62,
-      blending: AdditiveBlending,
+      opacity: isFollowed ? 0.86 : 0.62,
+      toneMapped: false,
       depthWrite: false,
       side: DoubleSide,
     });
-    const groundRing = new Mesh(shared.ring, ringMat);
+    const groundRing = new Mesh(shared.residentRing, ringMat);
     groundRing.rotation.x = -Math.PI / 2;
     groundRing.position.y = markerHeight(roomTheme(currentRoomId).kind);
     groundRing.scale.setScalar(isFollowed ? 0.66 : 0.54);
@@ -2829,6 +3487,13 @@ function mount(frame, opts) {
         entry.parts.push({ mesh: mote, t0: i / 6, ax: state.x, az: state.z, bx: targetPos.x, bz: targetPos.z });
       }
     } else if (cat === "weld") {
+      if (state.residentId === "rivet" && act.verb === "repair" &&
+          currentRoomId === "room.foundry-corridor" && normKey(act.target_label) === "dynamo") {
+        // Keep the entire effect local to the jaw. Hide it during travel,
+        // tool loading, preparation, release and out-of-reach approaches.
+        entry.worker = state;
+        vg.visible = false;
+      }
       // Bright amber welding-arc beam + localized warm weld PointLight + rising spark shower
       const wx = targetPos ? targetPos.x : state.x + Math.sin(state.yaw) * 1.1;
       const wz = targetPos ? targetPos.z : state.z + Math.cos(state.yaw) * 1.1;
@@ -2844,22 +3509,26 @@ function mount(frame, opts) {
       arcBeam.rotation.y = Math.atan2(dx, dz);
       arcBeam.rotation.x = Math.PI / 2;
       arcBeam.raycast = () => {};
-      arcBeam.visible = !targetPos?.face;
+      arcBeam.visible = !entry.worker && !targetPos?.face;
       vg.add(arcBeam);
 
       const weldLight = new PointLight(0xffaa30, 3.2, 7.5, 1.5);
-      weldLight.position.set(wx, 1.15, wz);
+      if (entry.worker) weldLight.position.set(0, 0, 0.068);
+      else weldLight.position.set(wx, 1.15, wz);
       vg.add(weldLight);
 
       const flash = new Mesh(shared.oct, new MeshBasicMaterial({
         color: 0xfff0c0, transparent: true, opacity: 0.9, blending: AdditiveBlending, depthWrite: false,
       }));
       flash.scale.setScalar(0.24);
-      flash.position.set(wx, 0.9, wz);
+      if (!entry.worker) flash.position.set(wx, 0.9, wz);
       flash.raycast = () => {};
       vg.add(flash);
 
-      addHalo(vg, wx, 0.16, wz, 3.0, 0xffa62e, 0.58);
+      if (entry.worker) {
+        const glint = addHalo(vg, 0, 0, 0.012, 0.55, 0xffb243, 0.76);
+        if (glint) glint.rotation.x = 0;
+      } else addHalo(vg, wx, 0.16, wz, 3.0, 0xffa62e, 0.58);
       const sparkMat = new MeshBasicMaterial({
         color: 0xffe28a, transparent: true, opacity: 0.96, blending: AdditiveBlending, depthWrite: false,
       });
@@ -2890,6 +3559,29 @@ function mount(frame, opts) {
       inner.raycast = () => {};
       vg.add(inner);
       entry.parts.push({ mesh: outer, spin: 0.9 }, { mesh: inner, spin: -0.65 });
+    } else if (cat === "scan" && targetPos && state.residentId) {
+      // A bound inspection starts after the walk. Keep the cue on the
+      // instrument and leave the line of sight to the resident clear.
+      entry.kind = "inspection";
+      entry.worker = state;
+      vg.visible = false;
+      vg.position.set(targetPos.x, (targetPos.group?.position.y ?? 0) + 0.07, targetPos.z);
+      const face = targetPos.inspectionFace;
+      if (face) {
+        entry.face = face;
+        vg.position.set(targetPos.x + face.x, face.y, targetPos.z + face.z);
+        vg.rotation.y = face.yaw;
+        vg.scale.setScalar(face.radius);
+      }
+      const material = new MeshBasicMaterial({
+        color: 0xffca74, transparent: true, opacity: face ? 0.93 : 0.58, depthWrite: false,
+      });
+      for (const side of [0, Math.PI]) {
+        const arc = new Mesh(shared.scanArc, material);
+        arc.rotation.set(face ? 0 : -Math.PI / 2, 0, side);
+        arc.raycast = () => {};
+        vg.add(arc);
+      }
     } else if (cat === "scan") {
       // Crisp translucent cyan fan scanner cone + glowing target floor scan ring + telemetry pips
       const coneMat = new MeshBasicMaterial({
@@ -3023,7 +3715,7 @@ function mount(frame, opts) {
       }
     }
 
-    const reserve = roomPositions(entityPositions.values());
+    const reserve = roomPositions(entityPositions.values(), furniture, currentRoomId);
     const ordered = [...agentStates.keys(), ...activeHandles.filter(h => !agentStates.has(h))];
     let arrivalRank = 0;
     let speechRank = 0;
@@ -3045,19 +3737,32 @@ function mount(frame, opts) {
 
       let st = agentStates.get(handle);
       const [tx, tz] = reserve(targetEnt, st);
-      const lookX = targetEnt ? targetEnt.x : 0;
-      const lookZ = targetEnt ? targetEnt.z : -1.6;
+      const atGauge = targetEnt?.inspectionFace?.survey &&
+        tx === targetEnt.serviceSpot?.[0] && tz === targetEnt.serviceSpot?.[1];
+      const atDial = atGauge && residentId === "aphelia" && act?.verb === "inspect";
+      const lookX = atGauge ? tx : targetEnt ? targetEnt.x : 0;
+      const lookZ = atGauge ? tz - 1 : targetEnt ? targetEnt.z : -1.6;
       const isFollowed = !!followHandle && followHandle === handle;
       const eqCats = Array.isArray(info.equipped_categories) ? info.equipped_categories : [];
       if (!st) {
         const rig = buildAutomatonRig(handle, isFollowed);
+        if (haloTexture) {
+          const contact = new Mesh(shared.plane, new MeshBasicMaterial({
+            map: haloTexture, color: 0x100d09, transparent: true, opacity: 0.86, depthWrite: false,
+          }));
+          contact.scale.set(1.24, 0.94, 1);
+          contact.rotation.x = -Math.PI/2;
+          contact.position.y = 0.009;
+          contact.raycast = () => {};
+          rig.root.add(contact);
+        }
         if (rig.equipProps) {
           rig.equipProps.tool.visible = eqCats.includes("tool");
           rig.equipProps.weapon.visible = eqCats.includes("weapon");
           rig.equipProps.rig.visible = eqCats.includes("rig");
         }
         const [sx, sz] = arrivalPose(tx, tz, animateArrivals, arrivalRank++);
-        rig.root.position.set(sx, 0, sz);
+        rig.root.position.set(sx, gateHeight(roomId, sx, sz), sz);
         dynamicGroup.add(rig.root);
 
         // Nameplate DOM chip
@@ -3095,6 +3800,7 @@ function mount(frame, opts) {
           tyaw: Math.atan2(lookX - tx, lookZ - tz),
           accent: rig.accent,
           labelEl: lbl,
+          nameSpan,
           verbSpan,
           labelObj,
           speechObj: null,
@@ -3116,12 +3822,17 @@ function mount(frame, opts) {
           st.rig.equipProps.weapon.visible = eqCats.includes("weapon");
           st.rig.equipProps.rig.visible = eqCats.includes("rig");
         }
-        if (reduce) { st.x = tx; st.z = tz; st.yaw = st.tyaw; st.root.position.set(tx, 0, tz); }
+        if (reduce) { st.x = tx; st.z = tz; st.yaw = st.tyaw; st.root.position.set(tx, gateHeight(roomId, tx, tz), tz); }
       }
 
+      st.atDial = atDial;
       const tier = isFollowed && frame.clientWidth >= 760 ? "inspection" : "room";
       const modelUrl = residentAsset(residentId, tier);
       if (!residentId || st.residentId !== residentId || live.freshness !== "live") {
+        st.surveyPose?.restore();
+        st.surveyPose = null;
+        st.glance?.restore();
+        st.idleSeconds = 0;
         st.visual?.reset();
         if (st.visual) { st.visual.play("idle"); st.visual.update(0); }
         if (st.propSocket) assetModels.clear(st.propSocket);
@@ -3134,10 +3845,16 @@ function mount(frame, opts) {
         st.pendingAction = { event: nextAct, clip: clipForEvent(nextAct) };
       }
       assetModels.set(st.root, modelUrl, visual => {
+        st.hood?.dispose();
+        st.hood = null;
         st.rig.bodyGroup.visible = !visual;
         st.rig.mechanicalFrame.visible = !visual;
+        st.surveyPose = null;
+        st.glance?.restore();
+        st.glance = visual ? idleGlance(visual.root, residentId) : null;
         st.visual = visual;
         st.propSocket = null;
+        st.repairBoot = null;
         st.actionRemaining = 0;
         st.completedRepair = false;
         if (!visual) return;
@@ -3147,6 +3864,9 @@ function mount(frame, opts) {
           node.castShadow = true;
           node.receiveShadow = true;
           node.userData.agentHandle = handle;
+          if (residentId === "vellum" && node.isSkinnedMesh && !st.hood) {
+            st.hood = hoodBounce(node, () => followHandle === handle && !st.targetEnt);
+          }
         });
         // Take the first frame immediately so reduced-motion views render the resting pose.
         visual.play("idle");
@@ -3156,7 +3876,7 @@ function mount(frame, opts) {
       // Update nameplate visual state & verb micro-tag
       st.labelEl.classList.toggle("is-followed", isFollowed);
       st.labelEl.setAttribute("aria-pressed", String(isFollowed));
-      st.labelEl.dataset.priority = isFollowed ? "38" : "28";
+      st.labelEl.dataset.priority = stationLabelPriority(currentRoomId, ordered.length, targetEnt, isFollowed);
       st.rig.ringMat.opacity = isFollowed ? 0.96 : 0.62;
       const vText = verbLabel(effVerb);
       const clock = replayClock(act?.occurred_at);
@@ -3294,15 +4014,34 @@ function mount(frame, opts) {
     onCameraPresetChange(p);
   }
 
+  // OrbitControls clamps on its first update, including zero-duration cuts.
+  // Choose the limit before every resize, room change or focus transition.
+  function updateOrbit() {
+    const mechanic = agentStates.get(followHandle);
+    // Preserve the low eye line of idle portraits and the checked Survey shot.
+    // On manual takeover keep the current elevation until the viewer orbits up.
+    const surveyView = mechanic?.atDial && camera.aspect < 1 && !spectatorMoved;
+    const normalLimit = 68 * Math.PI / 180;
+    controls.maxPolarAngle = surveyView ? 84 * Math.PI / 180
+      : mechanic && !mechanic.targetEnt && !spectatorMoved ? (mechanic.residentId === "aphelia" ? 85 : 77) * Math.PI / 180
+      : spectatorMoved ? Math.max(normalLimit, controls.getPolarAngle()) : normalLimit;
+    controls.update();
+  }
+
   function agentFocusView(st) {
-    const subject = new Vector3(st.tx, 1.16, st.tz);
+    const subject = new Vector3(st.tx, 1.16 + gateHeight(currentRoomId, st.tx, st.tz), st.tz);
     const target = subject.clone();
     const portrait = camera.aspect < 1;
-    const offset = new Vector3(0, portrait ? 4.2 : 2.75, portrait ? 6.2 : 5.35);
+    // Keep the work surface in action shots and bring idle faces above the brim line.
+    const offset = st.targetEnt
+      ? new Vector3(0, portrait ? 4.2 : 2.75, portrait ? 6.2 : 5.35)
+      : new Vector3(...idleFollowOffset(portrait, st.residentId));
     if (roomVisual) {
-      const workstation = st.targetEnt ? new Vector3(st.targetEnt.x, 0.9, st.targetEnt.z) : null;
+      const workstation = st.targetEnt ? new Vector3(st.targetEnt.x, 0.9 + (st.targetEnt.group?.position.y ?? 0), st.targetEnt.z) : null;
       if (workstation) {
-        target.lerp(workstation, 0.24);
+        const coach = currentRoomId === "room.transit-ring" && normKey(st.targetEnt.label) === "coach";
+        target.lerp(workstation, portrait && coach ? 0.36 : 0.24);
+        if (portrait && coach) offset.z += 2.75;
         offset.z += portrait ? 0.9 : 0.45;
       }
       authoredRoom.updateMatrixWorld(true);
@@ -3314,11 +4053,62 @@ function mount(frame, opts) {
         cameraRay.set(pos, ray.normalize());
         return cameraRay.intersectObject(authoredRoom, true).length === 0;
       };
-      for (const yaw of workstation ? [1.72, -1.72, 2.1, -2.1, 1.3, -1.3] : [0.53, -0.53, 0.95, -0.95, 1.5, -1.5, 2.1, -2.1]) {
+      // The camera target is between resident and workstation. An arcade
+      // can clear both the target and torso but conceal the active jaw.
+      const face = st.targetEnt?.face?.clone();
+      if (face) face.z += 0.17 * roomVisual.root.scale.z + 0.012;
+      const grip = face?.clone().add(new Vector3(0.10, -0.10, 0.16));
+      let fallback;
+      const neighbors = [...agentStates.values()].filter(other => other !== st);
+      if (face && st.repairBoot && st.actionRemaining > 0) {
+        const shot = repairView(st.targetEnt.face, portrait);
+        if ([subject, shot.target, face, grip].every(point => visibleFrom(point, shot.position)) &&
+          !neighbors.some(other => blocksFollowView(subject, shot.position, other) ||
+            blocksFollowView(grip, shot.position, other))) return shot;
+      }
+      if (st.atDial) {
+        const dial = new Vector3(st.targetEnt.x, 1.25, st.targetEnt.z + st.targetEnt.inspectionFace.z);
+        const aim = subject.clone().lerp(dial, 0.55);
+        aim.y = 1.03;
+        if (portrait) aim.z -= 0.08;
+        const position = aim.clone().add(portrait
+          ? new Vector3(4.25, 0.54, 1.12).multiplyScalar(1.28)
+          : new Vector3(3.54, 1.58, 1.12));
+        if ([subject, dial].every(point => visibleFrom(point, position)) &&
+          !neighbors.some(other => blocksFollowView(subject, position, other))) return { target: aim, position };
+      }
+      if (workstation) {
+        const label = normKey(st.targetEnt.label);
+        const viewOffset = currentRoomId === "room.civic-exchange" && label === "exchange" ? [2.55, 1.55, 4.6]
+          : currentRoomId === "room.storage-district" && label === "dispatch" ? [2.35, 3.95, 3.15]
+          : currentRoomId === "room.relay-quarter" && label === "field encoder" ? (portrait ? [0.65, 1.95, 5.35] : [1.15, 1.95, 5.35])
+          : portrait && currentRoomId === "room.outer-works" && label === "survey" ? [0.3, 2.1, 5.15]
+          : portrait && currentRoomId === "room.generator-hall" && label === "turbine 01" ? [0.3, 2.15, 6.1]
+          : currentRoomId === "room.frontier-gate" && label === "boundary" ? [0.25, 1.38, 4.8] : null;
+        if (viewOffset) {
+          // Frame the work surface as well as the actor on narrow screens.
+          const aim = portrait ? subject.clone().lerp(workstation, 0.5) : target;
+          if (portrait && label === "field encoder") aim.x -= 0.24;
+          if (portrait && label === "turbine 01") aim.x -= 0.32;
+          if (portrait && label === "exchange") aim.z -= 0.34;
+          const position = aim.clone().add(new Vector3(...viewOffset).multiplyScalar(portrait ? 1.72 : 1));
+          if ([subject, aim, subject.clone().add(new Vector3(0, 0.68, 0))].every(point => visibleFrom(point, position))
+            && !neighbors.some(other => blocksFollowView(subject, position, other))) return { target: aim, position };
+        }
+      }
+      // A rail can clear the chest but cover the eyes at a shallow angle.
+      const eyes = workstation ? null : subject.clone().add(new Vector3(0, 0.68, 0));
+      for (const yaw of workstation ? [1.72, 2.1, 2.42, -2.1, -2.55, -2.42, -1.72, 1.3, -1.3] : [0.53, -0.53, 0.95, -0.95, 1.5, -1.5, 2.1, -2.1]) {
         const candidate = offset.clone().applyAxisAngle(up, st.tyaw + yaw);
         const position = target.clone().add(candidate);
-        if (visibleFrom(subject, position)) return { target, position };
+        if (!visibleFrom(subject, position) || (eyes && !visibleFrom(eyes, position))) continue;
+        if (workstation && !visibleFrom(target, position)) continue;
+        if (face && (!visibleFrom(face, position) || !visibleFrom(grip, position))) continue;
+        fallback ??= position;
+        if (!neighbors.some(other => blocksFollowView(subject, position, other) ||
+          (workstation && blocksFollowView(target, position, other)))) return { target, position };
       }
+      if (fallback) return { target, position: fallback };
       offset.y += 3.0;
     }
     return { target, position: target.clone().add(offset) };
@@ -3365,6 +4155,7 @@ function mount(frame, opts) {
   }
 
   function pause(on) {
+    resolution.reset();
     paused = !!on;
     if (!paused) {
       lastFrameAt = 0;
@@ -3378,18 +4169,23 @@ function mount(frame, opts) {
     const w = Math.max(1, frame.clientWidth);
     const h = Math.max(1, frame.clientHeight);
     if (w === lastWidth && h === lastHeight) return;
+    resolution.reset();
     lastWidth = w;
     lastHeight = h;
     renderer.setSize(w, h, false);
     labels.setSize(w, h);
+    const rotated = (camera.aspect < 1) !== (w < h);
     camera.aspect = w / h;
     controls.maxDistance = Math.max(46, 36 / Math.max(0.42, camera.aspect));
     camera.updateProjectionMatrix();
-    if (framed && !spectatorMoved && !tween && !followHandle) {
-      const v = defaultView();
+    const followed = followHandle && agentStates.get(followHandle);
+    if (framed && !spectatorMoved && (followed ? rotated : !tween && !followHandle)) {
+      // A pending landscape destination would overwrite the new portrait framing.
+      tween = null;
+      const v = followed ? agentFocusView(followed) : defaultView();
       controls.target.copy(v.target);
       camera.position.copy(v.position);
-      controls.update();
+      updateOrbit();
     }
     declutterDirty = true;
     // Resizing clears WebGL. Repaint the scene and labels before the browser
@@ -3422,6 +4218,8 @@ function mount(frame, opts) {
     );
     els.sort((a, b) => Number(b.dataset.priority || 0) - Number(a.dataset.priority || 0));
     const fr = frame.getBoundingClientRect();
+    const compactFoundry = currentRoomId === "room.foundry-corridor" && fr.width < 520 &&
+      fr.height > fr.width && labelMode === "focus" && !followHandle;
     const toolbar = frame.querySelector(".room-stage-ctrls")?.getBoundingClientRect();
     const labelBottom = toolbar?.height && fr.height > toolbar.height + 90
       ? Math.min(fr.bottom, toolbar.top) : fr.bottom;
@@ -3433,7 +4231,18 @@ function mount(frame, opts) {
     const stems = [];
     if (labelMode !== "clean") {
       for (const st of agentStates.values()) {
-        const head = new Vector3(0, 1.42, 0).applyMatrix4(st.root.matrixWorld).project(camera);
+        // End close-up leaders above the head instead of drawing through the face.
+        const focused = st.handle === followHandle;
+        // Use the cast's given names in the crowded portrait overview. The
+        // button keeps its full Follow name and restores the full visible handle
+        // in All mode and close-up.
+        const compact = compactFoundry && st.residentId;
+        const name = compact ? st.residentId[0].toUpperCase() + st.residentId.slice(1) : st.handle;
+        if (st.nameSpan.textContent !== name) st.nameSpan.textContent = name;
+        const minHeight = compact ? "24px" : "";
+        if (st.labelEl.style.minHeight !== minHeight) st.labelEl.style.minHeight = minHeight;
+        // Protect hats and goggles in the wide view as well as the close-up.
+        const head = new Vector3(0, 1.93, 0).applyMatrix4(st.root.matrixWorld).project(viewCamera);
         const outside = Math.abs(head.z) > 1 || Math.abs(head.x) > 1 || Math.abs(head.y) > 1;
         // In close-up, avoid clamping unseen neighbors into a stack of edge labels.
         const x = (head.x + 1) * fr.width / 2;
@@ -3448,11 +4257,12 @@ function mount(frame, opts) {
         anchors.set(st.labelEl, { x, y, accent: hexCss(st.accent) });
         // Reserve the projected silhouette before placing any names. In the
         // overhead view a name's default position falls across its own head.
-        const foot = new Vector3().setFromMatrixPosition(st.root.matrixWorld).project(camera);
+        const foot = new Vector3().setFromMatrixPosition(st.root.matrixWorld).project(viewCamera);
         const floorX = (foot.x + 1) * fr.width / 2;
         const floorY = (1 - foot.y) * fr.height / 2;
+        const halfWidth = focused ? Math.max(3, Math.abs(floorY - y) * 0.23) : 3;
         placed.push({
-          left: fr.left + Math.min(x, floorX) - 3, right: fr.left + Math.max(x, floorX) + 3,
+          left: fr.left + Math.min(x, floorX) - halfWidth, right: fr.left + Math.max(x, floorX) + halfWidth,
           top: fr.top + Math.min(y, floorY) - 1, bottom: fr.top + Math.max(y, floorY) + 1,
           resident: true, owner: st.labelEl,
         });
@@ -3514,6 +4324,9 @@ function mount(frame, opts) {
         // Check the segment that will actually be drawn.
         const line = residentStem(x, y, candidate, fr.right, fr.bottom);
         if (!line) return false;
+        // The station gates can push a plaque below its own resident.
+        // Prefer an upward leader to drawing through the coat and boots.
+        if (!followHandle && currentRoomId === "room.transit-ring" && line[3] > y) return true;
         if (placed.some(p => (!p.resident || (followHandle && p.owner !== el)) && crossesLabel(...line, p))) return true;
         return stems.some(([a, b, c, d]) => crossesStem(...line, a, b, c, d));
       };
@@ -3532,7 +4345,13 @@ function mount(frame, opts) {
               [-58, headY - base.height / 2], [58, headY - base.height / 2],
               [-74, headY - base.height], ...offsets,
             ]
-          : offsets;
+          : anchor && currentRoomId === "room.transit-ring"
+            ? [[0, headY - base.height - 6], [0, headY - base.height - 36],
+                [-64, headY - base.height - 12], [64, headY - base.height - 12], ...offsets]
+            : anchor ? [[0, headY - base.height - 6], ...offsets]
+            : currentRoomId === "room.transit-ring" && el.classList.contains("room3d-portal")
+              ? [[0, -6], [0, -12], [0, -18], [0, -24], [0, -30], ...offsets]
+              : offsets;
         for (const [cx0, cy0] of candidates) {
           const [tx, ty] = clamp(base, cx0, cy0, maxShift);
           const tb = { left: base.left + tx, right: base.right + tx, top: base.top + ty, bottom: base.bottom + ty };
@@ -3629,7 +4448,7 @@ function mount(frame, opts) {
       const k = easeOut(t);
       controls.target.lerpVectors(tween.fromTarget, tween.toTarget, k);
       camera.position.lerpVectors(tween.fromPos, tween.toPos, k);
-      controls.update();
+      updateOrbit();
       if (t >= 1) tween = null;
       else busy = true;
     }
@@ -3660,8 +4479,9 @@ function mount(frame, opts) {
           st.rig.groundRing.scale.setScalar((following ? 0.66 : 0.54) + 0.52 * pulse);
           st.rig.ringMat.opacity = following ? 0.96 : 0.62 + 0.35 * pulse;
         }
-        const dx = st.tx - st.x;
-        const dz = st.tz - st.z;
+        const approach = gateWaypoint(currentRoomId, st.x, st.z, st.tx, st.tz);
+        const dx = (approach ? approach[0] : st.tx) - st.x;
+        const dz = (approach ? approach[1] : st.tz) - st.z;
         const dist = Math.hypot(dx, dz);
         let walking = false;
         if (dist > 0.0001) {
@@ -3670,13 +4490,18 @@ function mount(frame, opts) {
           const step = Math.min(dist, dt * Math.min(2.6, 0.48 + dist * 3.6));
           st.x += (dx / dist) * step;
           st.z += (dz / dist) * step;
-          st.root.position.set(st.x, 0, st.z);
+          st.root.position.set(st.x, gateHeight(currentRoomId, st.x, st.z), st.z);
           const walkYaw = Math.atan2(dx, dz);
           st.yaw += Math.atan2(Math.sin(walkYaw - st.yaw), Math.cos(walkYaw - st.yaw)) * Math.min(1, dt * 8);
         } else {
           st.yaw += Math.atan2(Math.sin(st.tyaw - st.yaw), Math.cos(st.tyaw - st.yaw)) * Math.min(1, dt * 5);
         }
         st.root.rotation.y = st.yaw;
+        if (st.surveyPose) {
+          st.surveyPose.restore();
+          st.surveyPose = null;
+        }
+        st.glance?.restore();
         if (st.visual && lastLive?.freshness === "live") {
           if (st.actionRemaining > 0) {
             st.actionRemaining -= dt;
@@ -3693,9 +4518,17 @@ function mount(frame, opts) {
             st.pendingAction = null;
             st.actionRemaining = st.visual.play(clip, true) || 0;
             st.clipDuration = st.actionRemaining;
+            st.firstActionStep = dt;
+            st.repairBoot = clip === "repair" ? st.visual.root.getObjectByName("mixamorigRightFoot") : null;
             if (st.targetEnt && followHandle === st.handle && !spectatorMoved) {
               const view = agentFocusView(st);
-              easeTo(view.target, view.position, 420);
+              if (st.atDial || (clip === "repair" && st.targetEnt.face)) {
+                // Cut on arrival to keep the initial reach in view.
+                tween = null;
+                controls.target.copy(view.target);
+                camera.position.copy(view.position);
+                declutterDirty = true;
+              } else easeTo(view.target, view.position, 420);
             }
             const prop = propForClip(clip);
             st.propSocket = prop && st.visual.root.getObjectByName(prop.socket);
@@ -3711,27 +4544,19 @@ function mount(frame, opts) {
           }
           st.visual.play(walking ? "walk" : "idle");
           st.visual.update(dt);
-          if (st.spanner?.parent && st.targetEnt?.face && st.actionRemaining > 0) {
-            // The authored hub projects 17 cm along Z, with a 1.39 room scale.
-            // Keep the four-second clip's approach and release. Correct the active stroke only.
-            const socket = st.spanner.parent;
-            const hub = st.targetEnt.face.clone();
-            hub.z += 0.17 * 1.39;
-            const stroke = Math.max(0, Math.min(1, (st.clipDuration - st.actionRemaining - 0.55) / 0.45, (st.actionRemaining - 0.6) / 0.45));
-            const hand = socket.getWorldPosition(new Vector3());
-            const goal = hand.clone().sub(hub).normalize().multiplyScalar(0.22).add(hub);
-            goal.lerp(hand, 1 - stroke);
-            for (let iteration = 0; stroke > 0 && iteration < 5; iteration++) {
-              let bone = socket.parent;
-              for (let i = 0; i < 3 && bone?.isBone; i++, bone = bone.parent) {
-                const from = bone.worldToLocal(socket.getWorldPosition(new Vector3())).normalize();
-                const to = bone.worldToLocal(goal.clone()).normalize();
-                const turn = bone.quaternion.clone().setFromUnitVectors(from, to);
-                bone.quaternion.multiply(turn);
-              }
+          if (!walking && !st.targetEnt && !st.pendingAction && !(st.actionRemaining > 0)) {
+            st.idleSeconds = (st.idleSeconds || 0) + dt;
+            st.glance?.sample(st.idleSeconds);
+          } else st.idleSeconds = 0;
+          st.contact = null;
+          if ((st.atDial || st.repairBoot || st.spanner?.parent) && st.actionRemaining > 0) {
+            // Use the mixer time advanced on this frame, including the first tick.
+            const phase = (st.clipDuration - st.actionRemaining + st.firstActionStep) / st.clipDuration;
+            if (st.atDial) st.surveyPose = surveyInspection(st.visual.root, st.targetEnt, phase);
+            plantRepairBoot(st.repairBoot, phase);
+            if (st.spanner?.parent && st.targetEnt?.face && roomVisual) {
+              st.contact = repairContact(st.spanner, st.targetEnt.face, roomVisual.root.scale.z, phase);
             }
-            const aim = socket.worldToLocal(hub);
-            st.spanner.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), aim.normalize());
           }
         }
         // Stride bob + subtle forward lean & lateral roll when walking; gentle breathing + working sway when idle
@@ -3755,7 +4580,7 @@ function mount(frame, opts) {
             + Math.sin(sec * 2.8 + st.phase) * 0.025;
         }
         if (followHandle === st.handle && !spectatorMoved && !tween && walking) {
-          controls.target.lerp(new Vector3(st.x, 1.25, st.z), Math.min(1, dt * 4));
+          controls.target.lerp(new Vector3(st.x, 1.25 + st.root.position.y, st.z), Math.min(1, dt * 4));
         }
       }
       roomVisual?.update(dt);
@@ -3775,6 +4600,21 @@ function mount(frame, opts) {
               p.bz + (p.az - p.bz) * t,
             );
           }
+        } else if (v.kind === "weld" && v.worker) {
+          const point = v.worker.contact;
+          v.group.visible = !!point;
+          if (!point) continue;
+          v.group.position.copy(point);
+          const elapsed = v.worker.clipDuration - v.worker.actionRemaining + v.worker.firstActionStep;
+          const pulse = Math.sin(elapsed * 22) ** 2;
+          v.flash.scale.setScalar(0.035 + 0.03 * pulse);
+          v.weldLight.intensity = 0.14 + 0.15 * pulse;
+          for (const p of v.parts) {
+            const t = (elapsed * 3.2 + p.phase) % 1;
+            p.mesh.position.set(Math.cos(p.ang) * 0.19 * t,
+              t * (0.24 + 0.13 * Math.sin(p.ang) - 0.54 * t), 0.21 * t);
+            p.mesh.scale.setScalar(0.022 * (1 - t));
+          }
         } else if (v.kind === "weld") {
           for (const p of v.parts) {
             const t = (sec * 1.95 + p.phase) % 1;
@@ -3790,6 +4630,19 @@ function mount(frame, opts) {
           if (v.weldLight) v.weldLight.intensity = 2.6 + Math.abs(Math.sin(sec * 16)) * 1.4;
         } else if (v.kind === "charter") {
           for (const p of v.parts) p.mesh.rotation.z = sec * p.spin;
+        } else if (v.kind === "inspection") {
+          const angle = inspectionAngle(v.worker, v.group.position);
+          v.group.visible = angle !== null;
+          if (v.worker.atDial && v.face?.survey) {
+            // This is a transient inspection highlight, never a changed dial reading.
+            v.group.visible = angle !== null && !!v.worker.surveyPose?.contact;
+            if (v.group.visible) v.group.rotation.z = v.worker.surveyPose.sweep * Math.PI;
+          } else if (angle !== null && v.face) {
+            v.group.rotation.z = angle;
+          } else if (angle !== null) {
+            v.group.rotation.y = angle;
+            v.group.scale.setScalar(inspectionRadius(v.worker, v.group.position, v.worker.rig.groundRing.scale.x));
+          }
         } else if (v.kind === "scan") {
           for (const p of v.parts) {
             p.mesh.rotation.y = p.baseYaw + Math.sin(sec * 1.45) * 0.5;
@@ -3801,15 +4654,43 @@ function mount(frame, opts) {
       if (!document.hidden) busy = true;
     }
 
-    if (controls.enableDamping) controls.update();
+    const mechanic = agentStates.get(followHandle);
+    // The arcade leaves no room to dolly back. Widen the portrait lens
+    // through the repair instead, keeping the tool and the endplate in view.
+    const working = mechanic?.repairBoot && mechanic.targetEnt?.face && !spectatorMoved;
+    const lens = working ? repairLens(camera.aspect) : 36;
+    if (camera.fov !== lens) {
+      camera.fov = reduce || Math.abs(lens - camera.fov) < 0.04
+        ? lens : camera.fov + (lens - camera.fov) * (1 - Math.exp(-dt * 10));
+      camera.updateProjectionMatrix();
+      declutterDirty = true;
+      if (camera.fov !== lens) busy = true;
+    }
+    if (mechanic?.repairBoot) mechanic.rig.ringMat.opacity = working && mechanic.actionRemaining > 0 ? 0.32 : 0.96;
+    if (mechanic?.atDial) mechanic.rig.ringMat.opacity = !spectatorMoved && mechanic.actionRemaining > 0 ? 0.32 : 0.96;
+    controls.minDistance = mechanic?.repairBoot && mechanic.targetEnt?.face ? 2.45 : 3.8;
+    if (controls.enableDamping) updateOrbit();
     if (shadowsDirty) {
       renderer.shadowMap.needsUpdate = true;
       shadowsDirty = false;
     }
     // Portrait framing moves the camera back. Keep the same optical depth at the deck.
-    scene.fog.density = 0.011 * Math.min(1, 28 / camera.position.distanceTo(controls.target));
-    renderer.render(scene, camera);
-    labels.render(scene, camera);
+    scene.fog.density = (currentRoomId === "room.foundry-corridor" ? 0.014 : 0.011) * Math.min(1, 28 / camera.position.distanceTo(controls.target));
+    updateCutaways();
+    updateRim?.();
+    if (!reduce && !paused && !document.hidden && resolution.sample(now)) {
+      renderer.setPixelRatio(resolution.ratio);
+    }
+    viewCamera = camera;
+    if (cameraPreset === 2 && !followHandle && agentStates.size &&
+        hallView(camera.position, controls.target, currentRoomId, lifted.position)) {
+      lifted.projectionMatrix.copy(camera.projectionMatrix);
+      lifted.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+      lifted.lookAt(controls.target);
+      viewCamera = lifted;
+    }
+    renderer.render(scene, viewCamera);
+    labels.render(scene, viewCamera);
     if (declutterDirty || tween) {
       declutter();
       declutterDirty = false;
@@ -3872,22 +4753,52 @@ function mount(frame, opts) {
       // Reuse the existing light budget. Reset all overrides when leaving the Foundry.
       const forge = roomId === "room.foundry-corridor";
       sun.intensity = forge ? 1.08 : 2.75;
-      hemi.intensity = forge ? 0.76 : 0.98;
-      rim.intensity = forge ? 1.22 : 0.87;
-      scene.fog.density = forge ? 0.023 : 0.011;
+      hemi.intensity = forge ? 1.12 : 1.03;
+      rim.intensity = forge ? 1.68 : 1.06;
+
       hearth.position.set(...(forge ? [-5.04, 1.18, -2.48] : [0, 3.4, -1.6]));
-      coveBounce.position.set(...(forge ? [4.12, 2.45, -1.1] : [-5.4, 3.6, -4.8]));
-      coveBounce.intensity = forge ? 12.5 : 5.4;
+      coveBounce.position.set(...(forge ? [3.08, 3.75, 0.2] : [-5.4, 3.6, -4.8]));
+      coveBounce.intensity = forge ? 7.3 : 7.8;
       fillLight.position.set(...(forge ? [-1.1, 3.6, 2.2] : [4.5, 2.8, 3.5]));
-      fillLight.intensity = forge ? 6.4 : 3.35;
+      fillLight.intensity = forge ? 6.6 : 3.35;
       if (forge) {
         if (bands.scar !== "deep") fillLight.color.setHex(0xffcb91);
         hearth.color.setHex(bands.pressure === "high" ? 0xff5814 : 0xff862e);
         baseHearthInt += 14;
         hearth.intensity = baseHearthInt;
       }
+      // The two lower districts sit inside excavated shafts. Suppress the
+      // open horizon and put the light on the work surface below the rim.
+      const buried = theme.kind === "vault" || theme.kind === "archive";
+      if (skyWall) skyWall.visible = !buried;
+      if (buried) {
+        sun.intensity = 0.54;
+        hemi.intensity = 0.69;
+        rim.intensity = 1.48;
+        coveBounce.intensity = 12;
+        coveBounce.position.set(-3.8, 3.25, -3.15);
+        fillLight.position.set(3.4, 2.65, 2.65);
+        fillLight.intensity = 7.8;
+        hearth.position.set(0, 3.15, -3.1);
+        baseHearthInt += 6.2;
+        hearth.intensity = baseHearthInt;
+      }
+      const pools = workstationLight(theme.kind);
+      if (pools) {
+        const { task, bounce, fill, sun: daylight } = pools;
+        sun.intensity = daylight;
+        rim.intensity = 1.52;
+        hearth.position.set(task[0], task[1], task[2]);
+        baseHearthInt += task[3];
+        hearth.intensity = baseHearthInt;
+        coveBounce.position.set(bounce[0], bounce[1], bounce[2]);
+        coveBounce.intensity = bounce[3];
+        fillLight.position.set(fill[0], fill[1], fill[2]);
+        fillLight.intensity = fill[3];
+      }
       const fallbackShell = new Group();
       roomGroup.add(fallbackShell);
+      buildExteriorContext(roomGroup, theme);
       buildCutawayShell(fallbackShell, theme, bands);
       buildRoomCenterpiece(fallbackShell, theme);
       authoredShell = fallbackShell;
@@ -3898,9 +4809,10 @@ function mount(frame, opts) {
       gallery = new Group();
       roomGroup.add(gallery);
       gallery.visible = !!roomVisual;
-      dressGallery(gallery, theme.kind);
+      dressGallery(gallery, theme.kind, room.exits || []);
       if (roomVisual) authoredShell.visible = false;
       assetModels.set(authoredRoom, districtAsset(roomId, "room"), visual => {
+        cutaways.length = 0;
         roomVisual = visual;
         gallery.visible = !!visual;
         authoredShell.visible = !visual;
@@ -3908,9 +4820,27 @@ function mount(frame, opts) {
         visual.root.userData.watchDistrict = roomId;
         visual.root.scale.set(1.31, 1, 1.39);
         visual.root.traverse(node => {
+          if (node.userData.cutaway === true && (
+            ["cutaway_east_post", "cutaway_dynamo_pipe"].includes(node.name) ||
+            (roomId === "room.transit-ring" && (stationBays.has(node.name) || node.name === "cutaway_station_span")))) {
+            cutaways.push(node);
+          }
           if (node.isMesh) node.receiveShadow = true;
         });
         alignAuthoredWorkstations();
+        // Resolve idle placements on async load without consuming any activity.
+        declutterDirty = true;
+        const reserve = roomPositions([...entityPositions.values(), ...Array.from(agentStates.values())
+          .filter(st => st.targetEnt).map(st => ({ x: st.tx, z: st.tz }))], furniture, currentRoomId);
+        for (const st of agentStates.values()) {
+          if (st.targetEnt) continue;
+          const [x, z] = reserve(null, st);
+          if (x === st.tx && z === st.tz) continue;
+          st.x = st.tx = x;
+          st.z = st.tz = z;
+          st.root.position.set(x, gateHeight(currentRoomId, x, z), z);
+          st.root.rotation.y = st.yaw = st.tyaw = Math.atan2(-x, -1.6 - z);
+        }
         const followed = agentStates.get(followHandle);
         if (followed && !spectatorMoved) {
           const view = agentFocusView(followed);
@@ -3939,7 +4869,7 @@ function mount(frame, opts) {
       } else {
         controls.target.copy(v.target);
         camera.position.copy(v.position);
-        controls.update();
+        updateOrbit();
       }
     } else if (followHandle !== prevFollow) {
       spectatorMoved = false;
@@ -3961,7 +4891,7 @@ function mount(frame, opts) {
     down = null;
     const r = canvas.getBoundingClientRect();
     ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
-    ray.setFromCamera(ndc, camera);
+    ray.setFromCamera(ndc, viewCamera);
     const hits = ray.intersectObjects([dynamicGroup, roomGroup], true);
     for (const h of hits) {
       const ud = h.object && h.object.userData;
@@ -3992,7 +4922,7 @@ function mount(frame, opts) {
   const onReset = () => reset();
   if (resetBtn) resetBtn.addEventListener("click", onReset);
 
-  const onVisible = () => { if (!document.hidden && dirty) { dirty = false; request(); } };
+  const onVisible = () => { resolution.reset(); if (!document.hidden && dirty) { dirty = false; request(); } };
   document.addEventListener("visibilitychange", onVisible);
 
   const onContextLost = (ev) => {
@@ -4005,6 +4935,7 @@ function mount(frame, opts) {
   };
   const onContextRestored = () => {
     clearTimeout(contextTimeout);
+    resolution.reset();
     contextLost = false;
     lastFrameAt = 0;
     shadowsDirty = true;
@@ -4036,7 +4967,9 @@ function mount(frame, opts) {
     if (typeof fillLight.dispose === "function") fillLight.dispose();
     if (typeof coveBounce.dispose === "function") coveBounce.dispose();
     for (const geo of Object.values(shared)) geo.dispose();
+    deckFinish?.dispose();
     inlayTexture?.dispose();
+    surveyTexture?.dispose();
     if (haloTexture) haloTexture.dispose();
     if (shaftTexture) shaftTexture.dispose();
     if (skyTexture) skyTexture.dispose();

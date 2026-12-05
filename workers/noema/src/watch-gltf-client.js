@@ -24,11 +24,19 @@ export function instantiate(asset) {
       if (!clip) return;
       const action = mixer.clipAction(clip);
       if (!single && current === action) return;
-      if (current && current !== action) current.fadeOut(0.18);
+      // LoopOnce otherwise restores the bind pose for the frame between the
+      // finished event and the next idle request. Release the held final pose
+      // before the replacement action samples so it cannot dilute the new pose.
+      if (current?.paused && current !== action) current.stop();
+      // A static view samples time zero only. Blend only from an existing pose.
+      const blend = current && current !== action && current.isRunning();
+      if (blend) current.fadeOut(0.18);
       current = action.reset().setEffectiveWeight(1);
       once = single;
+      current.clampWhenFinished = single;
       if (single) current.setLoop(LoopOnce, 1);
-      current.fadeIn(0.18).play();
+      if (blend) current.fadeIn(0.18);
+      current.play();
       return clip.duration;
     },
     update(dt) { mixer?.update(dt); },

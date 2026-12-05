@@ -72,3 +72,66 @@ describe("WATCH authored asset contract", () => {
     slots.close();
   });
 });
+
+it("versions interior replacements independently of unchanged district overview models", () => {
+  const room = new URL(districtAsset("room.archive", "room"), "https://noema.guru");
+  const overview = new URL(districtAsset("room.archive", "overview"), "https://noema.guru");
+  const version = room.searchParams.get("v");
+  expect(version).toBeTruthy();
+  expect(version).not.toBe("undefined");
+  expect(version).not.toEqual(overview.searchParams.get("v"));
+});
+
+it("retains a loaded resident through slow tier switches and clears it on an identity change", async () => {
+  const release: Array<() => void> = [];
+  const module = {
+    load: () => new Promise(resolve => release.push(() => resolve({}))),
+    instantiate: () => ({ root: {}, dispose: vi.fn() }),
+    dispose: vi.fn(),
+  };
+  const slots = assetSlots(vi.fn(), async () => module);
+  const holder = { add: vi.fn(), remove: vi.fn() };
+  const ready = vi.fn();
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+  const room = "/assets/residents/rivet/room.glb?v=a";
+  const close = "/assets/residents/rivet/inspection.glb?v=a";
+  slots.set(holder, room, ready);
+  await tick();
+  release.shift()!();
+  await tick();
+  slots.set(holder, close, ready);
+  await tick();
+  expect(holder.remove).not.toHaveBeenCalled();
+  slots.set(holder, room, ready);
+  release.shift()!();
+  await tick();
+  expect(holder.add).toHaveBeenCalledTimes(1);
+  slots.set(holder, close, ready);
+  await tick();
+  expect(holder.add).toHaveBeenCalledTimes(2);
+  expect(holder.remove).toHaveBeenCalledTimes(1);
+  slots.set(holder, "/assets/residents/tallow/room.glb?v=a", ready);
+  expect(holder.remove).toHaveBeenCalledTimes(2);
+  await tick();
+  slots.close();
+  release.shift()!();
+  await tick();
+  expect(holder.add).toHaveBeenCalledTimes(2);
+  expect(module.dispose).toHaveBeenCalledTimes(3);
+});
+
+it("plays a new public inspection once even when the world sequence stays fixed", () => {
+  const cursor = roomEventCursor();
+  const room = "room.relay-quarter";
+  const move = { sequence: 6, occurred_at: 10000, kind: "deed", resident_id: "perigee", verb: "move" };
+  const scan = { ...move, occurred_at: 10700, kind: "posture", resident_id: "aphelia", verb: "inspect", target_label: "Field encoder" };
+  expect(cursor(room, "live", [move], 10000)).toEqual([]);
+  expect(cursor(room, "live", [scan, scan, move], 10701)).toEqual([scan]);
+  expect(cursor(room, "live", [scan, move], 10750)).toEqual([]);
+  expect(cursor(room, "live", [], 10800)).toEqual([]);
+  expect(cursor(room, "live", [scan], 10801)).toEqual([]);
+  expect(cursor(room, "live", [{ ...scan, sequence: 5, occurred_at: 10830 }], 10850)).toEqual([]);
+  expect(cursor(room, "live", [{ ...move, occurred_at: 10900 }], 10900)).toEqual([]);
+  expect(cursor(room, "stale", [scan], 10910)).toEqual([]);
+  expect(cursor(room, "live", [{ ...scan, occurred_at: 11000 }], 11000)).toEqual([]);
+});

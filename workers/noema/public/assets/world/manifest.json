@@ -19,31 +19,31 @@
       "convention": "+Y up, +X east, -Z north",
       "bounds": [
         [
-          -5.03803,
-          -3.50424,
-          -4.39012
+          -5.038026,
+          -3.504196,
+          -4.390125
         ],
         [
-          5.03223,
-          4.18,
-          4.36845
+          5.032226,
+          4.179953,
+          4.368446
         ]
       ],
-      "bytes": 855216,
-      "sha256": "80a1db515cbf4b8d17fd254e266c9964866e0bbe1c3c50d08dee212306859985",
+      "bytes": 244108,
+      "sha256": "7d0199ed3d185d88eddf78543210307df46f3b1aa24fcd0a20a7904e22813d5e",
       "drawPrimitives": 10,
-      "triangles": 12976,
+      "triangles": 8496,
       "materials": [
         "Basalt",
         "Slate",
-        "Petrol teal enamel",
         "Aged brass",
-        "Amber glass",
-        "Oxidized copper",
         "Ivory ceramic",
-        "Embroidered fabric",
         "Cast iron",
-        "Polished brass"
+        "Amber glass",
+        "Teal architectural glass",
+        "Polished brass",
+        "Embroidered fabric",
+        "Petrol teal enamel"
       ],
       "animations": [],
       "anchors": [],
@@ -76,19 +76,19 @@
       "bounds": [
         [
           -6.04,
-          -0.37,
-          -4.96289
+          -0.370046,
+          -4.92977
         ],
         [
           6.04,
-          2.924,
-          4.85
+          4.650046,
+          4.84977
         ]
       ],
-      "bytes": 1262676,
-      "sha256": "94b4ca4d8ccde124a053a37a50db9b1f96c3f637a669014e2ca03614661dda0e",
-      "drawPrimitives": 13,
-      "triangles": 15672,
+      "bytes": 928152,
+      "sha256": "72f8fb688b7c140216fea029fcc86ed3baf06c52c639d2e9d4f51248ec8922c8",
+      "drawPrimitives": 15,
+      "triangles": 40152,
       "materials": [
         "Basalt",
         "Blued iron",
@@ -98,11 +98,13 @@
         "Aged brass",
         "Amber glass",
         "Emissive optics",
-        "Petrol teal enamel",
         "Ivory ceramic",
+        "Polished brass",
+        "Petrol teal enamel",
         "Embroidered fabric",
         "Weathered wood",
-        "Polished brass"
+        "Oxidized copper",
+        "Copper windings"
       ],
       "animations": [],
       "anchors": [
@@ -111,7 +113,7 @@
           "position": [
             0,
             0,
-            -4.730000019073486
+            -4.73
           ],
           "semantic": "public exit",
           "targetRoomId": "room.relay-quarter",
@@ -120,7 +122,7 @@
         {
           "name": "exit:east",
           "position": [
-            5.840000152587891,
+            5.84,
             0,
             0
           ],
@@ -131,7 +133,7 @@
         {
           "name": "exit:west",
           "position": [
-            -5.840000152587891,
+            -5.84,
             0,
             0
           ],
@@ -142,9 +144,9 @@
         {
           "name": "exit:down",
           "position": [
-            3.5199999809265137,
+            3.52,
             0,
-            3.319999933242798
+            3.32
           ],
           "semantic": "public exit",
           "targetRoomId": "room.archive",
@@ -153,18 +155,45 @@
         {
           "name": "workstation:exchange",
           "position": [
-            -3.9700000286102295,
+            -3.97,
             0,
-            -1.5800000429153442
+            -1.58
           ],
           "semantic": "inspection anchor"
         },
         {
           "name": "workstation:stall",
           "position": [
-            3.9700000286102295,
+            3.97,
             0,
-            -1.5800000429153442
+            -1.58
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:drapery",
+          "position": [
+            -3.72,
+            0,
+            2.51
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:merchant counter -1",
+          "position": [
+            -2.222,
+            0,
+            -1.88
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:merchant counter 1",
+          "position": [
+            2.222,
+            0,
+            -1.88
           ],
           "semantic": "inspection anchor"
         }
@@ -197,25 +226,25 @@
       "convention": "+Y up, +X east, -Z north",
       "bounds": [
         [
-          -5.03803,
-          -3.50424,
-          -4.39012
+          -5.038026,
+          -3.504173,
+          -4.390125
         ],
         [
-          5.03223,
-          6.04,
-          4.36845
+          5.032226,
+          6.039931,
+          4.368446
         ]
       ],
-      "bytes": 610916,
-      "sha256": "bacaf0fbd0e7e760d940e75dc3a377bf9692a9962630feee89bee6a065fcf5ce",
+      "bytes": 226208,
+      "sha256": "8dfbe04d2edde29a89d8f3471dc074fcf9676f3345b5246fe238ef3b30b45beb",
       "drawPrimitives": 10,
-      "triangles": 9340,
+      "triangles": 8680,
       "materials": [
         "Basalt",
         "Slate",
-        "Petrol teal enamel",
         "Aged brass",
+        "Petrol teal enamel",
         "Cast iron",
         "Amber glass",
         "Oxidized copper",
@@ -253,33 +282,35 @@
       "bounds": [
         [
           -5.95,
-          -0.37,
-          -4.85
+          -0.369804,
+          -4.849931
         ],
         [
           6.04,
-          4.07,
-          4.93
+          5.401804,
+          4.929931
         ]
       ],
-      "bytes": 1214840,
-      "sha256": "9179a1ed8329d40d047738bad32582340dd48bfd4f23321db7c786dc36333609",
-      "drawPrimitives": 13,
-      "triangles": 16120,
+      "bytes": 1015928,
+      "sha256": "5bec8dea44eb27d42858d2600fba3250cfcf20201eeedf570c6a9350cbaf461d",
+      "drawPrimitives": 15,
+      "triangles": 46820,
       "materials": [
         "Basalt",
-        "Blued iron",
         "Slate",
+        "Blued iron",
+        "Copper windings",
+        "Polished brass",
+        "Oxidized copper",
+        "Ivory ceramic",
+        "Aged brass",
         "Cast iron",
         "Brushed steel",
-        "Aged brass",
         "Amber glass",
         "Emissive optics",
-        "Oxidized copper",
-        "Copper windings",
-        "Weathered wood",
         "Petrol teal enamel",
-        "Ivory ceramic"
+        "Weathered wood",
+        "Embroidered fabric"
       ],
       "animations": [],
       "anchors": [
@@ -288,7 +319,7 @@
           "position": [
             0,
             0,
-            4.730000019073486
+            4.73
           ],
           "semantic": "public exit",
           "targetRoomId": "room.civic-exchange",
@@ -297,9 +328,9 @@
         {
           "name": "exit:down",
           "position": [
-            3.5199999809265137,
+            3.52,
             0,
-            3.319999933242798
+            3.32
           ],
           "semantic": "public exit",
           "targetRoomId": "room.infrastructure-vault",
@@ -308,7 +339,7 @@
         {
           "name": "exit:east",
           "position": [
-            5.840000152587891,
+            5.84,
             0,
             0
           ],
@@ -319,18 +350,45 @@
         {
           "name": "workstation:console:-3.85",
           "position": [
-            -3.8499999046325684,
+            -3.85,
             0,
-            -1.159999966621399
+            -1.16
           ],
           "semantic": "inspection anchor"
         },
         {
           "name": "workstation:console:3.85",
           "position": [
-            3.8499999046325684,
+            3.85,
             0,
-            -1.159999966621399
+            -1.16
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:field encoder",
+          "position": [
+            -2.733,
+            0,
+            1.696
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:relay bank -1",
+          "position": [
+            -1.208,
+            0,
+            -1.98
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:relay bank 1",
+          "position": [
+            1.208,
+            0,
+            -1.98
           ],
           "semantic": "inspection anchor"
         }
@@ -362,30 +420,31 @@
       "convention": "+Y up, +X east, -Z north",
       "bounds": [
         [
-          -5.03803,
-          -3.50424,
-          -4.39012
+          -5.038026,
+          -3.504021,
+          -4.390125
         ],
         [
-          5.03223,
-          5.256,
-          4.36845
+          5.032226,
+          5.255779,
+          4.368446
         ]
       ],
-      "bytes": 537852,
-      "sha256": "9991d00f253debf7703b104dd030e6c65ef87b9c95154d4d6728e893010a4512",
-      "drawPrimitives": 9,
-      "triangles": 9312,
+      "bytes": 302152,
+      "sha256": "ba9287184676fd40c551a130f00d7918c337ce965d156c337fb6497cc225cf57",
+      "drawPrimitives": 10,
+      "triangles": 13976,
       "materials": [
         "Basalt",
         "Slate",
-        "Refractory brick",
         "Aged brass",
+        "Refractory brick",
         "Cast iron",
         "Amber glass",
-        "Blued iron",
+        "Oxidized copper",
         "Molten metal",
-        "Copper windings"
+        "Copper windings",
+        "Blued iron"
       ],
       "animations": [],
       "anchors": [],
@@ -416,36 +475,37 @@
       "bounds": [
         [
           -6.04,
-          -0.37,
-          -4.85
+          -0.370192,
+          -4.849931
         ],
         [
           5.95,
-          3.786,
-          4.93
+          5.209858,
+          4.929931
         ]
       ],
-      "bytes": 1960716,
-      "sha256": "f669d01665aed70677c052bea1f2e1409749dabf5c421e63a2068b305028eff2",
-      "drawPrimitives": 21,
-      "triangles": 28448,
+      "bytes": 1181112,
+      "sha256": "2cbea835d61d517d8a394d8025b95d6ea0475653ae3cc8f67a9a91ec6191c8ab",
+      "drawPrimitives": 27,
+      "triangles": 53386,
       "materials": [
         "Aged brass",
         "Brushed steel",
         "Cast iron",
+        "Copper windings",
         "Basalt",
         "Blued iron",
         "Slate",
         "Amber glass",
         "Emissive optics",
-        "Refractory brick",
-        "Molten metal",
-        "Ivory ceramic",
-        "Oxidized copper",
-        "Copper windings",
-        "Petrol teal enamel",
         "Polished brass",
-        "Weathered wood"
+        "Petrol teal enamel",
+        "Ivory ceramic",
+        "Molten metal",
+        "Refractory brick",
+        "Oxidized copper",
+        "Weathered wood",
+        "Embroidered fabric"
       ],
       "animations": [
         "Operate Dynamo"
@@ -456,7 +516,7 @@
           "position": [
             0,
             0,
-            4.730000019073486
+            4.73
           ],
           "semantic": "public exit",
           "targetRoomId": "room.transit-ring",
@@ -465,7 +525,7 @@
         {
           "name": "exit:west",
           "position": [
-            -5.840000152587891,
+            -5.84,
             0,
             0
           ],
@@ -476,34 +536,34 @@
         {
           "name": "workstation:smelter",
           "position": [
-            -3.8499999046325684,
+            -3.85,
             0,
-            -1.2899999618530273
+            -1.29
           ],
           "semantic": "inspection anchor"
         },
         {
           "name": "mechanism:Gantry trolley",
           "position": [
-            -3.299999952316284,
-            3.380000114440918,
-            -2.4700000286102295
+            -3.3,
+            3.38,
+            -2.47
           ],
           "semantic": "trolley axis"
         },
         {
           "name": "mechanism:Dynamo",
           "position": [
-            3.380000114440918,
-            1.1100000143051147,
-            -1.7599999904632568
+            3.38,
+            1.11,
+            -1.76
           ],
           "semantic": "flywheel pivot"
         },
         {
           "name": "workstation:Dynamo",
           "position": [
-            3.380000114440918,
+            3.38,
             0,
             -1.25
           ],
@@ -512,9 +572,9 @@
         {
           "name": "workstation:bench",
           "position": [
-            3.9000000953674316,
+            3.9,
             0,
-            3.2799999713897705
+            3.28
           ],
           "semantic": "inspection anchor"
         }
@@ -545,27 +605,27 @@
       "convention": "+Y up, +X east, -Z north",
       "bounds": [
         [
-          -5.03803,
-          -3.50424,
-          -4.39012
+          -5.038026,
+          -3.504597,
+          -4.390125
         ],
         [
-          5.03223,
-          4.28,
-          4.36845
+          5.032226,
+          4.280356,
+          4.368446
         ]
       ],
-      "bytes": 491952,
-      "sha256": "d07e0200c6d1b8f1b40e68f0f279c777543abf94379e74759439fced03530990",
+      "bytes": 216328,
+      "sha256": "479fd766acb7fbe94e72cd76a682f4633718ab9bf362e5160d893321a78b0488",
       "drawPrimitives": 8,
-      "triangles": 7676,
+      "triangles": 7452,
       "materials": [
         "Basalt",
         "Slate",
-        "Blued iron",
         "Aged brass",
-        "Emissive optics",
         "Brushed steel",
+        "Blued iron",
+        "Emissive optics",
         "Cast iron",
         "Amber glass"
       ],
@@ -600,38 +660,41 @@
       "bounds": [
         [
           -6.04,
-          -0.37,
-          -4.93
+          -0.369959,
+          -4.930323
         ],
         [
           6.04,
-          2.92,
-          4.93
+          4.543959,
+          4.930323
         ]
       ],
-      "bytes": 941660,
-      "sha256": "3bafd10b14d5614e100729f8ce207259e69969be30d689efe8003665aa001334",
-      "drawPrimitives": 11,
-      "triangles": 11940,
+      "bytes": 825840,
+      "sha256": "bd21d9e219134fd99b1bd12b0a07e067f6d0fd6dd181ec7b2551da6230c75afe",
+      "drawPrimitives": 37,
+      "triangles": 34184,
       "materials": [
-        "Basalt",
-        "Blued iron",
-        "Slate",
-        "Cast iron",
-        "Brushed steel",
         "Aged brass",
         "Amber glass",
+        "Cast iron",
+        "Ivory ceramic",
+        "Oxidized copper",
+        "Petrol teal enamel",
+        "Polished brass",
+        "Blued iron",
+        "Basalt",
+        "Slate",
+        "Brushed steel",
         "Emissive optics",
         "Weathered wood",
-        "Petrol teal enamel",
-        "Polished brass"
+        "Embroidered fabric"
       ],
       "animations": [],
       "anchors": [
         {
           "name": "exit:west",
           "position": [
-            -5.840000152587891,
+            -5.84,
             0,
             0
           ],
@@ -644,7 +707,7 @@
           "position": [
             0,
             0,
-            -4.730000019073486
+            -4.73
           ],
           "semantic": "public exit",
           "targetRoomId": "room.foundry-corridor",
@@ -653,7 +716,7 @@
         {
           "name": "exit:east",
           "position": [
-            5.840000152587891,
+            5.84,
             0,
             0
           ],
@@ -666,7 +729,7 @@
           "position": [
             0,
             0,
-            4.730000019073486
+            4.73
           ],
           "semantic": "public exit",
           "targetRoomId": "room.frontier-gate",
@@ -675,18 +738,27 @@
         {
           "name": "workstation:transit:-1",
           "position": [
-            -3.680000066757202,
-            0.5199999809265137,
-            -1.5700000524520874
+            -3.68,
+            0.52,
+            -1.57
           ],
           "semantic": "inspection anchor"
         },
         {
           "name": "workstation:transit:1",
           "position": [
-            3.680000066757202,
-            0.5199999809265137,
-            -1.5700000524520874
+            3.68,
+            0.52,
+            -1.57
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:coach",
+          "position": [
+            -3.055856,
+            0,
+            2.953684
           ],
           "semantic": "inspection anchor"
         }
@@ -719,29 +791,29 @@
       "convention": "+Y up, +X east, -Z north",
       "bounds": [
         [
-          -5.03803,
-          -3.50424,
-          -4.39012
+          -5.038026,
+          -3.504549,
+          -4.390125
         ],
         [
-          5.03223,
-          2.41,
-          4.36845
+          5.032226,
+          2.410307,
+          4.368446
         ]
       ],
-      "bytes": 473212,
-      "sha256": "630710e26ce51ed333b34a683190191a893c771d134dece2f7a665898ec32bd2",
+      "bytes": 244340,
+      "sha256": "9209e60e99b9d4f77b11a4f56a2bbccdbb07dcdab70fe435e22ea3c79c22c613",
       "drawPrimitives": 8,
-      "triangles": 7548,
+      "triangles": 9160,
       "materials": [
         "Basalt",
         "Slate",
         "Aged brass",
+        "Copper windings",
+        "Blued iron",
         "Cast iron",
         "Amber glass",
-        "Blued iron",
-        "Petrol teal enamel",
-        "Copper windings"
+        "Petrol teal enamel"
       ],
       "animations": [],
       "anchors": [],
@@ -771,20 +843,20 @@
       "convention": "+Y up, +X east, -Z north",
       "bounds": [
         [
-          -5.95,
-          -0.37,
-          -4.85
+          -6.08,
+          -0.369951,
+          -4.850237
         ],
         [
-          5.95,
-          3.087,
-          4.93
+          6.08,
+          4.724951,
+          4.930237
         ]
       ],
-      "bytes": 1306368,
-      "sha256": "509beaf5f66c4799e75159260a08ac344e5b96e2970cc726efdd40abec95ad66",
-      "drawPrimitives": 12,
-      "triangles": 17012,
+      "bytes": 1069020,
+      "sha256": "f3efbf80c2da7a1abe126517e5adc38e1d67c718bb58a5f9a1c4967cbb3258bc",
+      "drawPrimitives": 15,
+      "triangles": 46260,
       "materials": [
         "Basalt",
         "Blued iron",
@@ -792,21 +864,24 @@
         "Cast iron",
         "Brushed steel",
         "Aged brass",
-        "Amber glass",
         "Emissive optics",
+        "Polished brass",
+        "Amber glass",
         "Petrol teal enamel",
         "Ivory ceramic",
+        "Weathered wood",
+        "Copper windings",
         "Oxidized copper",
-        "Weathered wood"
+        "Isolation red enamel"
       ],
       "animations": [],
       "anchors": [
         {
           "name": "exit:up",
           "position": [
-            -3.5199999809265137,
+            -3.52,
             0,
-            3.319999933242798
+            3.32
           ],
           "semantic": "public exit",
           "targetRoomId": "room.relay-quarter",
@@ -817,7 +892,7 @@
           "position": [
             0,
             0,
-            4.730000019073486
+            4.73
           ],
           "semantic": "public exit",
           "targetRoomId": "room.storage-district",
@@ -826,9 +901,9 @@
         {
           "name": "workstation:pressure",
           "position": [
-            3.740000009536743,
+            3.74,
             0,
-            -1.100000023841858
+            -1.1
           ],
           "semantic": "inspection anchor"
         }
@@ -859,27 +934,28 @@
       "convention": "+Y up, +X east, -Z north",
       "bounds": [
         [
-          -5.03803,
-          -3.50424,
-          -4.39012
+          -5.038026,
+          -3.504125,
+          -4.390125
         ],
         [
-          5.03223,
-          4.56,
-          4.36845
+          5.032226,
+          4.559883,
+          4.368446
         ]
       ],
-      "bytes": 773292,
-      "sha256": "f227b75558ed18e0263b39cabd91a29bac5fcf87acaad92ca176a8d03a00d236",
-      "drawPrimitives": 6,
-      "triangles": 12304,
+      "bytes": 233796,
+      "sha256": "d21a32acb469663ca616e92472589261e5f5ae4514e53c2d916d93e89c395792",
+      "drawPrimitives": 7,
+      "triangles": 9868,
       "materials": [
         "Basalt",
         "Slate",
-        "Ivory ceramic",
         "Aged brass",
-        "Emissive optics",
-        "Oxidized copper"
+        "Amber glass",
+        "Ivory ceramic",
+        "Oxidized copper",
+        "Emissive optics"
       ],
       "animations": [],
       "anchors": [],
@@ -909,33 +985,35 @@
       "bounds": [
         [
           -5.95,
-          -0.37,
-          -4.85
+          -0.370041,
+          -4.85032
         ],
         [
           5.95,
-          3.27,
-          4.85
+          4.95004,
+          4.85032
         ]
       ],
-      "bytes": 1458388,
-      "sha256": "12c4d176d2d9ffc061f53b5f25eecb5dde034c9544e698599c36a794e89d8064",
-      "drawPrimitives": 14,
-      "triangles": 18132,
+      "bytes": 989516,
+      "sha256": "eabdb8d0aff04792738839d1405ce5b8b215e7f21e0a5c63b4ff25b033da1c40",
+      "drawPrimitives": 16,
+      "triangles": 41484,
       "materials": [
         "Basalt",
-        "Blued iron",
-        "Slate",
+        "Worn leather",
+        "Weathered wood",
+        "Aged brass",
+        "Ivory ceramic",
+        "Petrol teal enamel",
+        "Polished brass",
+        "Embroidered fabric",
         "Cast iron",
         "Brushed steel",
-        "Aged brass",
-        "Amber glass",
+        "Blued iron",
         "Emissive optics",
+        "Amber glass",
         "Oxidized copper",
-        "Weathered wood",
-        "Embroidered fabric",
-        "Petrol teal enamel",
-        "Ivory ceramic",
+        "Slate",
         "Copper windings"
       ],
       "animations": [],
@@ -943,9 +1021,9 @@
         {
           "name": "exit:up",
           "position": [
-            -3.5199999809265137,
+            -3.52,
             0,
-            3.319999933242798
+            3.32
           ],
           "semantic": "public exit",
           "targetRoomId": "room.civic-exchange",
@@ -954,18 +1032,18 @@
         {
           "name": "workstation:ledger:-3.98",
           "position": [
-            -3.9800000190734863,
+            -3.98,
             0,
-            -0.9100000262260437
+            -0.91
           ],
           "semantic": "inspection anchor"
         },
         {
           "name": "workstation:ledger:3.98",
           "position": [
-            3.9800000190734863,
+            3.98,
             0,
-            -0.9100000262260437
+            -0.91
           ],
           "semantic": "inspection anchor"
         },
@@ -974,7 +1052,25 @@
           "position": [
             0,
             0,
-            -2.0299999713897705
+            -2.03
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:gallery steps",
+          "position": [
+            4.99,
+            0,
+            0.085
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:atlas",
+          "position": [
+            3.31,
+            0,
+            2.559
           ],
           "semantic": "inspection anchor"
         }
@@ -1004,28 +1100,29 @@
       "convention": "+Y up, +X east, -Z north",
       "bounds": [
         [
-          -5.03803,
-          -3.50424,
-          -4.39012
+          -5.038026,
+          -3.5045,
+          -4.390125
         ],
         [
-          5.03223,
-          5.18989,
-          4.36845
+          5.032226,
+          5.190147,
+          4.368446
         ]
       ],
-      "bytes": 369120,
-      "sha256": "fd45830d77b7c4c6ec8608122816ecc8f47cec070656b6bc62e8a3dd0f8f90a9",
-      "drawPrimitives": 7,
-      "triangles": 5688,
+      "bytes": 177472,
+      "sha256": "4dce611e85a2fd68c0b760e557815b33425766c4b95bf4aacd226803f84285a1",
+      "drawPrimitives": 8,
+      "triangles": 5456,
       "materials": [
         "Basalt",
         "Slate",
-        "Cast iron",
         "Aged brass",
         "Copper windings",
+        "Cast iron",
         "Blued iron",
-        "Weathered wood"
+        "Weathered wood",
+        "Amber glass"
       ],
       "animations": [],
       "anchors": [],
@@ -1056,39 +1153,44 @@
       "bounds": [
         [
           -6.04,
-          -0.37,
-          -4.85
+          -0.369708,
+          -4.849931
         ],
         [
           5.95,
-          3.67,
-          4.93
+          6.097508,
+          4.929931
         ]
       ],
-      "bytes": 764672,
-      "sha256": "426b7876b2665c6913193d7b197b35b39651fa3d053c55dff04f0c0ea5f8dd3e",
-      "drawPrimitives": 12,
-      "triangles": 8900,
+      "bytes": 1051404,
+      "sha256": "41fab1d83c21877795fe658f77e79028168e04b752e2abbae1ce1d500db9fa82",
+      "drawPrimitives": 17,
+      "triangles": 44204,
       "materials": [
         "Basalt",
-        "Blued iron",
-        "Slate",
+        "Weathered wood",
         "Cast iron",
-        "Brushed steel",
         "Aged brass",
-        "Amber glass",
+        "Slate",
+        "Brushed steel",
         "Emissive optics",
+        "Amber glass",
+        "Polished brass",
         "Copper windings",
         "Petrol teal enamel",
-        "Weathered wood",
-        "Ivory ceramic"
+        "Ivory ceramic",
+        "Blued iron",
+        "Refractory brick",
+        "Embroidered fabric",
+        "Cracked enamel",
+        "Oxidized copper"
       ],
       "animations": [],
       "anchors": [
         {
           "name": "exit:west",
           "position": [
-            -5.840000152587891,
+            -5.84,
             0,
             0
           ],
@@ -1101,7 +1203,7 @@
           "position": [
             0,
             0,
-            4.730000019073486
+            4.73
           ],
           "semantic": "public exit",
           "targetRoomId": "room.frontier-gate",
@@ -1110,9 +1212,18 @@
         {
           "name": "workstation:survey",
           "position": [
-            3.5199999809265137,
+            3.52,
             0,
-            3.140000104904175
+            3.14
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:survey plans",
+          "position": [
+            -3.79,
+            0,
+            2.94
           ],
           "semantic": "inspection anchor"
         }
@@ -1143,25 +1254,25 @@
       "convention": "+Y up, +X east, -Z north",
       "bounds": [
         [
-          -5.03803,
-          -3.50424,
-          -4.39012
+          -5.038026,
+          -3.504259,
+          -4.390125
         ],
         [
-          5.03223,
-          2.965,
-          4.36845
+          5.032226,
+          2.965018,
+          4.368446
         ]
       ],
-      "bytes": 562780,
-      "sha256": "573c66077f52fdfbc8e345ff22f9aa95f4e4544a0b7a436b6258faf6fa9dde0c",
+      "bytes": 246824,
+      "sha256": "ad89ce7d6cae4b6dffbdf59bdc5aae8863bcf5cee2fa06a2888807bda7720ee3",
       "drawPrimitives": 7,
-      "triangles": 8592,
+      "triangles": 9336,
       "materials": [
         "Basalt",
         "Slate",
-        "Weathered wood",
         "Aged brass",
+        "Weathered wood",
         "Cast iron",
         "Amber glass",
         "Petrol teal enamel"
@@ -1195,38 +1306,43 @@
       "bounds": [
         [
           -5.95,
-          -0.37,
-          -4.93
+          -0.370294,
+          -4.929931
         ],
         [
           6.04,
-          2.73,
-          4.85
+          4.435294,
+          4.849931
         ]
       ],
-      "bytes": 1311600,
-      "sha256": "789c72d65195f5b301a85ad8b6fd320a2255b4f75a09685ba9dd1f9203ad8d55",
-      "drawPrimitives": 11,
-      "triangles": 16368,
+      "bytes": 910000,
+      "sha256": "8650c5f2c06a73e494f3d0cba39cbec20f9b0125e392a9546dd1e20f2685edfb",
+      "drawPrimitives": 16,
+      "triangles": 35208,
       "materials": [
         "Basalt",
-        "Blued iron",
-        "Slate",
-        "Cast iron",
-        "Brushed steel",
-        "Aged brass",
-        "Amber glass",
-        "Emissive optics",
+        "Worn leather",
         "Weathered wood",
+        "Cast iron",
+        "Aged brass",
+        "Blued iron",
+        "Brushed steel",
+        "Emissive optics",
+        "Polished brass",
+        "Amber glass",
+        "Slate",
         "Petrol teal enamel",
-        "Polished brass"
+        "Oxidized copper",
+        "Ivory ceramic",
+        "Refractory brick",
+        "Embroidered fabric"
       ],
       "animations": [],
       "anchors": [
         {
           "name": "exit:east",
           "position": [
-            5.840000152587891,
+            5.84,
             0,
             0
           ],
@@ -1239,7 +1355,7 @@
           "position": [
             0,
             0,
-            -4.730000019073486
+            -4.73
           ],
           "semantic": "public exit",
           "targetRoomId": "room.infrastructure-vault",
@@ -1250,7 +1366,34 @@
           "position": [
             0,
             0,
-            4.400000095367432
+            4.4
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:hoist -1",
+          "position": [
+            -2.293,
+            0,
+            -1.045
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:hoist 1",
+          "position": [
+            2.293,
+            0,
+            -1.045
+          ],
+          "semantic": "inspection anchor"
+        },
+        {
+          "name": "workstation:delivery cart",
+          "position": [
+            2.05,
+            0,
+            1.67
           ],
           "semantic": "inspection anchor"
         }
@@ -1281,25 +1424,25 @@
       "convention": "+Y up, +X east, -Z north",
       "bounds": [
         [
-          -5.03803,
-          -3.50424,
-          -4.39012
+          -5.038026,
+          -3.504254,
+          -4.390125
         ],
         [
-          5.03223,
-          3.56,
-          4.36845
+          5.032226,
+          3.560012,
+          4.368446
         ]
       ],
-      "bytes": 656068,
-      "sha256": "bc5533091077753cabe6684c8dce12b912a394ec048247fc3aba9b4624b9f833",
+      "bytes": 232112,
+      "sha256": "679133006a0739b61f7230277eefe52c98b1c7bae01d30f3184fab179f0c057b",
       "drawPrimitives": 9,
-      "triangles": 10232,
+      "triangles": 9828,
       "materials": [
         "Basalt",
         "Slate",
-        "Petrol teal enamel",
         "Aged brass",
+        "Petrol teal enamel",
         "Cast iron",
         "Amber glass",
         "Blued iron",
@@ -1335,19 +1478,19 @@
       "bounds": [
         [
           -6.04,
-          -0.37,
-          -4.85
+          -0.37009,
+          -4.849954
         ],
         [
           6.04,
-          2.73,
-          4.85
+          4.520233,
+          4.849954
         ]
       ],
-      "bytes": 1282824,
-      "sha256": "d979f68d04e7baab6137f1e7e265f2126a03e0028c8a7196ad8a360bde19e3e9",
-      "drawPrimitives": 16,
-      "triangles": 18360,
+      "bytes": 904148,
+      "sha256": "9d55fac3284e3f8dba8d0f2d190b768d137d572f0e7020b087b96b3b7898cd84",
+      "drawPrimitives": 18,
+      "triangles": 43776,
       "materials": [
         "Aged brass",
         "Cast iron",
@@ -1355,11 +1498,13 @@
         "Blued iron",
         "Slate",
         "Brushed steel",
-        "Amber glass",
         "Emissive optics",
+        "Polished brass",
         "Petrol teal enamel",
+        "Amber glass",
         "Copper windings",
         "Ivory ceramic",
+        "Oxidized copper",
         "Weathered wood"
       ],
       "animations": [
@@ -1370,7 +1515,7 @@
         {
           "name": "exit:west",
           "position": [
-            -5.840000152587891,
+            -5.84,
             0,
             0
           ],
@@ -1381,7 +1526,7 @@
         {
           "name": "exit:east",
           "position": [
-            5.840000152587891,
+            5.84,
             0,
             0
           ],
@@ -1392,36 +1537,36 @@
         {
           "name": "mechanism:Turbine 01",
           "position": [
-            -3.859999895095825,
-            1.1699999570846558,
-            -1.4600000381469727
+            -3.86,
+            1.17,
+            -1.46
           ],
           "semantic": "flywheel pivot"
         },
         {
           "name": "workstation:Turbine 01",
           "position": [
-            -3.859999895095825,
+            -3.86,
             0,
-            -0.949999988079071
+            -0.95
           ],
           "semantic": "inspection anchor"
         },
         {
           "name": "mechanism:Turbine 02",
           "position": [
-            3.859999895095825,
-            1.1699999570846558,
-            -1.4600000381469727
+            3.86,
+            1.17,
+            -1.46
           ],
           "semantic": "flywheel pivot"
         },
         {
           "name": "workstation:Turbine 02",
           "position": [
-            3.859999895095825,
+            3.86,
             0,
-            -0.949999988079071
+            -0.95
           ],
           "semantic": "inspection anchor"
         },
@@ -1430,7 +1575,7 @@
           "position": [
             0,
             0,
-            -2.680000066757202
+            -2.68
           ],
           "semantic": "inspection anchor"
         }
@@ -1461,25 +1606,25 @@
       "convention": "+Y up, +X east, -Z north",
       "bounds": [
         [
-          -5.03803,
-          -3.50424,
-          -4.39012
+          -5.038026,
+          -3.504373,
+          -4.390125
         ],
         [
-          5.03223,
-          4.53,
-          4.36845
+          5.032226,
+          4.530131,
+          4.368446
         ]
       ],
-      "bytes": 419216,
-      "sha256": "3c8da3f664352362ccd15413c78c2289331fd6ccbf02e63d848114aa24cd037d",
+      "bytes": 187884,
+      "sha256": "ac70bab9f00484518e14f71cf454de2316bd1a3e17fbdd29cd64369f13c12554",
       "drawPrimitives": 7,
-      "triangles": 7004,
+      "triangles": 8040,
       "materials": [
         "Basalt",
         "Slate",
-        "Cast iron",
         "Aged brass",
+        "Cast iron",
         "Amber glass",
         "Petrol teal enamel",
         "Polished brass"
@@ -1513,19 +1658,19 @@
       "bounds": [
         [
           -5.95,
-          -0.37,
-          -4.93
+          -0.369977,
+          -4.930269
         ],
         [
           5.95,
-          3.087,
-          4.85
+          6.039977,
+          4.850269
         ]
       ],
-      "bytes": 1077324,
-      "sha256": "58f90073271d21bf8637630917865fd507e9e53dd73ca9234874b76e05abfa4a",
-      "drawPrimitives": 13,
-      "triangles": 13508,
+      "bytes": 649148,
+      "sha256": "cd1f446625099639cfa705559b3805987e5a70bb621c1093fcafddcef1412d40",
+      "drawPrimitives": 12,
+      "triangles": 27008,
       "materials": [
         "Basalt",
         "Blued iron",
@@ -1533,12 +1678,11 @@
         "Cast iron",
         "Brushed steel",
         "Aged brass",
-        "Amber glass",
         "Emissive optics",
-        "Copper windings",
+        "Polished brass",
+        "Amber glass",
         "Ivory ceramic",
         "Petrol teal enamel",
-        "Polished brass",
         "Weathered wood"
       ],
       "animations": [],
@@ -1546,9 +1690,9 @@
         {
           "name": "exit:north",
           "position": [
-            -1.4199999570846558,
+            -1.42,
             0,
-            -4.730000019073486
+            -4.73
           ],
           "semantic": "public exit",
           "targetRoomId": "room.transit-ring",
@@ -1557,9 +1701,9 @@
         {
           "name": "exit:north:outer-works",
           "position": [
-            1.4199999570846558,
+            1.42,
             0,
-            -4.730000019073486
+            -4.73
           ],
           "semantic": "public exit",
           "targetRoomId": "room.outer-works",
@@ -1568,9 +1712,9 @@
         {
           "name": "workstation:boundary",
           "position": [
-            3.859999895095825,
-            0.8399999737739563,
-            -2.119999885559082
+            3.86,
+            0.84,
+            -2.12
           ],
           "semantic": "inspection anchor"
         }

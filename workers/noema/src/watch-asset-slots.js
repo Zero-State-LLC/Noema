@@ -3,6 +3,16 @@
 export function assetSlots(onChange, loadModule) {
   const cache = new Map();
   const attached = new Map();
+  // Keep a loaded resident on screen until its replacement tier is ready.
+  // A change of identity still removes the old model immediately.
+  const pending = new Map();
+  function cancel(holder) {
+    const slot = pending.get(holder);
+    if (!slot) return;
+    pending.delete(holder);
+    slot.entry.refs--;
+    trim();
+  }
   let closed = false;
   const trim = () => {
     const idle = [...cache].filter(([, entry]) => !entry.refs && entry.done);
@@ -24,6 +34,7 @@ export function assetSlots(onChange, loadModule) {
   }
 
   function remove(holder) {
+    cancel(holder);
     const slot = attached.get(holder);
     if (!slot) return;
     attached.delete(holder);
@@ -39,8 +50,14 @@ export function assetSlots(onChange, loadModule) {
 
   return {
     set(holder, url, onReady) {
-      if (closed || attached.get(holder)?.url === url) return;
-      remove(holder);
+      if (closed || pending.get(holder)?.url === url) return;
+      cancel(holder);
+      const current = attached.get(holder);
+      if (current?.url === url) return;
+      const resident = /^\/assets\/residents\/([^/]+)\/(?:room|inspection)\.glb(?:\?|$)/;
+      const id = current?.visual && resident.exec(current.url)?.[1];
+      const swap = id && id === resident.exec(url)?.[1];
+      if (!swap) remove(holder);
       if (!url) return;
       let entry = cache.get(url);
       if (!entry) {
@@ -56,13 +73,19 @@ export function assetSlots(onChange, loadModule) {
       }
       entry.refs++;
       const slot = { url, entry, onReady };
-      attached.set(holder, slot);
+      const owners = swap ? pending : attached;
+      owners.set(holder, slot);
       entry.promise.then(() => {
-        if (!entry.asset || attached.get(holder) !== slot) return;
+        if (!entry.asset || owners.get(holder) !== slot) return;
         try {
           slot.visual = entry.module.instantiate(entry.asset);
         } catch {
           return;
+        }
+        if (swap) {
+          pending.delete(holder);
+          remove(holder);
+          attached.set(holder, slot);
         }
         holder.add(slot.visual.root);
         slot.onReady(slot.visual);
