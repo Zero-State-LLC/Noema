@@ -1,3 +1,4 @@
+import { idleGlance } from "./watch-idle-glance.js";
 import { workshopArcade } from "./watch-workshop-arcade.js";
 import { roomResolution } from "./watch-room-resolution.js";
 import { dressFrontierRoad } from "./watch-frontier-road.js";
@@ -3776,6 +3777,8 @@ function mount(frame, opts) {
       if (!residentId || st.residentId !== residentId || live.freshness !== "live") {
         st.surveyPose?.restore();
         st.surveyPose = null;
+        st.glance?.restore();
+        st.idleSeconds = 0;
         st.visual?.reset();
         if (st.visual) { st.visual.play("idle"); st.visual.update(0); }
         if (st.propSocket) assetModels.clear(st.propSocket);
@@ -3793,6 +3796,8 @@ function mount(frame, opts) {
         st.rig.bodyGroup.visible = !visual;
         st.rig.mechanicalFrame.visible = !visual;
         st.surveyPose = null;
+        st.glance?.restore();
+        st.glance = visual ? idleGlance(visual.root, residentId) : null;
         st.visual = visual;
         st.propSocket = null;
         st.repairBoot = null;
@@ -4442,6 +4447,7 @@ function mount(frame, opts) {
           st.surveyPose.restore();
           st.surveyPose = null;
         }
+        st.glance?.restore();
         if (st.visual && lastLive?.freshness === "live") {
           if (st.actionRemaining > 0) {
             st.actionRemaining -= dt;
@@ -4484,6 +4490,10 @@ function mount(frame, opts) {
           }
           st.visual.play(walking ? "walk" : "idle");
           st.visual.update(dt);
+          if (!walking && !st.targetEnt && !st.pendingAction && !(st.actionRemaining > 0)) {
+            st.idleSeconds = (st.idleSeconds || 0) + dt;
+            st.glance?.sample(st.idleSeconds);
+          } else st.idleSeconds = 0;
           st.contact = null;
           if ((st.atDial || st.repairBoot || st.spanner?.parent) && st.actionRemaining > 0) {
             // Use the mixer time advanced on this frame, including the first tick.
