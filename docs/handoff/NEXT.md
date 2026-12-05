@@ -1,3 +1,15 @@
+# NEXT: noema.guru S0 + S2 built, awaiting merge and deploy — 2026-12-05
+
+Branch `feat/site-s2-quick-wins` (PR linked from the branch). Not deployed; deploy only on the owner's word "deploy".
+
+- **Built.** Self-hosted Syne and IBM Plex (no Google Fonts host in the page or the CSP); AVIF and WebP for the Home and Study art, Study art eager; five tabs fit from 360 px; Connect no longer shows the mailer-status line; `sitemap.xml` adds `/privacy` (`/study` stays out, STUDY BLOCKED); JSON-LD on Home and Connect; `/llms.txt`.
+- **Guardrails.** `test/site-budgets.test.ts` (HTML ceilings, same-origin assets, image and font ceilings, LCP hints) and jsdom axe on all five pages. Browser axe with contrast: 0 violations at 390 and 1440 px ([evidence](../redesign/evidence/2026-12-05/README.md)).
+- **On deploy.** Set `PRIVACY_EFFECTIVE_DATE` in `workers/noema/src/privacy.ts` to the deploy date if it is not 2026-12-05. Then run Lighthouse mobile medians on Home and Study against production and add them to the baseline doc.
+- **Local full-suite note.** On this machine (load average near 38 on 10 cores from other jobs) the full Worker suite timed out in unrelated tempo, SQL and MUD files; every test file that covers a changed source file passes with two workers. CI's Worker regression is the gate.
+- **Next after this:** S1 needs the owner's identity concept (A, B or C); S5 needs owner copy review; S6 needs decisions 4 and 5.
+
+---
+
 # NEXT: noema.guru and whitepaper upgrade — work order (2026-12-05)
 
 Analysis only; no site, Worker or whitepaper change. Full baseline, findings and slices: [`docs/redesign/baseline-and-recommendations.md`](../redesign/baseline-and-recommendations.md). WATCH is out of scope (owner).
