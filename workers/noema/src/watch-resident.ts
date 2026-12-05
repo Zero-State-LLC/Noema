@@ -1,5 +1,5 @@
 /** Public character vocabulary. These tokens contain no Controller or Player identifiers. */
-const RESIDENT_IDS = ["aphelia", "tallow", "rivet", "vellum", "cantor", "perigee"] as const;
+export const RESIDENT_IDS = ["aphelia", "tallow", "rivet", "vellum", "cantor", "perigee"] as const;
 export type WatchResidentId = (typeof RESIDENT_IDS)[number];
 
 export type WatchResidentBinding = {

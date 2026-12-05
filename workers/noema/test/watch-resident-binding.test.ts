@@ -66,6 +66,19 @@ describe("WATCH public resident binding", () => {
         expect(await (await h.command(actor.access_token, "ENTER_WORLD")).json()).toMatchObject({ ok: true });
       }
       await snapshot();
+      const roster = async () => {
+        const response = await h.hit("/v1/admin/overview", undefined, admin.access_token);
+        expect(response.status).toBe(200);
+        const { world } = await response.json() as Record<string, any>;
+        return { available: world.available_residents, rows: [...world.live_players, ...world.system_actors] };
+      };
+      expect((await bind(0)).status).toBe(200);
+      const unbound = await roster();
+      expect(unbound.available).toEqual(expect.arrayContaining([...residents]));
+      expect(unbound.rows).toContainEqual(expect.objectContaining({
+        player_id: controllers[0].player_id, resident_eligible: true, present_now: true, public_activity: true,
+      }));
+      expect((await snapshot()).agents.some((agent: { resident_id?: string }) => agent.resident_id)).toBe(false);
       const before = h.liveWorld();
       expect(before).toBeTruthy();
       const beforeTruth = canonicalWorldState(before!);
@@ -79,6 +92,9 @@ describe("WATCH public resident binding", () => {
       expect(canonicalWorldState(h.liveWorld()!)).toEqual(beforeTruth);
       h.restart();
       const initial = await snapshot();
+      const published = await roster();
+      expect(published.available).toEqual([]);
+      expect(published.rows.filter(row => row.resident_visible)).toHaveLength(6);
       const expectedCensus = admission === "enrolled" ? 6 : 0;
       expect(initial.players_present).toBe(expectedCensus);
       expect(initial.agents.map((agent: { resident_id: string }) => agent.resident_id)).toEqual(residents);
@@ -121,6 +137,11 @@ describe("WATCH public resident binding", () => {
         expect(JSON.stringify(afterMove)).not.toContain(actor.controller_id);
       }
       expect((await bind(2, undefined, false)).status).toBe(200);
+      const withdrawn = await roster();
+      expect(withdrawn.available).toEqual([]);
+      expect(withdrawn.rows).toContainEqual(expect.objectContaining({
+        resident_id: "rivet", resident_visible: false, public_activity: false,
+      }));
       const disabled = await snapshot();
       expect(disabled.agents.some((agent: { resident_id?: string }) => agent.resident_id === "rivet")).toBe(false);
       expect((await bind(2, "rivet")).status).toBe(200);

@@ -1,4 +1,4 @@
-import { isResidentAgent, isWatchResidentId, type WatchResidentBinding } from "./watch-resident";
+import { RESIDENT_IDS, isResidentAgent, isWatchResidentId, type WatchResidentBinding } from "./watch-resident";
 import { publishObservationIdentity } from "./observation-identity";
 import { enrichEntity, normalizeStructuredCommand } from "./actions";
 import { isHiddenRoom } from "./construction";
@@ -1563,11 +1563,29 @@ export class NoemaWorldDO {
         (await this.state.storage.get<CompactionReceipt[]>(COMPACTION_RECEIPTS_STORAGE_KEY)) || [];
       const rollbackEvidence = await buildRollbackEvidence(this.world!, digestEvents);
       const bindings = await this.state.storage.get<Record<string, WatchResidentBinding>>("watch_resident_bindings");
+      const reserved = new Set(Object.values(bindings ?? {}).map(b => b.id));
+      // Read the same public projection as WATCH. A failed preview must never
+      // prevent the operator from withdrawing a public assignment.
+      const projected = reserved.size
+        ? await this.watchSnapshot().then(s => Array.isArray(s.agents)
+          ? new Set(s.agents.map(a => a.resident_id)) : null).catch(() => null)
+        : null;
+      const now = Date.now();
       const describeBinding = (player: ReturnType<typeof listLivePlayers>[number]) => {
         const binding = bindings?.[player.player_id];
-        return binding ? { ...player, public_activity: binding.enabled, resident_id: binding.id } : player;
+        const eligible = isResidentAgent(player.player_id, player) && player.entered;
+        return {
+          ...player,
+          present_now: isPresentNow(player, now),
+          resident_eligible: eligible,
+          ...(binding && {
+            public_activity: binding.enabled,
+            resident_id: binding.id,
+            resident_visible: projected?.has(binding.id) ?? null,
+          }),
+        };
       };
-      const livePlayers = listLivePlayers(this.world!.players).map(describeBinding);
+      const livePlayers = listLivePlayers(this.world!.players, now).map(describeBinding);
       return Response.json({
         world_id: this.world!.world_id,
         world_name: this.world!.world_name,
@@ -1576,6 +1594,7 @@ export class NoemaWorldDO {
         persisted_player_count: Object.keys(this.world!.players || {}).length,
         players_present: countLivePlayers(this.world!.players),
         player_ids: livePlayers.map((p) => p.player_id),
+        available_residents: RESIDENT_IDS.filter(id => !reserved.has(id)),
         live_players: livePlayers,
         system_actors: listSystemActors(this.world!.players).map(describeBinding),
         rooms: roomList.map((r) => ({
