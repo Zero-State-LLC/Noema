@@ -1,3 +1,7 @@
+# Approved HTTP recovery expectation correction
+
+Owner instructed continuation after the exact #1101 correction request. HTTP recovery with unavailable authoritative head must return SETTLEMENT_RESYNC; raw SQL still must report DUPLICATE_EVENT_CONFLICT. Changed only that HTTP expectation, retaining replay equality, held acknowledgement, RPC count, revision, ledger/payment checks and all deadlines. Prior bbe707b5 full Worker CI passed3913tests with3skips plus81journeychecks; SQL51checks passed. Monitor new exact-head CI before landing. No production deployment or live movement acceptance.
+
 # WATCH release audit checkpoint — 2026-12-05
 
 ## Structured MOVE access alignment
