@@ -1,3 +1,4 @@
+import { dressFrontierRoad } from "./watch-frontier-road.js";
 import { hoodBounce } from "./watch-hood-bounce.js";
 import { dispatchApron, rimHeight, serviceGalleries } from "./watch-room-foundations.js";
 import { plantRepairBoot, repairContact, repairLens, repairView, reach } from "./watch-repair-contact.js";
@@ -1142,6 +1143,7 @@ function mount(frame, opts) {
 
   let inlayTexture, gallery;
   function dressGallery(parent, kind, exits) {
+    if (kind === "frontier") dressFrontierRoad(parent, exits);
     for (const x of [-6.4,6.4]) {
       addHalo(parent,x,0.047,-5.02,3.65,0xffab44,0.49);
       addLightShaft(parent,x,1.09,-5.02,0.09,1.33,2.16,0xffb550,0.11);
