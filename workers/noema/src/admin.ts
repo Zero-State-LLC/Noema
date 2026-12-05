@@ -305,7 +305,7 @@ export function adminCallbackHtml(): string {
   );
 }
 
-export function adminHtml(): string {
+export function adminHtml(accessAdmin = false): string {
   return adminChrome(
     "Admin",
     `<div class="frame">
@@ -657,11 +657,30 @@ export function adminHtml(): string {
   </main>
 </div>
 <script>
-(() => {
+(async () => {
   const GLYPHS = ${JSON.stringify(glyphCatalog())};
   const followOperatorWatch = ${followOperatorWatch.toString()};
   const phosphorSnapshotFromOperatorWatch = ${phosphorSnapshotFromOperatorWatch.toString()};
-  const token = sessionStorage.getItem("noema.admin.token");
+  const useAccess = ${accessAdmin};
+  let token = sessionStorage.getItem("noema.admin.token");
+  if (useAccess) {
+    sessionStorage.removeItem("noema.admin.token");
+    sessionStorage.removeItem("noema.admin.session");
+    try {
+      const res = await fetch("/admin/access-session", {
+        method: "POST", headers: { "X-Noema-Admin": "session" }, redirect: "error", cache: "no-store"
+      });
+      if (!res.ok) throw new Error();
+      const session = await res.json();
+      token = session.access_token;
+      if (!token) throw new Error();
+      sessionStorage.setItem("noema.admin.token", token);
+      sessionStorage.setItem("noema.admin.session", session.session_id);
+    } catch {
+      document.getElementById("notice").textContent = "Admin access could not be verified. Check your Cloudflare account and reload.";
+      return;
+    }
+  }
   if (!token) {
     if (location.hash) sessionStorage.setItem("noema.admin.next", location.hash);
     location.href = "/admin/login";
@@ -1231,6 +1250,10 @@ export function adminHtml(): string {
     } catch (e) {
       if (e.status === 401 || e.status === 403) {
         sessionStorage.removeItem("noema.admin.token");
+        if (useAccess) {
+          notice("Admin session ended. Reload to verify your sign-in.", "bad");
+          return;
+        }
         location.href = "/admin/login";
         return;
       }
@@ -1347,7 +1370,7 @@ export function adminHtml(): string {
   $("logout").addEventListener("click", () => {
     sessionStorage.removeItem("noema.admin.token");
     sessionStorage.removeItem("noema.admin.session");
-    location.href = "/admin/login";
+    location.href = useAccess ? "/cdn-cgi/access/logout" : "/admin/login";
   });
   $("reseed-confirm").addEventListener("change", (e) => {
     $("reseed").disabled = !e.target.checked;

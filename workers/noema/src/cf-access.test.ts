@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildVerifiedAdminRequest, verifyCfAccessAdmin } from "./cf-access";
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -237,4 +237,43 @@ describe("Cloudflare Access Admin JWT verification (cf-access.ts)", () => {
       expect(res.request.headers.get("X-Noema-Admin-Auth-Event")).toBe("cf-access:evt-hdr-1");
     }
   });
+});
+
+import { ADMIN_OPERATOR_EMAIL, exchangeAdminAccess, operatorIdForEmail, resolveAdmin } from "./admin-auth";
+import type { Env } from "./types";
+
+it("exchanges only same-origin, signed and allowlisted Admin identities with bounded lifetime", async () => {
+  const pair = await crypto.subtle.generateKey({
+    name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1,0,1]), hash: "SHA-256",
+  }, true, ["sign", "verify"]) as CryptoKeyPair;
+  const key = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  const env = { NOEMA_ENV: "production", TOKEN_SIGNING_SECRET: "test-only-admin-key",
+    CF_ACCESS_TEAM_DOMAIN: "test-admin.cloudflareaccess.com", CF_ACCESS_AUD: "test-admin-aud" } as Env;
+  const origin = "https://noema.guru";
+  const claims = {
+    iss: "https://test-admin.cloudflareaccess.com",
+    aud: "test-admin-aud",
+    email: ADMIN_OPERATOR_EMAIL, exp: Math.floor(Date.now() / 1000) + 120,
+  };
+  const exchange = async (changes = {}, source = origin, signed = true) => {
+    const headers = new Headers({ Origin: source, "X-Noema-Admin": "session", "Cf-Access-Authenticated-User-Email": ADMIN_OPERATOR_EMAIL });
+    if (signed) headers.set("Cf-Access-Jwt-Assertion", await makeSignedJwt(pair.privateKey, "test", { ...claims, ...changes }));
+    return exchangeAdminAccess(new Request(origin + "/admin/access-session", { method: "POST", headers }), env);
+  };
+  vi.stubGlobal("fetch", async () => Response.json({ keys: [{ ...key, kid: "test" }] }));
+  try {
+    expect((await exchange({}, "https://other.test")).status).toBe(403);
+    expect((await exchange({}, origin, false)).status).toBe(401);
+    expect((await exchange({ aud: "other" })).status).toBe(401);
+    expect((await exchange({ exp: 1 })).status).toBe(401);
+    expect((await exchange({ email: "other@example.org" })).status).toBe(403);
+    const response = await exchange();
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    const session = await response.json() as { access_token: string; expires_in: number };
+    expect(session.expires_in).toBeLessThanOrEqual(120);
+    expect(await resolveAdmin(new Request(origin, { headers: { Authorization: "Bearer " + session.access_token } }), env))
+      .toMatchObject({ authentication_context: "cloudflare_access", operator_id: await operatorIdForEmail(ADMIN_OPERATOR_EMAIL) });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
