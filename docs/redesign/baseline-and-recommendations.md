@@ -53,6 +53,31 @@ Lighthouse 12.8.2, Chrome headless, default mobile profile unless marked. The ma
 | Connect | 90 | 100 | 100 | 92 | 3.0 s | 198 ms | 0 | 288 KiB |
 | Study (1 run) | **43** | 100 | 100 | 92 | 5.2 s | 1,938 ms | 0.057 | 424 KiB |
 
+### After S2 (production)
+
+Same tool and profile, 2026-12-05 23:09–23:13 UTC, Worker `35d2a356`. Load average 15–23, higher than the baseline's.
+
+| Page | Perf | A11y | BP | SEO | LCP | TBT | CLS | Weight |
+|---|---|---|---|---|---|---|---|---|
+| Home, mobile (3 runs) | 69 / 76 / 71, median **71** | 100 | 100 | 92 | 2.5 s (median) | 1,240 ms (median) | 0 | 380 KiB |
+| Manifesto | 96 | 100 | 100 | 92 | 1.9 s | 180 ms | 0 | 276 KiB |
+| Connect | 96 | 100 | 100 | 92 | 1.9 s | 170 ms | 0 | 289 KiB |
+| Study (3 runs) | 78 / 91 / 88, median **88** | 100 | 100 | 92 | 2.1 s (median) | 370 ms (median) | 0.047 (median) | 299 KiB |
+
+Study, Manifesto and Connect improved as expected. Home is lighter (380 KiB from about 485) and paints its largest image sooner (2.5 s from 3.7 s), but scores lower because Total Blocking Time rose. 
+
+An interleaved A/B on the same machine shows why. Lighthouse ran five times on each build in turn, the old build (7d167375) against the new one (2119c366), both served locally without analytics ([raw numbers](evidence/2026-12-05/lighthouse-home-ab.tsv)). The medians:
+
+- First paint: 1.69 s → 0.89 s.
+- Largest paint: 2.49 s → 2.33 s.
+- Total main-thread work: 2.6 s → 2.0 s.
+- Weight: 303 → 190 KiB.
+- Blocking time: 87 → 580 ms, which takes the score from 96 to 84.
+
+A trace explains the blocking time. Both builds run one oversized first layout pass: 2,115 ms for 9 objects in the old build, 377 ms for 119 in the new one, at 4× CPU slowdown. The new build cuts it by more than 80%, but because first paint now comes 0.8 s earlier, that task falls inside the window where Lighthouse counts blocking time. That much time for so few objects points to cold font and text setup in a fresh headless profile on this Mac, not the page's CSS. S3 should look at it again and measure on a quieter Linux runner (S8).
+
+One gap predates this deploy. Google's tag sends image beacons to `www.googletagmanager.com/a`, and `img-src 'self' data:` blocks them, so the browser console shows CSP errors on every page. Analytics collection over `connect-src` still works. This belongs with owner decision 3 (drop GA4): either drop the tag or allow that host in `img-src`.
+
 Where the bytes and time go:
 
 - **Google's gtag is the largest script on every page:** 163 KiB transferred, 71 KiB of it unused on Home.
@@ -134,7 +159,7 @@ Each slice is one PR. S1 gates S3 and S4, because the brand system says "no new 
 | S7 | Retire the GitHub Pages copy of the home page: `site/index.html` redirects to noema.guru. `memo.html` moves to Specs, or stays as the only Pages page. | Noema | Owner |
 | S8 | A review loop like zer0state's: rounds by fresh independent reviewers with a scorecard, axe, a layout sweep from 320 to 2560 px, and Lighthouse medians before and after. | Noema `docs/redesign/` | After S3–S5 |
 
-**Progress (2026-12-05).** S0 and S2 are built on branch `feat/site-s2-quick-wins` and not deployed. Three choices differ from the table: the budgets live in their own `test/site-budgets.test.ts` rather than `brand-visual-qa.test.ts`; `sitemap.xml` adds `/privacy` but keeps `/study` out, because the specs mark STUDY as BLOCKED and the official doors are four; and the tabs spread across the width at 420 px and below instead of scrolling. Evidence: [`evidence/2026-12-05/`](evidence/2026-12-05/README.md).
+**Progress (2026-12-05).** S0 and S2 are live: #1109, deployed as Worker `35d2a356-4a2f-47ff-9071-bd895ad3ca69` at 2026-12-05T23:07Z (run 47580506005, pin #1110). Lighthouse after S2 is under the baseline table. Three choices differ from the table: the budgets live in their own `test/site-budgets.test.ts` rather than `brand-visual-qa.test.ts`; `sitemap.xml` adds `/privacy` but keeps `/study` out, because the specs mark STUDY as BLOCKED and the official doors are four; and the tabs spread across the width at 420 px and below instead of scrolling. Evidence: [`evidence/2026-12-05/`](evidence/2026-12-05/README.md).
 
 **The door rules (S3).** Under RFC-0109 and HUMAN-ORIENTATION-S0, the home page may name the place; it may not carry a thesis, a win or a "you should" on first read. `FIRST_READ_BAN` also bans words such as "apparatus", "conformance", "capability" and "experimental" on `/`. A portrait of the place fits these rules. A "how it works" or "why it matters" section does not, and belongs on Manifesto, Connect or Study. If the owner wants explanatory sections on Home, amend RFC-0109 first.
 

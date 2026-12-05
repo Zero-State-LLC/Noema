@@ -1,12 +1,22 @@
-# NEXT: noema.guru S0 + S2 built, awaiting merge and deploy — 2026-12-05
+# NEXT: noema.guru S0 + S2 live — 2026-12-05
 
-Branch `feat/site-s2-quick-wins` (PR linked from the branch). Not deployed; deploy only on the owner's word "deploy".
+#1109 (`2119c366`) deployed by run 47580506005 as Worker `35d2a356-4a2f-47ff-9071-bd895ad3ca69` at 2026-12-05T23:07:18Z. `/ready` reported ACTIVE/HEALTHY. Pin #1110 (`432bce3c`). Rollback target: Worker `356116b2-c53d-46fd-8a6a-6f1cf3a09f8f`.
 
-- **Built.** Self-hosted Syne and IBM Plex (no Google Fonts host in the page or the CSP); AVIF and WebP for the Home and Study art, Study art eager; five tabs fit from 360 px; Connect no longer shows the mailer-status line; `sitemap.xml` adds `/privacy` (`/study` stays out, STUDY BLOCKED); JSON-LD on Home and Connect; `/llms.txt`.
-- **Guardrails.** `test/site-budgets.test.ts` (HTML ceilings, same-origin assets, image and font ceilings, LCP hints) and jsdom axe on all five pages. Browser axe with contrast: 0 violations at 390 and 1440 px ([evidence](../redesign/evidence/2026-12-05/README.md)).
-- **On deploy.** Set `PRIVACY_EFFECTIVE_DATE` in `workers/noema/src/privacy.ts` to the deploy date if it is not 2026-12-05. Then run Lighthouse mobile medians on Home and Study against production and add them to the baseline doc.
-- **Local full-suite note.** On this machine (load average near 38 on 10 cores from other jobs) the full Worker suite timed out in unrelated tempo, SQL and MUD files; every test file that covers a changed source file passes with two workers. CI's Worker regression is the gate.
-- **Next after this:** S1 needs the owner's identity concept (A, B or C); S5 needs owner copy review; S6 needs decisions 4 and 5.
+- **Live checks (production, after deploy).**
+  - The CSP is `style-src 'self' 'unsafe-inline'; font-src 'self'`, and no Google Fonts host appears in any page.
+  - The fonts return 200 `font/woff2`, cached for a year (`immutable`).
+  - Home and Study serve AVIF, and Study's art is eager.
+  - Connect carries its SoftwareApplication data and shows no `--email`.
+  - `/llms.txt` returns 200, and the sitemap includes `/privacy`.
+  - All five tabs fit at 360 px.
+  - WATCH renders with the local fonts.
+- **Lighthouse mobile (production).**
+  - Study 43 → 88 (median of 3).
+  - Manifesto and Connect 90 → 96.
+  - Home 88 → 71. Home is lighter (380 KiB from about 485) and its LCP is lower (2.5 s from 3.7 s), but blocking time rose. A local A/B shows the cause: first paint now comes 0.8 s earlier, which moves an existing (and now 80% smaller) first layout pass into the window where blocking time is counted. Details: [baseline doc](../redesign/baseline-and-recommendations.md#after-s2-production).
+- **Found, predates this deploy.** `img-src 'self' data:` blocks gtag's image beacons to `www.googletagmanager.com`. This belongs with owner decision 3 (GA4).
+- **Local full-suite note.** With other jobs running, the full Worker suite times out in unrelated files on this machine. Run the affected files with `--maxWorkers=2`, and rely on CI's Worker regression for the rest.
+- **Next.** S1 needs the owner's identity concept (A, B or C). S5 needs owner copy review. S6 needs decisions 4 and 5. S3 should take on Home's first layout pass and measure on Linux (S8).
 
 ---
 
