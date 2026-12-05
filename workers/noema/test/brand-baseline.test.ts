@@ -64,6 +64,12 @@ describe("brand slice 0 — screenshot matrix stub", () => {
 });
 
 describe("brand slice 0 — hosted HTML routes", () => {
+  it("directs production login bookmarks to the verified Access flow", async () => {
+    const res = await worker.fetch(new Request("https://noema.guru/admin/login"), bareEnv);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toBe("https://noema.guru/admin");
+  });
+
   it("serves the product surfaces", async () => {
     const paths: Array<[string, number, string]> = [
       ["/", 200, "Perihelion Reach"],
@@ -72,7 +78,7 @@ describe("brand slice 0 — hosted HTML routes", () => {
       ["/watch", 200, "/v1/watch/live"],
       ["/connect", 200, 'id="d-code"'],
       ["/study", 200, "does not rewrite the ledger"],
-      ["/admin/login", 200, "/v1/admin/login"],
+      ["/admin", 200, "const useAccess = true"],
     ];
     for (const [path, status, needle] of paths) {
       const res = await worker.fetch(new Request(`https://noema.guru${path}`), bareEnv);

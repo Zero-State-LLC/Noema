@@ -66,7 +66,7 @@ export interface AdminPrincipal {
   role: "ADMIN";
   session_id: string;
   scopes: string[];
-  authentication_context: "operator_token" | "email_magic_link";
+  authentication_context: "operator_token" | "email_magic_link" | "cloudflare_access";
   /** Opaque operator scope id. Never an email. Shared token operators use `op.token`. */
   operator_id: string;
 }

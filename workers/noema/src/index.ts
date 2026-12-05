@@ -15,6 +15,7 @@ import {
   consumeAdminMagicLink,
   mintAdminSession,
   requestAdminMagicLink,
+  exchangeAdminAccess,
   resolveAdmin,
   resolveSignedAdminHeader,
   clientIp,
@@ -433,14 +434,19 @@ export default {
       }
 
       // Operator plane — NOT in product primary nav (admin ≠ player)
+      const accessAdmin = env.NOEMA_ENV === "production" && url.origin === "https://noema.guru";
+      if (request.method === "POST" && path === "/admin/access-session") {
+        return exchangeAdminAccess(request, env);
+      }
       if (request.method === "GET" && path === "/admin/login") {
+        if (accessAdmin) return Response.redirect(url.origin + "/admin", 302);
         return html(adminLoginHtml());
       }
       if (request.method === "GET" && path === "/admin/callback") {
         return html(adminCallbackHtml());
       }
       if (request.method === "GET" && path === "/admin") {
-        return html(adminHtml());
+        return html(adminHtml(accessAdmin));
       }
 
       if (request.method === "GET" && path === "/health") {

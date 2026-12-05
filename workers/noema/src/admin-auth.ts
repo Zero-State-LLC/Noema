@@ -1,3 +1,4 @@
+import { verifyCfAccessAdmin } from "./cf-access";
 /**
  * ADMIN control plane auth — separate from Player sessions.
  * Specs: PLATFORM.md · AUTH-AND-IDENTITY.md · GENESIS.md
@@ -54,8 +55,9 @@ function operatorIdFromClaims(
 
 async function mintAdminAccess(
   env: Env,
-  amr: "operator_token" | "email_magic_link",
+  amr: AdminPrincipal["authentication_context"],
   operatorId: string,
+  expiresAt = Infinity,
 ): Promise<{ access_token: string; session_id: string; role: "ADMIN"; expires_in: number } | Response> {
   let signing: string;
   try {
@@ -65,7 +67,8 @@ async function mintAdminAccess(
   }
   const session_id = `asess.${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
   const now = Math.floor(Date.now() / 1000);
-  const expires_in = 3600;
+  const expires_in = Math.min(3600, expiresAt - now);
+  if (expires_in <= 0) return err("NOT_AUTHORIZED", "Expired identity", 401);
   const access_token = await mintHs256(
     {
       typ: "admin-access",
@@ -120,7 +123,8 @@ async function adminFromSignedToken(token: string, env: Env): Promise<AdminPrinc
     if (!scopes.includes("noema.world.admin")) {
       return err("NOT_AUTHORIZED", "missing noema.world.admin scope", 403);
     }
-    const amr = claims.amr === "email_magic_link" ? "email_magic_link" : "operator_token";
+    const amr = claims.amr === "cloudflare_access" || claims.amr === "email_magic_link"
+      ? claims.amr : "operator_token";
     return {
       role: "ADMIN",
       session_id: String(claims.session_id || "asess.unknown"),
@@ -354,3 +358,22 @@ export async function consumeAdminMagicLink(
 }
 
 export { json, err };
+
+// Only the production Admin application can exchange an Access assertion.
+// Study Admin keeps its own authorization checks.
+export async function exchangeAdminAccess(req: Request, env: Env): Promise<Response> {
+  const origin = "https://noema.guru";
+  if (env.NOEMA_ENV !== "production" || new URL(req.url).origin !== origin ||
+      req.headers.get("Origin") !== origin || req.headers.get("X-Noema-Admin") !== "session") {
+    return err("NOT_AUTHORIZED", "Same-origin Admin request required", 403);
+  }
+  const identity = await verifyCfAccessAdmin(req, {
+    CF_ACCESS_TEAM_DOMAIN: env.CF_ACCESS_TEAM_DOMAIN,
+    CF_ACCESS_AUD: env.CF_ACCESS_AUD,
+    ADMIN_ALLOWLIST_EMAILS: adminAllowlist(env).join(","),
+  });
+  if (!identity.ok) return err("NOT_AUTHORIZED", "Admin verification failed", identity.status);
+  const session = await mintAdminAccess(env, "cloudflare_access", await operatorIdForEmail(identity.email), identity.exp);
+  if (session instanceof Response) return session;
+  return Response.json(session, { headers: { "Cache-Control": "no-store" } });
+}
