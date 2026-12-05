@@ -73,3 +73,24 @@ export function dispatchApron(edge, halfSpan, iron, brass, bronze) {
   parts.push([0,-0.11,back,width,0.08,0.09,brass]);
   return parts;
 }
+
+// Reallocate existing rock instances to four stepped ridges. A saddle through
+// each ridge keeps the distant lights in view. No new meshes or draw calls.
+export function canyonRidge(kind, index) {
+  const profile = {
+    foundry: [6, 2, 4, 1], generator: [3, 5, 2, 6],
+    relay: [7, 1, 5, 2], civic: [2, 4, 2, 3],
+    storage: [4, 2, 3, 5], transit: [2, 6, 3, 1],
+    // Frontier Gate uses its own road embankments.
+    outer: [4, 1, 3, 2],
+  }[kind];
+  if (!profile || index < 0 || index >= 64) return null;
+  const sector = Math.floor(index / 16);
+  const step = index % 16;
+  const angle = (index + 0.18 * Math.sin(index * 7)) * Math.PI / 32;
+  const shoulder = Math.sin(step * Math.PI / 16) ** 2;
+  const radius = 21 + 3 * Math.cos(angle * 3) + 1.4 * Math.sin(index * 2);
+  const top = -1 + shoulder * profile[sector] * 0.8 + 0.7 * Math.cos(index * 2.4);
+  return { x: radius * Math.cos(angle), z: radius * Math.sin(angle),
+    h: 8 + shoulder * 5, top, width: 5 + 2 * shoulder };
+}

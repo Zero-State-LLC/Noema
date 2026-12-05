@@ -1,7 +1,7 @@
 import { roomResolution } from "./watch-room-resolution.js";
 import { dressFrontierRoad } from "./watch-frontier-road.js";
 import { hoodBounce } from "./watch-hood-bounce.js";
-import { dispatchApron, rimHeight, serviceGalleries } from "./watch-room-foundations.js";
+import { canyonRidge, dispatchApron, rimHeight, serviceGalleries } from "./watch-room-foundations.js";
 import { plantRepairBoot, repairContact, repairLens, repairView, reach } from "./watch-repair-contact.js";
 import { clipForEvent, currentResidents, districtAsset, propForClip, residentAsset, roomEventCursor } from "./watch-asset-contract.js";
 import { assetSlots } from "./watch-asset-slots.js";
@@ -1334,6 +1334,7 @@ function mount(frame, opts) {
     const dummy = new Object3D();
     const rand = mulberry32(hashHandle(theme.kind) ^ 0x51a7);
     const rim = [];
+    const spur = hashHandle(theme.kind) % 4;
     for (let i = 0; i < cragCount; i++) {
       const side = i % 2 === 0;
       const rx = side ? (-12.5 + rand() * 25) : (-12.5 - rand() * 5.2);
@@ -1344,7 +1345,13 @@ function mount(frame, opts) {
       // Keep even the tallest outcrop below the deck on a reverse orbit.
       dummy.position.set(rx, -0.55 - sy * (0.75 + rand()*0.48), rz);
       const foundation = i >= 112;
-      if (i >= 176) {
+      const ridge = !buried && canyonRidge(theme.kind, i);
+      if (ridge) {
+        const { x, z, h, top, width } = ridge;
+        rim.push({ i, x, z, h, top });
+        dummy.scale.set(width, h, width);
+        dummy.position.set(x, top - h * 0.68, z);
+      } else if (i >= 176) {
         // A ring of rock outside the playable room. Keep the camera-facing
         // half below the deck so it cannot obscure the cutaway.
         const a=(i-176)*Math.PI/32;
@@ -1361,19 +1368,25 @@ function mount(frame, opts) {
         // The top remains below the playable lip even at maximum height.
         const height = 5.6 + rand()*4.5;
         const shoulder = Math.cos(along*0.83 + edge) * 0.55 + rand()*0.44;
-        const reach = 0.5 + shoulder;
+        // A projecting spur interrupts the square foundation. Its descending
+        // ends remain below the arcade and leave the playable lip intact.
+        const toe = !buried && (edge === spur || edge === (spur+1)%4)
+          ? Math.max(0, 1 - Math.abs(along - (edge === spur ? 3 : -4)) / 5) : 0;
+        const reach = 0.5 + shoulder + toe * 2.25;
         const ledgeTop = -0.55 - (1-shoulder)*1.15;
         dummy.position.set(edge%2 ? (edge===1 ? -1 : 1)*(8.04+reach) : along*0.99,
           ledgeTop-height*0.67, edge%2 ? along*0.87 : (edge===0 ? -1 : 1)*(7.04+reach));
-        dummy.scale.set(3.2+shoulder,height,3.1+shoulder);
+        dummy.scale.set(3.2+shoulder+toe*3,height,3.1+shoulder+toe*3);
       } else dummy.scale.set(sx, sy, sz);
       dummy.rotation.set(0, rand()*Math.PI*2, 0);
       dummy.updateMatrix();
       crags.setMatrixAt(i, dummy.matrix);
-      crags.setColorAt(i, new Color(rand() > 0.45 ? 0xcddfff : 0xffc49b).multiplyScalar(0.48 + rand() * 1.48));
+      const tint = new Color(rand() > 0.45 ? 0xcddfff : 0xffc49b).multiplyScalar(0.48 + rand() * 1.48);
+      if (ridge) tint.lerp(new Color(0x98b8ff).multiplyScalar(2.1), 0.77);
+      crags.setColorAt(i, tint);
     }
     crags.instanceMatrix.needsUpdate = true;
-    if (buried) {
+    if (rim.length) {
       let lastAngle = NaN;
       // Reuse the instance storage. No per-frame geometry or new draw call.
       crags.computeBoundingSphere();

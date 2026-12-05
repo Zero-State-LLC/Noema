@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { dispatchApron, rimHeight, serviceGalleries } from "../src/watch-room-foundations.js";
+import { canyonRidge, dispatchApron, rimHeight, serviceGalleries } from "../src/watch-room-foundations.js";
 
 it("keeps the service arcade below the walkable floor and outside every room", () => {
   for (const kind of ["vault","archive","storage","relay","generator","foundry","outer","frontier","transit","civic"]) {
@@ -40,4 +40,21 @@ it("keeps the storage dispatch apron enclosed beyond both markers", () => {
       expect(parts.some(([x,y,z]) => x===sign*span && y>0.7 && Math.abs(z-back)<1e-6)).toBe(true);
     }
   }
+});
+
+it("keeps distinct canyon profiles outside the floor and below a reverse camera", () => {
+  const profiles = new Set();
+  for (const kind of ["storage","relay","generator","foundry","outer","transit","civic"]) {
+    const heights = [];
+    for (let i = 0; i < 64; i++) {
+      const {x,z,width,h,top} = canyonRidge(kind,i);
+      expect(Math.hypot(x,z) - width * 0.5).toBeGreaterThan(10.7);
+      expect(rimHeight(x,z,x,z,top) - h * 0.68 + h * 0.67).toBeLessThan(0);
+      heights.push(top);
+    }
+    expect(canyonRidge(kind,64)).toBeNull();
+    profiles.add(heights.join(","));
+  }
+  expect(profiles.size).toBe(7);
+  for (const kind of ["archive","vault","frontier"]) expect(canyonRidge(kind,0)).toBeNull();
 });
