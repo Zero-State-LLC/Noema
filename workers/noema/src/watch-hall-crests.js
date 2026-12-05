@@ -1,5 +1,6 @@
 // Permanent emblems on the rear lintel, independent of market and world state.
 export function hallCrest(kind, metal, glass) {
+  if (kind === "storage") return freightGantry(metal, glass);
   if (kind === "relay") return relayAerial(metal, glass);
   if (kind === "vault") return vaultLintel(metal, glass);
   if (kind !== "archive" && kind !== "civic") return;
@@ -102,4 +103,33 @@ function relayAerial(metal, glass) {
   }
   bar(0,7.55,.12,.84,brass);
   glass.push([0,8,-6.59,.23,.28,.2,0xffd28d]);
+}
+
+// A fixed freight truss spans the north aisle between the two sheds.
+function freightGantry(metal, glass) {
+  const iron = 0x25474a, brass = 0xe3a352;
+  const beam = (x,y,w,h,color,angle=0,z=-6.55) =>
+    metal.push([x,y,z,w,h,.19,color,angle]);
+  for (const side of [-1,1]) {
+    const x = side*2.22;
+    beam(x,2.65,.27,5.3,iron);
+    for (const y of [.2,3.69,4.31,5.21]) beam(x,y,.46,.14,brass,0,-6.45);
+    const lamp = side*1.61;
+    beam(lamp,4.06,.06,.5,iron);
+    beam(lamp,3.9,.48,.12,brass);
+    glass.push([lamp,3.71,-6.49,.29,.29,.16,0xffdc95]);
+    beam(lamp,3.53,.36,.07,iron);
+  }
+  for (const y of [4.33,5.23]) {
+    beam(0,y,5.05,.2,iron);
+    beam(0,y,5.12,.055,brass,0,-6.41);
+  }
+  for (let i=0;i<8;i++) {
+    beam((i-3.5)*.555,4.78,1.05,.105,brass,(i%2 ? 1 : -1)*Math.atan2(.9,.555));
+  }
+  beam(0,4.78,1.26,1.26,brass,Math.PI/4,-6.42);
+  beam(0,4.78,1.08,1.08,iron,Math.PI/4,-6.32);
+  for (const x of [-.23,0,.23]) {
+    glass.push([x,4.78,-6.235,.115,x ? .47 : .8,.04,0xffdc95]);
+  }
 }
