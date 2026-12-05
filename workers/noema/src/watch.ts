@@ -1447,7 +1447,8 @@ export function watchHtml(opts?: { mode?: string }): string {
       if (drawer) drawer.hidden = !state.roomDrawerOpen;
       if (btn) btn.setAttribute("aria-expanded", state.roomDrawerOpen ? "true" : "false");
     }
-    function renderPlaceSelects(rooms) {
+    function renderPlaceSelects(rooms, data) {
+      const roster = publicFollowModel(data);
       const ids = ["watch-place-select", "watch-room-select"];
       for (let s = 0; s < ids.length; s++) {
         const sel = $(ids[s]);
@@ -1459,8 +1460,15 @@ export function watchHtml(opts?: { mode?: string }): string {
         for (let i = 0; i < (rooms || []).length; i++) {
           const r = rooms[i];
           if (!r || !r.room_id) continue;
-          const count = Math.max(0, Number(r.players_present) || 0);
-          const opt = el("option", "", (r.name || r.room_id) + (count > 0 ? " (" + count + ")" : ""));
+          const players = roster.available ? Math.max(0, Number(r.players_present) || 0) : 0;
+          const playerLabels = new Set(Array.isArray(r.public_player_labels) ? r.public_player_labels : []);
+          const residents = roster.agents.filter(a =>
+            a.room_id === r.room_id && a.resident_id && !playerLabels.has(a.label)).length;
+          const counts = [
+            players ? players + (players === 1 ? " Player" : " Players") : "",
+            residents ? residents + (residents === 1 ? " resident" : " residents") : "",
+          ].filter(Boolean);
+          const opt = el("option", "", (r.name || r.room_id) + (counts.length ? " (" + counts.join(", ") + ")" : ""));
           opt.value = r.room_id;
           sel.append(opt);
         }
@@ -2603,7 +2611,7 @@ export function watchHtml(opts?: { mode?: string }): string {
       const stageLine = $("watch-stage-line");
       if (stageLine) stageLine.textContent = story;
       const painted = paintPublicTheater(head, events, rooms, players);
-      renderPlaceSelects(rooms);
+      renderPlaceSelects(rooms, data);
       if (state.pendingPlaceSlug && !state.activePlaceId && rooms.length) {
         const deepHit = findRoomByPlaceParam(rooms, state.pendingPlaceSlug);
         state.pendingPlaceSlug = "";

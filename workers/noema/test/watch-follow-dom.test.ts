@@ -40,6 +40,37 @@ async function boot() {
   } };
 }
 describe("WATCH follow in unsupported WebGL TEXT", () => {
+  it("shows public resident occupancy in both place selectors without changing the Player census", async () => {
+    const c = await boot();
+    try {
+      const d = c.w.document;
+      const resident = { label: "Tallow", resident_id: "tallow", active: true, public_activity: true };
+      const censusResident = { label: "Rivet", resident_id: "rivet", active: true, public_activity: true };
+      const data = { ...frame(),
+        rooms: [
+          { ...frame().rooms[0], players_present: 1, occupants: [censusResident, resident] },
+          { room_id: "room.b", name: "Yard", players_present: 0, occupants: [] },
+        ],
+        agents: [{ ...censusResident, room_id: "room.a" }, { ...resident, room_id: "room.a" }],
+      };
+      const labels = (room: string) => ["watch-place-select", "watch-room-select"]
+        .map(id => d.getElementById(id).querySelector(`option[value="${room}"]`).textContent);
+      c.setData(data); await c.refresh();
+      expect(labels("room.a")).toEqual(["Hall (1 Player, 1 resident)", "Hall (1 Player, 1 resident)"]);
+      expect(d.getElementById("watch-players").textContent).toBe("Agents in public sites: 1");
+      c.setData({ ...data, rooms: [
+        { ...data.rooms[0], occupants: [censusResident] },
+        { ...data.rooms[1], occupants: [resident] },
+      ], agents: [data.agents[0], { ...data.agents[1], room_id: "room.b" }] });
+      await c.refresh();
+      expect(labels("room.a")).toEqual(["Hall (1 Player)", "Hall (1 Player)"]);
+      expect(labels("room.b")).toEqual(["Yard (1 resident)", "Yard (1 resident)"]);
+      c.setData({ ...data, freshness: "stale" }); await c.refresh();
+      expect(labels("room.a")).toEqual(["Hall", "Hall"]);
+      expect(labels("room.b")).toEqual(["Yard", "Yard"]);
+    } finally { c.dom.window.close(); }
+  }, 20000);
+
   it("ages retained evidence while paused and while transport is pending without repainting public content", async () => {
     const c = await boot();
     try {
