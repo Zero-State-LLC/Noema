@@ -126,3 +126,30 @@ export function vaultColumns(random) {
   }
   return columns;
 }
+
+// One cylindrical wrap for every district foundation. Fold the strata around
+// the column and cut them with steep joints. Matching edges hide the UV seam.
+export function escarpmentAtlas(size, random) {
+  const pixels = new Uint8ClampedArray(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const t = y / (size - 1);
+    for (let x = 0; x < size - 1; x++) {
+      const a = x * Math.PI * 2 / (size - 1);
+      const joint = Math.sin(5*a + 1.6*Math.sin(3*a + t) + t*.9);
+      const bed = t + .023*Math.sin(2*a + t*4) + .009*Math.cos(7*a - t*3) + .012*Math.sign(joint);
+      const rust = Math.max(0, 1 - Math.abs(bed - .19)*21)
+        + .8*Math.max(0, 1 - Math.abs(bed - .48)*15);
+      const ledge = Math.sin(bed*56 + Math.cos(bed*25));
+      const shade = 211 + 15*ledge + 38*(random()-.5)
+        - (Math.abs(joint)<.16 ? 64 : 0) - (ledge<-.8 ? 38 : 0);
+      const i = (y*size+x)*4;
+      pixels[i] = shade + 56*rust;
+      pixels[i+1] = shade - 20*rust;
+      pixels[i+2] = shade - 48*rust;
+      pixels[i+3] = 255;
+    }
+    const start = y*size*4;
+    pixels.copyWithin(start + (size-1)*4, start, start+4);
+  }
+  return pixels;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { vaultColumns, basinUvScale, cliffProfile, paintMineralFans, clearOfRoutes, sedimentAtlas } from "../src/watch-stage-geology.js";
+import { escarpmentAtlas, vaultColumns, basinUvScale, cliffProfile, paintMineralFans, clearOfRoutes, sedimentAtlas } from "../src/watch-stage-geology.js";
 import { mulberry32 } from "../src/watch-stage-craft.js";
 
 describe("WATCH overview geology", () => {
@@ -80,4 +80,15 @@ it("keeps Vault columns clear of all four landings and inside the previous footp
     expect(Math.max(Math.abs(x), Math.abs(z)) + radius).toBeLessThan(2.08);
     expect(height).toBeGreaterThan(0.48);
   }
+});
+
+it("wraps a repeatable opaque foundation texture with distinct iron seams", () => {
+  const pixels = escarpmentAtlas(32, mulberry32(1109));
+  expect(pixels).toEqual(escarpmentAtlas(32, mulberry32(1109)));
+  expect(pixels.length).toBe(32*32*4);
+  expect(pixels.every((v, i) => i % 4 !== 3 || v === 255)).toBe(true);
+  for (let i = 0; i < pixels.length; i += 128) {
+    expect(pixels.slice(i, i+4)).toEqual(pixels.slice(i+124, i+128));
+  }
+  expect(pixels.some((v,i) => i % 4 === 0 && v - pixels[i+2] > 50)).toBe(true);
 });

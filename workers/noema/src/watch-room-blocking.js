@@ -50,6 +50,14 @@ export function arrivalPose(x, z, animate, rank) {
   return [x, Math.min(5.95, z + 0.26 + (rank % 3) * 0.06)];
 }
 
+// For a 1.16 m aim point, keep the lens just above a 1.84 m eye line.
+// Preserve distance so that boots, hats and the selection ring stay in frame.
+export function idleFollowOffset(portrait, resident) {
+  // Aphelia's broad, sloping hat needs a nearly horizontal sightline.
+  if (resident === "aphelia") return portrait ? [0, 0.61, 5.61] : [0, 0.61, 4.28];
+  return portrait ? [0, 1.48, 5.46] : [0, 1.1, 4.18];
+}
+
 // A standing neighbor can hide the work even when the architecture is clear.
 export function blocksFollowView(subject, camera, neighbor) {
   const dx = camera.x - subject.x, dz = camera.z - subject.z;

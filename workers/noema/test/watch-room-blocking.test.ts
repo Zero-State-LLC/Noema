@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { arrivalPose, boardingSpot, gateHeight, gateWaypoint, blocksFollowView, roomPositions } from "../src/watch-room-blocking.js";
+import { idleFollowOffset, arrivalPose, boardingSpot, gateHeight, gateWaypoint, blocksFollowView, roomPositions } from "../src/watch-room-blocking.js";
 
 it("reserves distinct standing positions for crowded and shared workstations", () => {
   for (const target of [null, { x: 0, z: 0 }, { x: 7, z: 6 }]) {
@@ -140,4 +140,28 @@ it("keeps unassigned Transit Ring arrivals clear of the coach without moving ret
   expect(roomPositions([], [], "room.archive")(null, null)).toEqual([-2.8, 2.6]);
   const coach = { x: -4, z: 4, serviceSpot: [-3.7, 1.65] };
   expect(roomPositions([coach], [], room)(coach, null)).toEqual(coach.serviceSpot);
+});
+
+it("frames idle faces below the brim without clipping boots or changing the dolly distance", () => {
+  for (const portrait of [false, true]) {
+    const [x, y, z] = idleFollowOffset(portrait, "vellum");
+    const pitch = Math.atan2(y, z);
+    const previous = portrait ? Math.hypot(2.2, 5.2) : Math.hypot(1.65, 4);
+    expect(Math.hypot(x, y, z)).toBeCloseTo(previous, 1);
+    expect(pitch * 180 / Math.PI).toBeGreaterThan(13);
+    expect(Math.atan2(1.16 + y - 1.84, z) * 180 / Math.PI).toBeLessThan(9);
+    // Both chassis ends fit inside the 36-degree vertical field of view.
+    for (const height of [0, 2.32]) {
+      expect(Math.abs(Math.atan2(1.16 + y - height, z) - pitch)).toBeLessThan(Math.PI / 10);
+    }
+  }
+});
+
+it("keeps Aphelia's idle camera just below the brim and inside the orbit limit", () => {
+  for (const portrait of [false, true]) {
+    const [x, y, z] = idleFollowOffset(portrait, "aphelia");
+    expect(1.16 + y).toBeLessThan(1.84);
+    expect(Math.atan2(y, z) * 180 / Math.PI).toBeGreaterThan(5);
+    expect(Math.hypot(x, y, z)).toBeCloseTo(Math.hypot(...idleFollowOffset(portrait, "rivet")), 1);
+  }
 });

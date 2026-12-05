@@ -16,7 +16,7 @@ import {
   Vector3, WebGLRenderer,
 } from "three";
 import { overviewRoleKind, automatonFrame, conduitRails, generatorFins, ironwork, relayTruss } from "./watch-stage-ironwork";
-import { basinUvScale, cliffProfile, clearOfRoutes, vaultColumns } from "./watch-stage-geology";
+import { escarpmentAtlas, basinUvScale, cliffProfile, clearOfRoutes, vaultColumns } from "./watch-stage-geology";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import {
@@ -672,11 +672,23 @@ function mount(frame, opts) {
   controls.listenToKeyEvents(frame);
 
   // Top faces catch the sky. The bases fade into a common mineral shadow.
+  const face = makeCanvas(128, 128);
+  let cliffMap = null;
+  if (face && typeof face.ctx2d.createImageData === "function") {
+    const image = face.ctx2d.createImageData(128, 128);
+    image.data.set(escarpmentAtlas(128, mulberry32(1109)));
+    face.ctx2d.putImageData(image, 0, 0);
+    cliffMap = new CanvasTexture(face.canvas);
+    cliffMap.colorSpace = SRGBColorSpace;
+    cliffMap.wrapS = RepeatWrapping;
+  }
   const basalt = new CylinderGeometry(.77,1,1,5,2);
   const joints = basalt.attributes.position;
   const shades = new Float32Array(joints.count*3);
   for (let i=0;i<joints.count;i++) {
     const x = joints.getX(i), z = joints.getZ(i), t = joints.getY(i)+.5;
+    // A cap is a horizontal break plane, not a cross-section of the full wall.
+    if (basalt.attributes.normal.getY(i) > .5) basalt.attributes.uv.setY(i, .97 + .02*z);
     const shear = .055*x-.032*z+.019*Math.sin(5*x-3*z);
     const w = t===.5 ? 1.08 : 1;
     joints.setXYZ(i,x*w+.085*t,t===.5 ? .28+shear*.7 : t-.5+shear*t,z*w);
@@ -2147,7 +2159,7 @@ function mount(frame, opts) {
       {
         const rng = mulberry32(8401 + Math.round(431 * site.x + 101 * site.z));
         const columns = new InstancedMesh(shared.basalt,
-          new MeshStandardMaterial({ roughness: .96, flatShading: true, vertexColors: true }), 96);
+          new MeshStandardMaterial({ map: cliffMap, roughness: .96, flatShading: true, vertexColors: true }), 96);
         const transform = new Object3D();
         const tint = new Color();
         const phase = rng()*6.28;
@@ -2179,7 +2191,7 @@ function mount(frame, opts) {
             if (allSites.every(o=>o===site || Math.hypot(o.x-x,o.z-z)>2.8))
               foliage.push([x,p.y+baseElev,z,phase+i]);
           }
-          columns.setColorAt(i, tint.setHex([0x2a3244,0x414453,0x333b4c,0x4d4651,0x40495d][Math.floor(rng()*5)]));
+          columns.setColorAt(i, tint.setHex((cliffMap ? [0x414b63,0x665c62,0x4d5268,0x755f61,0x62677b] : [0x2a3244,0x414453,0x333b4c,0x4d4651,0x40495d])[Math.floor(rng()*5)]));
         }
         columns.receiveShadow = true;
         columns.raycast = () => {};
@@ -3719,6 +3731,7 @@ function mount(frame, opts) {
     if (haloTexture) haloTexture.dispose();
     if (beaconTexture) beaconTexture.dispose();
     if (skyTexture) skyTexture.dispose();
+    if (cliffMap) cliffMap.dispose();
     if (terrainTex) terrainTex.dispose();
     if (deckTex) deckTex.dispose();
     if (envRig) envRig.dispose();

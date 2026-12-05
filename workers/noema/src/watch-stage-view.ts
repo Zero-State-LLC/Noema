@@ -745,6 +745,24 @@ body.is-room-open{overflow:hidden}
   .room-stage-ctrls{left:.5rem;right:.5rem;bottom:.5rem;justify-content:center}
   .room-stage-pill{padding:.22rem .48rem;font-size:.62rem}
 }
+/* Share the portrait command row with the district heading. Keep the full
+   follow strip when either resident action is present. */
+@media(max-width:560px) and (orientation:portrait){
+  .room-bar-right{flex-wrap:wrap;max-width:100%}
+  .room-title{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+  .room-bar:has(.room-follow-chip[hidden]):has(.room-follow-move[hidden]){
+    display:grid;grid-template-columns:minmax(0,1fr) auto;
+    grid-template-areas:"place place" "title commands" "bands bands" "exits exits";
+    row-gap:0;
+  }
+  .room-bar-left{grid-area:place}
+  .room-bar:has(.room-follow-chip[hidden]):has(.room-follow-move[hidden]) .room-bar-center{display:contents}
+  .room-bar-right{grid-area:commands;gap:.15rem}
+  .room-bar-right .room-ctrl-btn{padding-inline:.4rem}
+  .room-title{grid-area:title}
+  .room-bands{grid-area:bands;max-width:100%;padding-bottom:.3rem}
+  .room-exits{grid-area:exits}
+}
 /* M4 Stage Layer Toggles, Follow-Move Chip, Entity Condition Chips & Observatory Panels */
 .stage3d-layers{
   position:absolute;top:.6rem;left:.6rem;z-index:3;display:inline-flex;flex-wrap:wrap;

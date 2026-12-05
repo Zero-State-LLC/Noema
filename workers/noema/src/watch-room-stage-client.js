@@ -5,7 +5,7 @@ import { assetSlots } from "./watch-asset-slots.js";
 import { coveredByControls, crossesLabel, crossesStem, residentStem } from "./watch-room-leaders.js";
 import { craneTruss, gateApproach, markerHeight } from "./watch-edge-architecture.js";
 import { movePulse, replayClock } from "./watch-room-replay.js";
-import { arrivalPose, authoredStation, boardingSpot, gateWaypoint, gateHeight, blocksFollowView, roomPositions } from "./watch-room-blocking.js";
+import { idleFollowOffset, arrivalPose, authoredStation, boardingSpot, gateWaypoint, gateHeight, blocksFollowView, roomPositions } from "./watch-room-blocking.js";
 /**
  * WATCH Full-Screen Cutaway 3D Room Diorama Renderer (Noema-Specs specify/watch-single-3d-stage.md D7).
  * Lazy-loaded as /assets/watch-room-stage.js (sharing /assets/three-vendor.js) ONLY when a spectator
@@ -876,6 +876,11 @@ function mount(frame, opts) {
   const look = new Vector3();
 
   function updateCutaways() {
+    // The rear windows are attached to the gallery, outside the exported GLB.
+    // Hide them on the approach from behind, with a small hysteresis band.
+    if (generatorWindows) {
+      generatorWindows.visible = camera.position.z > (generatorWindows.visible ? -6.05 : -5.75);
+    }
     if (!cutaways.length) return;
     const followed = agentStates.get(followHandle);
     const direction = look.subVectors(camera.position, controls.target).normalize();
@@ -961,6 +966,10 @@ function mount(frame, opts) {
         }
       }
     }
+    galleryBatches(parent, metal, glass);
+  }
+
+  function galleryBatches(parent, metal, glass) {
     const transform = new Object3D();
     for (const parts of [metal, glass]) {
       const material = parts === glass ? new MeshBasicMaterial({ toneMapped: false })
@@ -976,6 +985,38 @@ function mount(frame, opts) {
       batch.raycast = () => {};
       parent.add(batch);
     }
+  }
+
+  // Separate the two banks of cooling fins from the distant skyline. These
+  // clerestories occupy the back sill only, clear of the central switchboard.
+  let generatorWindows;
+  function dressGeneratorWindows(parent) {
+    const frame = [], glass = [];
+    const enamel = 0x275259, brass = 0xd28a44, iron = 0x283541;
+    for (const side of [-1, 1]) {
+      const x = side * 5.06;
+      for (const dx of [-2.17, 2.17]) {
+        frame.push([x+dx, 2.36, -6.22, 0.31, 4.72, 0.44, enamel]);
+        for (const y of [0.18, 2.64, 4.61]) {
+          frame.push([x+dx, y, -6.22, 0.42, 0.18, 0.54, brass]);
+        }
+      }
+      // A stepped fan of amber panes follows the profile of the cooling bank.
+      for (let i = -4; i <= 4; i++) {
+        const lane = x + i * 0.46;
+        const h = 1.62 + 1.06 * Math.sqrt(1 - (i/4.5)**2);
+        frame.push([lane, 2.72 + h/2, -6.22, 0.46, h, 0.23, iron]);
+        frame.push([lane, 2.72 + h, -6.22, 0.46, 0.13, 0.43, brass]);
+        const pitch = h / 4;
+        for (let j = 0; j < 4; j++) {
+          glass.push([lane, 2.72 + pitch*(j+0.5), -6.09, 0.38, pitch-0.10, 0.04,
+            [0x492e25, 0x915732, 0xa56c42, 0x5a4940][j]]);
+        }
+      }
+      frame.push([x, 2.70, -6.22, 4.43, 0.22, 0.51, enamel]);
+      frame.push([x, 2.84, -6.22, 4.43, 0.06, 0.53, brass]);
+    }
+    galleryBatches(parent, frame, glass);
   }
 
   let deckFinish;
@@ -1039,6 +1080,41 @@ function mount(frame, opts) {
     plates.receiveShadow = true;
     plates.raycast = () => {};
     parent.add(plates);
+    // Recessed transfer rails beneath the crane. Stop at the south aisle
+    // and leave a brass wear strip with a buffed edge along the casting bay.
+    const rails = [];
+    for (const x of [-3.06, 3.06]) {
+      rails.push([x, 0.008, 0, 0.25, 0.014, 9.74, 0x282522]);
+      for (const dx of [-0.088, 0.088]) {
+        rails.push([x+dx, 0.017, 0, 0.042, 0.009, 9.74, 0xd69248]);
+      }
+      for (let j = -12; j <= 12; j++) {
+        rails.push([x, 0.017, j*0.39, 0.128, 0.009, 0.095, 0x937960]);
+      }
+      for (const z of [-4.83, 4.83]) {
+        rails.push([x, 0.018, z, 0.37, 0.015, 0.16, 0xb17d47]);
+      }
+    }
+    // Scuffed crosshatching marks the open mouth of the casting channel.
+    for (let i = 0; i < 12; i++) {
+      rails.push([-3.42, 0.010, 1.38-i*0.34, 0.37, 0.015, 0.133, 0xe4aa54, 0.51]);
+    }
+    const apron = new InstancedMesh(shared.unitBox, new MeshStandardMaterial({
+      metalness: 0.58, roughness: 0.40,
+    }), rails.length);
+    rails.forEach(([x,y,z,w,h,d,tint,angle], i) => {
+      pose.position.set(x,y,z);
+      pose.scale.set(w,h,d);
+      pose.rotation.set(0, angle || 0, 0);
+      pose.updateMatrix();
+      apron.setMatrixAt(i, pose.matrix);
+      apron.setColorAt(i, new Color(tint));
+    });
+    apron.receiveShadow = true;
+    apron.raycast = () => {};
+    parent.add(apron);
+    const reflection = addHalo(parent, -3.94, 0.031, -0.55, 5.6, 0xff7326, 0.38);
+    if (reflection) reflection.scale.x = 3.35;
     // Pendant shades hang from the lower flange of the travelling bridge.
     const shade = new LatheGeometry([
       [0.36, 0], [0.36, 0.04], [0.31, 0.06], [0.23, 0.16],
@@ -1071,6 +1147,11 @@ function mount(frame, opts) {
     const warm = ["foundry","generator","storage","archive","civic"].includes(kind);
     const tint = warm ? 0xffa044 : 0x70c8ed;
     dressBalcony(parent, warm ? 0xffdc93 : 0xbdeeff, exits, kind);
+    if (kind === "generator") {
+      generatorWindows = new Group();
+      parent.add(generatorWindows);
+      dressGeneratorWindows(generatorWindows);
+    }
     for (const x of [-5,5]) {
       const open = kind === "outer" || kind === "transit";
       const height = ["foundry","vault","frontier"].includes(kind) ? 3.15 : 2.59;
@@ -1324,6 +1405,7 @@ function mount(frame, opts) {
   }
 
   function clearRoomShell() {
+    generatorWindows = null;
     updateRim = null;
     disposeGroup(roomGroup);
     scene.remove(roomGroup);
@@ -3571,7 +3653,7 @@ function mount(frame, opts) {
       const eqCats = Array.isArray(info.equipped_categories) ? info.equipped_categories : [];
       if (!st) {
         const rig = buildAutomatonRig(handle, isFollowed);
-        if (roomId === "room.foundry-corridor" && haloTexture) {
+        if (haloTexture) {
           const contact = new Mesh(shared.plane, new MeshBasicMaterial({
             map: haloTexture, color: 0x100d09, transparent: true, opacity: 0.86, depthWrite: false,
           }));
@@ -3830,6 +3912,20 @@ function mount(frame, opts) {
     onCameraPresetChange(p);
   }
 
+  // OrbitControls clamps on its first update, including zero-duration cuts.
+  // Choose the limit before every resize, room change or focus transition.
+  function updateOrbit() {
+    const mechanic = agentStates.get(followHandle);
+    // Preserve the low eye line of idle portraits and the checked Survey shot.
+    // On manual takeover keep the current elevation until the viewer orbits up.
+    const surveyView = mechanic?.atDial && camera.aspect < 1 && !spectatorMoved;
+    const normalLimit = 68 * Math.PI / 180;
+    controls.maxPolarAngle = surveyView ? 84 * Math.PI / 180
+      : mechanic && !mechanic.targetEnt && !spectatorMoved ? (mechanic.residentId === "aphelia" ? 85 : 77) * Math.PI / 180
+      : spectatorMoved ? Math.max(normalLimit, controls.getPolarAngle()) : normalLimit;
+    controls.update();
+  }
+
   function agentFocusView(st) {
     const subject = new Vector3(st.tx, 1.16 + gateHeight(currentRoomId, st.tx, st.tz), st.tz);
     const target = subject.clone();
@@ -3837,7 +3933,7 @@ function mount(frame, opts) {
     // Keep the work surface in action shots and bring idle faces above the brim line.
     const offset = st.targetEnt
       ? new Vector3(0, portrait ? 4.2 : 2.75, portrait ? 6.2 : 5.35)
-      : new Vector3(0, portrait ? 2.2 : 1.65, portrait ? 5.2 : 4.0);
+      : new Vector3(...idleFollowOffset(portrait, st.residentId));
     if (roomVisual) {
       const workstation = st.targetEnt ? new Vector3(st.targetEnt.x, 0.9 + (st.targetEnt.group?.position.y ?? 0), st.targetEnt.z) : null;
       if (workstation) {
@@ -3898,10 +3994,12 @@ function mount(frame, opts) {
             && !neighbors.some(other => blocksFollowView(subject, position, other))) return { target: aim, position };
         }
       }
+      // A rail can clear the chest but cover the eyes at a shallow angle.
+      const eyes = workstation ? null : subject.clone().add(new Vector3(0, 0.68, 0));
       for (const yaw of workstation ? [1.72, 2.1, 2.42, -2.1, -2.55, -2.42, -1.72, 1.3, -1.3] : [0.53, -0.53, 0.95, -0.95, 1.5, -1.5, 2.1, -2.1]) {
         const candidate = offset.clone().applyAxisAngle(up, st.tyaw + yaw);
         const position = target.clone().add(candidate);
-        if (!visibleFrom(subject, position)) continue;
+        if (!visibleFrom(subject, position) || (eyes && !visibleFrom(eyes, position))) continue;
         if (workstation && !visibleFrom(target, position)) continue;
         if (face && (!visibleFrom(face, position) || !visibleFrom(grip, position))) continue;
         fallback ??= position;
@@ -3983,7 +4081,7 @@ function mount(frame, opts) {
       const v = followed ? agentFocusView(followed) : defaultView();
       controls.target.copy(v.target);
       camera.position.copy(v.position);
-      controls.update();
+      updateOrbit();
     }
     declutterDirty = true;
     // Resizing clears WebGL. Repaint the scene and labels before the browser
@@ -4246,7 +4344,7 @@ function mount(frame, opts) {
       const k = easeOut(t);
       controls.target.lerpVectors(tween.fromTarget, tween.toTarget, k);
       camera.position.lerpVectors(tween.fromPos, tween.toPos, k);
-      controls.update();
+      updateOrbit();
       if (t >= 1) tween = null;
       else busy = true;
     }
@@ -4460,15 +4558,9 @@ function mount(frame, opts) {
       if (camera.fov !== lens) busy = true;
     }
     if (mechanic?.repairBoot) mechanic.rig.ringMat.opacity = working && mechanic.actionRemaining > 0 ? 0.32 : 0.96;
-    // The overview limit would raise the checked Survey shot above the hat brim.
-    // On manual takeover keep the current elevation until the viewer orbits up.
-    const surveyView = mechanic?.atDial && camera.aspect < 1 && !spectatorMoved;
-    const normalLimit = 68 * Math.PI / 180;
-    controls.maxPolarAngle = surveyView ? 84 * Math.PI / 180
-      : spectatorMoved ? Math.max(normalLimit, controls.getPolarAngle()) : normalLimit;
     if (mechanic?.atDial) mechanic.rig.ringMat.opacity = !spectatorMoved && mechanic.actionRemaining > 0 ? 0.32 : 0.96;
     controls.minDistance = mechanic?.repairBoot && mechanic.targetEnt?.face ? 2.45 : 3.8;
-    if (controls.enableDamping) controls.update();
+    if (controls.enableDamping) updateOrbit();
     if (shadowsDirty) {
       renderer.shadowMap.needsUpdate = true;
       shadowsDirty = false;
@@ -4644,7 +4736,7 @@ function mount(frame, opts) {
       } else {
         controls.target.copy(v.target);
         camera.position.copy(v.position);
-        controls.update();
+        updateOrbit();
       }
     } else if (followHandle !== prevFollow) {
       spectatorMoved = false;
