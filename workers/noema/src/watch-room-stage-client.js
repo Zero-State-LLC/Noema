@@ -1,3 +1,4 @@
+import { roomResolution } from "./watch-room-resolution.js";
 import { dressFrontierRoad } from "./watch-frontier-road.js";
 import { hoodBounce } from "./watch-hood-bounce.js";
 import { dispatchApron, rimHeight, serviceGalleries } from "./watch-room-foundations.js";
@@ -673,7 +674,8 @@ function mount(frame, opts) {
   } catch (e) {}
 
   const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "low-power" });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const resolution = roomResolution(window.devicePixelRatio);
+  renderer.setPixelRatio(resolution.ratio);
   renderer.setClearColor(0x0b0f15, 1);
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.32;
@@ -4062,6 +4064,7 @@ function mount(frame, opts) {
   }
 
   function pause(on) {
+    resolution.reset();
     paused = !!on;
     if (!paused) {
       lastFrameAt = 0;
@@ -4075,6 +4078,7 @@ function mount(frame, opts) {
     const w = Math.max(1, frame.clientWidth);
     const h = Math.max(1, frame.clientHeight);
     if (w === lastWidth && h === lastHeight) return;
+    resolution.reset();
     lastWidth = w;
     lastHeight = h;
     renderer.setSize(w, h, false);
@@ -4578,6 +4582,9 @@ function mount(frame, opts) {
     scene.fog.density = (currentRoomId === "room.foundry-corridor" ? 0.014 : 0.011) * Math.min(1, 28 / camera.position.distanceTo(controls.target));
     updateCutaways();
     updateRim?.();
+    if (!reduce && !paused && !document.hidden && resolution.sample(now)) {
+      renderer.setPixelRatio(resolution.ratio);
+    }
     renderer.render(scene, camera);
     labels.render(scene, camera);
     if (declutterDirty || tween) {
@@ -4798,7 +4805,7 @@ function mount(frame, opts) {
   const onReset = () => reset();
   if (resetBtn) resetBtn.addEventListener("click", onReset);
 
-  const onVisible = () => { if (!document.hidden && dirty) { dirty = false; request(); } };
+  const onVisible = () => { resolution.reset(); if (!document.hidden && dirty) { dirty = false; request(); } };
   document.addEventListener("visibilitychange", onVisible);
 
   const onContextLost = (ev) => {
@@ -4811,6 +4818,7 @@ function mount(frame, opts) {
   };
   const onContextRestored = () => {
     clearTimeout(contextTimeout);
+    resolution.reset();
     contextLost = false;
     lastFrameAt = 0;
     shadowsDirty = true;
