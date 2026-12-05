@@ -1,3 +1,4 @@
+import { hallView } from "./watch-hall-view.js";
 import { hallCrest } from "./watch-hall-crests.js";
 import { freightPorch } from "./watch-freight.js";
 import { workstationLight } from "./watch-workstation-light.js";
@@ -807,6 +808,8 @@ function mount(frame, opts) {
   scene.add(coveBounce);
 
   const camera = new PerspectiveCamera(36, 1, 0.1, 200);
+  const lifted = camera.clone();
+  let viewCamera = camera;
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
@@ -4206,7 +4209,7 @@ function mount(frame, opts) {
         const minHeight = compact ? "24px" : "";
         if (st.labelEl.style.minHeight !== minHeight) st.labelEl.style.minHeight = minHeight;
         // Protect hats and goggles in the wide view as well as the close-up.
-        const head = new Vector3(0, 1.93, 0).applyMatrix4(st.root.matrixWorld).project(camera);
+        const head = new Vector3(0, 1.93, 0).applyMatrix4(st.root.matrixWorld).project(viewCamera);
         const outside = Math.abs(head.z) > 1 || Math.abs(head.x) > 1 || Math.abs(head.y) > 1;
         // In close-up, avoid clamping unseen neighbors into a stack of edge labels.
         const x = (head.x + 1) * fr.width / 2;
@@ -4221,7 +4224,7 @@ function mount(frame, opts) {
         anchors.set(st.labelEl, { x, y, accent: hexCss(st.accent) });
         // Reserve the projected silhouette before placing any names. In the
         // overhead view a name's default position falls across its own head.
-        const foot = new Vector3().setFromMatrixPosition(st.root.matrixWorld).project(camera);
+        const foot = new Vector3().setFromMatrixPosition(st.root.matrixWorld).project(viewCamera);
         const floorX = (foot.x + 1) * fr.width / 2;
         const floorY = (1 - foot.y) * fr.height / 2;
         const halfWidth = focused ? Math.max(3, Math.abs(floorY - y) * 0.23) : 3;
@@ -4645,8 +4648,16 @@ function mount(frame, opts) {
     if (!reduce && !paused && !document.hidden && resolution.sample(now)) {
       renderer.setPixelRatio(resolution.ratio);
     }
-    renderer.render(scene, camera);
-    labels.render(scene, camera);
+    viewCamera = camera;
+    if (cameraPreset === 2 && !followHandle && agentStates.size &&
+        hallView(camera.position, controls.target, currentRoomId, lifted.position)) {
+      lifted.projectionMatrix.copy(camera.projectionMatrix);
+      lifted.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+      lifted.lookAt(controls.target);
+      viewCamera = lifted;
+    }
+    renderer.render(scene, viewCamera);
+    labels.render(scene, viewCamera);
     if (declutterDirty || tween) {
       declutter();
       declutterDirty = false;
@@ -4847,7 +4858,7 @@ function mount(frame, opts) {
     down = null;
     const r = canvas.getBoundingClientRect();
     ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
-    ray.setFromCamera(ndc, camera);
+    ray.setFromCamera(ndc, viewCamera);
     const hits = ray.intersectObjects([dynamicGroup, roomGroup], true);
     for (const h of hits) {
       const ud = h.object && h.object.userData;
