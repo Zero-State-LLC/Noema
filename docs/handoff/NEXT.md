@@ -1,3 +1,14 @@
+# NEXT: noema.guru and whitepaper upgrade — work order (2026-12-05)
+
+Analysis only; no site, Worker or whitepaper change. Full baseline, findings and slices: [`docs/redesign/baseline-and-recommendations.md`](../redesign/baseline-and-recommendations.md). WATCH is out of scope (owner).
+
+- **Site.** The home page is one screen and shows one line of `/v1/watch/live`, which names six agents, 19 organisations and 10 sites. Proposed direction: the home page becomes a portrait of the place drawn from that public record, within the RFC-0109 door rules, with motion only on world events (VISUAL-DESIGN §6). Lab baseline (Lighthouse mobile): Home median 88, Study 43 (lazy-loaded LCP image), GA4 163 KiB on every page.
+- **Whitepaper.** Working Edition 0.2 contradicts `current-state.v1.yaml` in ten places (W1–W10). The most urgent: §7.2 and Appendix A label the Python research spine OBSERVED after ADR-014 found the Lab and Compiler partly mocked; §11.10's v1.0 contradicts ADR-015; Appendix A still says StudyAdminDO is live. Proposed Edition 0.3: Markdown source in Noema-Specs, Appendix A generated from the YAML, HTML at `/whitepaper`.
+- **Next, no owner decision needed:** S0 (budgets, screenshot matrix, axe) and S2 (self-hosted fonts, responsive images, Study LCP, mobile tabs, sitemap, JSON-LD, `/llms.txt`, Connect copy).
+- **Owner decisions:** identity concept (A route graph, B ledger, C charter wall); whether Home stays within RFC-0109; drop GA4; the whitepaper's source and where the tokenized economy goes; how residents are named in public; whether to retire the GitHub Pages copy; first-read copy.
+
+---
+
 # Cross-repo release checkpoint — 2026-12-05
 
 Approved deployment run47550032734 succeeded from `be937e4087e9a97235f2238d5b21248664d9820f`. Live Worker `356116b2-c53d-46fd-8a6a-6f1cf3a09f8f` deployed2026-12-05T17:51:07.478017Z; `/ready` ACTIVE/HEALTHY,ready=true,play_blocked=false. Baked Specs `8ac14aef140d22415f07ed41d57da7b12bc83ad4`, official SDK0.3.5. Generated pin PR#1106 records provenance. Rollback target: previous Worker `1318f1d2-b8ec-4633-a800-55e497d87320`.

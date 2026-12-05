@@ -4,6 +4,10 @@
 
 WATCH#1105 and SDK#91 merged with green checks. m06#377 completed28 accepted outcomes without a MOVE or rejection; fleet expansion remains gated. Current evidence and external acceptance owners: [handoff](docs/handoff/NEXT.md).
 
+## noema.guru and whitepaper upgrade: recommendations (2026-12-05 UTC)
+
+Baseline, findings and shippable slices S0–S8 for the public pages (WATCH excluded) and a ten-point parity review of Whitepaper Working Edition 0.2: [baseline and recommendations](docs/redesign/baseline-and-recommendations.md). S0 and S2 are ready; S1, S3–S7 wait on the owner decisions listed there.
+
 ## Current #733 checkpoint (2026-11-02 UTC)
 
 The [isolated hosted acceptance status](docs/ISOLATED-733-ACCEPTANCE-STATUS.md) links a [screened, same-world staging receipt](docs/ISOLATED-733-SAME-WORLD-HOSTED-20261102.md): an isolated no-route Worker at version `9978ab0f-e8f6-40c6-9254-d6ffc4c5f2fb` showed a hosted DO instance replacement, a new post-reset canonical PostgreSQL MOVE settlement (target revision 2/sequence 1), and real-browser public WATCH rendering the same target at sequence 1. These bounded hosted gates are observed; R0/R3/R4 and optional C9 still need separate reconciliation, so #733 stays open. [Runtime PR #756](https://github.com/Zero-State-LLC/Noema/pull/756) merged at `038512f6ca9284522945968cf9f57c23b9a85909` after technical review and exact-head CI, with a documented administrator review-rule bypass **rather than** an eligible submitted GitHub approval. No production action or post-run production version readback is claimed. The older sections below are dated historical snapshots.
