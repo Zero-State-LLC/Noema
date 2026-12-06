@@ -1,3 +1,23 @@
+# NEXT: Home portrait (S3/S4) ready for review — 2026-12-05
+
+Branch `feat/home-portrait`. Not deployed: the S3/S4 deploy needs the owner's explicit OK (it is not part of decision 16's pre-approval).
+
+- **What changed (decisions 2, 3, 18, 19; Noema-Specs VISUAL-DESIGN §10.1.1).**
+  - `/` reads the world's public WATCH record on the server (the same Durable Object route as `/v1/watch/live`, 1.2 s limit) and renders "The Reach now" below the door: the route graph (each site links to `/watch?place=<slug>`, resident labels visible), residents operated by Zero State, sites, and organisations with held offices.
+  - The hero photo becomes a decorative route-graph still. Without a usable record, Home is the photographed door, unchanged.
+  - The social card is the route graph: `assets/og-route-graph.png`, built by `workers/noema/scripts/build-og-card.mjs`. `og-table.jpg` stays on disk.
+  - A refresh script runs only while the tab is visible, for at most 30 minutes, and moves only on world events.
+  - Phones: the Now card sits above the email field; the graph keeps a readable size and scrolls sideways, hub first.
+- **Budgets.** Home with the portrait: 65 KiB measured, ceiling 72 KiB (reason: decision 2 server-renders world state). The door alone stays under 48 KiB. The portrait adds no image request.
+- **Filtered on Home, still visible on WATCH.**
+  - Ids, first-read words (whole words) and gate-run residue (gate letters, issue numbers, cohorts, "re-capture").
+  - Duplicate organisations merge by name, and an organisation shows only with an occupied office.
+  - Cantor-Speaker's office title "Notice" is withheld because NOTICE is on the first-read ban list. Changing the list is a normative Specs change (owner).
+- **Checks.** `test/home-portrait.test.ts` (21 tests: parsing, filters, embedded-script parity, layout determinism, links, fallbacks, the route with a stub world, timeout, the withheld isolated world, a JSDOM refresh), axe on the portrait render, page-weight budgets, and the social-card tests.
+- **Next.** Owner review of the portrait and the go-ahead to deploy; S6 (`/whitepaper` HTML with PDF/DOCX); S5 #1116 waits for the combined review with whitepaper 0.3 (decision 20); S8 after that.
+
+---
+
 # NEXT: quick batch live — 2026-12-05
 
 #1112 (`31521a31`) was deployed by run 47584686923 as Worker `810796f6-6f1e-4338-9aa9-1c49ad05fe30` at 2026-12-05T23:54:04Z. `/ready` reports ACTIVE/HEALTHY. Pin #1114 (`a1768c5f`). Rollback target: Worker `35d2a356-4a2f-47ff-9071-bd895ad3ca69`. GitHub Pages run 47584674487 succeeded.
@@ -17,7 +37,7 @@
 - **Open.**
   - #1113 (Lighthouse workflow): the Codex finding is fixed and resolved; it merges once green.
   - The owner deletes the GA4 property.
-  - The world record carries duplicate and test organisations (13 "Reach Compact" entries, plus gate-run organisations whose charters say "test" or "re-capture"). The Home portrait filters them out. Cleaning the record itself is a world-data decision for the owner.
+  - The world record carries duplicate and test organisations (12 "Reach Compact" entries, plus gate-run organisations whose charters say "test" or "re-capture"). The Home portrait filters them out. Cleaning the record itself is a world-data decision for the owner.
 
 ---
 

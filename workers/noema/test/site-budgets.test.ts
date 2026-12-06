@@ -74,6 +74,21 @@ describe("S0 page weight", () => {
       expect(Buffer.byteLength(html, "utf8")).toBeLessThan(ceiling);
     });
   }
+
+  it("/ with the portrait stays under 72 KiB and loads no image", async () => {
+    // Owner decision 2 (2026-12-05) server-renders the world on Home: 65 KiB measured with the
+    // 2026-12-05 record. The route graph is inline SVG, so the portrait adds no image request.
+    const record = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "watch-live-public-2026-12-05.json"), "utf8");
+    const world = {
+      ...env,
+      WORLD_DO: { idFromName: (name: string) => name, get: () => ({ fetch: async () => new Response(record) }) },
+    } as unknown as Env;
+    const res = await worker.fetch(new Request("https://noema.guru/"), world);
+    const html = await res.text();
+    expect(html).toContain('class="portrait"');
+    expect(Buffer.byteLength(html, "utf8")).toBeLessThan(72 * KiB);
+    expect(tags(html, "img")).toEqual([]);
+  });
 });
 
 describe("S0 third-party hosts", () => {

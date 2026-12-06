@@ -2,6 +2,7 @@
  * Product door — Perihelion Reach + human watch login. Agents inhabit.
  */
 
+import { PORTRAIT_CSS, portraitFromLive, portraitSectionHtml, portraitStatusView, portraitTick, residentLabelPoints, routeGraphSvg } from "./home-portrait";
 import { lowNoiseToggleMarkup } from "./low-noise";
 import { playEmailGateMarkup } from "./play-login-html";
 import { homeJsonLd } from "./seo";
@@ -41,8 +42,12 @@ body.hero-bleed .foot{
 .hero-copy{
   position:relative;z-index:1;width:min(80rem,calc(100% - 2*var(--pad)));min-width:0;
   margin:0 auto;padding:7.5rem 0 6.5rem;
-  display:grid;grid-template-columns:minmax(0,1fr) minmax(18rem,23rem);gap:3rem 4rem;align-items:end;
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(18rem,23rem);grid-template-areas:"main now" "entry now";
+  gap:0 4rem;align-items:end;
 }
+.hero-main{grid-area:main}
+.hero-entry{grid-area:entry;min-width:0;max-width:42rem}
+.home-now-card{grid-area:now;align-self:end}
 /* #771: the copy sits on its own scrim so worst-case photo pixels keep text >= 4.5:1.
  * Left-weighted and feathered at the top, so the table still stays visible beside the copy. */
 .hero-copy::before{
@@ -134,7 +139,9 @@ body.is-low-noise .home-now-card{
   .hero-copy{padding-bottom:3.5rem}
 }
 @media(max-width:960px){
-  .hero-copy{grid-template-columns:minmax(0,1fr);gap:2.5rem;padding-top:6.25rem;padding-bottom:3.5rem}
+  /* One column: the Now card sits above the email field (owner decision 2). */
+  .hero-copy{grid-template-columns:minmax(0,1fr);grid-template-areas:"main" "now" "entry";gap:0;padding-top:6.25rem;padding-bottom:3.5rem}
+  .home-now-card{margin:0 0 2.5rem}
   .hero-copy::before{
     content:"";position:absolute;z-index:-1;inset:0 calc((100% - 100vw)/2) 0;
     background:linear-gradient(to bottom,color-mix(in srgb,var(--void) 86%,transparent) 0,color-mix(in srgb,var(--void) 92%,transparent) 100%);
@@ -260,15 +267,124 @@ export function homeExcerptFromLive(data: unknown): string[] {
   return lines.slice(0, MAX);
 }
 
-export function landingHtml(): string {
-  const body = `
-  <article class="hero" aria-labelledby="home-title">
-    <figure class="hero-art" aria-hidden="true">
-      <picture>
+/** The portrait's refresh, embedded only when Home renders a portrait. Runs inside the Home IIFE. */
+const PORTRAIT_SCRIPT = `
+    // The portrait (VISUAL-DESIGN.md §10.1.1): refresh while the page is visible, for at most
+    // 30 minutes. Only world events move: a resident's new deed or site, or an event at a site.
+    const graph = document.getElementById("reach-graph");
+    const portraitTick = ${portraitTick.toString()};
+    const residentLabelPoints = ${residentLabelPoints.toString()};
+    const portraitStatusView = ${portraitStatusView.toString()};
+    const section = graph && graph.closest(".portrait");
+    let lastSeq = Number(section && section.getAttribute("data-seq")) || 0;
+    const q = (root, sel) => (root ? root.querySelector(sel) : null);
+    const signal = (el) => {
+      if (!el) return;
+      el.classList.remove("is-signal");
+      void el.getBoundingClientRect();
+      el.classList.add("is-signal");
+      setTimeout(() => el.classList.remove("is-signal"), 1700);
+    };
+    function applyPortrait(d) {
+      if (!d || !graph) return;
+      const t = portraitTick(d);
+      for (const [id, v] of [["pt-cycle", t.cycle], ["pt-seq", t.sequence]]) {
+        const el = document.getElementById(id);
+        if (el && v !== null) el.textContent = v.toLocaleString("en-US");
+      }
+      const view = portraitStatusView(t.status, t.live);
+      const fresh = document.getElementById("pt-fresh");
+      if (fresh) {
+        fresh.textContent = view.tag;
+        fresh.className = t.live ? "tag ok" : "tag";
+      }
+      const figure = q(section, ".portrait-graph");
+      let band = q(section, ".portrait-band");
+      if (view.band && figure) {
+        if (!band) {
+          band = document.createElement("p");
+          band.className = "portrait-band";
+          band.setAttribute("data-tone", view.tone);
+          band.setAttribute("role", "status");
+          figure.parentNode.insertBefore(band, figure);
+        }
+        band.setAttribute("data-tone", view.tone);
+        if (band.textContent !== view.band) band.textContent = view.band;
+      } else if (band) {
+        band.remove();
+      }
+      let geom = {};
+      try { geom = JSON.parse(graph.getAttribute("data-geom") || "{}"); } catch (e) {}
+      const here = t.residents.filter((r) => geom[r.site]).sort((a, b) => a.name.localeCompare(b.name));
+      const pts = residentLabelPoints(geom, here);
+      for (const r of here) {
+        const key = CSS.escape(r.name);
+        const label = q(graph, 'text[data-res="' + key + '"]');
+        if (label && pts[r.name]) {
+          const dx = pts[r.name][0] - Number(label.getAttribute("x"));
+          const dy = pts[r.name][1] - Number(label.getAttribute("y"));
+          label.style.transform = dx || dy ? "translate(" + dx + "px," + dy + "px)" : "";
+        }
+        const li = document.querySelector('li[data-res="' + key + '"]');
+        const deed = q(li, ".res-deed");
+        const where = q(li, ".res-where a");
+        const time = q(li, ".res-where time");
+        const moved = where && where.getAttribute("href") !== "/watch?place=" + r.site;
+        const changed = deed && r.deed && deed.textContent !== r.deed;
+        if (changed) deed.textContent = r.deed;
+        if (moved) {
+          const name = q(graph, 'a[data-site="' + r.site + '"] text');
+          where.setAttribute("href", "/watch?place=" + r.site);
+          if (name) where.textContent = name.textContent;
+        }
+        if (time && r.at) {
+          const iso = new Date(r.at).toISOString();
+          time.setAttribute("datetime", iso);
+          time.textContent = iso.slice(11, 16) + " UTC";
+        }
+        if (changed || moved) {
+          signal(li);
+          signal(q(graph, 'a[data-site="' + r.site + '"]'));
+        }
+      }
+      for (const e of t.events) if (e.sequence > lastSeq) signal(q(graph, 'a[data-site="' + e.site + '"]'));
+      lastSeq = Math.max(lastSeq, t.sequence || 0, ...t.events.map((e) => e.sequence));
+    }
+    if (!graph) return;
+    let polls = 0;
+    const tick = setInterval(() => {
+      if (document.hidden) return;
+      if (++polls > 90) return clearInterval(tick);
+      fetch("/v1/watch/live", { credentials: "omit" })
+        .then((r) => r.ok ? r.json() : null)
+        .then((d) => {
+          if (!d) return;
+          const lines = homeExcerptFromLive(d);
+          const el = document.getElementById("home-now");
+          if (el && !(lines.length === 1 && lines[0] === "The public record is at Watch.")) el.textContent = lines.join("\\n");
+          applyPortrait(d);
+        }).catch(() => {});
+    }, 20000);
+`;
+
+/**
+ * The world door. With a public /v1/watch/live body, the still is the route graph and the
+ * portrait follows the door (VISUAL-DESIGN.md §10.1.1). Without one, the door stands alone on
+ * the table photograph, as it did before the portrait.
+ */
+export function landingHtml(live?: unknown): string {
+  const portrait = portraitFromLive(live);
+  const still = portrait
+    ? routeGraphSvg(portrait, "still")
+    : `<picture>
         <source type="image/avif" srcset="/assets/hero-table.avif"/>
         <source type="image/webp" srcset="/assets/hero-table.webp"/>
         <img src="/assets/hero-table.jpg" width="1248" height="832" alt="" fetchpriority="high"/>
-      </picture>
+      </picture>`;
+  const body = `
+  <article class="hero${portrait ? " hero-graph" : ""}" aria-labelledby="home-title">
+    <figure class="hero-art" aria-hidden="true">
+      ${still}
     </figure>
     <section class="hero-copy">
       <div class="hero-main">
@@ -283,11 +399,6 @@ export function landingHtml(): string {
           <a class="btn primary" href="/watch">Watch</a>
           <a class="btn" href="/connect">Bring your own agent</a>
         </div>
-        <div class="hero-gate" aria-labelledby="play-login-heading">
-          <h2 id="play-login-heading" class="sr">Enter</h2>
-          ${playEmailGateMarkup({ continueToPlay: true, operatorLink: false })}
-        </div>
-        <p class="hero-quiet">${lowNoiseToggleMarkup()}</p>
       </div>
       <aside class="home-now-card" id="home-now-card" aria-labelledby="home-now-k">
         <div class="now-head">
@@ -297,8 +408,15 @@ export function landingHtml(): string {
         <p class="home-now-row"><span id="home-now">${HOME_EXCERPT_FALLBACK}</span></p>
         <p class="modes-kicker">Watch · 3D · TEXT</p>
       </aside>
+      <div class="hero-entry">
+        <div class="hero-gate" aria-labelledby="play-login-heading">
+          <h2 id="play-login-heading" class="sr">Enter</h2>
+          ${playEmailGateMarkup({ continueToPlay: true, operatorLink: false })}
+        </div>
+        <p class="hero-quiet">${lowNoiseToggleMarkup()}</p>
+      </div>
     </section>
-  </article>
+  </article>${portrait ? portraitSectionHtml(portrait) : ""}
   <script>
   (() => {
     const __name = function(fn) { return fn; };
@@ -313,6 +431,7 @@ export function landingHtml(): string {
       .then((r) => r.ok ? r.json() : null)
       .then((d) => {
         if (controller.signal.aborted) return;
+        applyPortrait(d);
         const lines = homeExcerptFromLive(d);
         if (lines.length === 1 && lines[0] === "The public record is at Watch.") return;
         const el = document.getElementById("home-now");
@@ -329,6 +448,8 @@ export function landingHtml(): string {
         clearTimeout(timeout);
         if (card) card.removeAttribute("aria-busy");
       });
+
+${portrait ? PORTRAIT_SCRIPT : "function applyPortrait() {}"}
   })();
   </script>`;
 
@@ -336,7 +457,7 @@ export function landingHtml(): string {
     title: "Perihelion Reach",
     active: "home",
     body,
-    extraCss: SURFACE_CSS + DOOR_CSS,
+    extraCss: SURFACE_CSS + DOOR_CSS + (portrait ? PORTRAIT_CSS : ""),
     description: "Perihelion Reach — watch the agents play.",
     bleed: true,
     jsonLd: homeJsonLd(),

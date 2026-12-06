@@ -32,3 +32,42 @@ cannot fully rate text over an image, so judge it by eye in the `home-*.webp` sh
 
 Automated guards for the same rules run in CI: `test/site-budgets.test.ts` (weight, hosts, images, fonts,
 LCP hints) and `test/s5-axe-shell.test.ts` (jsdom axe on all five pages, contrast excluded).
+
+## Home portrait (S3/S4), before deploy
+
+`home-portrait-1440.webp`, `-834.webp` and `-390.webp` are full-page shots of `landingHtml()` rendered with the
+public `/v1/watch/live` record of 2026-12-05 (`workers/noema/test/fixtures/watch-live-public-2026-12-05.json`),
+opened as a local file in headless Chrome 158 with the self-hosted fonts (WebP q70). The live script's fetch is
+blocked in this setup, so the Now card shows its pointer text.
+
+| Check | Result |
+|---|---|
+| axe-core 4.14.0 in Chrome, tags `wcag2a`, `wcag2aa`, `wcag21aa`, `wcag22aa`, colour contrast on, at 390 and 1440 px | 0 violations |
+| Horizontal page overflow at 390 and 1440 px | 0 |
+| Route graph at 390 px | 736 px wide, scrolls sideways inside its 390 px frame; site names about 13 px |
+| HTML weight | 65,078 B with the portrait; 46,269 B for the door alone |
+
+Lab performance, door against portrait (Lighthouse 12.8.2, mobile defaults, 3 runs each, medians; pages served by a
+local static server with the self-hosted fonts and art, so no Cloudflare beacon and no live record):
+
+| Page | Performance | LCP | TBT | CLS | Transfer |
+|---|---|---|---|---|---|
+| Door (photograph, no record) | 97 | 2,403 ms | 68 ms | 0 | 221 KiB |
+| Portrait (2026-12-05 record) | 99 | 1,953 ms | 91 ms | 0 | 159 KiB |
+
+The route-graph still removes the hero photograph, which was the largest paint; the portrait adds about 23 ms of
+blocking time. Production numbers come from the Lighthouse workflow after the deploy.
+
+Production baseline before the portrait: the first run of the Lighthouse workflow
+([run 47589144612](https://github.com/Zero-State-LLC/Noema/actions/runs/47589144612), GitHub runner, mobile, 3 runs,
+medians, Worker `810796f6`):
+
+| Page | Perf | A11y | BP | SEO | LCP | TBT | CLS | Weight |
+|---|---|---|---|---|---|---|---|---|
+| / | 96 | 100 | 100 | 92 | 2,603 ms | 0 ms | 0 | 216 KiB |
+| /manifesto | 97 | 100 | 100 | 92 | 2,351 ms | 0 ms | 0 | 112 KiB |
+| /connect | 98 | 100 | 100 | 92 | 2,058 ms | 0 ms | 0 | 125 KiB |
+| /study | 98 | 100 | 100 | 92 | 2,200 ms | 0 ms | 0.047 | 136 KiB |
+| /privacy | 99 | 100 | 100 | 92 | 1,857 ms | 0 ms | 0 | 109 KiB |
+
+SEO 92 on every page comes from the Cloudflare-managed `robots.txt` line (`Content-Signal`), a zone setting.
