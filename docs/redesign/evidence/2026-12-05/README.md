@@ -104,3 +104,20 @@ Home requests from one client in San Jose after the deploy: 50 of 50 got the por
 median 94 ms, maximum 723 ms. The stale answers took 0.6–0.7 s: the copy was older than 15 s and the world had not
 answered within 600 ms.
 
+Production after the page art for Manifesto and Connect (#1123): the Lighthouse workflow after the deploy
+([run 47695418640](https://github.com/Zero-State-LLC/Noema/actions/runs/47695418640), GitHub runner, mobile, 3 runs,
+medians, Worker `d1536731`):
+
+| Page | Perf | A11y | BP | SEO | LCP | TBT | CLS | Weight |
+|---|---|---|---|---|---|---|---|---|
+| / | 98 | 100 | 100 | 92 | 1,935 ms | 0 ms | 0 | 131 KiB |
+| /manifesto | 97 | 100 | 100 | 92 | 2,382 ms | 0 ms | 0 | 113 KiB |
+| /connect | 98 | 100 | 100 | 92 | 2,066 ms | 0 ms | 0 | 126 KiB |
+| /study | 98 | 100 | 100 | 92 | 2,067 ms | 0 ms | 0.047 | 136 KiB |
+| /privacy | 99 | 100 | 100 | 92 | 1,878 ms | 0 ms | 0 | 109 KiB |
+
+Manifesto's median LCP rose from 2,026 to 2,382 ms, but its range did not move. The LCP element is still the opening
+text (`p.lede`), not the art, and first paint is unchanged at about 1,700 ms. The three runs before the deploy were
+1,890, 2,370 and 2,025 ms; after, 2,399, 2,381 and 1,873 ms. That is runner variance in where the median lands, not
+a cost of the art. The art added 1 KiB to each page's weight.
+
