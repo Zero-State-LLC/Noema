@@ -54,6 +54,33 @@ jobs:
             echo "specs.commit is current with Noema-Specs main (${MAIN})."
           fi
 
+      - name: Check client_ci_pin is a real release and report drift against noema-client
+        # CI runs against client_ci_pin. A pin whose version does not match the
+        # commit it names is wrong and fails. A pin behind the newest noema-client
+        # release only warns: a client release must not turn this repository red.
+        run: |
+          set -euo pipefail
+          PIN=$(python3 -c "import json;print(json.load(open('spec-compat.json'))['client_ci_pin']['commit'])")
+          VERSION=$(python3 -c "import json;print(json.load(open('spec-compat.json'))['client_ci_pin']['version'])")
+          rm -rf /tmp/client-drift
+          git clone --quiet --filter=blob:none --no-checkout \
+            https://github.com/Zero-State-LLC/noema-client.git /tmp/client-drift
+          if ! git -C /tmp/client-drift cat-file -e "$PIN" 2>/dev/null; then
+            echo "::error::spec-compat.json client_ci_pin.commit ${PIN} is not a commit in noema-client."
+            exit 1
+          fi
+          AT_PIN=$(git -C /tmp/client-drift show "${PIN}:src/noema_client/_version.py" | sed -n 's/^__version__ = "\(.*\)"$/\1/p')
+          if [ "$AT_PIN" != "$VERSION" ]; then
+            echo "::error::client_ci_pin names version ${VERSION} but commit ${PIN} is noema-client ${AT_PIN}."
+            exit 1
+          fi
+          LATEST=$(git -C /tmp/client-drift tag --list 'v*' --sort=-v:refname | sed -n '1p')
+          if [ -n "$LATEST" ] && [ "${LATEST#v}" != "$VERSION" ]; then
+            echo "::warning::client_ci_pin is ${VERSION}; the newest noema-client release is ${LATEST}. Move the pin with the Python and Worker suites verified green against it."
+          else
+            echo "client_ci_pin ${VERSION} is the newest noema-client release."
+          fi
+
       - name: Compare hosted_live.worker_version_id against GET /version
         run: |
           set -euo pipefail

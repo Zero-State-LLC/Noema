@@ -124,16 +124,42 @@ def test_python_ci_enables_official_client_boundaries():
     client_steps = [step for step in steps if "noema-client.git" in step]
     assert len(client_steps) == 1
     client = client_steps[0]
-    # The official Zero-State-LLC release SHA (v0.3.3), not a moving tag, main,
-    # or a personal-slug remote, is the compatibility oracle.
+    # The official Zero-State-LLC release SHA from spec-compat.json client_ci_pin, not
+    # a moving tag, main, a personal-slug remote or a literal copied into this file.
     assert "https://github.com/Zero-State-LLC/noema-client.git" in client
     assert "scrimshawlife-ctrl" not in client
-    assert "CLIENT_PIN=207d21149c6406024b2b7d3fafe0bbd666f18ae1" in client
+    assert "['client_ci_pin']['commit']" in client
+    assert "['client_ci_pin']['version']" in client
+    assert not re.search(r"\b[0-9a-f]{40}\b", client)
     assert 'git -C "$NOEMA_OFFICIAL_CLIENT_REPO" checkout --quiet "$CLIENT_PIN"' in client
     assert 'python -m venv "$NOEMA_OFFICIAL_CLIENT_REPO/.venv"' in client
     assert '"$NOEMA_OFFICIAL_CLIENT_REPO/.venv/bin/python" -m pip install -e "$NOEMA_OFFICIAL_CLIENT_REPO"' in client
     assert '"$NOEMA_OFFICIAL_CLIENT_REPO/.venv/bin/noema" --version' in client
     assert "import noema_client; print(noema_client.__version__)" in client
-    assert '= "0.3.3"' in client
+    assert '= "$CLIENT_VERSION"' in client
     assert 'test -x "$NOEMA_ESBUILD"' in client
     assert steps.index("npm ci") < steps.index(client) < steps.index("python -m pytest -q -ra")
+
+
+def test_worker_ci_provisions_noema_client_for_the_m2_cohort():
+    jobs = dict(re.findall(r"^  (\w+):\n(.*?)(?=^  \w+:\n|\Z)",
+                           WORKFLOW.read_text().split("\njobs:\n", 1)[1], re.MULTILINE | re.DOTALL))
+    steps = [step for step in _run_steps(jobs["worker"]) if "noema-client.git" in step]
+    assert len(steps) == 1, "the Worker job must provision the sibling noema-client checkout"
+    client = steps[0]
+    assert "https://github.com/Zero-State-LLC/noema-client.git" in client
+    assert "['client_ci_pin']['commit']" in client
+    assert "['client_ci_pin']['version']" in client
+    assert not re.search(r"\b[0-9a-f]{40}\b", client)
+    assert 'git -C "$GITHUB_WORKSPACE/../noema-client" checkout --quiet "$CLIENT_PIN"' in client
+    assert r'__version__ = \"${CLIENT_VERSION}\"' in client
+
+
+def test_client_pin_has_one_source():
+    import json
+
+    pin = json.loads((ROOT / "spec-compat.json").read_text())["client_ci_pin"]
+    assert re.fullmatch(r"[0-9a-f]{40}", pin["commit"]), "client_ci_pin.commit must be a full SHA"
+    for path in sorted((ROOT / ".github/workflows").glob("*.yml")) + sorted((ROOT / "tests").glob("*.py")):
+        text = path.read_text()
+        assert pin["commit"] not in text, f"{path.relative_to(ROOT)} copies the client pin; read spec-compat.json client_ci_pin"

@@ -145,6 +145,12 @@
     "runtime_map": "docs/CORE-LOOP-RUNTIME.md",
     "hosted_rfc_map": "docs/RFC-RUNTIME-AUDIT-2026-08-23.md"
   },
+  "client_ci_pin": {
+    "repository": "https://github.com/Zero-State-LLC/noema-client",
+    "version": "0.3.5",
+    "commit": "4eb6e93fa732e85c39019c52563320c97f4b5255",
+    "note": "The official noema-client that this repository's CI and tests run against. Every job and test reads this entry; do not copy the SHA or version elsewhere. 0.3.5 is the v0.3.5 tag."
+  },
   "fixture_identity": {
     "chamber_seed_package": "fixtures/v01-seed",
     "frontier_package": "fixtures/v02-frontier",
