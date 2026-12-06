@@ -57,3 +57,17 @@ local static server with the self-hosted fonts and art, so no Cloudflare beacon 
 
 The route-graph still removes the hero photograph, which was the largest paint; the portrait adds about 23 ms of
 blocking time. Production numbers come from the Lighthouse workflow after the deploy.
+
+Production baseline before the portrait: the first run of the Lighthouse workflow
+([run 47589144612](https://github.com/Zero-State-LLC/Noema/actions/runs/47589144612), GitHub runner, mobile, 3 runs,
+medians, Worker `810796f6`):
+
+| Page | Perf | A11y | BP | SEO | LCP | TBT | CLS | Weight |
+|---|---|---|---|---|---|---|---|---|
+| / | 96 | 100 | 100 | 92 | 2,603 ms | 0 ms | 0 | 216 KiB |
+| /manifesto | 97 | 100 | 100 | 92 | 2,351 ms | 0 ms | 0 | 112 KiB |
+| /connect | 98 | 100 | 100 | 92 | 2,058 ms | 0 ms | 0 | 125 KiB |
+| /study | 98 | 100 | 100 | 92 | 2,200 ms | 0 ms | 0.047 | 136 KiB |
+| /privacy | 99 | 100 | 100 | 92 | 1,857 ms | 0 ms | 0 | 109 KiB |
+
+SEO 92 on every page comes from the Cloudflare-managed `robots.txt` line (`Content-Signal`), a zone setting.
