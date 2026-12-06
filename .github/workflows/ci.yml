@@ -70,7 +70,11 @@ jobs:
     # Only PostgreSQL still needs separately provisioned services. Keep its
     # existing skip reasons visible; client/Worker boundary tests now execute.
     - name: Run offline Python suite
+      env:
+        PYTEST_ADDOPTS: --junitxml=${{ runner.temp }}/pytest-junit.xml
       run: python -m pytest -q -ra
+    - name: Fail on unexpected Python skips
+      run: python3 scripts/check_expected_skips.py python "$RUNNER_TEMP/pytest-junit.xml"
 
   worker:
     name: Worker regression
@@ -102,7 +106,11 @@ jobs:
     - name: Install Worker dependencies
       run: npm ci
     - name: Run complete Worker suite
+      env:
+        NOEMA_VITEST_JUNIT: ${{ runner.temp }}/vitest-junit.xml
       run: npm test -- --maxWorkers=1 --no-file-parallelism
+    - name: Fail on unexpected Worker skips
+      run: python3 ../../scripts/check_expected_skips.py worker "$RUNNER_TEMP/vitest-junit.xml"
     - name: Typecheck Worker
       # Preserve independent typecheck diagnostics even when tests fail.
       if: ${{ !cancelled() }}
