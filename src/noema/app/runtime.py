@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import hmac
+import logging
 import os
 import threading
 import time
@@ -52,6 +53,8 @@ from noema.research.observatory.redaction import observatory_research_overlay, r
 from noema.research.observatory.trajectory_v03 import upgrade_v01_capture_to_v03
 from noema.world.reduce import apply_event
 from noema.world.state import (acceptance_projection, RoomsBundle, EntitiesBundle, OrganizationsBundle, get_core_entity, CatalogBundle)
+
+logger = logging.getLogger(__name__)
 
 
 class NoemaRuntime:
@@ -1098,7 +1101,10 @@ class NoemaRuntime:
                 proj = self.learn.project()
                 self._persist_learn(proj)
             except Exception:
-                pass
+                logger.exception(
+                    "LEARN auto-ingest failed for captured test %s; compile result is unaffected",
+                    session.captured_test.get("captured_test_id"),
+                )
         for rec in session.audit:
             self.store.save_compiler_audit(rec)
         state_after = self.store.get_state()

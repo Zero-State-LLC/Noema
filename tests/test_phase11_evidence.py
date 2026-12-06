@@ -262,3 +262,26 @@ def test_play_action_exposes_delivery_window(tmp_path: Path):
     assert r["delivery"]["max_window"] == 256
     assert r["delivery"]["retained"]
     rt.store.close()
+
+
+def test_export_fails_when_recorded_seed_is_gone(tmp_path: Path, capsys):
+    import shutil
+
+    from noema.cli.evidence import main_export
+
+    seed_copy = tmp_path / "seed.json"
+    shutil.copy(SEED, seed_copy)
+    db = tmp_path / "gone.db"
+    rt = NoemaRuntime(db_path=db)
+    rt.start_world(seed_copy)
+    rt.store.close()
+    seed_copy.unlink()
+
+    kr_path = tmp_path / "kr.json"
+    save_keyring(kr_path, generate_keyring())
+    out = tmp_path / "export"
+    code = main_export(["--db", str(db), "--keyring", str(kr_path), "--out", str(out)])
+
+    assert code == 1
+    assert str(seed_copy) in capsys.readouterr().err
+    assert not out.exists()
