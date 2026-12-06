@@ -32,3 +32,17 @@ cannot fully rate text over an image, so judge it by eye in the `home-*.webp` sh
 
 Automated guards for the same rules run in CI: `test/site-budgets.test.ts` (weight, hosts, images, fonts,
 LCP hints) and `test/s5-axe-shell.test.ts` (jsdom axe on all five pages, contrast excluded).
+
+## Home portrait (S3/S4), before deploy
+
+`home-portrait-1440.webp`, `-834.webp` and `-390.webp` are full-page shots of `landingHtml()` rendered with the
+public `/v1/watch/live` record of 2026-12-05 (`workers/noema/test/fixtures/watch-live-public-2026-12-05.json`),
+opened as a local file in headless Chrome 158 with the self-hosted fonts (WebP q70). The live script's fetch is
+blocked in this setup, so the Now card shows its pointer text.
+
+| Check | Result |
+|---|---|
+| axe-core 4.14.0 in Chrome, tags `wcag2a`, `wcag2aa`, `wcag21aa`, `wcag22aa`, colour contrast on, at 390 and 1440 px | 0 violations |
+| Horizontal page overflow at 390 and 1440 px | 0 |
+| Route graph at 390 px | 736 px wide, scrolls sideways inside its 390 px frame; site names about 13 px |
+| HTML weight | 65,078 B with the portrait; 46,269 B for the door alone |
