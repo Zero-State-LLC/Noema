@@ -1,7 +1,7 @@
 /**
  * /whitepaper and /whitepaper/economy (owner decisions 5, 6, 12 and 20 of 2026-12-05).
  *
- * The text is the Noema-Specs Markdown copied, at one commit, into whitepaper-source.ts by
+ * The text is the Noema-Specs Markdown copied, at one commit, into whitepaper-source.json by
  * scripts/build-whitepaper.mjs. This file turns it into HTML. The renderer covers the subset
  * the two documents use (headings, paragraphs, flat lists, tables, code spans, links, strong
  * and emphasis); a construct it does not know stays visible as text, so nothing is dropped.
@@ -9,7 +9,7 @@
 
 import { productShell, SURFACE_CSS } from "./shell";
 import { PUBLIC_HOST } from "./seo";
-import { WHITEPAPER_SOURCE } from "./whitepaper-source";
+import WHITEPAPER_SOURCE from "./whitepaper-source.json";
 
 type DocKey = keyof typeof WHITEPAPER_SOURCE.files;
 

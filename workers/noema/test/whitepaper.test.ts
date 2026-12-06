@@ -20,7 +20,7 @@ import {
   whitepaperHtml,
   whitepaperMarkdownForExport,
 } from "../src/whitepaper";
-import { WHITEPAPER_SOURCE } from "../src/whitepaper-source";
+import WHITEPAPER_SOURCE from "../src/whitepaper-source.json";
 
 const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), "..", "public");
 const KiB = 1024;
