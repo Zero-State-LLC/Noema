@@ -1,3 +1,24 @@
+# NEXT: Study's art and the S8 round-1 fixes live — 2026-12-06
+
+#1133 (`50a2b191`) and #1136 (`3b97beea`) were deployed together with the owner's OK by run 47705013774 as Worker `33e27b6f-efde-4e59-bd01-441d38c3c5b5` at 2026-12-06T21:39:34Z. `/ready` reports ACTIVE/HEALTHY. Pin #1137 (`fb3787bc`). Rollback target: Worker `c1af2239-0886-447c-bfae-e5b3fd1e5993`.
+
+- **Live checks (production, in Chrome, with its own WATCH record).**
+  - Study's figure is the still route graph with `data-sites`, and no image. Its site names are drawn at 11.5 px at 1440 and 834 px and left out at 390 px.
+  - Both whitepaper pages show the sections list from 1200 px up. It stays in view as the page scrolls. Its links land 16 px below the top.
+  - All seven pages link to `/whitepaper` from the footer.
+  - No sideways overflow, no console errors. axe 0 violations on Study, the whitepaper and the economy note at 390 and 1440 px.
+  - [Evidence](../redesign/evidence/2026-12-06/s8-fixes/README.md#production-worker-33e27b6f-after-the-deploy).
+- **Lighthouse after the deploy** (run 47705271529):
+  - Study 98, LCP 2,074 ms, CLS 0.023, 133 KiB (138 KiB before).
+  - The other four pages 97–99. No failures.
+- **Open.**
+  - S8 round 2 on this Worker, with Home's live first screen checked before capture.
+  - #1134 (the whitepaper pages in Lighthouse).
+  - The owner's question on Home's first screen ([scorecard](../redesign/scorecard.md)).
+  - The owner-only items are unchanged.
+
+---
+
 # NEXT: S8 round-1 fixes ready — 2026-12-06
 
 Branch `feat/s8-round1-fixes`. Not deployed: deploying it, and #1133 with it, needs the owner's OK.
