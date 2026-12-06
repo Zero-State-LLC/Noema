@@ -3098,11 +3098,10 @@ export class NoemaWorldDO {
     const resolvedTempoOutcomes: ResolvedTempoOutcome[] = [];
     let result: CommandResult;
     try {
-      result = await applyWorldCommand(w, principal, envl, async (ev) => {
+      result = await applyWorldCommand(w, principal, envl, async () => {
         // applyWorldCommand emits candidates one-by-one.  They are collected in
         // result.events and committed as one batch below, after the final state
         // is known.  Never write a candidate separately here.
-        void ev;
         return true;
       }, {
         now: Date.now(),

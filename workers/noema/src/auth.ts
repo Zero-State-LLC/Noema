@@ -181,25 +181,8 @@ export async function resolvePrincipal(req: Request, env: Env): Promise<Principa
   if (isExplicitLocalDev(env)) {
     if (token === "dev" || token.startsWith("dev:")) {
       const handle = token === "dev" ? "dev-player" : token.slice(4) || "dev-player";
-      const now = Math.floor(Date.now() / 1000);
       const player_id = `player.${handle}`;
       const controller_id = `ctrl.dev.${handle}`;
-      const access = await mintHs256(
-        {
-          typ: "access",
-          player_id,
-          agent_id: `agent.${handle}`,
-          controller_id,
-          controller_type: "agent",
-          scopes: DEFAULT_SCOPES,
-          iat: now,
-          exp: now + 3600,
-          jti: crypto.randomUUID().slice(0, 8),
-        },
-        signing,
-      );
-      // If they sent "dev", still resolve principal; mint is for clients that want a real token later
-      void access;
       return {
         kind: "agent_player",
         player_id,

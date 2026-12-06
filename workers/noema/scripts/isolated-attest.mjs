@@ -115,9 +115,6 @@ async function main() {
       arguments: {},
     }),
   });
-  const claimed = (after.body?.observation?.location?.entities || []).find(
-    (e) => e && e.entity_id === (hit?.target_id || "entity.archive-ledger"),
-  );
   const recoverOk = recover.status === 200 || recover.status === 409;
   const ok = recoverOk
     && enter.http === 200 && enter.body.ok === true
@@ -140,7 +137,6 @@ async function main() {
     perihelion_test_world_http: perihelionDenied.status,
     genesis_untouched: true,
   }));
-  void claimed;
   process.exit(ok ? 0 : 1);
 }
 

@@ -261,7 +261,6 @@ describe("PSR-1 Candidate Packet Generator & Pre-Flight Validator (Slice N12)", 
     // Exercise full CLI build -> cold --verify -> Python privacy redaction validator pipeline.
     const workDir = makeTempDir("psr1-n12-cli-");
     const inputPath = join(workDir, "declaration.json");
-    const enrollDir = join(workDir, "enrollments");
     const packetDir1 = join(workDir, "packet-run-1");
     const packetDir2 = join(workDir, "packet-run-2");
 
@@ -273,7 +272,6 @@ describe("PSR-1 Candidate Packet Generator & Pre-Flight Validator (Slice N12)", 
     const dirModeWork = makeTempDir("psr1-n12-enrdir-");
     writeFileSync(join(dirModeWork, "t3a.json"), `${JSON.stringify(enrA[0], null, 2)}\n`, "utf8");
     writeFileSync(join(dirModeWork, "t3b.json"), `${JSON.stringify(enrA[1], null, 2)}\n`, "utf8");
-    void enrollDir;
 
     const build1 = runCandidateCli([
       "--input",

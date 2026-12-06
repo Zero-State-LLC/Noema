@@ -415,7 +415,7 @@ describe("acceptance-733 g2 / r0 / g3-urls", () => {
   });
 
   it("g3-urls prints the public pages and viewports without calling the network", async () => {
-    const { e, c, h } = await deployed();
+    const { c, h } = await deployed();
     const before = h.seen.length;
     expect(await main(["g3-urls", "--run", RUN], c.ctx)).toBe(0);
     expect(h.seen.length).toBe(before);
@@ -423,7 +423,6 @@ describe("acceptance-733 g2 / r0 / g3-urls", () => {
     for (const frag of [`${BASE}/watch?mode=text`, `${BASE}/watch?mode=pixel`, `${BASE}/watch?mode=map`, `${BASE}/`, "360", "1440", SENT]) {
       expect(text, frag).toContain(frag);
     }
-    void e;
   });
 });
 

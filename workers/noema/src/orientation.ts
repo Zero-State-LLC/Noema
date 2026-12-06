@@ -34,9 +34,7 @@ function entityLabel(e: LiveEntity): string {
 export function liveStrainLine(
   condition?: string,
   entities?: LiveEntity[],
-  reportLines?: string[],
 ): string | undefined {
-  void reportLines;
   const worn = (entities || []).find((e) => typeof e.condition === "number" && e.condition < SITUATION_STRAIN_BELOW);
   if (worn) return `${entityLabel(worn)} condition ${worn.condition}.`;
   const empty = (entities || []).find((e) => e.harvestable && e.stock_amount === 0);
@@ -56,7 +54,7 @@ export function situationFromLive(input: {
   const place = String(input.name || "").trim();
   if (!place) return undefined;
   // report_lines are world-global; situation.strain must stay room-local.
-  let strain = liveStrainLine(input.condition, input.entities, undefined);
+  let strain = liveStrainLine(input.condition, input.entities);
   if (strain && FORBIDDEN.test(strain)) strain = undefined;
   return strain ? { place, strain } : { place };
 }

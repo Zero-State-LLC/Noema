@@ -431,16 +431,12 @@ export function entityKindPhrase(entity_type: string): string {
   return "object";
 }
 
-export function entityConditionGlyph(label: string, entity_type: string, condition?: number, scar?: boolean): string {
-  void label;
-  void entity_type;
+export function entityConditionGlyph(condition?: number, scar?: boolean): string {
   if (scar === true || (condition != null && condition < 50)) return "◐";
   return "●";
 }
 
-export function entityConditionText(label: string, entity_type: string, condition?: number, scar?: boolean): string {
-  void label;
-  void entity_type;
+export function entityConditionText(condition?: number, scar?: boolean): string {
   if (scar === true || (condition != null && condition < 50)) return "damaged";
   return "present";
 }
@@ -459,7 +455,7 @@ export function deriveOpportunities(loc: LocationObs): Opportunity[] {
   const out: Opportunity[] = [];
   for (const e of loc.entities || []) {
     const name = titleCaseLabel(e.label);
-    const cond = entityConditionText(e.label, e.entity_type, e.condition);
+    const cond = entityConditionText(e.condition);
     const inspectCmd = `inspect ${e.label}`;
     const canRepair = e.repairable === true || (e.condition != null && e.condition < 100 && e.entity_type !== "ARTIFACT");
     if (canRepair) {
@@ -546,13 +542,11 @@ export function contextualActionsForLocation(loc: LocationObs): ContextualAction
     });
   }
   for (const x of loc.exits || []) {
-    const dest = x.to_room_name || x.direction;
     acts.push({
       label: `${(DIR_ARROW[x.direction] || "·") + " "}Move ${x.direction}`.trim(),
       cmd: `move ${x.direction}`,
       kind: "move",
     });
-    void dest;
   }
   acts.push({ label: "Look around", cmd: "look", kind: "utility" });
   acts.push({ label: "Wait", cmd: "wait", kind: "utility" });
@@ -948,7 +942,6 @@ export function formatResourceMap(m?: Record<string, number> | null): string {
 export function renderPlayersHereHtml(
   players?: PlayerHere[] | null,
   orgs?: OrgItem[] | null,
-  selfId?: string,
 ): string {
   if (!players || !players.length) return "";
   const officerOrgs = (orgs || []).filter((o) => {
@@ -972,7 +965,6 @@ export function renderPlayersHereHtml(
           escHtml(o.name) +
           "</button>";
       }
-      void selfId;
       const title = (p.public_practice_lines || []).find((line) => String(line || "").trim());
       const titleHtml = title ? ' <span class="d">' + escHtml(title) + "</span>" : "";
       return (
@@ -1162,7 +1154,7 @@ export function renderEntityListHtml(entities?: EntityObs[] | null): string {
   return ordered
     .map((e) => {
       const name = titleCaseLabel(e.label);
-      let sub = entityConditionText(e.label, e.entity_type, e.condition) + " · " + entityKindPhrase(e.entity_type);
+      let sub = entityConditionText(e.condition) + " · " + entityKindPhrase(e.entity_type);
       if (e.condition != null) sub = "condition " + e.condition + "% · " + sub;
       if (e.harvestable && e.stock_amount != null) {
         sub = e.stock_amount + " " + (e.stock_resource || "resource") + " · " + sub;
@@ -1273,7 +1265,6 @@ export function fillPlayersHere(
   el: DomRoot,
   players?: PlayerHere[] | null,
   orgs?: OrgItem[] | null,
-  selfId?: string,
 ): void {
   el.replaceChildren();
   if (!players || !players.length) return;
@@ -1302,7 +1293,6 @@ export function fillPlayersHere(
     if (title) li.append(" ", h("span", "d", title));
     ul.append(li);
   }
-  void selfId;
   el.append(ul);
 }
 
@@ -1437,14 +1427,14 @@ export function fillEntityList(el: DomRoot, entities?: EntityObs[] | null): void
   }
   for (const e of ordered) {
     const name = titleCaseLabel(e.label);
-    let sub = entityConditionText(e.label, e.entity_type, e.condition) + " · " + entityKindPhrase(e.entity_type);
+    let sub = entityConditionText(e.condition) + " · " + entityKindPhrase(e.entity_type);
     if (e.condition != null) sub = "condition " + e.condition + "% · " + sub;
     if (e.harvestable && e.stock_amount != null) {
       sub = e.stock_amount + " " + (e.stock_resource || "resource") + " · " + sub;
     }
     const li = h("li");
     li.append(
-      glyphEl(glyphForEntity(e.entity_type, e.label, e.condition)),
+      glyphEl(glyphForEntity(e.entity_type, e.condition)),
       cmdBtn("inspect " + e.label, name),
       " ",
       h("span", "muted", sub),

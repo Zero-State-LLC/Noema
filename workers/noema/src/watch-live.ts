@@ -2090,7 +2090,7 @@ export function buildWatchLive(input: {
       return {
         label: e.label,
         entity_type: e.entity_type,
-        glyph: glyphForEntity(e.entity_type, e.label),
+        glyph: glyphForEntity(e.entity_type),
         ...(condBand ? { condition_band: condBand } : {}),
         ...(e.in_progress === true ? { in_progress: true as const } : {}),
         ...(e.unclaimed === true ? { unclaimed: true as const } : {}),

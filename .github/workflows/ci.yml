@@ -101,6 +101,8 @@ jobs:
         echo "Noema-Specs at $PIN"
     - name: Install Worker dependencies
       run: npm ci
+    - name: Lint Worker
+      run: npm run lint
     - name: Run complete Worker suite
       run: npm test -- --maxWorkers=1 --no-file-parallelism
     - name: Typecheck Worker
