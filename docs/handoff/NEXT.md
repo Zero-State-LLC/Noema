@@ -1,3 +1,26 @@
+# NEXT: Home's map hero, the round-2 fixes and Connect's waiting row live — 2026-12-06
+
+The owner said yes to deploying three PRs together: #1140 (`e6de51bf`), #1142 (`79cc8a1b`) and #1143 (`24982b65`). Run 47711287122 deployed them as Worker `ef774dbb-3b51-4ed2-b62f-b6946c81bf67` at 2026-12-06T22:39:42Z. `/ready` reports ACTIVE/HEALTHY. The pin is #1144 (`bc143441`). Rollback target: Worker `33e27b6f-efde-4e59-bd01-441d38c3c5b5`.
+
+- **Live checks** (production, in headless Chrome, with its own WATCH record; before means Worker `33e27b6f`, measured the same way):
+  - **Home.** "The Reach now" was in the first screen at all 7 widths checked: its top is at 259 px at 1440 px, where it was at 1041 px. On a 390 px phone the whole map fits (358 px); before, a 736 px frame cut 8 names off at the screen's edge. No labels overlap at any width checked. The email field sits below the lists. [Evidence](../redesign/evidence/2026-12-06/home-map-hero/README.md#production-worker-ef774dbb-after-the-deploy).
+  - **Connect.** With no code pending, Look up is the primary button and a line says when Approve opens. A pending code makes Approve primary. [Evidence](../redesign/evidence/2026-12-06/connect-approve-waiting/README.md#production-worker-ef774dbb-after-the-deploy).
+  - **Round-2 fixes.** [Evidence](../redesign/evidence/2026-12-06/s8-round2-fixes/README.md#production-worker-ef774dbb-after-the-deploy).
+    - The economy note's eyebrow takes 2 lines at 390 px, where it took 3.
+    - The whitepaper hides its in-text Contents beside the sections list, and the list's last entry clears the fade.
+    - Study's counts line is 10.5 px on phones, where it was 7.2 px.
+  - axe 0 violations at 390 and 1440 px on Home, Connect, the whitepaper, the economy note and Study. No sideways overflow, no console errors.
+- **Lighthouse after the deploy** (run 47711465692):
+  - Home 98, LCP 2,055 ms, CLS 0, 131 KiB (97 and 2,211 ms before).
+  - Home's first run got the door, with the painting as its LCP element (2,734 ms). The runner's Cloudflare data centre held no copy of the record under 10 minutes old, and the world did not answer within 1.2 s, so Home served the door. Runs 2 and 3 got the map hero, with the hero's words as the LCP element. This is the case the unanswered hour-long copy would make rarer.
+  - The other six pages score 98–99, with no failures. The whitepaper is 98 (133 KiB) and the economy note 98 (114 KiB), the first time either has been measured.
+- **Open.**
+  - Specs #514 (Home's first paint) waits for the owner's review.
+  - The hour-long stale copy, which would make the door rarer, is unanswered.
+  - The owner-only items are unchanged.
+
+---
+
 # NEXT: Home's map hero built — 2026-12-06
 
 Branch `feat/home-map-hero`. The owner said yes to S8 round 2's questions 1 and 2 ([scorecard](../redesign/scorecard.md#after-round-2)). Not deployed yet: the owner said yes to deploying it with #1140 and #1143.

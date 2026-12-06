@@ -33,3 +33,19 @@ Home was rendered by `landingHtml()` from production's public WATCH record (10 s
 | HTML size | 68,219 B with the record (72 KiB budget); the door 46,776 B (48 KiB budget) |
 
 Not in this change: keeping the record copy for an hour, labelled stale, to make the door rarer. The owner has not answered that part of question 1. Home still shows the door when no record is at hand within 1.2 s and no copy is under 10 minutes old.
+
+## Production, Worker `ef774dbb`, after the deploy
+
+Checked on noema.guru at 2026-12-06T22:41Z in headless Chrome, with production's own WATCH record. Every width got the record's Home on the first request. The before column is Worker `33e27b6f`, measured the same way at 22:33Z. Raw results, with Connect and the round-2 fixes: [live-browser-check.json](live-browser-check.json).
+
+| Check | Before (`33e27b6f`) | After (`ef774dbb`) |
+|---|---|---|
+| The map's top at 1440 px (900 px screen) | 1041 px, below the first screen | 259 px, in the first screen (`live-home-1440-top.webp`) |
+| The map at 390 px | a 736 px frame scrolling sideways; 8 names cut off at the screen's edge | 358 px, the screen's width; no names cut off (`live-home-390-top.webp`) |
+| The map at 320 px | 736 px; 10 names cut off | 288 px; none cut off |
+| Labels overlapping | 4 pairs at 320 and 390 px | none at 320, 390, 834, 960, 1280, 1440 or 2560 px |
+| The email field | in the first screen | below the lists at every width |
+| Sideways overflow | 0 | 0 |
+| axe-core 4.14.0 at 390 and 1440 px | 0 violations | 0 violations |
+| Console errors | none | none |
+| Home's HTML | 67,575 B | 68,526 B (72 KiB budget) |

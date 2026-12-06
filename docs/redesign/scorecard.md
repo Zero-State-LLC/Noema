@@ -81,12 +81,11 @@ Production, headless Chrome, 2026-12-06 ([raw results](evidence/2026-12-06/s8-ro
   1. Home's first screen. *Recommended:* make "The Reach now", labelled and live, the hero, with the NOW card beside it. It replaces the faint constellation, and the email field moves below. This extends decision 18. Keep the door as the fallback only, made rare by keeping the record copy for up to an hour, labelled stale with its age (round 1's recommendation).
   2. The phone map. *Recommended:* fit the whole graph to the phone's width and leave names to the list below it, as Study does, instead of the sideways-scrolling frame.
   3. Deploy the round-2 fixes.
-- **Owner answers, 2026-12-06.** Yes to questions 1 and 2. "The Reach now" is Home's first screen with the NOW card beside it, and the email field sits below the lists under "Sign in to watch". On phones the whole map fits the width without names. Built and checked: [evidence](evidence/2026-12-06/home-map-hero/README.md). Still open: question 3, deploying both, and the hour-long stale copy from question 1, which the owner has not answered.
+- **Owner answers, 2026-12-06.** Yes to questions 1 and 2. "The Reach now" is Home's first screen with the NOW card beside it, and the email field sits below the lists under "Sign in to watch". On phones the whole map fits the width without names. Built and checked: [evidence](evidence/2026-12-06/home-map-hero/README.md). The owner then said yes to question 3. The round-2 fixes, the map hero and Connect's waiting row went live together as Worker `ef774dbb` on 2026-12-06 ([production checks](evidence/2026-12-06/home-map-hero/README.md#production-worker-ef774dbb-after-the-deploy)). Still open: the hour-long stale copy from question 1, which the owner has not answered.
 - **What keeps it from 9.5:**
   - Expression and motion against Active Theory, Resn and Antinomy. The site moves only when the record does, and by design it shows nothing the record does not hold.
   - The long pages are a single column at desktop widths.
   - There are no assets beyond line art.
-  - Home's first screen (question 1), until the map hero is live.
 
 ## Round 1: production, 2026-12-06
 
