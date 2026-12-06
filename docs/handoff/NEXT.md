@@ -1,3 +1,18 @@
+# NEXT: Connect's approve row reads as waiting — 2026-12-06
+
+Branch `fix/connect-approve-waiting`. This is the S8 round-2 defect that all six reviewers named: Connect's disabled "Sign in to approve" looked broken ([scorecard](../redesign/scorecard.md#defects-checked-round-2)). Not deployed; it goes with the next deploy the owner approves.
+
+- **Before a looked-up code is pending,** Look up is the primary button. A line under the row says "Look up the code first. Approve opens while its status is pending." Approve stays in the page, disabled, as the honesty tests require.
+- **Once the code is pending,** Approve becomes the primary button and the line goes away.
+- **A race, fixed.** Typing the code's eighth character and then clicking Look up started two lookups, which listed the code's details twice. Now only the latest lookup renders.
+- **Checks.**
+  - Two new tests in `connect-approve-status.test.ts` failed first.
+  - All 23 test files that render Connect pass, 416 tests.
+  - In Chrome at 390 and 1440 px: axe 0 violations, no overflow, no console errors.
+  - [Evidence](../redesign/evidence/2026-12-06/connect-approve-waiting/README.md).
+
+---
+
 # NEXT: S8 round 2 scored 6.4; its fixes ready — 2026-12-06
 
 Branch `fix/s8-round2`. [Scorecard](../redesign/scorecard.md). Three fresh reviewers (Claude Sonnet 5.5) scored production (Worker `33e27b6f`) 6.2, 6.6 and 6.3, up from 6.1. Decision 21's two rounds are done. Home served its live first screen on all 6 captures. The lab checks are clean: 35 renders from 320 to 2560 px with no overflow or console errors, and axe 0 violations in 14 renders.
