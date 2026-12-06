@@ -67,10 +67,11 @@ Production, headless Chrome 158, 2026-12-06 ([raw results](evidence/2026-12-06/s
 ## Before round 2
 
 - **Fixes in hand:**
-  - Study's figure labels at a readable size.
-  - The whitepaper pages get a contents list beside the text at wide widths.
-  - A whitepaper link in the footer.
+  - Study's figure labels at a readable size: 11.5 px at 1440 px, left out on phones (#1136).
+  - The whitepaper pages get a sections list beside the text from 1200 px up (#1136).
+  - A whitepaper link in the footer of every page (#1136).
   - Round 2's capture checks which Home it got and covers the portrait.
+  - [Evidence](evidence/2026-12-06/s8-fixes/README.md).
 - **Owner questions:**
   1. Deploy Study's route-graph art (#1133, merged).
   2. Home's first screen. *Recommended:* keep the route graph (decision 18). Keep the record copy for up to an hour instead of ten minutes, labelled stale with its age, so that the door is rare. Do not bring the painting back.

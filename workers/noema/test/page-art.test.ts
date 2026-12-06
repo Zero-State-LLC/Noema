@@ -189,6 +189,46 @@ describe("Study's art", () => {
     dom.window.close();
   });
 
+  it("sizes the trace's text for the width the figure is shown at (S8 round 1)", async () => {
+    // Round 1 found the site names at 6.6 px: 9.5 units in an 800-unit box drawn 584 px wide.
+    const record = live();
+    const names = (record as { rooms: Array<{ name: string }> }).rooms.map((r) => r.name);
+    async function drawnAt(shown: number): Promise<any> {
+      const options: any = {
+        runScripts: "dangerously",
+        url: "https://noema.guru/study",
+        beforeParse(window: any) {
+          window.Element.prototype.getBoundingClientRect = () => ({ width: shown, height: (shown * 9) / 16, top: 0, left: 0, right: shown, bottom: 0, x: 0, y: 0 });
+          window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve(record) });
+        },
+      };
+      const dom = new JSDOM(studyHtml(), options);
+      const d: any = dom.window.document;
+      for (let i = 0; i < 50 && d.getElementById("study-art").getAttribute("data-trace") !== "live"; i++) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      return dom;
+    }
+    const px = (t: any, shown: number) => (Number(t.getAttribute("font-size")) * shown) / STUDY_W;
+
+    const wide = await drawnAt(584);
+    const texts = [...wide.window.document.querySelectorAll("#study-trace-svg text")];
+    const siteNames = texts.filter((t: any) => names.includes(t.textContent));
+    expect(siteNames.length).toBe(names.length);
+    for (const t of siteNames) expect(px(t, 584), t.textContent).toBeGreaterThanOrEqual(11);
+    const count = texts.find((t: any) => /SITES/.test(t.textContent));
+    expect(px(count, 584)).toBeGreaterThanOrEqual(10);
+    wide.window.close();
+
+    // On a phone the names cannot be read at any size that fits, so they are left out; the
+    // Public Now card above the figure says the same in text.
+    const narrow = await drawnAt(358);
+    const nTexts = [...narrow.window.document.querySelectorAll("#study-trace-svg text")];
+    expect(nTexts.filter((t: any) => names.includes(t.textContent))).toHaveLength(0);
+    expect(nTexts.some((t: any) => /SITES/.test(t.textContent))).toBe(true);
+    narrow.window.close();
+  });
+
   it("steps the still aside once the trace has drawn, and keeps it in low noise", () => {
     const css = studyHtml();
     expect(css).toContain('.study-art[data-trace="live"] .study-still{opacity:0}');
