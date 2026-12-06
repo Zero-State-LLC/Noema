@@ -169,33 +169,84 @@ function assetRequest(origin: string, assetPath: string, method: string): Reques
 
 /** Longest Home waits for the world record before it renders the door alone. */
 const HOME_LIVE_TIMEOUT_MS = 1200;
+/** Longest Home waits for the world when it holds a recent copy to show instead. */
+const HOME_LIVE_COPY_WAIT_MS = 600;
+/** A copy younger than this is shown as it is, without asking the world. */
+const HOME_LIVE_FRESH_MS = 15_000;
+/** A copy older than this is never shown. */
+const HOME_LIVE_KEEP_MS = 600_000;
 
 /**
  * The public WATCH record for Home's portrait (Noema-Specs VISUAL-DESIGN.md §10.1.1), read from
- * the same world and Durable Object route as GET /v1/watch/live. Null when there is no world
- * binding, the world is withheld, the record is slow, or the answer is not usable.
+ * the same world and Durable Object route as GET /v1/watch/live.
+ *
+ * The world sometimes takes seconds to answer, so Home keeps its last good record in this data
+ * centre's cache. A copy under 15 s old is shown as it is. An older one, up to 10 minutes old,
+ * stands in when the world has not answered within 600 ms, and is labelled stale (§10.1.1's
+ * Stale state). With no copy, Home waits up to 1.2 s and then renders the door alone. The
+ * world's answer, however late, renews the copy. Null when there is no world binding, the world
+ * is withheld, or nothing usable is at hand in time.
  */
-async function homeLive(env: Env): Promise<unknown | null> {
+async function homeLive(env: Env, ctx?: ExecutionContext, origin = "https://noema.guru"): Promise<unknown | null> {
   if (!env.WORLD_DO) return null;
   const configured = env.ISOLATED_WATCH_WORLD_ID;
   const world = configured === undefined
     ? (env.DEFAULT_WORLD_ID || "world-01")
     : isolatedWatchWorldId(env.NOEMA_ENV, configured, env.DEFAULT_WORLD_ID);
   if (!world) return null;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
+
+  const cache = (globalThis as { caches?: CacheStorage }).caches?.default;
+  const key = new Request(`${origin}/__home/live/${encodeURIComponent(world)}`);
+  let copy: { at: number; body: Record<string, unknown> } | null = null;
+  if (cache) {
+    try {
+      const hit = await cache.match(key);
+      const at = Number(hit?.headers.get("x-home-live-at"));
+      const body: unknown = hit ? await hit.json() : null;
+      if (body && typeof body === "object" && Number.isFinite(at) && Date.now() - at < HOME_LIVE_KEEP_MS) {
+        copy = { at, body: body as Record<string, unknown> };
+      }
+    } catch {
+      copy = null;
+    }
+  }
+  if (copy && Date.now() - copy.at < HOME_LIVE_FRESH_MS) return copy.body;
+
+  const answer = (async (): Promise<unknown | null> => {
     const stub = env.WORLD_DO.get(env.WORLD_DO.idFromName(world));
-    const late = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), HOME_LIVE_TIMEOUT_MS);
-    });
-    const res = await Promise.race([stub.fetch("https://do/watch", { headers: { "x-noema-world-id": world } }), late]);
-    if (!res || !res.ok) return null;
-    return await res.json();
-  } catch {
-    return null;
+    const res = await stub.fetch("https://do/watch", { headers: { "x-noema-world-id": world } });
+    return res.ok ? await res.json() : null;
+  })().catch(() => null);
+  if (cache) {
+    const keep = answer
+      .then(async (body) => {
+        if (!body || typeof body !== "object") return;
+        await cache.put(
+          key,
+          new Response(JSON.stringify(body), {
+            headers: {
+              "content-type": "application/json",
+              "cache-control": `max-age=${HOME_LIVE_KEEP_MS / 1000}`,
+              "x-home-live-at": String(Date.now()),
+            },
+          }),
+        );
+      })
+      .catch(() => {});
+    ctx?.waitUntil(keep);
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), copy ? HOME_LIVE_COPY_WAIT_MS : HOME_LIVE_TIMEOUT_MS);
+  });
+  try {
+    const body = await Promise.race([answer, late]);
+    if (body) return body;
   } finally {
     if (timer) clearTimeout(timer);
   }
+  return copy ? { ...copy.body, freshness: "stale" } : null;
 }
 
 async function serveStatic(request: Request, env: Env, path: string): Promise<Response> {
@@ -283,7 +334,7 @@ export default {
     await stub.fetch("https://do/digest-tick", { method: "POST" });
   },
 
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const cors = (res: Response) => applyCors(res, request, env);
     if (request.method === "OPTIONS") {
       return cors(new Response(null, { status: 204 }));
@@ -402,7 +453,7 @@ export default {
         request.method === "GET" &&
         (path === "/" || path === "/index.html" || path === "/memo" || path === "/memo.html")
       ) {
-        return html(landingHtml(await homeLive(env)), 200, "public, max-age=30");
+        return html(landingHtml(await homeLive(env, ctx, new URL(request.url).origin)), 200, "public, max-age=30");
       }
       if (request.method === "GET" && path === "/manifesto") {
         return html(manifestoHtml(), 200, "public, max-age=30");

@@ -1,3 +1,27 @@
+# NEXT: Home portrait live; a kept copy for slow worlds — 2026-12-06
+
+#1117 (`d1d9fbcf`) was deployed with the owner's OK by run 47616991769 as Worker `9a015692-55d5-4944-87ea-c1af60273d04` at 2026-12-06T06:17:13Z. `/ready` reports ACTIVE. Pin #1119 (`1d24eef0`). Rollback target: Worker `810796f6-6f1e-4338-9aa9-1c49ad05fe30`.
+
+- **Review before the merge.** Codex reviewed #1117 when it left draft and found two real faults, both fixed with tests in `54451da0`:
+  - `agents[]` also lists live Players. Home now lists only rows with a public `resident_id`, filtered before the 12-row limit, so no visitor appears under "Residents operated by Zero State".
+  - The refresh now carries the world status. One function (`portraitStatusView`) gives the tag and the band to both the server render and the refresh, so a pause shows its band, and a resumed world clears it, without a reload.
+- **Live checks (production, after the deploy).**
+  - Home at 390 and 1440 px: the portrait with 10 sites and the 6 residents, the tag "live", no band, no console errors and no sideways overflow. The refresh call returns 200.
+  - `og:image` is `/assets/og-route-graph.png` (200, image/png, 62,819 B). `og-table.jpg` is still served for other uses.
+  - Lighthouse after the deploy (run 47617168417): Home 97 (96 before), LCP 2,355 ms (2,603 ms), 131 KiB (216 KiB). The other pages are unchanged. No failures.
+- **Found after the deploy: the world record is sometimes slow.** Of 10 direct fetches of `/v1/watch/live`, 3 took 2.2–3.1 s; the rest took about 0.09 s. Home waited at most 1.2 s, so 3 of 10 Home requests got the door after about 1.3 s instead of the portrait. The World object is not changed here: WATCH is out of scope.
+- **This change (`fix/home-live-copy`).** Home keeps its last good record in the data centre's cache (Cache API, keyed by world):
+  - A copy under 15 s old is shown as it is, without asking the world.
+  - An older copy, up to 10 minutes old, is shown when the world has not answered within 600 ms, labelled "stale" (§10.1.1's Stale state).
+  - With no copy, Home waits up to 1.2 s and then renders the door, as before.
+  - The world's answer, however late, renews the copy (`ctx.waitUntil`). A withheld world is never read, copy or not.
+  - Deploying this needs the owner's OK.
+- **Open.**
+  - The owner's combined review of Study #1116 and the whitepaper page #1118 (decision 20). #1118's build failed on the ADR-014 guard, because the paper names the retired `_role_proxy` scores inside one TypeScript string. The text is now JSON data (`src/whitepaper-source.json`), and both branches are rebased on main.
+  - Owner-only: delete the GA4 property; allow auto-merge; clean the duplicate organisations in the world record; decide whether the phone graph stays a sideways-scrolling frame.
+
+---
+
 # NEXT: Home portrait (S3/S4) ready for review — 2026-12-05
 
 Branch `feat/home-portrait`. Not deployed: the S3/S4 deploy needs the owner's explicit OK (it is not part of decision 16's pre-approval).
