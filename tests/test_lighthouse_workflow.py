@@ -99,6 +99,24 @@ def test_summarize_takes_per_metric_medians_and_lists_failures(tmp_path: Path) -
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_summarize_keeps_hyphenated_pages_apart(tmp_path: Path) -> None:
+    # Codex review on #1134: `whitepaper-economy-<run>.json` was ignored, and a prefix match
+    # would also have counted it as a `whitepaper` run.
+    (tmp_path / "whitepaper-1.json").write_text(json.dumps(_report(0.6, 4000)))
+    for run, (perf, lcp) in enumerate([(0.9, 2000), (0.7, 3000)], start=1):
+        (tmp_path / f"whitepaper-economy-{run}.json").write_text(json.dumps(_report(perf, lcp)))
+
+    result = subprocess.run([NODE, str(SCRIPT), "summarize", str(tmp_path)], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+    pages = {p["name"]: p for p in json.loads((tmp_path / "medians.json").read_text())["pages"]}
+    assert pages["whitepaper"]["runs"] == 1
+    assert pages["whitepaper"]["medians"]["performance"] == 60
+    assert pages["whitepaper-economy"]["runs"] == 2
+    assert pages["whitepaper-economy"]["medians"]["largest-contentful-paint"] == 2500
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 @pytest.mark.parametrize("base", ["http://noema.guru", "https://noema.guru/watch", "file:///etc/passwd"])
 def test_run_refuses_a_non_https_origin_without_failing(tmp_path: Path, base: str) -> None:
     out = tmp_path / "out"
@@ -129,6 +147,7 @@ def test_run_starts_clean_in_a_reused_folder(tmp_path: Path) -> None:
     for run in (1, 2, 3):
         (out / f"home-{run}.json").write_text(json.dumps(_report(0.1, 9000)))
     (out / "failures.json").write_text(json.dumps([{"page": "home", "run": 9, "reason": "old"}]))
+    (out / "whitepaper-economy-2.json").write_text(json.dumps(_report(0.1, 9000)))
     (out / "keep-me.txt").write_text("not the script's file")
     fake = tmp_path / "fake-lighthouse.cjs"
     fake.write_text(FAKE_LIGHTHOUSE)
@@ -148,4 +167,5 @@ def test_run_starts_clean_in_a_reused_folder(tmp_path: Path) -> None:
     assert home["medians"]["performance"] == 90
     assert medians["failures"] == []
     assert not (out / "home-2.json").exists()
+    assert not (out / "whitepaper-economy-2.json").exists()
     assert (out / "keep-me.txt").exists()
