@@ -59,13 +59,14 @@ jobs:
     - name: Install pinned official client for local boundary tests
       run: |
         set -euo pipefail
-        CLIENT_PIN=207d21149c6406024b2b7d3fafe0bbd666f18ae1
+        CLIENT_PIN=$(python3 -c "import json;print(json.load(open('spec-compat.json'))['client_ci_pin']['commit'])")
+        CLIENT_VERSION=$(python3 -c "import json;print(json.load(open('spec-compat.json'))['client_ci_pin']['version'])")
         git clone --quiet --filter=blob:none https://github.com/Zero-State-LLC/noema-client.git "$NOEMA_OFFICIAL_CLIENT_REPO"
         git -C "$NOEMA_OFFICIAL_CLIENT_REPO" checkout --quiet "$CLIENT_PIN"
         python -m venv "$NOEMA_OFFICIAL_CLIENT_REPO/.venv"
         "$NOEMA_OFFICIAL_CLIENT_REPO/.venv/bin/python" -m pip install -e "$NOEMA_OFFICIAL_CLIENT_REPO"
         "$NOEMA_OFFICIAL_CLIENT_REPO/.venv/bin/noema" --version
-        test "$("$NOEMA_OFFICIAL_CLIENT_REPO/.venv/bin/python" -c 'import noema_client; print(noema_client.__version__)')" = "0.3.3"
+        test "$("$NOEMA_OFFICIAL_CLIENT_REPO/.venv/bin/python" -c 'import noema_client; print(noema_client.__version__)')" = "$CLIENT_VERSION"
         test -x "$NOEMA_ESBUILD"
     # Only PostgreSQL still needs separately provisioned services. Keep its
     # existing skip reasons visible; client/Worker boundary tests now execute.

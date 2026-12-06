@@ -21,7 +21,7 @@ def official_device_credentials(tmp_path, monkeypatch):
         pytest.skip("set NOEMA_OFFICIAL_CLIENT_REPO (0.1.21 export) and NOEMA_ESBUILD")
     monkeypatch.syspath_prepend(str(Path(checkout) / "src"))
     from noema_client import __file__ as client_file, __version__
-    assert __version__ == "0.3.3"
+    assert __version__ == json.loads((Path(__file__).resolve().parents[1] / "spec-compat.json").read_text())["client_ci_pin"]["version"]
     assert Path(checkout).resolve() in Path(client_file).resolve().parents
     monkeypatch.delenv("NOEMA_TOKEN", raising=False)
     monkeypatch.delenv("NOEMA_ADMIN_TOKEN", raising=False)
