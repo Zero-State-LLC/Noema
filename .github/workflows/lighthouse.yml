@@ -1,0 +1,63 @@
+name: Lighthouse (records only)
+
+# Lighthouse mobile medians for Home, Manifesto, Connect, Study and Privacy on
+# noema.guru: 3 runs per page, medians saved as an artifact and in the job
+# summary (owner decision 22, 2026-12-05).
+#
+# This workflow records; it never gates. It is not a required check, the job
+# continues on error, and the script exits 0 when Lighthouse fails. Do not add
+# push or pull_request triggers, and do not make it required.
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: Origin to measure (https only)
+        required: false
+        default: https://noema.guru
+        type: string
+      runs:
+        description: Runs per page (1–9)
+        required: false
+        default: "3"
+        type: string
+  workflow_run:
+    workflows: ["Deploy Worker and open pin PR"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lighthouse
+  cancel-in-progress: false
+
+jobs:
+  lighthouse:
+    name: Lighthouse mobile medians
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: Let a fresh deploy settle
+        if: github.event_name == 'workflow_run'
+        run: sleep 60
+      - name: Run Lighthouse
+        env:
+          BASE_URL: ${{ inputs.base_url || 'https://noema.guru' }}
+          RUNS: ${{ inputs.runs || '3' }}
+        run: node scripts/lighthouse_medians.mjs run --base "$BASE_URL" --runs "$RUNS" --out lighthouse-out
+      - name: Save reports and medians
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: lighthouse-${{ github.run_id }}
+          path: lighthouse-out
+          retention-days: 90
+          if-no-files-found: warn
