@@ -87,3 +87,20 @@ medians, Worker `9a015692`):
 Home's weight fell from 216 KiB to 131 KiB: the median run loaded no hero photograph, so it rendered the portrait.
 A request that waits past 1.2 s for the world still gets the door; `fix/home-live-copy` addresses that.
 
+Production after the kept copy (#1120): the Lighthouse workflow after the deploy
+([run 47650863397](https://github.com/Zero-State-LLC/Noema/actions/runs/47650863397), GitHub runner, mobile, 3 runs,
+medians, Worker `83f0b85c`):
+
+| Page | Perf | A11y | BP | SEO | LCP | TBT | CLS | Weight |
+|---|---|---|---|---|---|---|---|---|
+| / | 98 | 100 | 100 | 92 | 2,122 ms | 0 ms | 0 | 131 KiB |
+| /manifesto | 98 | 100 | 100 | 92 | 2,026 ms | 0 ms | 0 | 112 KiB |
+| /connect | 98 | 100 | 100 | 92 | 2,037 ms | 0 ms | 0 | 125 KiB |
+| /study | 98 | 100 | 100 | 92 | 2,189 ms | 0 ms | 0.047 | 135 KiB |
+| /privacy | 99 | 100 | 100 | 92 | 1,876 ms | 0 ms | 0 | 109 KiB |
+
+Home requests from one client in San Jose after the deploy: 50 of 50 got the portrait (before: 3 of 10 got the door).
+47 were labelled "live" and 3 "stale". Home's server time (end of TLS to first byte) over 20 requests 2 s apart:
+median 94 ms, maximum 723 ms. The stale answers took 0.6–0.7 s: the copy was older than 15 s and the world had not
+answered within 600 ms.
+
