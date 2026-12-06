@@ -4,7 +4,7 @@ import worker from "../src/index";
 import { landingHtml } from "../src/landing";
 import { manifestoHtml } from "../src/manifesto";
 import { playCallbackHtml } from "../src/play-login-html";
-import { PUBLIC_SITEMAP_PATHS, publicCanonicalUrl, robotsTxt, sitemapXml } from "../src/seo";
+import { PUBLIC_DOC_PATHS, PUBLIC_SITEMAP_PATHS, publicCanonicalUrl, robotsTxt, sitemapXml } from "../src/seo";
 import { productShell } from "../src/shell";
 import { studyHtml } from "../src/study";
 import type { Env } from "../src/types";
@@ -397,7 +397,9 @@ describe("public SEO surfaces", () => {
     expect(xml).not.toContain("index.html");
     expect(xml).not.toContain("/memo");
     expect(xml).toContain("<loc>https://noema.guru/privacy</loc>");
-    expect(xml.match(/<loc>/g)).toHaveLength(PUBLIC_SITEMAP_PATHS.length + 1);
+    expect(xml).toContain("<loc>https://noema.guru/whitepaper</loc>");
+    expect(xml).toContain("<loc>https://noema.guru/whitepaper/economy</loc>");
+    expect(xml.match(/<loc>/g)).toHaveLength(PUBLIC_SITEMAP_PATHS.length + 1 + PUBLIC_DOC_PATHS.length);
   });
 
   it("robots allows crawlers, points at the apex sitemap, and hides operator/auth paths", () => {

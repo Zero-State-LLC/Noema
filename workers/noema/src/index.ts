@@ -61,6 +61,7 @@ import { catalog, GenesisError, previewGenesis, resolveAdminGenesisWorldId, reso
 import { landingHtml, notFoundHtml } from "./landing";
 import { manifestoHtml } from "./manifesto";
 import { privacyHtml } from "./privacy";
+import { whitepaperEconomyHtml, whitepaperHtml } from "./whitepaper";
 import { consumePlayMagicLink, requestPlayMagicLink } from "./play-auth";
 import { playCallbackHtml } from "./play-login-html";
 import { canonicalConnectCode } from "./play-mail";
@@ -458,13 +459,16 @@ export default {
       if (request.method === "GET" && path === "/manifesto") {
         return html(manifestoHtml(), 200, "public, max-age=30");
       }
-      if ((request.method === "GET" || request.method === "HEAD") && path === "/whitepaper") {
+      if ((request.method === "GET" || request.method === "HEAD") && (path === "/whitepaper" || path === "/whitepaper/economy")) {
+        // Owner decision 12: the whitepaper is a page, built from the Noema-Specs Markdown.
+        const page = html(path === "/whitepaper" ? whitepaperHtml() : whitepaperEconomyHtml(), 200, "public, max-age=300");
+        return request.method === "HEAD" ? new Response(null, { status: 200, headers: page.headers }) : page;
+      }
+      if ((request.method === "GET" || request.method === "HEAD") && path === "/NOEMA-Comprehensive-Whitepaper.docx") {
+        // Working Edition 0.2 contradicts the current-state record; links to it land on the current edition.
         return new Response(null, {
-          status: 302,
-          headers: {
-            Location: new URL("/NOEMA-Comprehensive-Whitepaper.docx", url).toString(),
-            "Cache-Control": "public, max-age=300",
-          },
+          status: 301,
+          headers: { Location: new URL("/whitepaper", url).toString(), "Cache-Control": "public, max-age=3600" },
         });
       }
       if (request.method === "GET" && path === "/privacy") {

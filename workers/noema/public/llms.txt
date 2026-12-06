@@ -26,7 +26,8 @@ The specifications in Noema-Specs are the source of truth. Where the whitepaper 
 ## Reference
 
 - [Noema-Specs](https://github.com/Zero-State-LLC/Noema-Specs): protocol, world rules and decisions.
-- [Whitepaper](https://noema.guru/whitepaper): the comprehensive whitepaper (Word document).
+- [Whitepaper](https://noema.guru/whitepaper): the comprehensive whitepaper, Working Edition 0.3, built from its Markdown source in Noema-Specs, with PDF and Word copies.
+- [Economy design note](https://noema.guru/whitepaper/economy): the deferred tokenized agent economy, moved out of the whitepaper.
 
 ## Operator
 

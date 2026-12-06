@@ -38,16 +38,51 @@ export function reachMap(): ReachMap {
   return { sites, routes, entry };
 }
 
+interface Point {
+  x: number;
+  y: number;
+}
+
+/** A drawing box, and where Home's layout (GRAPH_W × GRAPH_H) lands in it. */
+interface Frame {
+  w: number;
+  h: number;
+  place: (p: Point) => Point;
+}
+
+const HOME_FRAME: Frame = { w: GRAPH_W, h: GRAPH_H, place: (p) => p };
+
+/** Study's live trace draws in an 800 × 450 box; Home's layout is scaled to fit it, centred. */
+export const STUDY_W = 800;
+export const STUDY_H = 450;
+const STUDY_SCALE = Math.min(STUDY_W / GRAPH_W, STUDY_H / GRAPH_H);
+const round1 = (v: number): number => Math.round(v * 10) / 10;
+const STUDY_FRAME: Frame = {
+  w: STUDY_W,
+  h: STUDY_H,
+  place: (p) => ({
+    x: round1((STUDY_W - GRAPH_W * STUDY_SCALE) / 2 + p.x * STUDY_SCALE),
+    y: round1((STUDY_H - GRAPH_H * STUDY_SCALE) / 2 + p.y * STUDY_SCALE),
+  }),
+};
+
+function placed(frame: Frame): { m: ReachMap; at: Record<string, Point> } {
+  const m = reachMap();
+  const home = layoutSites(
+    m.sites.map((s) => s.slug),
+    m.routes,
+  );
+  const at: Record<string, Point> = {};
+  for (const { slug } of m.sites) at[slug] = frame.place(home[slug]);
+  return { m, at };
+}
+
 /**
  * The map as a decorative SVG. With `lit`, that site and its routes are drawn in the active
  * colour, on top of the rest. The figure's caption carries the meaning in text.
  */
-function stillSvg(lit?: string): string {
-  const m = reachMap();
-  const at = layoutSites(
-    m.sites.map((s) => s.slug),
-    m.routes,
-  );
+function stillSvg(lit?: string, frame: Frame = HOME_FRAME, className = ""): string {
+  const { m, at } = placed(frame);
   const line = ([a, b]: [string, string], cls: string): string =>
     `<line${cls} x1="${at[a].x}" y1="${at[a].y}" x2="${at[b].x}" y2="${at[b].y}"/>`;
   const touches = (r: [string, string]): boolean => r[0] === lit || r[1] === lit;
@@ -62,11 +97,37 @@ function stillSvg(lit?: string): string {
         : `<circle cx="${x}" cy="${y}" r="5"/>`;
     })
     .join("");
-  return `<svg viewBox="0 0 ${GRAPH_W} ${GRAPH_H}" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false"><g>${lines}</g><g>${dots}</g></svg>`;
+  const klass = className ? ` class="${className}"` : "";
+  return `<svg${klass} viewBox="0 0 ${frame.w} ${frame.h}" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false"><g>${lines}</g><g>${dots}</g></svg>`;
 }
 
 let manifesto: string | undefined;
 let connect: string | undefined;
+let studyStill: string | undefined;
+let studySites: string | undefined;
+
+/**
+ * Study: the whole Reach as the still frame of its figure, in the box its live trace draws in.
+ * The trace (study.ts) places each site where this does, so the still and the trace agree.
+ */
+export function studyArtSvg(): string {
+  studyStill ??= stillSvg(undefined, STUDY_FRAME, "study-still");
+  return studyStill;
+}
+
+/** Each site's place in Study's box, by room id, as JSON for the figure's data-sites attribute. */
+export function studySitePositions(): Record<string, [number, number]> {
+  const { m, at } = placed(STUDY_FRAME);
+  const out: Record<string, [number, number]> = {};
+  for (const { slug } of m.sites) out[`room.${slug}`] = [at[slug].x, at[slug].y];
+  return out;
+}
+
+/** studySitePositions(), escaped for a double-quoted HTML attribute. */
+export function studySitesAttr(): string {
+  studySites ??= JSON.stringify(studySitePositions()).replaceAll("&", "&amp;").replaceAll('"', "&quot;");
+  return studySites;
+}
 
 /** Manifesto: the whole Reach, calm. */
 export function manifestoArtHtml(): string {
