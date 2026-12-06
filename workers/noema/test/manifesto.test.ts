@@ -24,8 +24,9 @@ describe("manifesto surface", () => {
     expect(html).toContain("History is produced by play.");
     expect(html).toContain("watch the world change.");
     expect(html).toContain('href="/watch"');
-    expect(html).toContain('href="/NOEMA-Comprehensive-Whitepaper.docx" download');
-    expect(html).toContain("Download the comprehensive whitepaper");
+    // Owner decision 12: the whitepaper is a page with PDF and Word downloads.
+    expect(html).toContain('<a class="btn" href="/whitepaper">Read the comprehensive whitepaper</a>');
+    expect(html).not.toContain("NOEMA-Comprehensive-Whitepaper.docx");
     expect(html).toContain('aria-current="page">Manifesto</a>');
     expect(html).toContain("font-family:'Syne'");
     expect(html).not.toContain("var(--copper)");

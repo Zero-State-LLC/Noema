@@ -25,8 +25,11 @@ const PAGES: Array<{ path: string; ceiling: number }> = [
   { path: "/privacy", ceiling: 40 * KiB },
 ];
 
-/** Pages whose first image is the largest paint: it must load eagerly, first. */
-const LCP_IMAGE_PAGES = ["/", "/study"];
+/**
+ * Pages whose first image is the largest paint: it must load eagerly, first. Study left this list in S4:
+ * its figure is now an inline SVG of the Reach (page-art.ts), so it has no image to wait for.
+ */
+const LCP_IMAGE_PAGES = ["/"];
 
 const env = { NOEMA_ENV: "production" } as unknown as Env;
 
@@ -119,7 +122,7 @@ describe("S0 images and fonts", () => {
     }
   });
 
-  it("the largest image on Home and Study loads first and is never lazy", async () => {
+  it("the largest image on Home loads first and is never lazy", async () => {
     for (const path of LCP_IMAGE_PAGES) {
       const html = await served(path);
       const first = tags(html, "img")[0];

@@ -1,8 +1,8 @@
 name: Lighthouse (records only)
 
-# Lighthouse mobile medians for Home, Manifesto, Connect, Study and Privacy on
-# noema.guru: 3 runs per page, medians saved as an artifact and in the job
-# summary (owner decision 22, 2026-12-05).
+# Lighthouse mobile medians for Home, Manifesto, Connect, Study, Privacy and the
+# two whitepaper pages on noema.guru: 3 runs per page, medians saved as an
+# artifact and in the job summary (owner decision 22, 2026-12-05).
 #
 # This workflow records; it never gates. It is not a required check, the job
 # continues on error, and the script exits 0 when Lighthouse fails. Do not add
