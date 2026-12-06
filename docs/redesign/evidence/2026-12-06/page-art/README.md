@@ -27,4 +27,5 @@ both pages at 375 and 1440 px.
 | Low noise | Hidden | Hidden |
 | Raw HTML | 51,397 B (ceiling 56 KiB) | 63,287 B (ceiling 68 KiB) |
 
-No console errors, no sideways overflow and no animation on either page.
+No console errors, no sideways overflow and no animation on either page. Lighthouse after the deploy:
+[2026-12-05 evidence](../../2026-12-05/README.md), run 47695418640.
