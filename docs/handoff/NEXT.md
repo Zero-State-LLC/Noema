@@ -1,3 +1,22 @@
+# NEXT: combined owner review of Study (#1116) and whitepaper 0.3 (#1118): approved — 2026-12-06
+
+**Verdict: the owner accepted all six recommendations below on 2026-12-06.** Both PRs leave draft, merge once their required checks are green, and deploy once; Study's route-graph art follows as its own slice.
+
+Decision 20: one owner review covers both, then one deploy publishes both. Both drafts are rebased on main `8a9bcdb8` and pass their checks: Study 14 test files (414 tests) and whitepaper 8 files (163 tests); typecheck clean; ADR-014 guard 0 findings. Noema-Specs `main` is still `1a827d6`, the commit both were built from.
+
+- **What to read.**
+  - Study: [full-page screenshots](../redesign/evidence/2026-12-06/study/README.md) at 390 and 1440 px. Browser axe with contrast: 0 violations at both widths; no overflow; no console errors.
+  - Whitepaper 0.3: the PDF in #1118 (`workers/noema/public/NOEMA-Whitepaper-0.3.pdf`, 38 pages), or the Markdown at Noema-Specs `1a827d6` (`docs/whitepaper/NOEMA-WHITEPAPER.md`). Its "About this edition" lists what changed from 0.2.
+- **Questions for the owner**, each with the recommended answer:
+  1. Publish the Study copy as written, including "Hosted STUDY is BLOCKED", "Completed gates in this campaign: none", the ADR-014 finding that parts of the old Python research spine were mocked, and the existing footer address as the research contact. *Recommended: yes.*
+  2. Publish whitepaper 0.3 at `/whitepaper`, the economy note at `/whitepaper/economy`, and the PDF and Word copies. *Recommended: yes.*
+  3. Store the paper's text as JSON data (`src/whitepaper-source.json`) rather than a TypeScript string, so the ADR-014 guard keeps its full scope over code while the paper keeps naming the retired `_role_proxy` scores. *Recommended: yes.*
+  4. Remove the 0.2 Word file and redirect its URL (301) to `/whitepaper`. *Recommended: yes.*
+  5. Add Study's route-graph art (S4) as a small slice after this deploy, so the reviewed page does not change under review. *Recommended: yes.*
+  6. If 1–4 are yes: take both out of draft, merge each once its required checks are green, and deploy once. *Recommended: yes.*
+
+---
+
 # NEXT: page art live on Manifesto and Connect — 2026-12-06
 
 #1123 (`cf9a23ed`) was deployed with the owner's OK by run 47695162282 as Worker `d1536731-cda8-437f-9504-3b78702f6e76` at 2026-12-06T20:05:08Z. `/ready` reports ACTIVE/HEALTHY. Pin #1124 (`d222e34c`). Rollback target: Worker `83f0b85c-18ca-48d3-ad2f-5c3bd354f06b`.
