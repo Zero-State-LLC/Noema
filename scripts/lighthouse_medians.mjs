@@ -16,13 +16,16 @@ import { pathToFileURL } from "node:url";
 
 export const LIGHTHOUSE_VERSION = "12.8.2";
 
-// WATCH is out of scope for the site upgrade, so it is not measured here.
+// WATCH is out of scope for the site upgrade, so it is not measured here. The whitepaper pages
+// joined on 2026-12-06, when they went live, so the S8 review has their numbers too.
 export const PAGES = [
   ["home", "/"],
   ["manifesto", "/manifesto"],
   ["connect", "/connect"],
   ["study", "/study"],
   ["privacy", "/privacy"],
+  ["whitepaper", "/whitepaper"],
+  ["whitepaper-economy", "/whitepaper/economy"],
 ];
 
 const CATEGORIES = ["performance", "accessibility", "best-practices", "seo"];
@@ -58,7 +61,9 @@ export function extract(report) {
   return row;
 }
 
-const REPORT_FILE = /^[a-z]+-\d+\.json$/;
+// <page>-<run>.json, where a page name may itself hold hyphens (whitepaper-economy).
+const REPORT_FILE = /^[a-z]+(?:-[a-z]+)*-\d+\.json$/;
+const isReportOf = (name, f) => REPORT_FILE.test(f) && f.slice(0, f.lastIndexOf("-")) === name;
 const OWNED_FILES = ["failures.json", "medians.json", "medians.md"];
 
 // Each `run` starts clean, so a reused folder never mixes in reports from an earlier
@@ -77,7 +82,7 @@ export function summarize(dir) {
   const pages = [];
   for (const [name, path] of PAGES) {
     const rows = files
-      .filter((f) => f.startsWith(`${name}-`))
+      .filter((f) => isReportOf(name, f))
       .sort()
       .map((f) => {
         try {
