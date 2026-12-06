@@ -381,7 +381,8 @@ export function layoutSites(slugs: string[], routes: Array<[string, string]>): R
 }
 
 /**
- * Where each resident's label sits: stacked away from the centre beyond the site's name.
+ * Where each resident's label sits: stacked away from the centre beyond the site's name, with
+ * room for the hero's 20-unit site names and 15-unit resident lines.
  * Self-contained, because the Home script reuses it to move a resident who changes site.
  */
 export function residentLabelPoints(
@@ -395,7 +396,7 @@ export function residentLabelPoints(
     if (!g) continue;
     const k = stack[r.site] || 0;
     stack[r.site] = k + 1;
-    out[r.name] = g[2] < 0 ? [g[0], g[1] - 38 - k * 17] : [g[0], g[1] + 44 + k * 17];
+    out[r.name] = g[2] < 0 ? [g[0], g[1] - 42 - k * 19] : [g[0], g[1] + 48 + k * 19];
   }
   return out;
 }
@@ -418,11 +419,10 @@ function anchor(x: number): string {
 }
 
 /**
- * The route graph as inline SVG. `linked` is the portrait's copy: sites link to WATCH and
- * residents carry labels. The hero copy is the world still: decorative and hidden from
- * assistive technology, like the photograph it replaces.
+ * The route graph as inline SVG: Home's first screen (owner decision after S8 round 2). Sites
+ * link to WATCH and carry their names, so a phone that hides the drawn names still reads them.
  */
-export function routeGraphSvg(p: Portrait, mode: "still" | "linked"): string {
+export function routeGraphSvg(p: Portrait): string {
   const geom = siteGeom(p);
   const lines = p.routes
     .map(([a, b]) => `<line x1="${geom[a][0]}" y1="${geom[a][1]}" x2="${geom[b][0]}" y2="${geom[b][1]}"/>`)
@@ -433,25 +433,18 @@ export function routeGraphSvg(p: Portrait, mode: "still" | "linked"): string {
       const [x, y, dir] = geom[s.slug];
       const cls = `rg-site${s.active ? " is-active" : ""}${here.has(s.slug) ? " is-held" : ""}`;
       const dot = `<circle cx="${x}" cy="${y}" r="${s.active ? 7 : 5}"/>`;
-      if (mode === "still") return `<g class="${cls}">${dot}</g>`;
       const label = `<text x="${x}" y="${dir < 0 ? y - 16 : y + 26}" text-anchor="${anchor(x)}">${esc(s.name)}</text>`;
-      return `<a class="${cls}" href="/watch?place=${s.slug}" data-site="${s.slug}">${dot}${label}</a>`;
+      return `<a class="${cls}" href="/watch?place=${s.slug}" data-site="${s.slug}" aria-label="${esc(s.name)}">${dot}${label}</a>`;
     })
     .join("");
   const labels = residentLabelPoints(geom, p.residents);
   const residents = p.residents
     .map((r) => {
       const [x, y] = labels[r.name];
-      return mode === "linked"
-        ? `<text class="rg-res" data-res="${esc(r.name)}" x="${x}" y="${y}" text-anchor="${anchor(x)}">${esc(r.name)}</text>`
-        : "";
+      return `<text class="rg-res" data-res="${esc(r.name)}" x="${x}" y="${y}" text-anchor="${anchor(x)}">${esc(r.name)}</text>`;
     })
     .join("");
-  const attrs =
-    mode === "linked"
-      ? `class="route-graph" id="reach-graph" role="group" aria-labelledby="reach-graph-cap" data-geom='${JSON.stringify(geom)}'`
-      : `class="route-graph route-still" aria-hidden="true" focusable="false"`;
-  return `<svg ${attrs} viewBox="0 0 ${GRAPH_W} ${GRAPH_H}" preserveAspectRatio="xMidYMid meet"><g class="rg-routes">${lines}</g><g class="rg-sites">${nodes}</g>${residents ? `<g class="rg-residents" aria-hidden="true">${residents}</g>` : ""}</svg>`;
+  return `<svg class="route-graph" id="reach-graph" role="group" aria-labelledby="reach-graph-cap" data-geom='${JSON.stringify(geom)}' viewBox="0 0 ${GRAPH_W} ${GRAPH_H}" preserveAspectRatio="xMidYMid meet"><g class="rg-routes">${lines}</g><g class="rg-sites">${nodes}</g>${residents ? `<g class="rg-residents" aria-hidden="true">${residents}</g>` : ""}</svg>`;
 }
 
 function fmt(n: number | null): string {
@@ -474,8 +467,8 @@ export function portraitStatusView(status: string, live: boolean): { tag: string
   return { tag: live ? "live" : "stale", tone: "", band: "" };
 }
 
-/** The portrait below the door. Sections with nothing to show are left out entirely. */
-export function portraitSectionHtml(p: Portrait): string {
+/** The map in Home's first screen: its time, a pause or incident band, and the route graph. */
+export function portraitMapHtml(p: Portrait): string {
   const view = portraitStatusView(p.status, p.live);
   const time =
     p.cycle === null
@@ -484,6 +477,25 @@ export function portraitSectionHtml(p: Portrait): string {
           p.sequence === null ? "" : `<span>Sequence <b id="pt-seq">${fmt(p.sequence)}</b></span>`
         }<span class="tag${p.live ? " ok" : ""}" id="pt-fresh">${view.tag}</span></p>`;
   const band = view.band ? `<p class="portrait-band" data-tone="${view.tone}" role="status">${view.band}</p>` : "";
+  const where = p.residents.length
+    ? ` Residents are at ${[...new Set(p.residents.map((r) => r.siteName))].join(", ")}.`
+    : "";
+  return `
+      <div class="hero-map" data-seq="${p.sequence ?? 0}">
+        <div class="portrait-head">
+          <h2 id="portrait-title">The Reach now</h2>
+          ${time}
+        </div>
+        ${band}
+        <figure class="portrait-graph">
+          <div class="rg-frame">${routeGraphSvg(p)}</div>
+          <figcaption id="reach-graph-cap">${p.sites.length} sites joined by ${p.routes.length} routes.${esc(where)} Open a site to watch it.</figcaption>
+        </figure>
+      </div>`;
+}
+
+/** Below the first screen: who and what the record names. Lists with nothing to show are left out. */
+export function portraitListsHtml(p: Portrait): string {
   const residents = p.residents.length
     ? `<section class="portrait-part" aria-labelledby="res-title"><h3 id="res-title">Residents operated by Zero State</h3><ul class="portrait-list residents">${p.residents
         .map(
@@ -506,20 +518,9 @@ export function portraitSectionHtml(p: Portrait): string {
         )
         .join("")}</ul></section>`
     : "";
-  const where = p.residents.length
-    ? ` Residents are at ${[...new Set(p.residents.map((r) => r.siteName))].join(", ")}.`
-    : "";
   return `
-  <section class="portrait" aria-labelledby="portrait-title" data-seq="${p.sequence ?? 0}">
-    <div class="portrait-head">
-      <h2 id="portrait-title">The Reach now</h2>
-      ${time}
-    </div>
-    ${band}
-    <figure class="portrait-graph">
-      <div class="rg-frame">${routeGraphSvg(p, "linked")}</div>
-      <figcaption id="reach-graph-cap">${p.sites.length} sites joined by ${p.routes.length} routes.${esc(where)} Open a site to watch it.</figcaption>
-    </figure>
+  <section class="portrait" aria-labelledby="portrait-lists-title">
+    <div class="portrait-head"><h2 id="portrait-lists-title">Residents, sites and organisations</h2></div>
     <div class="portrait-cols">${residents}${sites}${orgs}</div>
   </section>`;
 }
@@ -538,7 +539,39 @@ export const PORTRAIT_CSS = `
 .route-graph a.rg-site:focus-visible circle{stroke:var(--color-state-active);stroke-width:4}
 .route-graph .rg-site.is-signal circle{animation:rg-signal 1.6s var(--ease) 1 both}
 @keyframes rg-signal{0%{r:7}18%{r:13;stroke:var(--color-state-active);stroke-width:3}100%{r:7}}
-.hero-art .route-still{position:absolute;inset:5.5rem var(--pad) auto auto;width:min(60rem,58vw);height:auto;opacity:.6}
+/* The map is Home's first screen (owner decision after S8 round 2): words left, map right, the
+ * Now card under the words. Stacked where the map would be too narrow for its names. */
+.hero-graph{min-height:0;justify-content:flex-start}
+.hero-graph::after{display:none}
+.hero-graph .hero-copy::before{display:none}
+.hero-graph .hero-copy{grid-template-columns:minmax(0,28rem) minmax(0,1fr);grid-template-areas:"main map" "now map";gap:2.5rem 3.5rem;align-items:start;padding:7.5rem 0 4.5rem}
+.hero-graph .hero-lines{font-size:clamp(2.5rem,1.2rem + 2.6vw,3.25rem)}
+.hero-graph .hero-cta{margin:0 0 1.25rem}
+.hero-graph .hero-quiet{margin:0}
+.hero-graph .home-now-card{align-self:start}
+.hero-map{grid-area:map;min-width:0;align-self:center}
+.hero-map .portrait-head{margin:0 0 .75rem}
+.hero-map .portrait-head h2{color:var(--ink);font:600 .75rem/1rem var(--font-display);letter-spacing:.24em;text-transform:uppercase}
+.hero-map .portrait-graph{margin:0}
+.hero-map .route-graph text{font-size:20px}
+.hero-map .route-graph .rg-res{font-size:15.5px}
+.home-entry{width:min(80rem,calc(100% - 2*var(--pad)));margin:0 auto;padding:3.5rem 0 7rem;border-top:1px solid var(--line)}
+.home-entry h2{margin:0 0 1.25rem;font:600 clamp(1.25rem,1rem + .8vw,1.5rem)/1.2 var(--font-display);letter-spacing:-.01em}
+@media(max-width:1279px){.hero-graph .hero-copy{grid-template-columns:minmax(0,1fr) minmax(18rem,23rem);grid-template-areas:"main now" "map map";gap:2.5rem 4rem;align-items:end}
+  .hero-map{margin-top:1rem}
+  .hero-map .route-graph text{font-size:16px}
+  .hero-map .route-graph .rg-res{font-size:13px}
+}
+@media(max-width:960px){.hero-graph .hero-copy{grid-template-columns:minmax(0,1fr);grid-template-areas:"main" "map" "now";gap:2rem;padding:6.25rem 0 3rem}
+  .hero-graph .home-now-card{margin:0}
+  .hero-map .route-graph text{font-size:19px}
+  .hero-map .route-graph .rg-res{font-size:14px}
+}
+@media(max-width:760px){
+  .hero-graph .hero-copy{padding:2rem 0 2.5rem}
+  .hero-map .route-graph text{font-size:22px}
+  .hero-map .rg-residents{display:none}
+}
 .portrait{width:min(80rem,calc(100% - 2*var(--pad)));margin:0 auto;padding:4.5rem 0 5rem;border-top:1px solid var(--line)}
 .portrait-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:.75rem 2rem;margin:0 0 1.5rem}
 .portrait-head h2{margin:0;font:600 clamp(1.75rem,1.2rem + 1.6vw,2.5rem)/1.1 var(--font-display);letter-spacing:-.02em}
@@ -561,15 +594,14 @@ export const PORTRAIT_CSS = `
 .portrait-list li.is-signal{animation:now-signal 1.6s var(--ease) 1 both;border-top-color:var(--color-state-active)}
 body.is-low-noise .route-graph .rg-site.is-signal circle,body.is-low-noise .portrait-list li.is-signal{animation:none}
 @media(max-width:760px){
-  .hero-art .route-still{display:none}
   .portrait{padding:3rem 0 3.5rem}
-  .route-graph text{font-size:19px}
-  .route-graph .rg-res{font-size:16px}
+  .home-entry{padding:2.5rem 0 3rem}
 }
-@media(max-width:640px){
-  /* Too narrow for readable names: the graph keeps its size and scrolls sideways, hub first. */
-  .rg-frame{overflow-x:auto;overscroll-behavior-x:contain;margin:0 calc(-1*var(--pad));padding:0 var(--pad)}
-  .rg-frame .route-graph{width:46rem;max-width:none}
+/* Too narrow for readable names: the whole Reach fits the width, and the names are in the
+ * Sites list below, as on Study. Each site link keeps its name for assistive technology. */
+@media(max-width:600px){.route-graph text{display:none}
+  .route-graph .rg-site circle{r:12}
+  .route-graph .rg-site.is-active circle{r:15}
 }
 @media(prefers-reduced-motion:reduce){
   .route-graph .rg-res{transition:none}

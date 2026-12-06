@@ -18,7 +18,8 @@ import {
   SLUG,
   layoutSites,
   portraitFromLive,
-  portraitSectionHtml,
+  portraitListsHtml,
+  portraitMapHtml,
   portraitTick,
   residentLabelPoints,
   routeGraphSvg,
@@ -105,7 +106,7 @@ describe("portraitFromLive", () => {
     d.world_status = "PAUSED";
     const paused = portraitFromLive(d)!;
     expect(paused).toMatchObject({ live: false, status: "paused" });
-    expect(portraitSectionHtml(paused)).toContain("The Reach is paused. This is the last public record.");
+    expect(portraitMapHtml(paused)).toContain("The Reach is paused. This is the last public record.");
   });
 
   it("lists only residents operated by Zero State: a live Player is never one and takes no place", () => {
@@ -119,7 +120,8 @@ describe("portraitFromLive", () => {
     expect(expected.length).toBeGreaterThan(0);
     expect(portraitFromLive(d)!.residents.map((r) => r.name)).toEqual(expected);
     expect(portraitTick(d).residents.map((r) => r.name).sort()).toEqual([...expected].sort());
-    expect(portraitSectionHtml(portraitFromLive(d)!)).not.toContain("Visitor-");
+    const withVisitor = portraitFromLive(d)!;
+    expect(portraitMapHtml(withVisitor) + portraitListsHtml(withVisitor)).not.toContain("Visitor-");
   });
 
   it("hides an organisation whose charter fails the first-read rules", () => {
@@ -178,7 +180,7 @@ describe("route graph", () => {
   });
 
   it("links every site to WATCH by its place slug and labels residents", () => {
-    const svg = routeGraphSvg(p, "linked");
+    const svg = routeGraphSvg(p);
     const hrefs = [...svg.matchAll(/<a class="rg-site[^"]*" href="([^"]+)"/g)].map((m) => m[1]);
     expect(hrefs).toEqual(p.sites.map((s) => `/watch?place=${s.slug}`));
     expect(svg).toContain('role="group" aria-labelledby="reach-graph-cap"');
@@ -187,42 +189,84 @@ describe("route graph", () => {
     expect((svg.match(/<line /g) ?? []).length).toBe(p.routes.length);
   });
 
-  it("draws the hero still as a decorative picture: hidden, no links, no words", () => {
-    const svg = routeGraphSvg(p, "still");
-    expect(svg).toContain('aria-hidden="true"');
-    expect(svg).not.toMatch(/<a\b|<text\b|data-geom/);
-    expect((svg.match(/<circle /g) ?? []).length).toBe(p.sites.length);
+  it("keeps stacked resident names clear of each other and of their site's name at the hero's sizes (S8 round 2)", () => {
+    // The hero draws site names at 20 units and residents at 15: lines 1.25 apart, and the first
+    // resident clear of the site's name above (baseline y - 16) or below (baseline y + 26).
+    const geom = { up: [500, 100, -1] as [number, number, number], down: [500, 400, 1] as [number, number, number] };
+    const crowd = ["A", "B", "C", "D"].flatMap((n) => [{ name: `${n}-up`, site: "up" }, { name: `${n}-down`, site: "down" }]);
+    const pts = residentLabelPoints(geom, crowd);
+    const ys = (site: string) => crowd.filter((r) => r.site === site).map((r) => pts[r.name][1]);
+    const up = ys("up");
+    const down = ys("down");
+    for (let i = 1; i < up.length; i++) expect(up[i - 1] - up[i]).toBeGreaterThanOrEqual(19);
+    for (let i = 1; i < down.length; i++) expect(down[i] - down[i - 1]).toBeGreaterThanOrEqual(19);
+    expect(100 - 16 - up[0]).toBeGreaterThanOrEqual(26);
+    expect(down[0] - (400 + 26)).toBeGreaterThanOrEqual(22);
+  });
+
+  it("names every site link, so a phone that hides the drawn names still reads them (S8 round 2)", () => {
+    const svg = routeGraphSvg(p);
+    const named = [...svg.matchAll(/<a class="rg-site[^"]*" href="[^"]+" data-site="[^"]+" aria-label="([^"]+)"/g)].map((m) => m[1]);
+    expect(named).toEqual(p.sites.map((s) => s.name));
   });
 });
 
 describe("Home with the portrait", () => {
   const html = landingHtml(live());
 
-  it("keeps the door and adds the portrait below it", () => {
+  it("puts the labelled live map in the first screen, beside the words (S8 round 2)", () => {
+    // Owner decision after S8 round 2: "The Reach now" is the hero. It replaces the faint
+    // constellation behind the headline, and the email field moves below the first screen.
     const dom = new JSDOM(html);
     const d: any = dom.window.document;
     expect(d.querySelectorAll("h1")).toHaveLength(1);
-    expect(d.querySelector(".hero-art svg.route-still")).not.toBeNull();
-    expect(d.querySelector(".hero-art picture, .hero-art img")).toBeNull();
-    const section = d.querySelector("section.portrait")!;
-    expect(section.querySelector("h2")!.textContent).toBe("The Reach now");
-    expect([...section.querySelectorAll("h3")].map((h: any) => h.textContent)).toEqual([
+    const hero = d.querySelector("article.hero.hero-graph")!;
+    expect(hero.querySelector(".hero-art, svg.route-still, picture, img")).toBeNull();
+    const map = hero.querySelector(".hero-map")!;
+    expect(map.getAttribute("data-seq")).toBe(String(portraitFromLive(live())!.sequence));
+    expect(map.querySelector("h2")!.textContent).toBe("The Reach now");
+    expect(map.querySelector("#portrait-time #pt-fresh")!.textContent).toBe("live");
+    expect(map.querySelector("figure.portrait-graph svg#reach-graph")).not.toBeNull();
+    expect(map.querySelector("#reach-graph-cap")!.textContent).toBe(
+      "10 sites joined by 12 routes. Residents are at Storage District, Civic Exchange, Archive. Open a site to watch it.",
+    );
+    expect(d.querySelectorAll("svg.route-graph")).toHaveLength(1);
+    expect(hero.querySelector(".hero-gate, #play-login-form")).toBeNull();
+    // Below the first screen: the lists, then the email field.
+    const lists = d.querySelector("section.portrait")!;
+    expect(lists.querySelector("h2")!.textContent).toBe("Residents, sites and organisations");
+    expect([...lists.querySelectorAll("h3")].map((h: any) => h.textContent)).toEqual([
       "Residents operated by Zero State",
       "Sites",
       "Organisations",
     ]);
-    expect(section.querySelectorAll("li[data-res]")).toHaveLength(6);
-    expect(section.querySelector("#reach-graph-cap")!.textContent).toBe(
-      "10 sites joined by 12 routes. Residents are at Storage District, Civic Exchange, Archive. Open a site to watch it.",
+    expect(lists.querySelectorAll("li[data-res]")).toHaveLength(6);
+    const entry = d.querySelector("section.home-entry")!;
+    expect(entry.querySelector("h2")!.textContent).toBe("Sign in to watch");
+    expect(entry.querySelector("#play-login-form")).not.toBeNull();
+    // Reading order: the words, the map, the Now card, the lists, the email field (decision 2:
+    // the Now card stays ahead of the email field).
+    const order = [...d.querySelectorAll(".hero-main, .hero-map, #home-now-card, section.portrait, section.home-entry")].map(
+      (el: any) => el.id || el.className.split(" ")[0],
     );
-    // The Now card stays ahead of the email field in reading order (decision 2).
-    const order = [...d.querySelectorAll(".hero-main, #home-now-card, .hero-entry")].map((el: any) => el.className.split(" ")[0] || el.id);
-    expect(order).toEqual(["hero-main", "home-now-card", "hero-entry"]);
+    expect(order).toEqual(["hero-main", "hero-map", "home-now-card", "portrait", "home-entry"]);
     dom.window.close();
   });
 
+  it("fits the map to a phone instead of scrolling it sideways (S8 round 2)", () => {
+    // The owner's call: the whole Reach in the phone's width, names left to the list below,
+    // as Study's figure does. All three round-2 reviewers read the sideways frame as clipped.
+    expect(html).not.toContain("overflow-x:auto;overscroll-behavior-x:contain");
+    expect(html).not.toMatch(/\.rg-frame \.route-graph\{width:46rem/);
+    expect(html).toContain("@media(max-width:600px){.route-graph text{display:none}");
+    // Side by side only where the map keeps its names readable; stacked below that.
+    expect(html).toContain('.hero-graph .hero-copy{grid-template-columns:minmax(0,28rem) minmax(0,1fr);grid-template-areas:"main map" "now map"');
+    expect(html).toContain("@media(max-width:1279px){.hero-graph .hero-copy{grid-template-columns:minmax(0,1fr) minmax(18rem,23rem);grid-template-areas:\"main now\" \"map map\"");
+    expect(html).toContain("@media(max-width:960px){.hero-graph .hero-copy{grid-template-columns:minmax(0,1fr);grid-template-areas:\"main\" \"map\" \"now\"");
+  });
+
   it("calls residents residents, never Players, and shows no machine words", () => {
-    const portrait = html.slice(html.indexOf('<section class="portrait"'), html.indexOf("<script>", html.indexOf('<section class="portrait"')));
+    const portrait = html.slice(html.indexOf('<article class="hero'), html.indexOf("<script>", html.indexOf('<article class="hero')));
     const words = textOf(portrait);
     expect(words).not.toMatch(/\bplayers?\b/i);
     expect(words).not.toMatch(FIRST_READ_BAN);
@@ -240,7 +284,8 @@ describe("Home with the portrait", () => {
     for (const record of [undefined, null, {}, { rooms: "x" }]) {
       const door = landingHtml(record);
       expect(door).not.toContain('class="portrait"');
-      expect(door).not.toContain("route-still");
+      expect(door).not.toContain('class="route-graph');
+      expect(door).toContain('class="hero-gate"');
       expect(door).toContain("hero-table");
       expect(door).toContain("function applyPortrait() {}");
       expect(door).not.toMatch(/<h[23][^>]*>\s*<\/h[23]>/);
@@ -275,7 +320,7 @@ describe("Home portrait refresh", () => {
       expect(band.textContent).toBe("The Reach is paused. This is the last public record.");
       expect(band.nextElementSibling.classList.contains("portrait-graph")).toBe(true);
       expect(d.getElementById("pt-fresh").className).toBe("tag");
-      expect(portraitSectionHtml(portraitFromLive(next)!)).toContain(band.outerHTML);
+      expect(portraitMapHtml(portraitFromLive(next)!)).toContain(band.outerHTML);
     } finally {
       dom.window.close();
     }

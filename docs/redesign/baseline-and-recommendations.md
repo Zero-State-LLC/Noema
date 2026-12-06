@@ -206,6 +206,11 @@ The owner answered these on 2026-12-05, in a question-by-question review ("yes t
 | 21 | S8 review loop | After S3, S5 and S6: two rounds of three fresh reviewers on the cheapest adequate model. Each round gives a scorecard, a 320–2560 px sweep and axe at two widths. |
 | 22 | Lighthouse in CI | A GitHub Actions workflow on Linux: mobile, 3 runs × 5 pages, medians saved as an artifact. Manual dispatch and after each deploy. It records only and never fails a build. |
 
+**Later answers.** 2026-12-06, after S8 round 2 ([scorecard](scorecard.md#after-round-2)), amending decisions 2 and 18:
+
+- Home's first screen holds "The Reach now", the labelled live map, beside the words, with the NOW card. It replaces the faint route graph behind the headline. The email field moves below the lists, under "Sign in to watch". The door, used when no record is at hand, keeps its painting with the email field in the first screen.
+- On phones the whole map fits the screen's width, with names left to the lists below it, instead of a frame that scrolls sideways. This closes the owner-only item on the phone graph.
+
 **Build order.** Record these decisions; the quick batch (8, 4, 7, 14), then deploy it; the Lighthouse workflow, so Linux baselines exist before S3; the VISUAL-DESIGN Home amendment in Specs; S3 and S4; S5 and S6, then the owner's review; S8.
 
 **Still the owner's call.** The S3/S4 deploy; the combined Study and whitepaper review and its deploy; any normative Specs change.
