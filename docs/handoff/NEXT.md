@@ -1,3 +1,23 @@
+# NEXT: Home's map hero built — 2026-12-06
+
+Branch `feat/home-map-hero`. The owner said yes to S8 round 2's questions 1 and 2 ([scorecard](../redesign/scorecard.md#after-round-2)). Not deployed yet: the owner said yes to deploying it with #1140 and #1143.
+
+- **Home's first screen.** "The Reach now", the labelled live map, sits beside the words, with the NOW card under them. It replaces the faint graph behind the headline, and is drawn once instead of twice. Its head carries the cycle, the sequence and the LIVE mark. The residents, sites and organisations follow. The email field comes last, under "Sign in to watch". The door (no record at hand) is unchanged.
+- **Widths.** Two columns from 1280 px up. From 961 to 1279 px the map sits under the words and the NOW card. At 960 px and below there is one column: words, map, NOW card.
+- **Phones.** The whole map fits the width, which replaces the frame that scrolled sideways. Resident names are left off the map at 760 px and below, and site names at 600 px and below; the lists below carry both.
+- **Checks.**
+  - The new tests in `home-portrait.test.ts` failed first. They cover the hero's order, no gate in the hero, the stacked resident names' spacing, the named site links and the phone CSS.
+  - The full Worker suite: 4,007 passed, 3 skipped, 1 failed. The failure was the PSR-1 dry-run test, which timed out at its own 30 s under load; it passes alone in 16 s.
+  - Typecheck is clean, and the ADR-014 guard has no findings.
+  - In Chrome from 320 to 2560 px, rendered from production's record: no overflow, no overlapping or cut-off labels, axe 0 violations, no console errors.
+  - [Evidence](../redesign/evidence/2026-12-06/home-map-hero/README.md).
+- **Specs.** HOSTED-FIRST-ENTRY lists the email form in the door's required first paint. The Noema-Specs amendment to it and to VISUAL-DESIGN §10.1.1 changes a requirement, so it waits for the owner's review before merging.
+- **Open.**
+  - The hour-long stale copy that would make the door rarer: the owner has not answered it.
+  - The owner-only items are unchanged.
+
+---
+
 # NEXT: Connect's approve row reads as waiting — 2026-12-06
 
 Branch `fix/connect-approve-waiting`. This is the S8 round-2 defect that all six reviewers named: Connect's disabled "Sign in to approve" looked broken ([scorecard](../redesign/scorecard.md#defects-checked-round-2)). Not deployed; it goes with the next deploy the owner approves.
