@@ -5,7 +5,7 @@ badge reads DEMO because the local Worker runs a demo world; the art does not re
 
 | File | What it shows |
 |---|---|
-| `manifesto-1440.png`, `manifesto-390.png` | The whole Reach between the opening and section 01, scrolled to the figure. 640 × 390 px at 1440, 358 × 252 px at 390. |
+| `manifesto-1440.png`, `manifesto-390.png` | The whole Reach between the opening and section 01 (a clip around the figure; the sticky header is out of frame). 640 × 390 px at 1440, 358 × 252 px at 390. |
 | `connect-1440.png`, `connect-1024.png` | Civic Exchange and its four routes lit, beside the heading. |
 | `connect-834.png` | Below 900 px the art is hidden and the form comes first, as before. |
 
