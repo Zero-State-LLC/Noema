@@ -194,6 +194,26 @@ describe("whitepaper pages", () => {
     }
   });
 
+  it("reads as one document at every width (S8 round 2)", () => {
+    for (const render of [whitepaperHtml, whitepaperEconomyHtml]) {
+      const html = render();
+      // Round 2 found the economy note's eyebrow in three ragged columns at 390 px: the shell's
+      // .place is a flex row, so the link and the words after it wrapped apart. Here it is text.
+      expect(html).toContain(".wp .place{display:block;");
+      expect(html).toContain(".wp .place::before{display:inline-block;vertical-align:middle;margin-right:.75rem}");
+      // A sections list taller than the screen scrolls; its foot fades so it reads that way.
+      expect(html).toMatch(/\.wp-toc\{[^}]*padding-bottom:2\.5rem;[^}]*mask-image:linear-gradient\(#000 calc\(100% - 2\.5rem\),transparent\)/);
+    }
+    // Beside the sections list, the in-text contents is the same list twice: shown only without it.
+    const html = whitepaperHtml();
+    const d = doc(html);
+    const contents = [...d.querySelectorAll("h2#contents + ul a")].map((a: any) => a.getAttribute("href"));
+    const rail = [...d.querySelectorAll("nav.wp-toc a")].map((a: any) => a.getAttribute("href"));
+    expect(contents.length).toBeGreaterThan(10);
+    expect(contents).toEqual(rail);
+    expect(html).toContain("@media screen and (min-width:1200px){.wp h2#contents,.wp h2#contents + ul{display:none}}");
+  });
+
   it("stays a reasonable size", () => {
     expect(Buffer.byteLength(whitepaperHtml(), "utf8")).toBeLessThan(140 * KiB);
     expect(Buffer.byteLength(whitepaperEconomyHtml(), "utf8")).toBeLessThan(64 * KiB);

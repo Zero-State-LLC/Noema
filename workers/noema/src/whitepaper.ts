@@ -214,7 +214,8 @@ export function whitepaperDownloads(): Array<{ href: string; label: string; type
 const WP_CSS = `
 /* Long document · design-system: site/design.md */
 .wp{max-width:46rem;margin:var(--space-lg) 0 var(--space-xl)}
-.wp .place{margin:0 0 .4rem;color:var(--color-state-active);font:600 1rem/1.35 var(--font-display)}
+.wp .place{display:block;margin:0 0 .4rem;color:var(--color-state-active);font:600 1rem/1.35 var(--font-display)}
+.wp .place::before{display:inline-block;vertical-align:middle;margin-right:.75rem}
 .wp h1{margin:0 0 var(--space-sm);max-width:22ch}
 .wp h2{margin:var(--space-xl) 0 var(--space-sm);font:550 clamp(1.25rem,2.2vw,1.5rem)/1.2 var(--font-display);letter-spacing:-.015em;scroll-margin-top:1rem}
 .wp h3{margin:var(--space-lg) 0 .5rem;font:600 1.05rem/1.3 var(--font-interface);scroll-margin-top:1rem}
@@ -235,7 +236,7 @@ const WP_CSS = `
 .wp-meta p{margin:0;flex:1 1 18rem;color:var(--faint);font-size:.875rem;line-height:1.5}
 .wp-meta .btn{min-height:2.5rem}
 .wp-doc{display:grid;grid-template-columns:minmax(0,46rem) minmax(0,15rem);gap:4rem;align-items:start}
-.wp-toc{position:sticky;top:6rem;max-height:calc(100dvh - 8rem);overflow:auto;margin-top:var(--space-lg);scrollbar-width:thin}
+.wp-toc{position:sticky;top:6rem;max-height:calc(100dvh - 8rem);overflow:auto;margin-top:var(--space-lg);padding-bottom:2.5rem;scrollbar-width:thin;mask-image:linear-gradient(#000 calc(100% - 2.5rem),transparent)}
 .wp-toc-k{margin:0 0 1rem;color:var(--faint);font:600 .75rem/1rem var(--font-display);letter-spacing:.24em;text-transform:uppercase}
 .wp-toc ol{margin:0;padding:0;list-style:none}
 .wp-toc a{display:block;padding:.28rem 0 .28rem .65rem;border-left:2px solid transparent;color:var(--faint);text-decoration:none;font:500 .875rem/1.25rem var(--font-body);transition:color .2s var(--ease),border-color .2s var(--ease)}
@@ -244,6 +245,7 @@ const WP_CSS = `
 .wp h2#contents + ul{columns:2 16rem;column-gap:2.5rem;padding:0;list-style:none}
 .wp h2#contents + ul li{break-inside:avoid;margin:0 0 .45rem}
 @media(max-width:1199px){.wp-doc{display:block}.wp-toc{display:none}}
+@media screen and (min-width:1200px){.wp h2#contents,.wp h2#contents + ul{display:none}}
 @media print{
   .top,.foot,.wp-meta,.skip,.wp-toc{display:none!important}
   .wp-doc{display:block}

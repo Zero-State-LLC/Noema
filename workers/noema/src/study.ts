@@ -428,7 +428,7 @@ export function studyHtml(): string {
       );
       svg.append(guideG);
 
-      // Restrained antique-brass (#8C7558) compass ticks and cardinal markers.
+      // Restrained antique-brass compass ticks (#8C7558) and cardinal markers (#A88F6C, 6.2:1 on the ground).
       const brassG = svgEl("g", { stroke: "#8C7558", "stroke-width": "1.2", opacity: "0.68" });
       brassG.append(
         svgEl("line", { x1: CX, y1: 28, x2: CX, y2: 38 }),
@@ -439,15 +439,15 @@ export function studyHtml(): string {
       svg.append(brassG);
       svg.append(
         svgEl("text", {
-          x: CX, y: 22, "text-anchor": "middle", fill: "#8C7558", opacity: "0.86",
+          x: CX, y: 22, "text-anchor": "middle", fill: "#A88F6C",
           "font-family": "IBM Plex Mono, ui-monospace, monospace", "font-size": (9 * ts).toFixed(2), "font-weight": "600", "letter-spacing": "2",
         }, "N"),
         svgEl("text", {
-          x: W - 18, y: CY + 3, "text-anchor": "middle", fill: "#8C7558", opacity: "0.52",
+          x: W - 18, y: CY + 3, "text-anchor": "middle", fill: "#A88F6C",
           "font-family": "IBM Plex Mono, ui-monospace, monospace", "font-size": (8.5 * ts).toFixed(2), "letter-spacing": "1",
         }, "E"),
         svgEl("text", {
-          x: 18, y: CY + 3, "text-anchor": "middle", fill: "#8C7558", opacity: "0.52",
+          x: 18, y: CY + 3, "text-anchor": "middle", fill: "#A88F6C",
           "font-family": "IBM Plex Mono, ui-monospace, monospace", "font-size": (8.5 * ts).toFixed(2), "letter-spacing": "1",
         }, "W"),
       );
@@ -589,16 +589,18 @@ export function studyHtml(): string {
 
       // Editorial metadata footer inside the chart frame (authoritative public counts matching /watch).
       const countText = rooms.length + " SITES · " + routeCount + " ROUTES" + (totalAgents > 0 ? " · " + totalAgents + " AGENTS" : "");
-      svg.append(
-        svgEl("text", {
-          x: 20, y: H - 15, fill: "#8C7558", opacity: "0.85",
+      // The counts stay at least 10.5 px as drawn. On a phone that leaves no room for the caption.
+      const cs = Math.max(ts, (10.5 * W) / (9 * shownW));
+      if (showNames) {
+        svg.append(svgEl("text", {
+          x: 20, y: H - 15, fill: "#A88F6C",
           "font-family": "IBM Plex Mono, ui-monospace, monospace", "font-size": (9 * ts).toFixed(2), "letter-spacing": (1.3 * ts).toFixed(2),
-        }, "PUBLIC TRACE · PERIHELION REACH"),
-        svgEl("text", {
-          x: W - 20, y: H - 15, "text-anchor": "end", fill: "#9BB8C4", opacity: "0.9",
-          "font-family": "IBM Plex Mono, ui-monospace, monospace", "font-size": (9 * ts).toFixed(2), "letter-spacing": (1.1 * ts).toFixed(2),
-        }, countText),
-      );
+        }, "PUBLIC TRACE · PERIHELION REACH"));
+      }
+      svg.append(svgEl("text", {
+        x: W - 20, y: H - 15, "text-anchor": "end", fill: "#9BB8C4", opacity: "0.9",
+        "font-family": "IBM Plex Mono, ui-monospace, monospace", "font-size": (9 * cs).toFixed(2), "letter-spacing": (1.1 * cs).toFixed(2),
+      }, countText));
       if (art) art.setAttribute("data-trace", "live");
     }
     const pending = document.getElementById("study-now");
