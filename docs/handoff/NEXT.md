@@ -1,3 +1,14 @@
+# NEXT: Study's route-graph art (S4, last page) ready — 2026-12-06
+
+Branch `feat/study-art`. The owner approved this slice in the combined review (question 5). Not deployed: deploying it needs the owner's OK.
+
+- **What changed.** Study's figure was a raster picture (`study-traces`, its page's largest paint) under the live trace. Its still frame is now the Reach's route graph, drawn on the server by `src/page-art.ts` with Home's layout scaled into the trace's 800 × 450 box. The figure carries each site's place (`data-sites`), and the live trace uses those places when it knows every room in the record, so the still and the trace agree and the crossfade keeps every dot in place. When the record has rooms the map does not know, the trace keeps its own layout. Low noise hides the trace and keeps the still.
+- **Budget.** The page stays under its 64 KiB ceiling: 62,862 B (64,232 B on main). The still adds about 1.5 KB; the inline script is sent without its indentation (about 3.5 KB saved). `site-budgets.test.ts` no longer lists Study among the pages whose largest paint is an image, since it has none. The `study-traces` files stay in `public/assets/`, unserved.
+- **Checks.** `test/page-art.test.ts` (4 new tests, including a JSDOM run of the real script that fails if the trace ignores the still's places). 16 test files that render Study or share its shell: all pass (two needed `--testTimeout=60000` at load average 90–120). Typecheck is clean; the ADR-014 guard has no findings. In Chrome at 390 and 1440 px with production's WATCH record: 29 of the trace's 38 circles sit on the still's dots, axe 0 violations, no overflow, no console errors, no image requests. [Evidence](../redesign/evidence/2026-12-06/study-art/README.md).
+- **Open.** The owner's OK to merge and deploy. Then S8. The owner-only items are unchanged.
+
+---
+
 # NEXT: Study and whitepaper 0.3 live — 2026-12-06
 
 #1116 (`50c17461`) and #1118 (`e1777700`) were deployed together with the owner's OK (question 6 of the combined review) by run 47698752656 as Worker `c1af2239-0886-447c-bfae-e5b3fd1e5993` at 2026-12-06T20:39:09Z. `/ready` reports ACTIVE/HEALTHY. Pin #1128 (`f32393fb`). Rollback target: Worker `d1536731-cda8-437f-9504-3b78702f6e76`.

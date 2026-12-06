@@ -11,8 +11,8 @@ Still photography is atmospheric only. Live WATCH topology is the Phosphor canva
 | `icon.svg`, `icon-192.png`, `icon-512.png` | Placeholder "N" mark (Syne 700, `--ink` on `--void`) for the favicon set and `site.webmanifest`; `favicon.ico` and `apple-touch-icon.png` sit at the public root |
 | `hero-phosphor.jpg` | Legacy Home still |
 | `play-chamber.jpg` | PLAY door atmosphere (not the Chamber) |
-| `study-traces.jpg` | STUDY still |
-| `study-traces.avif`, `study-traces.webp`, `study-traces-640.*` | Same still at 1280 and 640 px wide; `/study` serves them by `srcset`, eagerly, because the still is that page's largest paint |
+| `study-traces.jpg` | Former STUDY still; kept, not served |
+| `study-traces.avif`, `study-traces.webp`, `study-traces-640.*` | Same still at 1280 and 640 px wide; kept, not served. Since S4, `/study` draws its figure as an inline SVG of the Reach (`src/page-art.ts`) |
 | `fonts/` | Self-hosted Syne and IBM Plex woff2 subsets with `OFL.txt` and a provenance `README.md`; `@font-face` rules live in `src/theme/font-faces.ts`, cached for a year (`immutable`), so a changed font needs a new file name |
 | `topology-bg.jpg` | Low-contrast page ground |
 | `anomaly-signal.jpg` | Isolated signal |
