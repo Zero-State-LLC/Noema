@@ -9,7 +9,7 @@ Owner decision 22 (2026-12-05): measure the public pages on a clean Linux runner
 ## What it measures
 
 - Lighthouse 12.8.2, the version behind the recorded baseline, mobile profile (its default). Bumping the version is a deliberate change: scores move between major versions.
-- Five pages: `/`, `/manifesto`, `/connect`, `/study` and `/privacy`. WATCH is out of scope for the site upgrade.
+- Seven pages: `/`, `/manifesto`, `/connect`, `/study`, `/privacy`, `/whitepaper` and `/whitepaper/economy`. The whitepaper pages joined on 2026-12-06, when they went live. WATCH is out of scope for the site upgrade.
 - 3 runs per page, interleaved round by round, so a slow moment on the runner is spread across pages.
 - Categories: performance, accessibility, best practices and SEO.
 - Metrics: FCP, LCP, TBT, CLS, Speed Index, total byte weight, and the runner's benchmark index.
