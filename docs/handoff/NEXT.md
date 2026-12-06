@@ -1,3 +1,15 @@
+# NEXT: page art live on Manifesto and Connect — 2026-12-06
+
+#1123 (`cf9a23ed`) was deployed with the owner's OK by run 47695162282 as Worker `d1536731-cda8-437f-9504-3b78702f6e76` at 2026-12-06T20:05:08Z. `/ready` reports ACTIVE/HEALTHY. Pin #1124. Rollback target: Worker `83f0b85c-18ca-48d3-ad2f-5c3bd354f06b`.
+
+- **Live checks (production, after the deploy).** [Table in the page-art evidence](../redesign/evidence/2026-12-06/page-art/README.md#production-after-the-deploy).
+  - The served HTML has both figures as built: Manifesto's whole Reach (10 sites, 12 routes, none lit) and Connect's Civic Exchange with its 4 routes lit, each with its caption and `aria-hidden` SVG.
+  - In the browser at 390 and 1440 px, Manifesto shows the art between the opening and section 01. Connect hides it at 390 px, where the form comes first, and shows it beside the heading at 1440 px. Low noise hides it, and nothing moves. No console errors, no sideways overflow.
+  - Raw HTML: Manifesto 51,397 B (ceiling 56 KiB), Connect 63,287 B (ceiling 68 KiB).
+- **Open.** S4 is done apart from Study's image, which follows #1116. Unchanged: the owner's combined review of #1116 and #1118 (including the whitepaper text as JSON data), then S8; the owner-only items.
+
+---
+
 # NEXT: page art for Manifesto and Connect (S4, rest) ready for review — 2026-12-06
 
 Branch `feat/page-art`. Not deployed: deploying it needs the owner's OK.
