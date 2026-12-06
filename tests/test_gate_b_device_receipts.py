@@ -63,8 +63,8 @@ def official_device_credentials(tmp_path, monkeypatch):
         client.connect(auto_enter=False)
         persisted = json.loads((directory / "credential.json").read_text())
         assert persisted["controller_id"] == enrollment["token"]["controller_id"]
-        # 0.3.2 connect retains start metadata, not poll's distinct Player ID.
-        assert persisted["player_id"] is None
+        # 0.3.5 connect persists the redeemed Player ID (noema-client #90); 0.3.3 kept only start metadata.
+        assert persisted["player_id"] == enrollment["token"]["player_id"]
         assert persisted["access_token"] == enrollment["token"]["access_token"]
         assert "approval_receipt" not in persisted
         receipt = {key: enrollment["approval"][key] for key in (
