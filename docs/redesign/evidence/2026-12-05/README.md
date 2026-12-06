@@ -71,3 +71,19 @@ medians, Worker `810796f6`):
 | /privacy | 99 | 100 | 100 | 92 | 1,857 ms | 0 ms | 0 | 109 KiB |
 
 SEO 92 on every page comes from the Cloudflare-managed `robots.txt` line (`Content-Signal`), a zone setting.
+
+Production after the portrait: the Lighthouse workflow after the deploy
+([run 47617168417](https://github.com/Zero-State-LLC/Noema/actions/runs/47617168417), GitHub runner, mobile, 3 runs,
+medians, Worker `9a015692`):
+
+| Page | Perf | A11y | BP | SEO | LCP | TBT | CLS | Weight |
+|---|---|---|---|---|---|---|---|---|
+| / | 97 | 100 | 100 | 92 | 2,355 ms | 0 ms | 0.020 | 131 KiB |
+| /manifesto | 98 | 100 | 100 | 92 | 1,958 ms | 0 ms | 0 | 112 KiB |
+| /connect | 98 | 100 | 100 | 92 | 2,037 ms | 0 ms | 0 | 125 KiB |
+| /study | 98 | 100 | 100 | 92 | 2,149 ms | 0 ms | 0.047 | 136 KiB |
+| /privacy | 99 | 100 | 100 | 92 | 1,897 ms | 0 ms | 0 | 109 KiB |
+
+Home's weight fell from 216 KiB to 131 KiB: the median run loaded no hero photograph, so it rendered the portrait.
+A request that waits past 1.2 s for the world still gets the door; `fix/home-live-copy` addresses that.
+

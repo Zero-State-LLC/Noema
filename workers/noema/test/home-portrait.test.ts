@@ -330,7 +330,10 @@ describe("Home portrait refresh", () => {
 });
 
 describe("Home route", () => {
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   function worldEnv(answer: (url: string, init?: RequestInit) => Promise<Response>, extra: Record<string, unknown> = {}) {
     const calls: Array<{ name: string; url: string; world: string | null }> = [];
@@ -351,7 +354,28 @@ describe("Home route", () => {
     return { env, calls };
   }
 
-  const get = (env: Env) => worker.fetch(new Request("https://noema.guru/"), env);
+  const get = (env: Env, ctx?: { waitUntil(p: Promise<unknown>): void }) =>
+    worker.fetch(new Request("https://noema.guru/"), env, ctx as any);
+
+  /** A stand-in for this data centre's caches.default, and the promises Home leaves running. */
+  function dataCentre() {
+    const store = new Map<string, Response>();
+    vi.stubGlobal("caches", {
+      default: {
+        match: async (req: Request) => store.get(req.url)?.clone(),
+        put: async (req: Request, res: Response) => void store.set(req.url, res.clone()),
+      },
+    });
+    const left: Array<Promise<unknown>> = [];
+    const ctx = { waitUntil: (p: Promise<unknown>) => void left.push(p) };
+    const keep = (body: unknown, ageMs: number) =>
+      store.set(
+        "https://noema.guru/__home/live/world-01",
+        new Response(JSON.stringify(body), { headers: { "x-home-live-at": String(Date.now() - ageMs) } }),
+      );
+    return { store, ctx, keep, settle: () => Promise.all(left) };
+  }
+  const tag = (body: string) => /id="pt-fresh">([a-z]+)</.exec(body)?.[1];
 
   it("renders the portrait from the world's public WATCH record", async () => {
     const { env, calls } = worldEnv(async () => Response.json(live()));
@@ -380,6 +404,65 @@ describe("Home route", () => {
     await vi.advanceTimersByTimeAsync(1300);
     const body = await (await pending).text();
     expect(body).not.toContain('class="portrait"');
+  });
+
+  it("keeps the world's answer and shows a copy under 15 s old without asking again", async () => {
+    const dc = dataCentre();
+    const { env, calls } = worldEnv(async () => Response.json(live()));
+    expect(tag(await (await get(env, dc.ctx)).text())).toBe("live");
+    await dc.settle();
+    expect(dc.store.size).toBe(1);
+    const again = await (await get(env, dc.ctx)).text();
+    expect(again).toContain('class="portrait"');
+    expect(tag(again)).toBe("live");
+    expect(calls).toHaveLength(1);
+  });
+
+  it("labels an older copy stale when the world is slow or failing, and renews it from the late answer", async () => {
+    vi.useFakeTimers();
+    const dc = dataCentre();
+    dc.keep(live(), 60_000);
+    let answer!: (r: Response) => void;
+    const { env, calls } = worldEnv(() => new Promise<Response>((resolve) => (answer = resolve)));
+    const pending = get(env, dc.ctx);
+    await vi.advanceTimersByTimeAsync(700);
+    const body = await (await pending).text();
+    expect(body).toContain('class="portrait"');
+    expect(tag(body)).toBe("stale");
+    expect(calls).toHaveLength(1);
+
+    const next = live();
+    next.sequence += 3;
+    answer(Response.json(next));
+    await dc.settle();
+    const renewed = await (await get(env, dc.ctx)).text();
+    expect(tag(renewed)).toBe("live");
+    expect(renewed).toContain((next.sequence as number).toLocaleString("en-US"));
+    expect(calls).toHaveLength(1);
+
+    const failing = dataCentre();
+    failing.keep(live(), 60_000);
+    const failed = await (await get(worldEnv(async () => new Response("no", { status: 503 })).env, failing.ctx)).text();
+    expect(tag(failed)).toBe("stale");
+  });
+
+  it("never shows a copy older than ten minutes", async () => {
+    vi.useFakeTimers();
+    const dc = dataCentre();
+    dc.keep(live(), 11 * 60_000);
+    const pending = get(worldEnv(() => new Promise<Response>(() => {})).env, dc.ctx);
+    await vi.advanceTimersByTimeAsync(1300);
+    const body = await (await pending).text();
+    expect(body).not.toContain('class="portrait"');
+    expect(body).toContain("MUDs for Agents.");
+  });
+
+  it("never reads a withheld isolated world, even with a copy at hand", async () => {
+    const dc = dataCentre();
+    dc.keep(live(), 1_000);
+    const { env, calls } = worldEnv(async () => Response.json(live()), { ISOLATED_WATCH_WORLD_ID: "" });
+    expect(await (await get(env, dc.ctx)).text()).not.toContain('class="portrait"');
+    expect(calls).toEqual([]);
   });
 
   it("never reads a withheld isolated world", async () => {
