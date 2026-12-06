@@ -21,3 +21,16 @@ Local Worker (`wrangler dev`) on branch `fix/s8-round2` over main `d8af90d4`, he
 | Sideways overflow | 0 on every page and width checked |
 | axe-core 4.14.0, colour contrast on | 0 violations: the economy note, the whitepaper and Study at 390 and 1440 px |
 | Console errors | none |
+
+## Production, Worker `ef774dbb`, after the deploy
+
+Deployed with the owner's OK by run 47711287122 at 2026-12-06T22:39:42Z. Checked on noema.guru at 22:41Z in headless Chrome. The before column is Worker `33e27b6f`, measured the same way at 22:35Z. Raw results: [../home-map-hero/live-browser-check.json](../home-map-hero/live-browser-check.json).
+
+| Check | Before (`33e27b6f`) | After (`ef774dbb`) |
+|---|---|---|
+| Economy note's eyebrow | 4 lines at 320 px, 3 at 390 px | 3 at 320 px, 2 at 390 px, wrapping as text |
+| Whitepaper's in-text Contents beside the sections list (1200, 1440, 2560 px) | shown | hidden; still shown at 390 and 1199 px and in print |
+| The sections list's last entry, scrolled to the end at 1440 px | its bottom at 901 px, on the list's bottom edge, with no fade | its bottom at 861 px, above the 40 px fade |
+| Study's counts line | 7.2 px at 390 px, 5.8 px at 320 px | 10.5 px at both; the caption left out there |
+| axe-core 4.14.0 at 390 and 1440 px | 0 violations | 0 violations |
+| Sideways overflow, console errors | 0, none | 0, none |

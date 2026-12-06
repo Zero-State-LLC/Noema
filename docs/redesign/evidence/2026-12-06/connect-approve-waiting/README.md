@@ -22,3 +22,14 @@ Local Worker (`wrangler dev`), headless Chrome. `/v1/auth/device/preview` was an
 | axe-core 4.14.0, colour contrast on | 0 violations at 390 and 1440 px |
 | Console errors | None |
 | Tests | Two new tests in `connect-approve-status.test.ts` failed first: the waiting state, and the double lookup (rows doubled). All 23 files that render Connect pass, 416 tests. |
+
+## Production, Worker `ef774dbb`, after the deploy
+
+Checked on noema.guru at 2026-12-06T22:41Z in headless Chrome, with a pending code answered for `/v1/auth/device/preview`. The before column is Worker `33e27b6f`. Raw results: [../home-map-hero/live-browser-check.json](../home-map-hero/live-browser-check.json).
+
+| Check, at 390 and 1440 px | Before (`33e27b6f`) | After (`ef774dbb`) |
+|---|---|---|
+| No code pending | "Sign in to approve" primary, disabled at 42 % opacity, no word on why | Look up primary; "Sign in to approve" quiet and disabled; the line shown (`live-connect-390-waiting.webp`) |
+| A pending code looked up | "Sign in to approve" primary and enabled | The same; the line hidden |
+| axe-core 4.14.0 | 0 violations | 0 violations |
+| Sideways overflow, console errors | 0, none | 0, none |
