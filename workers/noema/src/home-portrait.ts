@@ -136,6 +136,8 @@ export function portraitFromLive(live: unknown): Portrait | null {
     if (residents.length >= MAX_RESIDENTS) break;
     if (!row || typeof row !== "object") continue;
     const a = row as Record<string, unknown>;
+    // agents[] also lists live Players; only a row with a public resident id is Zero State's.
+    if (typeof a.resident_id !== "string" || !a.resident_id) continue;
     const name = homeText(a.label, 40);
     if (!name || residents.some((r) => r.name === name)) continue;
     const roomSlug = typeof a.room_id === "string" ? SLUG.exec(a.room_id)?.[1] : undefined;
@@ -193,6 +195,7 @@ export interface PortraitTick {
   cycle: number | null;
   sequence: number | null;
   live: boolean;
+  status: Portrait["status"];
   residents: Array<{ name: string; site: string; deed: string; at: number | null }>;
   events: Array<{ site: string; sequence: number }>;
 }
@@ -218,9 +221,11 @@ export function portraitTick(data: unknown): PortraitTick {
   };
   const d = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
   const residents: PortraitTick["residents"] = [];
-  for (const row of Array.isArray(d.agents) ? d.agents.slice(0, 12) : []) {
+  for (const row of Array.isArray(d.agents) ? d.agents : []) {
+    if (residents.length >= 12) break;
     if (!row || typeof row !== "object") continue;
     const a = row as Record<string, unknown>;
+    if (typeof a.resident_id !== "string" || !a.resident_id) continue;
     const name = clean(a.label, 40);
     const site = slugOf(a.room_id);
     if (!name || !site) continue;
@@ -239,10 +244,13 @@ export function portraitTick(data: unknown): PortraitTick {
     const sequence = num(e.sequence);
     if (site && sequence !== null && !events.some((x) => x.sequence === sequence)) events.push({ site, sequence });
   }
+  const rawStatus = String(d.world_status || "").toUpperCase();
+  const status = rawStatus === "ACTIVE" ? "active" : rawStatus === "PAUSED" ? "paused" : rawStatus === "INCIDENT" ? "incident" : "unknown";
   return {
     cycle: num(d.cycle),
     sequence: num(d.sequence),
-    live: d.freshness === "live" && String(d.world_status || "").toUpperCase() === "ACTIVE",
+    live: d.freshness === "live" && status === "active",
+    status,
     residents,
     events,
   };
@@ -456,18 +464,26 @@ function clock(ms: number | null): string {
   return `<time datetime="${iso}">${iso.slice(11, 16)} UTC</time>`;
 }
 
+/**
+ * The freshness tag and warning band for a world status. Self-contained: the Home script
+ * embeds its source, so a refresh shows exactly what the server render would.
+ */
+export function portraitStatusView(status: string, live: boolean): { tag: string; tone: string; band: string } {
+  if (status === "paused") return { tag: "paused", tone: "warning", band: "The Reach is paused. This is the last public record." };
+  if (status === "incident") return { tag: "incident", tone: "critical", band: "The Reach is in an incident. This is the last public record." };
+  return { tag: live ? "live" : "stale", tone: "", band: "" };
+}
+
 /** The portrait below the door. Sections with nothing to show are left out entirely. */
 export function portraitSectionHtml(p: Portrait): string {
+  const view = portraitStatusView(p.status, p.live);
   const time =
     p.cycle === null
       ? ""
       : `<p class="portrait-time" id="portrait-time"><span>Cycle <b id="pt-cycle">${fmt(p.cycle)}</b></span>${
           p.sequence === null ? "" : `<span>Sequence <b id="pt-seq">${fmt(p.sequence)}</b></span>`
-        }<span class="tag${p.live ? " ok" : ""}" id="pt-fresh">${p.live ? "live" : p.status === "active" || p.status === "unknown" ? "stale" : p.status}</span></p>`;
-  const band =
-    p.status === "paused" || p.status === "incident"
-      ? `<p class="portrait-band" data-tone="${p.status === "paused" ? "warning" : "critical"}" role="status">The Reach is ${p.status === "paused" ? "paused" : "in an incident"}. This is the last public record.</p>`
-      : "";
+        }<span class="tag${p.live ? " ok" : ""}" id="pt-fresh">${view.tag}</span></p>`;
+  const band = view.band ? `<p class="portrait-band" data-tone="${view.tone}" role="status">${view.band}</p>` : "";
   const residents = p.residents.length
     ? `<section class="portrait-part" aria-labelledby="res-title"><h3 id="res-title">Residents operated by Zero State</h3><ul class="portrait-list residents">${p.residents
         .map(

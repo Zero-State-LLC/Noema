@@ -2,7 +2,7 @@
  * Product door — Perihelion Reach + human watch login. Agents inhabit.
  */
 
-import { PORTRAIT_CSS, portraitFromLive, portraitSectionHtml, portraitTick, residentLabelPoints, routeGraphSvg } from "./home-portrait";
+import { PORTRAIT_CSS, portraitFromLive, portraitSectionHtml, portraitStatusView, portraitTick, residentLabelPoints, routeGraphSvg } from "./home-portrait";
 import { lowNoiseToggleMarkup } from "./low-noise";
 import { playEmailGateMarkup } from "./play-login-html";
 import { homeJsonLd } from "./seo";
@@ -274,6 +274,7 @@ const PORTRAIT_SCRIPT = `
     const graph = document.getElementById("reach-graph");
     const portraitTick = ${portraitTick.toString()};
     const residentLabelPoints = ${residentLabelPoints.toString()};
+    const portraitStatusView = ${portraitStatusView.toString()};
     const section = graph && graph.closest(".portrait");
     let lastSeq = Number(section && section.getAttribute("data-seq")) || 0;
     const q = (root, sel) => (root ? root.querySelector(sel) : null);
@@ -291,10 +292,26 @@ const PORTRAIT_SCRIPT = `
         const el = document.getElementById(id);
         if (el && v !== null) el.textContent = v.toLocaleString("en-US");
       }
+      const view = portraitStatusView(t.status, t.live);
       const fresh = document.getElementById("pt-fresh");
-      if (fresh && (fresh.textContent === "live" || fresh.textContent === "stale")) {
-        fresh.textContent = t.live ? "live" : "stale";
+      if (fresh) {
+        fresh.textContent = view.tag;
         fresh.className = t.live ? "tag ok" : "tag";
+      }
+      const figure = q(section, ".portrait-graph");
+      let band = q(section, ".portrait-band");
+      if (view.band && figure) {
+        if (!band) {
+          band = document.createElement("p");
+          band.className = "portrait-band";
+          band.setAttribute("data-tone", view.tone);
+          band.setAttribute("role", "status");
+          figure.parentNode.insertBefore(band, figure);
+        }
+        band.setAttribute("data-tone", view.tone);
+        if (band.textContent !== view.band) band.textContent = view.band;
+      } else if (band) {
+        band.remove();
       }
       let geom = {};
       try { geom = JSON.parse(graph.getAttribute("data-geom") || "{}"); } catch (e) {}

@@ -108,6 +108,20 @@ describe("portraitFromLive", () => {
     expect(portraitSectionHtml(paused)).toContain("The Reach is paused. This is the last public record.");
   });
 
+  it("lists only residents operated by Zero State: a live Player is never one and takes no place", () => {
+    const d = live();
+    const visitors = Array.from({ length: 12 }, (_, i) => {
+      const { resident_id: _id, ...row } = d.agents[0];
+      return { ...row, label: `Visitor-${i + 1}` };
+    });
+    d.agents = [...visitors, ...d.agents];
+    const expected = portraitFromLive(live())!.residents.map((r) => r.name);
+    expect(expected.length).toBeGreaterThan(0);
+    expect(portraitFromLive(d)!.residents.map((r) => r.name)).toEqual(expected);
+    expect(portraitTick(d).residents.map((r) => r.name).sort()).toEqual([...expected].sort());
+    expect(portraitSectionHtml(portraitFromLive(d)!)).not.toContain("Visitor-");
+  });
+
   it("hides an organisation whose charter fails the first-read rules", () => {
     const d = live();
     d.organizations = [
@@ -235,6 +249,52 @@ describe("Home with the portrait", () => {
 });
 
 describe("Home portrait refresh", () => {
+  function refreshing(first: Record<string, any>, next: Record<string, any>) {
+    return new JSDOM(landingHtml(first), {
+      url: "https://noema.guru/",
+      runScripts: "dangerously",
+      ...{
+        beforeParse(win: any) {
+          win.CSS = { escape: (s: string) => s.replace(/["\\]/g, "\\$&") };
+          win.fetch = async () => ({ ok: true, json: async () => next });
+        },
+      },
+    });
+  }
+
+  it("shows a pause that begins while the page is open, with its band, as the server would", async () => {
+    const next = { ...live(), world_status: "PAUSED" };
+    const dom = refreshing(live(), next);
+    try {
+      const d: any = dom.window.document;
+      expect(d.querySelector(".portrait-band")).toBeNull();
+      await vi.waitFor(() => expect(d.getElementById("pt-fresh")!.textContent).toBe("paused"));
+      const band = d.querySelector(".portrait-band");
+      expect(band.getAttribute("data-tone")).toBe("warning");
+      expect(band.getAttribute("role")).toBe("status");
+      expect(band.textContent).toBe("The Reach is paused. This is the last public record.");
+      expect(band.nextElementSibling.classList.contains("portrait-graph")).toBe(true);
+      expect(d.getElementById("pt-fresh").className).toBe("tag");
+      expect(portraitSectionHtml(portraitFromLive(next)!)).toContain(band.outerHTML);
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it("clears the band and shows live again when a paused world resumes", async () => {
+    const dom = refreshing({ ...live(), world_status: "PAUSED" }, live());
+    try {
+      const d: any = dom.window.document;
+      expect(d.getElementById("pt-fresh")!.textContent).toBe("paused");
+      expect(d.querySelector(".portrait-band")).not.toBeNull();
+      await vi.waitFor(() => expect(d.getElementById("pt-fresh")!.textContent).toBe("live"));
+      expect(d.getElementById("pt-fresh").className).toBe("tag ok");
+      expect(d.querySelector(".portrait-band")).toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
+
   it("moves a resident and updates their deed when the record changes", async () => {
     const next = live();
     const aphelia = next.agents.find((a: any) => a.label === "Aphelia-Founder");
