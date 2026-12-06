@@ -1,0 +1,547 @@
+{
+ "sweep": [
+  {
+   "page": "/",
+   "w": 320,
+   "overflow": 0,
+   "height": 1409,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/",
+   "w": 390,
+   "overflow": 0,
+   "height": 1292,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/",
+   "w": 834,
+   "overflow": 0,
+   "height": 965,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/",
+   "w": 1440,
+   "overflow": 0,
+   "height": 900,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/",
+   "w": 2560,
+   "overflow": 0,
+   "height": 1440,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/manifesto",
+   "w": 320,
+   "overflow": 0,
+   "height": 16470,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/manifesto",
+   "w": 390,
+   "overflow": 0,
+   "height": 14456,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/manifesto",
+   "w": 834,
+   "overflow": 0,
+   "height": 11427,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/manifesto",
+   "w": 1440,
+   "overflow": 0,
+   "height": 12014,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/manifesto",
+   "w": 2560,
+   "overflow": 0,
+   "height": 12014,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/connect",
+   "w": 320,
+   "overflow": 0,
+   "height": 2676,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/connect",
+   "w": 390,
+   "overflow": 0,
+   "height": 2353,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/connect",
+   "w": 834,
+   "overflow": 0,
+   "height": 2013,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/connect",
+   "w": 1440,
+   "overflow": 0,
+   "height": 1530,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/connect",
+   "w": 2560,
+   "overflow": 0,
+   "height": 1530,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/study",
+   "w": 320,
+   "overflow": 0,
+   "height": 6701,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/study",
+   "w": 390,
+   "overflow": 0,
+   "height": 5778,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/study",
+   "w": 834,
+   "overflow": 0,
+   "height": 4287,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/study",
+   "w": 1440,
+   "overflow": 0,
+   "height": 3985,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/study",
+   "w": 2560,
+   "overflow": 0,
+   "height": 3865,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/privacy",
+   "w": 320,
+   "overflow": 0,
+   "height": 3984,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/privacy",
+   "w": 390,
+   "overflow": 0,
+   "height": 3365,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/privacy",
+   "w": 834,
+   "overflow": 0,
+   "height": 2506,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/privacy",
+   "w": 1440,
+   "overflow": 0,
+   "height": 2549,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/privacy",
+   "w": 2560,
+   "overflow": 0,
+   "height": 2549,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/whitepaper",
+   "w": 320,
+   "overflow": 0,
+   "height": 60532,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/whitepaper",
+   "w": 390,
+   "overflow": 0,
+   "height": 52285,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/whitepaper",
+   "w": 834,
+   "overflow": 0,
+   "height": 34818,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/whitepaper",
+   "w": 1440,
+   "overflow": 0,
+   "height": 35040,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/whitepaper",
+   "w": 2560,
+   "overflow": 0,
+   "height": 35040,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/whitepaper/economy",
+   "w": 320,
+   "overflow": 0,
+   "height": 11851,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/whitepaper/economy",
+   "w": 390,
+   "overflow": 0,
+   "height": 10099,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/whitepaper/economy",
+   "w": 834,
+   "overflow": 0,
+   "height": 6698,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/whitepaper/economy",
+   "w": 1440,
+   "overflow": 0,
+   "height": 6732,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  },
+  {
+   "page": "/whitepaper/economy",
+   "w": 2560,
+   "overflow": 0,
+   "height": 6732,
+   "h1": 1,
+   "errors": [],
+   "otherHosts": [
+    "static.cloudflareinsights.com"
+   ]
+  }
+ ],
+ "axe": [
+  {
+   "page": "/",
+   "w": 390,
+   "violations": []
+  },
+  {
+   "page": "/",
+   "w": 1440,
+   "violations": []
+  },
+  {
+   "page": "/manifesto",
+   "w": 390,
+   "violations": []
+  },
+  {
+   "page": "/manifesto",
+   "w": 1440,
+   "violations": []
+  },
+  {
+   "page": "/connect",
+   "w": 390,
+   "violations": []
+  },
+  {
+   "page": "/connect",
+   "w": 1440,
+   "violations": []
+  },
+  {
+   "page": "/study",
+   "w": 390,
+   "violations": []
+  },
+  {
+   "page": "/study",
+   "w": 1440,
+   "violations": []
+  },
+  {
+   "page": "/privacy",
+   "w": 390,
+   "violations": []
+  },
+  {
+   "page": "/privacy",
+   "w": 1440,
+   "violations": []
+  },
+  {
+   "page": "/whitepaper",
+   "w": 390,
+   "violations": []
+  },
+  {
+   "page": "/whitepaper",
+   "w": 1440,
+   "violations": []
+  },
+  {
+   "page": "/whitepaper/economy",
+   "w": 390,
+   "violations": []
+  },
+  {
+   "page": "/whitepaper/economy",
+   "w": 1440,
+   "violations": []
+  }
+ ],
+ "shots": [
+  {
+   "page": "/",
+   "w": 390,
+   "height": 1292,
+   "cappedAt": null
+  },
+  {
+   "page": "/",
+   "w": 1440,
+   "height": 900,
+   "cappedAt": null
+  },
+  {
+   "page": "/manifesto",
+   "w": 390,
+   "height": 14456,
+   "cappedAt": 7000
+  },
+  {
+   "page": "/manifesto",
+   "w": 1440,
+   "height": 12014,
+   "cappedAt": 7000
+  },
+  {
+   "page": "/connect",
+   "w": 390,
+   "height": 2353,
+   "cappedAt": null
+  },
+  {
+   "page": "/connect",
+   "w": 1440,
+   "height": 1530,
+   "cappedAt": null
+  },
+  {
+   "page": "/study",
+   "w": 390,
+   "height": 5778,
+   "cappedAt": null
+  },
+  {
+   "page": "/study",
+   "w": 1440,
+   "height": 3985,
+   "cappedAt": null
+  },
+  {
+   "page": "/privacy",
+   "w": 390,
+   "height": 3365,
+   "cappedAt": null
+  },
+  {
+   "page": "/privacy",
+   "w": 1440,
+   "height": 2549,
+   "cappedAt": null
+  },
+  {
+   "page": "/whitepaper",
+   "w": 390,
+   "height": 52285,
+   "cappedAt": 7000
+  },
+  {
+   "page": "/whitepaper",
+   "w": 1440,
+   "height": 35040,
+   "cappedAt": 7000
+  },
+  {
+   "page": "/whitepaper/economy",
+   "w": 390,
+   "height": 10099,
+   "cappedAt": 7000
+  },
+  {
+   "page": "/whitepaper/economy",
+   "w": 1440,
+   "height": 6732,
+   "cappedAt": null
+  }
+ ]
+}

@@ -78,7 +78,15 @@ def test_summarize_takes_per_metric_medians_and_lists_failures(tmp_path: Path) -
 
     medians = json.loads((tmp_path / "medians.json").read_text())
     pages = {p["name"]: p for p in medians["pages"]}
-    assert [p["path"] for p in medians["pages"]] == ["/", "/manifesto", "/connect", "/study", "/privacy"]
+    assert [p["path"] for p in medians["pages"]] == [
+        "/",
+        "/manifesto",
+        "/connect",
+        "/study",
+        "/privacy",
+        "/whitepaper",
+        "/whitepaper/economy",
+    ]
     assert pages["home"]["runs"] == 3
     assert pages["home"]["medians"]["performance"] == 80
     assert pages["home"]["medians"]["largest-contentful-paint"] == 2500
@@ -88,6 +96,24 @@ def test_summarize_takes_per_metric_medians_and_lists_failures(tmp_path: Path) -
     table = (tmp_path / "medians.md").read_text()
     assert "| / | 3 | 80 | 100 | 100 | 100 | 900 ms | 2500 ms | 100 ms | 0.010 | 1200 ms | 200 KiB | 1500 |" in table
     assert "- study run 2: timeout" in table
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_summarize_keeps_hyphenated_pages_apart(tmp_path: Path) -> None:
+    # Codex review on #1134: `whitepaper-economy-<run>.json` was ignored, and a prefix match
+    # would also have counted it as a `whitepaper` run.
+    (tmp_path / "whitepaper-1.json").write_text(json.dumps(_report(0.6, 4000)))
+    for run, (perf, lcp) in enumerate([(0.9, 2000), (0.7, 3000)], start=1):
+        (tmp_path / f"whitepaper-economy-{run}.json").write_text(json.dumps(_report(perf, lcp)))
+
+    result = subprocess.run([NODE, str(SCRIPT), "summarize", str(tmp_path)], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+    pages = {p["name"]: p for p in json.loads((tmp_path / "medians.json").read_text())["pages"]}
+    assert pages["whitepaper"]["runs"] == 1
+    assert pages["whitepaper"]["medians"]["performance"] == 60
+    assert pages["whitepaper-economy"]["runs"] == 2
+    assert pages["whitepaper-economy"]["medians"]["largest-contentful-paint"] == 2500
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
@@ -121,6 +147,7 @@ def test_run_starts_clean_in_a_reused_folder(tmp_path: Path) -> None:
     for run in (1, 2, 3):
         (out / f"home-{run}.json").write_text(json.dumps(_report(0.1, 9000)))
     (out / "failures.json").write_text(json.dumps([{"page": "home", "run": 9, "reason": "old"}]))
+    (out / "whitepaper-economy-2.json").write_text(json.dumps(_report(0.1, 9000)))
     (out / "keep-me.txt").write_text("not the script's file")
     fake = tmp_path / "fake-lighthouse.cjs"
     fake.write_text(FAKE_LIGHTHOUSE)
@@ -140,4 +167,5 @@ def test_run_starts_clean_in_a_reused_folder(tmp_path: Path) -> None:
     assert home["medians"]["performance"] == 90
     assert medians["failures"] == []
     assert not (out / "home-2.json").exists()
+    assert not (out / "whitepaper-economy-2.json").exists()
     assert (out / "keep-me.txt").exists()

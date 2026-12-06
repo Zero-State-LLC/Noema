@@ -1,3 +1,82 @@
+# NEXT: S8 round-1 fixes ready — 2026-12-06
+
+Branch `feat/s8-round1-fixes`. Not deployed: deploying it, and #1133 with it, needs the owner's OK.
+
+- **Study's figure.** The live trace sizes its text for the width the figure is shown at: site names 11.5 px at 1440 px (6.6 px in round 1). Below 520 px the names are left out, since nothing that fits is readable there and the Public Now card says the same in text. The trace redraws when the figure's width changes by more than 40 px.
+- **The whitepaper pages.** A sticky sections list beside the text from 1200 px up, filling the empty right side round 1 found. The economy note, with only 3 sections, lists its subsections too. The in-page contents list loses its bullets and runs in two columns. The list is never printed, so the PDF is unchanged.
+- **Footer.** Every page links to `/whitepaper`. Only Manifesto did before; the five tabs stay.
+- **Checks.** New tests in `page-art.test.ts` and `whitepaper.test.ts` failed first. The full Worker suite: 4,003 passed, 3 skipped, 1 failed. The failure was the PSR-1 dry-run test, timing out at load average about 100; it passes alone. Typecheck is clean; the ADR-014 guard has no findings. In Chrome from 320 to 2560 px: no overflow, axe 0 violations, no console errors. [Evidence](../redesign/evidence/2026-12-06/s8-fixes/README.md).
+- **Open.**
+  - The owner's OK to deploy this together with #1133, then S8 round 2.
+  - The owner's question on Home's first screen ([scorecard](../redesign/scorecard.md)).
+
+---
+
+# NEXT: S8 round 1 scored 6.1; fixes before round 2 — 2026-12-06
+
+[Scorecard](../redesign/scorecard.md). Three fresh reviewers (Claude Sonnet 5.5) scored production (Worker `c1af2239`) 5.8, 6.4 and 6.2. The lab checks are clean: 35 renders from 320 to 2560 px with no overflow or console errors, axe 0 violations in 14 renders, Lighthouse 97–99.
+
+- **This round's capture was flawed.** The sweep got Home's door (the fallback without a world record), so no reviewer saw the live portrait. Round 2 checks which Home it got before capturing.
+- **Study's route-graph art** (#1133) is merged as `50a2b191`. It is not deployed: deploying it needs the owner's OK.
+- **Fixes before round 2:**
+  - Study's figure labels are 6.6 px at 1440 px; make them readable.
+  - Contents beside the whitepaper pages at wide widths.
+  - A whitepaper link in the footer.
+  - #1134 adds the whitepaper pages to the Lighthouse workflow.
+- **Owner questions:**
+  1. Deploy #1133.
+  2. Home's first screen. *Recommended:* keep the route graph (decision 18) and keep the record copy for up to an hour, labelled stale, so the door is rare. Do not bring back the painting the reviewers asked for.
+- **Open.** Round 2 after the fixes deploy. The owner-only items are unchanged.
+
+---
+
+# NEXT: Study's route-graph art (S4, last page) ready — 2026-12-06
+
+Branch `feat/study-art`. The owner approved this slice in the combined review (question 5). Not deployed: deploying it needs the owner's OK.
+
+- **What changed.** Study's figure was a raster picture (`study-traces`, its page's largest paint) under the live trace. Its still frame is now the Reach's route graph, drawn on the server by `src/page-art.ts` with Home's layout scaled into the trace's 800 × 450 box. The figure carries each site's place (`data-sites`), and the live trace uses those places when it knows every room in the record, so the still and the trace agree and the crossfade keeps every dot in place. When the record has rooms the map does not know, the trace keeps its own layout. Low noise hides the trace and keeps the still.
+- **Budget.** The page stays under its 64 KiB ceiling: 62,862 B (64,232 B on main). The still adds about 1.5 KB; the inline script is sent without its indentation (about 3.5 KB saved). `site-budgets.test.ts` no longer lists Study among the pages whose largest paint is an image, since it has none. The `study-traces` files stay in `public/assets/`, unserved.
+- **Checks.** `test/page-art.test.ts` (4 new tests, including a JSDOM run of the real script that fails if the trace ignores the still's places). 16 test files that render Study or share its shell: all pass (two needed `--testTimeout=60000` at load average 90–120). Typecheck is clean; the ADR-014 guard has no findings. In Chrome at 390 and 1440 px with production's WATCH record: 29 of the trace's 38 circles sit on the still's dots, axe 0 violations, no overflow, no console errors, no image requests. [Evidence](../redesign/evidence/2026-12-06/study-art/README.md).
+- **Open.** The owner's OK to merge and deploy. Then S8. The owner-only items are unchanged.
+
+---
+
+# NEXT: Study and whitepaper 0.3 live — 2026-12-06
+
+#1116 (`50c17461`) and #1118 (`e1777700`) were deployed together with the owner's OK (question 6 of the combined review) by run 47698752656 as Worker `c1af2239-0886-447c-bfae-e5b3fd1e5993` at 2026-12-06T20:39:09Z. `/ready` reports ACTIVE/HEALTHY. Pin #1128 (`f32393fb`). Rollback target: Worker `d1536731-cda8-437f-9504-3b78702f6e76`.
+
+- **Before the merge.** Codex found the PDF's links pointed at the temporary file Chrome printed from (`file:///…`). Fixed in #1118 before the merge (`d6e3fea0`): the build rewrites links to `https://noema.guru`, and a test reads every link in the PDF (more than 10, all `https://`). The PDF was rebuilt (38 pages).
+- **Live checks (production, after the deploy).**
+  - `/study`: 200, 64,872 B, one h1. It carries "Hosted STUDY is BLOCKED", "Completed gates in this campaign: none", the ADR-014 finding, and the research contact. The live trace draws in the browser.
+  - `/whitepaper`: 200, 118,291 B, Working Edition 0.3 from Noema-Specs `1a827d6`, 27 sections, 12 tables, no broken anchors. `/whitepaper/economy`: 200, 46,626 B, links back.
+  - The PDF (834,268 B) and the Word file (46,478 B) served match the repo byte for byte (SHA-256 `35101d07…` and `42ce85f3…`).
+  - `/NOEMA-Comprehensive-Whitepaper.docx` returns 301 to `/whitepaper`. Manifesto's whitepaper button goes to `/whitepaper`.
+  - The sitemap lists both whitepaper pages and still leaves `/study` out (the choice of 2026-12-05: STUDY is BLOCKED). `/llms.txt` lists both pages.
+  - In the browser at 390 and 1440 px: no sideways overflow and no console errors.
+  - Lighthouse after the deploy (run 47698978328): Study 98 (98 before), LCP 2,003 ms (2,067 ms), CLS 0.023 (0.047), 138 KiB (136 KiB). The other pages are 97–99 with LCP 2.0–2.4 s, as before. No failures. The workflow does not cover `/whitepaper` yet.
+- **Open.** Study's route-graph art (question 5), as its own slice and PR. Then S8. The owner-only items are unchanged.
+
+---
+
+# NEXT: combined owner review of Study (#1116) and whitepaper 0.3 (#1118): approved — 2026-12-06
+
+**Verdict: the owner accepted all six recommendations below on 2026-12-06.** Both PRs leave draft, merge once their required checks are green, and deploy once; Study's route-graph art follows as its own slice.
+
+Decision 20: one owner review covers both, then one deploy publishes both. Both drafts are rebased on main `8a9bcdb8` and pass their checks: Study 14 test files (414 tests) and whitepaper 8 files (163 tests); typecheck clean; ADR-014 guard 0 findings. Noema-Specs `main` is still `1a827d6`, the commit both were built from.
+
+- **What to read.**
+  - Study: [full-page screenshots](../redesign/evidence/2026-12-06/study/README.md) at 390 and 1440 px. Browser axe with contrast: 0 violations at both widths; no overflow; no console errors.
+  - Whitepaper 0.3: the PDF in #1118 (`workers/noema/public/NOEMA-Whitepaper-0.3.pdf`, 38 pages), or the Markdown at Noema-Specs `1a827d6` (`docs/whitepaper/NOEMA-WHITEPAPER.md`). Its "About this edition" lists what changed from 0.2.
+- **Questions for the owner**, each with the recommended answer:
+  1. Publish the Study copy as written, including "Hosted STUDY is BLOCKED", "Completed gates in this campaign: none", the ADR-014 finding that parts of the old Python research spine were mocked, and the existing footer address as the research contact. *Recommended: yes.*
+  2. Publish whitepaper 0.3 at `/whitepaper`, the economy note at `/whitepaper/economy`, and the PDF and Word copies. *Recommended: yes.*
+  3. Store the paper's text as JSON data (`src/whitepaper-source.json`) rather than a TypeScript string, so the ADR-014 guard keeps its full scope over code while the paper keeps naming the retired `_role_proxy` scores. *Recommended: yes.*
+  4. Remove the 0.2 Word file and redirect its URL (301) to `/whitepaper`. *Recommended: yes.*
+  5. Add Study's route-graph art (S4) as a small slice after this deploy, so the reviewed page does not change under review. *Recommended: yes.*
+  6. If 1–4 are yes: take both out of draft, merge each once its required checks are green, and deploy once. *Recommended: yes.*
+
+---
+
 # NEXT: page art live on Manifesto and Connect — 2026-12-06
 
 #1123 (`cf9a23ed`) was deployed with the owner's OK by run 47695162282 as Worker `d1536731-cda8-437f-9504-3b78702f6e76` at 2026-12-06T20:05:08Z. `/ready` reports ACTIVE/HEALTHY. Pin #1124 (`d222e34c`). Rollback target: Worker `83f0b85c-18ca-48d3-ad2f-5c3bd354f06b`.
@@ -59,6 +138,26 @@ Branch `feat/page-art`. Not deployed: deploying it needs the owner's OK.
 - **Open.**
   - The owner's combined review of Study #1116 and the whitepaper page #1118 (decision 20). #1118's build failed on the ADR-014 guard, because the paper names the retired `_role_proxy` scores inside one TypeScript string. The text is now JSON data (`src/whitepaper-source.json`), and both branches are rebased on main.
   - Owner-only: delete the GA4 property; allow auto-merge; clean the duplicate organisations in the world record; decide whether the phone graph stays a sideways-scrolling frame.
+
+---
+
+# NEXT: whitepaper route (S6) ready for the combined review — 2026-12-05
+
+Branch `feat/whitepaper-route`. Draft: decision 20 holds Study (S5, #1116) and whitepaper 0.3 for one owner review, then one deploy.
+
+- **What changed (decisions 5, 6, 12).**
+  - `/whitepaper` is now an HTML page: Working Edition 0.3, rendered from the Noema-Specs Markdown at `1a827d6`.
+  - `/whitepaper/economy` holds the moved economy note.
+  - Downloads: `NOEMA-Whitepaper-0.3.pdf` and `NOEMA-Whitepaper-0.3.docx`.
+  - The 0.2 Word file is removed, and its URL redirects (301) to `/whitepaper`.
+  - Manifesto links to the page, and the sitemap and `llms.txt` list both pages.
+- **How the text gets here.** `workers/noema/scripts/build-whitepaper.mjs` copies both Markdown files at one Specs commit into `src/whitepaper-source.json`, recording their SHA-256. The copy is JSON data, not a TypeScript module, because the paper's account of the retired Lab scores names `_role_proxy`, and the ADR-014 guard rightly refuses that name in any string in Worker code. With `--downloads` it also prints the PDF in Chrome and converts the DOCX with pandoc, via the pypandoc_binary wheel through uv. Rerun it after any whitepaper change in Specs.
+- **Rendering.** A small renderer in `src/whitepaper.ts` covers the subset the documents use. Heading anchors follow GitHub's rule, so the paper's own contents links work. Relative Specs links open on GitHub at the source commit.
+- **Checks.**
+  - `test/whitepaper.test.ts` (15 tests) covers source integrity, the renderer, anchors, links, downloads on disk, the routes, and the sitemap and `llms.txt` entries.
+  - axe runs on both pages in `s5-axe-shell`, and a browser axe pass (contrast on) found 0 violations.
+  - Screenshots are in `docs/redesign/evidence/2026-12-05/`.
+- **Owner review (decision 20).** Read the 0.3 text, check the PDF and Word copies, and approve S5 #1116 and this PR together. Then merge both and deploy once.
 
 ---
 

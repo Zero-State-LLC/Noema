@@ -19,6 +19,9 @@ export const PUBLIC_SITEMAP_PATHS = ["/", "/manifesto", "/watch", "/connect"] as
  */
 export const PUBLIC_LEGAL_PATHS = ["/privacy"] as const;
 
+/** Reference documents that are public and indexable: the whitepaper and its economy note. */
+export const PUBLIC_DOC_PATHS = ["/whitepaper", "/whitepaper/economy"] as const;
+
 export function publicCanonicalUrl(path: (typeof PUBLIC_SITEMAP_PATHS)[number]): string {
   return path === "/" ? `${PUBLIC_HOST}/` : `${PUBLIC_HOST}${path}`;
 }
@@ -70,6 +73,7 @@ export function sitemapXml(): string {
   const locs = [
     ...PUBLIC_SITEMAP_PATHS.map((path) => publicCanonicalUrl(path)),
     ...PUBLIC_LEGAL_PATHS.map((path) => `${PUBLIC_HOST}${path}`),
+    ...PUBLIC_DOC_PATHS.map((path) => `${PUBLIC_HOST}${path}`),
   ];
   const urls = locs.map((loc) => `  <url>\n    <loc>${loc}</loc>\n  </url>`).join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
