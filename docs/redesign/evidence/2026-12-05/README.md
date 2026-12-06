@@ -121,3 +121,17 @@ text (`p.lede`), not the art, and first paint is unchanged at about 1,700 ms. Th
 1,890, 2,370 and 2,025 ms; after, 2,399, 2,381 and 1,873 ms. That is runner variance in where the median lands, not
 a cost of the art. The art added 1 KiB to each page's weight.
 
+## Whitepaper pages (S6), before the owner's review
+
+`whitepaper-1440.webp`, `whitepaper-390.webp` and `whitepaper-econ-1440.webp` are the first screens of
+`/whitepaper` and `/whitepaper/economy`. `whitepaper-table-390.webp` shows a status table at 390 px. The table
+keeps readable columns and scrolls sideways inside its frame. Rendered from Noema-Specs `1a827d6` as local files in
+headless Chrome 158.
+
+| Check | Result |
+|---|---|
+| axe-core 4.14.0 in Chrome, WCAG 2.2 AA tags, colour contrast on, at 390 and 1440 px, both pages | 0 violations |
+| Horizontal page overflow at 390 and 1440 px | 0 |
+| HTML weight | whitepaper 118,185 B; economy note 46,520 B |
+| `NOEMA-Whitepaper-0.3.pdf` | 38 pages, A4, printed by Chrome from the page's print stylesheet |
+| `NOEMA-Whitepaper-0.3.docx` | pandoc 3 (pypandoc_binary 1.15); 27 section headings, 12 tables, absolute links; title, author and date set from the edition |

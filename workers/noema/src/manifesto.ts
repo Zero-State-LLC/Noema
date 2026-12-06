@@ -256,7 +256,7 @@ export function manifestoHtml(): string {
       <div>
         <p class="end-k">Whitepaper</p>
         <p>Read the complete vision, architecture, and research framework.</p>
-        <a class="btn" href="/NOEMA-Comprehensive-Whitepaper.docx" download>Download the comprehensive whitepaper</a>
+        <a class="btn" href="/whitepaper">Read the comprehensive whitepaper</a>
       </div>
       <div>
         <p class="end-k">Perihelion Reach</p>

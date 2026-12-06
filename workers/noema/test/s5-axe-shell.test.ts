@@ -14,6 +14,7 @@ import { manifestoHtml } from "../src/manifesto";
 import { privacyHtml } from "../src/privacy";
 import { studyHtml } from "../src/study";
 import { watchHtml } from "../src/watch";
+import { whitepaperEconomyHtml, whitepaperHtml } from "../src/whitepaper";
 
 const DISABLED = ["color-contrast", "color-contrast-enhanced"];
 
@@ -58,6 +59,8 @@ describe("#783 axe shell", () => {
     ["Connect", () => connectHtml()],
     ["Study", () => studyHtml()],
     ["Privacy", () => privacyHtml()],
+    ["Whitepaper", () => whitepaperHtml()],
+    ["Economy design note", () => whitepaperEconomyHtml()],
   ] as const) {
     it(`${name} has no serious or critical axe violations aside from unmeasured contrast`, async () => {
       expect(await seriousViolations(render())).toEqual([]);
