@@ -146,8 +146,13 @@ def test_worker_ci_provisions_noema_client_for_the_m2_cohort():
                            WORKFLOW.read_text().split("\njobs:\n", 1)[1], re.MULTILINE | re.DOTALL))
     steps = [step for step in _run_steps(jobs["worker"]) if "noema-client.git" in step]
     assert len(steps) == 1, "the Worker job must provision the sibling noema-client checkout"
-    assert 'git -C "$GITHUB_WORKSPACE/../noema-client" checkout --quiet "$CLIENT_PIN"' in steps[0]
-    assert "CLIENT_PIN=4eb6e93fa732e85c39019c52563320c97f4b5255" in steps[0]
+    client = steps[0]
+    assert "https://github.com/Zero-State-LLC/noema-client.git" in client
+    assert "['client_ci_pin']['commit']" in client
+    assert "['client_ci_pin']['version']" in client
+    assert not re.search(r"\b[0-9a-f]{40}\b", client)
+    assert 'git -C "$GITHUB_WORKSPACE/../noema-client" checkout --quiet "$CLIENT_PIN"' in client
+    assert r'__version__ = \"${CLIENT_VERSION}\"' in client
 
 
 def test_client_pin_has_one_source():
