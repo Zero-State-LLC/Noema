@@ -14,7 +14,7 @@ from noema.evidence.receipts import (
     receipts_required,
     verify_receipts_for_bundle,
 )
-from noema.evidence.resume import ResumeRegistry
+from noema.evidence.resume import ResumeRegistry, ResumeWindowError
 from noema.ops.manifest import build_runtime_manifest, load_spec_compat
 from noema.persistence.store import WorldStore, open_store
 
@@ -269,8 +269,8 @@ def verify_world(
         try:
             win.acknowledge(committed_max + 10, committed_max=committed_max)
             bound_problems.append("ack of uncommitted sequence was accepted")
-        except Exception:
-            pass  # expected fail-closed
+        except ResumeWindowError:
+            pass
         if bound_problems:
             result.failures.extend(bound_problems)
             result.checks["resume_ack_windows"] = "FAIL"

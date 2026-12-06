@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 from pathlib import Path
 
@@ -67,7 +68,11 @@ def main_export(argv: list[str] | None = None) -> int:
             try:
                 store.rehydrate_from_db(meta["seed_path"])
             except Exception:
-                pass
+                logging.getLogger(__name__).warning(
+                    "could not rehydrate from recorded seed_path %s; exporting stored rows only",
+                    meta["seed_path"],
+                    exc_info=True,
+                )
         events = store.list_event_rows()
         snaps = store.list_snapshots()
         world_id = meta.get("world_id") or "world.unknown"
