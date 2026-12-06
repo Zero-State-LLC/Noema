@@ -1,3 +1,20 @@
+# NEXT: Study and whitepaper 0.3 live — 2026-12-06
+
+#1116 (`50c17461`) and #1118 (`e1777700`) were deployed together with the owner's OK (question 6 of the combined review) by run 47698752656 as Worker `c1af2239-0886-447c-bfae-e5b3fd1e5993` at 2026-12-06T20:39:09Z. `/ready` reports ACTIVE/HEALTHY. Pin #1128 (`f32393fb`). Rollback target: Worker `d1536731-cda8-437f-9504-3b78702f6e76`.
+
+- **Before the merge.** Codex found the PDF's links pointed at the temporary file Chrome printed from (`file:///…`). Fixed in #1118 before the merge (`d6e3fea0`): the build rewrites links to `https://noema.guru`, and a test reads every link in the PDF (more than 10, all `https://`). The PDF was rebuilt (38 pages).
+- **Live checks (production, after the deploy).**
+  - `/study`: 200, 64,872 B, one h1. It carries "Hosted STUDY is BLOCKED", "Completed gates in this campaign: none", the ADR-014 finding, and the research contact. The live trace draws in the browser.
+  - `/whitepaper`: 200, 118,291 B, Working Edition 0.3 from Noema-Specs `1a827d6`, 27 sections, 12 tables, no broken anchors. `/whitepaper/economy`: 200, 46,626 B, links back.
+  - The PDF (834,268 B) and the Word file (46,478 B) served match the repo byte for byte (SHA-256 `35101d07…` and `42ce85f3…`).
+  - `/NOEMA-Comprehensive-Whitepaper.docx` returns 301 to `/whitepaper`. Manifesto's whitepaper button goes to `/whitepaper`.
+  - The sitemap lists both whitepaper pages and still leaves `/study` out (the choice of 2026-12-05: STUDY is BLOCKED). `/llms.txt` lists both pages.
+  - In the browser at 390 and 1440 px: no sideways overflow and no console errors.
+  - Lighthouse after the deploy (run 47698978328): Study 98 (98 before), LCP 2,003 ms (2,067 ms), CLS 0.023 (0.047), 138 KiB (136 KiB). The other pages are 97–99 with LCP 2.0–2.4 s, as before. No failures. The workflow does not cover `/whitepaper` yet.
+- **Open.** Study's route-graph art (question 5), as its own slice and PR. Then S8. The owner-only items are unchanged.
+
+---
+
 # NEXT: combined owner review of Study (#1116) and whitepaper 0.3 (#1118): approved — 2026-12-06
 
 **Verdict: the owner accepted all six recommendations below on 2026-12-06.** Both PRs leave draft, merge once their required checks are green, and deploy once; Study's route-graph art follows as its own slice.
