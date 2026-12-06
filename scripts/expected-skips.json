@@ -19,10 +19,6 @@
       "reason": "Opt-in cross-repo qualification; runs only when CIVILIZATION_CLIENT_PATH is set by its dedicated runner."
     },
     {
-      "id": "test/m2-internal-cohort-acceptance.test.ts::ADR-015 / Milestone M2 — Internal Autonomous Population Qualification > executes full 6-Controller heterogeneous cohort (3 real Python noema-client + 3 custom-http-ws) for 24 contiguous cycles on canonical NoemaWorldDO",
-      "reason": "Needs a real noema-client checkout; the Worker job does not install one."
-    },
-    {
       "id": "test/mud-local-zombie-cleanup.test.ts::real OS owned group cleanup > rejects a real unreaped group that outlasts the bounded grace",
       "reason": "macOS-only process-group behaviour; CI runs on Linux."
     }

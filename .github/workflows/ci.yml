@@ -113,6 +113,17 @@ jobs:
         git clone --quiet --filter=blob:none https://github.com/Zero-State-LLC/Noema-Specs.git "$GITHUB_WORKSPACE/../Noema-Specs"
         git -C "$GITHUB_WORKSPACE/../Noema-Specs" checkout --quiet "$PIN"
         echo "Noema-Specs at $PIN"
+    - name: Check out pinned noema-client beside the workspace
+      # The M2 cohort acceptance test drives real Python noema-client Controllers from
+      # ../noema-client/src. It needs 0.3.5: 0.3.3 fails at enrollment on controller_label.
+      working-directory: ${{ github.workspace }}
+      run: |
+        set -euo pipefail
+        CLIENT_PIN=4eb6e93fa732e85c39019c52563320c97f4b5255
+        git clone --quiet --filter=blob:none https://github.com/Zero-State-LLC/noema-client.git "$GITHUB_WORKSPACE/../noema-client"
+        git -C "$GITHUB_WORKSPACE/../noema-client" checkout --quiet "$CLIENT_PIN"
+        grep -q '__version__ = "0.3.5"' "$GITHUB_WORKSPACE/../noema-client/src/noema_client/_version.py"
+        echo "noema-client at $CLIENT_PIN"
     - name: Install Worker dependencies
       run: npm ci
     - name: Run complete Worker suite
