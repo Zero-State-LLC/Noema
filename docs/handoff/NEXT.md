@@ -1,3 +1,21 @@
+# NEXT: S8 round 1 scored 6.1; fixes before round 2 — 2026-12-06
+
+[Scorecard](../redesign/scorecard.md). Three fresh reviewers (Claude Sonnet 5.5) scored production (Worker `c1af2239`) 5.8, 6.4 and 6.2. The lab checks are clean: 35 renders from 320 to 2560 px with no overflow or console errors, axe 0 violations in 14 renders, Lighthouse 97–99.
+
+- **This round's capture was flawed.** The sweep got Home's door (the fallback without a world record), so no reviewer saw the live portrait. Round 2 checks which Home it got before capturing.
+- **Study's route-graph art** (#1133) is merged as `50a2b191`. It is not deployed: deploying it needs the owner's OK.
+- **Fixes before round 2:**
+  - Study's figure labels are 6.6 px at 1440 px; make them readable.
+  - Contents beside the whitepaper pages at wide widths.
+  - A whitepaper link in the footer.
+  - #1134 adds the whitepaper pages to the Lighthouse workflow.
+- **Owner questions:**
+  1. Deploy #1133.
+  2. Home's first screen. *Recommended:* keep the route graph (decision 18) and keep the record copy for up to an hour, labelled stale, so the door is rare. Do not bring back the painting the reviewers asked for.
+- **Open.** Round 2 after the fixes deploy. The owner-only items are unchanged.
+
+---
+
 # NEXT: Study's route-graph art (S4, last page) ready — 2026-12-06
 
 Branch `feat/study-art`. The owner approved this slice in the combined review (question 5). Not deployed: deploying it needs the owner's OK.
