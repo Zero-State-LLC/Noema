@@ -10,6 +10,7 @@
 import { canonicalWorldState } from "./canonical-state";
 import { sha256Hex, stableStringify } from "./genesis";
 import type { WorldRuntime } from "./world-actions";
+import { isPlainObject } from "./guards";
 
 export const DEFAULT_CHECKPOINT_INTERVAL = 25;
 export const DELTA_PATCH_VERSION = "noema-delta/1" as const;
@@ -49,12 +50,6 @@ export type HydratedCheckpointState = {
 };
 
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
 
 function assertSafeKey(key: string): void {
   if (FORBIDDEN_KEYS.has(key)) {

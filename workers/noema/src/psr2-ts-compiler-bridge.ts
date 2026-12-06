@@ -39,6 +39,7 @@ import {
 } from "./research-lab";
 import type { Checkpoint } from "./types";
 import { resumeFromCheckpoint, type ApplyWorldCommandOptions, type WorldRuntime } from "./world-actions";
+import { isPlainObject } from "./guards";
 
 export interface DeclarativeBehaviorPredicateSpec {
   require_state_divergence_from_baseline?: boolean;
@@ -103,10 +104,6 @@ export interface CanonicalTsReplayWitness {
   trace: WitnessMinimizationTraceEntry[];
   subset_verdicts: Record<string, "PRESERVED" | "NOT_PRESERVED">;
   witness_digest: string;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function hydrateWorldEntities(world: WorldRuntime): WorldRuntime {

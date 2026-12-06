@@ -5,6 +5,7 @@
  */
 
 import { deterministicId } from "./ids";
+import { clamp01 } from "./guards";
 
 export type ScarDomain = "economic" | "social" | "territorial";
 export type ScarVisibility = "public" | "institutional" | "hidden";
@@ -103,10 +104,6 @@ export type DeepTimeSlice = {
   cycle?: number;
   players?: Record<string, { inherited?: InheritedHistory | undefined }>;
 };
-
-function clamp01(n: number): number {
-  return Math.max(0, Math.min(1, n));
-}
 
 export function ensureDeepTime(w: DeepTimeSlice): void {
   const blob = w.co_evolution?.deep_time;
