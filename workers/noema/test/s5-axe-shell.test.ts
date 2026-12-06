@@ -2,6 +2,9 @@
  * #783 automated shell check. jsdom plus axe-core, not a screen reader,
  * not a native keyboard pass, and not a contrast measurement.
  */
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
 import axe from "axe-core";
 import { describe, expect, it } from "vitest";
@@ -42,6 +45,11 @@ describe("#783 axe shell", () => {
 
   it("Home shell has no serious or critical axe violations aside from unmeasured contrast", async () => {
     expect(await seriousViolations(landingHtml())).toEqual([]);
+  });
+
+  it("Home with the portrait has no serious or critical axe violations aside from unmeasured contrast", async () => {
+    const fixture = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "watch-live-public-2026-12-05.json");
+    expect(await seriousViolations(landingHtml(JSON.parse(readFileSync(fixture, "utf8"))))).toEqual([]);
   });
 
   // S0: the other public pages. Contrast is measured in a real browser (docs/redesign/evidence).

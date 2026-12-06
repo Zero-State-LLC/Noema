@@ -4,9 +4,10 @@ Still photography is atmospheric only. Live WATCH topology is the Phosphor canva
 
 | File | Use |
 |------|-----|
-| `hero-table.jpg` | Home full-bleed still (source of `og-table.jpg`) |
+| `hero-table.jpg` | Home full-bleed still when the world record is unavailable; with the record, Home draws the route graph instead (owner decision 18) |
 | `hero-table.avif`, `hero-table.webp` | Same still re-encoded (avifenc q50 s4, cwebp q70 m6); Home serves them through `<picture>` with the JPEG as fallback |
-| `og-table.jpg` | Open Graph / Twitter card: 1200x630 crop of `hero-table.jpg` (hero's 38% vertical bias) |
+| `og-route-graph.png` | Open Graph / Twitter card (1200x630): the route graph of Perihelion Reach beside the first-read headline. Built by `scripts/build-og-card.mjs` with Home's graph code from a dated public WATCH record (a local tool: it needs Chrome and puppeteer-core) |
+| `og-table.jpg` | Former Open Graph card: 1200x630 crop of `hero-table.jpg`; kept, not served in page metadata |
 | `icon.svg`, `icon-192.png`, `icon-512.png` | Placeholder "N" mark (Syne 700, `--ink` on `--void`) for the favicon set and `site.webmanifest`; `favicon.ico` and `apple-touch-icon.png` sit at the public root |
 | `hero-phosphor.jpg` | Legacy Home still |
 | `play-chamber.jpg` | PLAY door atmosphere (not the Chamber) |

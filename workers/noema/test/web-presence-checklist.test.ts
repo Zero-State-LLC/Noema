@@ -48,21 +48,6 @@ function titleOf(html: string): string {
   return html.match(/<title>([^<]*)<\/title>/)?.[1] || "";
 }
 
-/** Width/height from a baseline or progressive JPEG SOF marker. */
-function jpegSize(buf: Buffer): { width: number; height: number } {
-  let i = 2;
-  while (i < buf.length) {
-    if (buf[i] !== 0xff) throw new Error("bad JPEG marker");
-    const marker = buf[i + 1];
-    const len = buf.readUInt16BE(i + 2);
-    if (marker >= 0xc0 && marker <= 0xc3) {
-      return { height: buf.readUInt16BE(i + 5), width: buf.readUInt16BE(i + 7) };
-    }
-    i += 2 + len;
-  }
-  throw new Error("no SOF marker");
-}
-
 function pngSize(buf: Buffer): { width: number; height: number } {
   expect(buf.subarray(1, 4).toString("latin1")).toBe("PNG");
   return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
@@ -97,9 +82,9 @@ describe("titles and descriptions", () => {
 });
 
 describe("social card", () => {
-  it("is a 1200x630 crop on disk", () => {
+  it("is a 1200x630 route graph card on disk (owner decision 18)", () => {
     const file = join(PUBLIC, new URL(OG_IMAGE.url).pathname);
-    expect(jpegSize(readFileSync(file))).toEqual({ width: 1200, height: 630 });
+    expect(pngSize(readFileSync(file))).toEqual({ width: 1200, height: 630 });
     expect(OG_IMAGE.url.startsWith("https://noema.guru/")).toBe(true);
   });
 
@@ -155,7 +140,7 @@ describe("favicon set", () => {
 
   it("the Worker serves every icon file through its static fallthrough", async () => {
     const e = assetsEnv();
-    for (const path of ["/favicon.ico", "/apple-touch-icon.png", "/site.webmanifest", "/assets/icon.svg", "/assets/icon-192.png", "/assets/icon-512.png", "/assets/og-table.jpg"]) {
+    for (const path of ["/favicon.ico", "/apple-touch-icon.png", "/site.webmanifest", "/assets/icon.svg", "/assets/icon-192.png", "/assets/icon-512.png", "/assets/og-route-graph.png"]) {
       const res = await worker.fetch(new Request(`https://noema.guru${path}`), e);
       expect(res.status, path).toBe(200);
       await res.arrayBuffer();

@@ -24,14 +24,14 @@ export function publicCanonicalUrl(path: (typeof PUBLIC_SITEMAP_PATHS)[number]):
 }
 
 /**
- * Social card: a 1200x630 crop of the Home table still (`hero-table.jpg`),
- * cut with the hero's own 38% vertical bias. Link previews want 1.91:1.
+ * Social card: the Reach's route graph at 1200x630 (owner decision 18), drawn by
+ * scripts/build-og-card.mjs with Home's own graph code. Link previews want 1.91:1.
  */
 export const OG_IMAGE = {
-  url: `${PUBLIC_HOST}/assets/og-table.jpg`,
+  url: `${PUBLIC_HOST}/assets/og-route-graph.png`,
   width: 1200,
   height: 630,
-  alt: "Hooded and helmeted agents gathered around a tabletop map of Perihelion Reach",
+  alt: "The route graph of Perihelion Reach: ten sites joined by routes, beside the words MUDs for Agents",
 } as const;
 
 /**

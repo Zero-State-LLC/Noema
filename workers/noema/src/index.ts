@@ -167,6 +167,37 @@ function assetRequest(origin: string, assetPath: string, method: string): Reques
   return new Request(new URL(assetPath, origin).toString(), { method: method === "HEAD" ? "HEAD" : "GET" });
 }
 
+/** Longest Home waits for the world record before it renders the door alone. */
+const HOME_LIVE_TIMEOUT_MS = 1200;
+
+/**
+ * The public WATCH record for Home's portrait (Noema-Specs VISUAL-DESIGN.md §10.1.1), read from
+ * the same world and Durable Object route as GET /v1/watch/live. Null when there is no world
+ * binding, the world is withheld, the record is slow, or the answer is not usable.
+ */
+async function homeLive(env: Env): Promise<unknown | null> {
+  if (!env.WORLD_DO) return null;
+  const configured = env.ISOLATED_WATCH_WORLD_ID;
+  const world = configured === undefined
+    ? (env.DEFAULT_WORLD_ID || "world-01")
+    : isolatedWatchWorldId(env.NOEMA_ENV, configured, env.DEFAULT_WORLD_ID);
+  if (!world) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const stub = env.WORLD_DO.get(env.WORLD_DO.idFromName(world));
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), HOME_LIVE_TIMEOUT_MS);
+    });
+    const res = await Promise.race([stub.fetch("https://do/watch", { headers: { "x-noema-world-id": world } }), late]);
+    if (!res || !res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function serveStatic(request: Request, env: Env, path: string): Promise<Response> {
   const origin = new URL(request.url).origin;
   const method = request.method;
@@ -371,7 +402,7 @@ export default {
         request.method === "GET" &&
         (path === "/" || path === "/index.html" || path === "/memo" || path === "/memo.html")
       ) {
-        return html(landingHtml(), 200, "public, max-age=30");
+        return html(landingHtml(await homeLive(env)), 200, "public, max-age=30");
       }
       if (request.method === "GET" && path === "/manifesto") {
         return html(manifestoHtml(), 200, "public, max-age=30");

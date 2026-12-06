@@ -58,16 +58,17 @@ describe("product chrome", () => {
     expect(navOf(productShell({ title: "T", active: "manifesto", body: "x" }))).toMatch(/>Watch</);
   });
 
-  it("social preview uses the table still, not the legacy OG crop", () => {
-    // og-table.jpg is the 1200x630 crop of hero-table.jpg (owner request 2026-11-08).
-    expect(shell).toContain('property="og:image" content="https://noema.guru/assets/og-table.jpg"');
+  it("social preview uses the route graph card, not the photo crops", () => {
+    // Owner decision 18 (2026-12-05): the route graph replaces og-table.jpg; the photo files stay.
+    expect(shell).toContain('property="og:image" content="https://noema.guru/assets/og-route-graph.png"');
     expect(shell).toContain('property="og:image:width" content="1200"');
     expect(shell).toContain('property="og:image:height" content="630"');
     expect(shell).toContain('name="twitter:card" content="summary_large_image"');
-    expect(shell).toContain('name="twitter:image" content="https://noema.guru/assets/og-table.jpg"');
+    expect(shell).toContain('name="twitter:image" content="https://noema.guru/assets/og-route-graph.png"');
     expect(shell).toContain('property="og:type" content="website"');
     expect(shell).not.toContain("/assets/og-social.jpg");
-    expect(landingHtml()).toContain('property="og:image" content="https://noema.guru/assets/og-table.jpg"');
+    expect(shell).not.toContain("/assets/og-table.jpg");
+    expect(landingHtml()).toContain('property="og:image" content="https://noema.guru/assets/og-route-graph.png"');
   });
   it("footer does not list STUDY as a plane", () => {
     expect(shell).not.toMatch(/PLAY · WATCH · STUDY/);

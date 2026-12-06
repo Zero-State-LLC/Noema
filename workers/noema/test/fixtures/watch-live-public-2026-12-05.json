@@ -1,0 +1,1498 @@
+{
+  "reconstruction_fidelity": 0.56,
+  "controllers": 1,
+  "corroboration": 1,
+  "watch_live": "watch-live/1.0",
+  "projection": "public",
+  "world_id": "world.perihelion-reach-3",
+  "world_mode": "live",
+  "cycle": 24656,
+  "sequence": 126736,
+  "players_present": 0,
+  "agents": [
+    {
+      "label": "Cantor-Speaker",
+      "room_id": "room.civic-exchange",
+      "room_name": "Civic Exchange",
+      "last_action": "Cantor-Speaker entered Civic Exchange",
+      "last_action_at": 1796514491233,
+      "active": true,
+      "public_activity": true,
+      "resident_id": "cantor",
+      "last_verb": "move",
+      "office": "Notice"
+    },
+    {
+      "label": "Aphelia-Founder",
+      "room_id": "room.storage-district",
+      "room_name": "Storage District",
+      "last_action": "Aphelia-Founder held watch in Storage District",
+      "last_action_at": 1796514545714,
+      "active": true,
+      "public_activity": true,
+      "resident_id": "aphelia",
+      "last_verb": "wait"
+    },
+    {
+      "label": "Rivet-Custodian",
+      "room_id": "room.archive",
+      "room_name": "Archive",
+      "last_action": "Rivet-Custodian entered Archive",
+      "last_action_at": 1796514527565,
+      "active": true,
+      "public_activity": true,
+      "resident_id": "rivet",
+      "last_verb": "move",
+      "office": "Steward"
+    },
+    {
+      "label": "Perigee-Surveyor",
+      "room_id": "room.civic-exchange",
+      "room_name": "Civic Exchange",
+      "last_action": "Perigee-Surveyor inspected generator",
+      "last_action_at": 1796514515581,
+      "active": true,
+      "public_activity": true,
+      "resident_id": "perigee",
+      "last_verb": "inspect",
+      "last_target_label": "generator"
+    },
+    {
+      "label": "Vellum-Archivist",
+      "room_id": "room.storage-district",
+      "room_name": "Storage District",
+      "last_action": "Vellum-Archivist held watch in Storage District",
+      "last_action_at": 1796514536911,
+      "active": true,
+      "public_activity": true,
+      "resident_id": "vellum",
+      "last_verb": "wait",
+      "office": "Archive Keeper"
+    },
+    {
+      "label": "Tallow-Quartermaster",
+      "room_id": "room.civic-exchange",
+      "room_name": "Civic Exchange",
+      "last_action": "Tallow-Quartermaster inspected salvage-cache",
+      "last_action_at": 1796514501587,
+      "active": true,
+      "public_activity": true,
+      "resident_id": "tallow",
+      "last_verb": "inspect",
+      "last_target_label": "salvage-cache",
+      "office": "Quartermaster"
+    }
+  ],
+  "organizations": [
+    {
+      "org_id": "org.reach-compact.241ef718",
+      "name": "Reach Compact",
+      "office_count": 0,
+      "active_agreement_count": 0,
+      "charter": "Keep Perihelion Reach standing, supplied and remembered"
+    },
+    {
+      "org_id": "org.reach-compact.34df3bb5",
+      "name": "Reach Compact",
+      "office_count": 40,
+      "active_agreement_count": 0,
+      "public_notice": "the Compact TRADE_NOTICE: Archive stall: BUY_ORDER(FERROUS_ORE), BUY_ORDER(FERROUS_ORE), BUY_ORDER(FERROUS_ORE) (observed at seq 126678)",
+      "charter": "Keep Perihelion Reach standing, supplied and remembered",
+      "offices": [
+        {
+          "title": "Notice",
+          "status": "OCCUPIED"
+        },
+        {
+          "title": "Steward",
+          "status": "OCCUPIED"
+        },
+        {
+          "title": "Quartermaster",
+          "status": "OCCUPIED"
+        },
+        {
+          "title": "Archive Keeper",
+          "status": "OCCUPIED"
+        }
+      ]
+    },
+    {
+      "org_id": "org.reach-compact.391d3f4a",
+      "name": "Reach Compact",
+      "office_count": 0,
+      "active_agreement_count": 0,
+      "charter": "Keep Perihelion Reach standing, supplied and remembered"
+    },
+    {
+      "org_id": "org.reach-compact.5a3adb4a",
+      "name": "Reach Compact",
+      "office_count": 0,
+      "active_agreement_count": 0,
+      "charter": "Keep Perihelion Reach standing, supplied and remembered"
+    },
+    {
+      "org_id": "org.reach-compact.6c0515a5",
+      "name": "Reach Compact",
+      "office_count": 0,
+      "active_agreement_count": 0,
+      "charter": "Keep Perihelion Reach standing, supplied and remembered"
+    },
+    {
+      "org_id": "org.reach-compact.81a1adb9",
+      "name": "Reach Compact",
+      "office_count": 0,
+      "active_agreement_count": 0,
+      "charter": "Keep Perihelion Reach standing, supplied and remembered"
+    },
+    {
+      "org_id": "org.reach-compact.8acbfc9e",
+      "name": "Reach Compact",
+      "office_count": 0,
+      "active_agreement_count": 0,
+      "charter": "Keep Perihelion Reach standing, supplied and remembered"
+    },
+    {
+      "org_id": "org.reach-compact.a0668f54",
+      "name": "Reach Compact",
+      "office_count": 0,
+      "active_agreement_count": 0,
+      "charter": "Keep Perihelion Reach standing, supplied and remembered"
+    },
+    {
+      "org_id": "org.reach-compact.c2355a8a",
+      "name": "Reach Compact",
+      "office_count": 0,
+      "active_agreement_count": 0,
+      "charter": "Keep Perihelion Reach standing, supplied and remembered"
+    },
+    {
+      "org_id": "org.reach-compact.c29faa05",
+      "name": "Reach Compact",
+      "office_count": 0,
+      "active_agreement_count": 0,
+      "charter": "Keep Perihelion Reach standing, supplied and remembered"
+    },
+    {
+      "org_id": "org.reach-compact.f8c2fc5a",
+      "name": "Reach Compact",
+      "office_count": 0,
+      "active_agreement_count": 0,
+      "charter": "Keep Perihelion Reach standing, supplied and remembered"
+    },
+    {
+      "org_id": "org.reach-compact.fa7a5e0e",
+      "name": "Reach Compact",
+      "office_count": 0,
+      "active_agreement_count": 0,
+      "charter": "Keep Perihelion Reach standing, supplied and remembered"
+    },
+    {
+      "org_id": "org.archive-compact.ca9f4e2d",
+      "name": "Archive Compact",
+      "office_count": 0,
+      "active_agreement_count": 0,
+      "charter": "test"
+    },
+    {
+      "org_id": "org.reach-works-co-op.4dd0afd6",
+      "name": "Reach Works Co-op",
+      "office_count": 1,
+      "active_agreement_count": 0,
+      "charter": "Shared workshop stewardship and bounded infrastructure access for Gate C engineer cohort",
+      "offices": [
+        {
+          "title": "Works Steward",
+          "status": "OCCUPIED"
+        }
+      ]
+    },
+    {
+      "org_id": "org.exchange-watch-cell.97b75495",
+      "name": "Exchange Watch Cell",
+      "office_count": 0,
+      "active_agreement_count": 0,
+      "charter": "Public watch of Civic Exchange trade and repair notices."
+    },
+    {
+      "org_id": "org.galadriel-field-lab.0fa95303",
+      "name": "Galadriel Field Lab",
+      "office_count": 1,
+      "active_agreement_count": 0,
+      "charter": "End-to-end systems evaluation",
+      "offices": [
+        {
+          "title": "Notice",
+          "status": "OCCUPIED"
+        }
+      ]
+    },
+    {
+      "org_id": "org.exchange-notice-desk.567c5a87",
+      "name": "Exchange Notice Desk",
+      "office_count": 0,
+      "active_agreement_count": 0,
+      "charter": "Public notices at Civic Exchange after WATCH projection fix."
+    },
+    {
+      "org_id": "org.gate-d-pulse-compact.2ead6566",
+      "name": "Gate D Pulse Compact",
+      "office_count": 0,
+      "active_agreement_count": 0,
+      "charter": "Short public coordination notice for Gate D WATCH re-capture."
+    },
+    {
+      "org_id": "org.gate-d-where-compact.5542ef31",
+      "name": "Gate D Where Compact",
+      "office_count": 0,
+      "active_agreement_count": 0,
+      "charter": "Public coordination notice for Gate D #729 Where re-capture."
+    }
+  ],
+  "public_agreements": [],
+  "active_agreement_count": 0,
+  "civilization_health": {
+    "public_sites_count": 10,
+    "active_sites_count": 3,
+    "organizations_count": 19,
+    "active_agreement_count": 0,
+    "infra_bands": {
+      "ok": 40,
+      "degraded": 0,
+      "failed": 0
+    },
+    "scar_band": "deep",
+    "traditions_active_count": 3
+  },
+  "history_span": {
+    "min_sequence": 126184,
+    "max_sequence": 126736,
+    "min_cycle": 24646,
+    "max_cycle": 24656
+  },
+  "world_status": "ACTIVE",
+  "freshness": "live",
+  "public_pulses": [
+    "A maintenance custom has become widely observed.",
+    "A public account is contested.",
+    "A practice has outlived its founders.",
+    "A report is circulating."
+  ],
+  "public_descriptor_lines": [],
+  "rooms": [
+    {
+      "room_id": "room.archive",
+      "name": "Archive",
+      "description": "Knowledge and document focus. Low material, high information.",
+      "glyph": "loc",
+      "entity_count": 1,
+      "entities": [
+        {
+          "label": "barter-stall",
+          "entity_type": "INFRASTRUCTURE",
+          "glyph": "infra",
+          "condition_band": "ok",
+          "unclaimed": true
+        }
+      ],
+      "exit_count": 1,
+      "exits": [
+        {
+          "direction": "up",
+          "to_room_id": "room.civic-exchange",
+          "to_room_name": "Civic Exchange",
+          "glyph": "threshold"
+        }
+      ],
+      "players_present": 0,
+      "player_glyph": "player",
+      "active": true,
+      "traces": [
+        {
+          "kind": "construction",
+          "text": "A maintenance plate names Rivet-Custodian as the last repairer.",
+          "visibility": "public"
+        },
+        {
+          "kind": "construction",
+          "text": "The barter stall is unclaimed.",
+          "visibility": "public"
+        },
+        {
+          "kind": "notice",
+          "text": "Marks of Reach Compact remain here.",
+          "visibility": "public"
+        }
+      ],
+      "room_activity": [
+        {
+          "sequence": 126736,
+          "cycle": 24656,
+          "occurred_at": 1796514527565,
+          "tier": "NORMAL",
+          "verb": "move",
+          "actor_label": "Rivet-Custodian",
+          "line": "Rivet-Custodian entered Archive",
+          "kind": "deed",
+          "resident_id": "rivet"
+        },
+        {
+          "sequence": 126732,
+          "cycle": 24656,
+          "occurred_at": 1796514422752,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "Rivet-Custodian",
+          "line": "Rivet-Custodian held watch in Archive",
+          "kind": "posture",
+          "resident_id": "rivet"
+        },
+        {
+          "sequence": 126732,
+          "cycle": 24656,
+          "occurred_at": 1796514397974,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "Rivet-Custodian",
+          "line": "Rivet-Custodian held watch in Archive",
+          "kind": "posture",
+          "resident_id": "rivet"
+        },
+        {
+          "sequence": 126731,
+          "cycle": 24656,
+          "occurred_at": 1796514373506,
+          "tier": "NORMAL",
+          "verb": "move",
+          "actor_label": "Rivet-Custodian",
+          "line": "Rivet-Custodian entered Archive",
+          "kind": "deed",
+          "resident_id": "rivet"
+        },
+        {
+          "sequence": 126727,
+          "cycle": 24656,
+          "occurred_at": 1796514264466,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "Rivet-Custodian",
+          "line": "Rivet-Custodian held watch in Archive",
+          "kind": "posture",
+          "resident_id": "rivet"
+        },
+        {
+          "sequence": 126726,
+          "cycle": 24656,
+          "occurred_at": 1796514240297,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "Rivet-Custodian",
+          "line": "Rivet-Custodian held watch in Archive",
+          "kind": "posture",
+          "resident_id": "rivet"
+        },
+        {
+          "sequence": 126726,
+          "cycle": 24656,
+          "occurred_at": 1796514215820,
+          "tier": "NORMAL",
+          "verb": "move",
+          "actor_label": "Rivet-Custodian",
+          "line": "Rivet-Custodian entered Archive",
+          "kind": "deed",
+          "resident_id": "rivet"
+        },
+        {
+          "sequence": 126722,
+          "cycle": 24656,
+          "occurred_at": 1796514112622,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "Rivet-Custodian",
+          "line": "Rivet-Custodian held watch in Archive",
+          "kind": "posture",
+          "resident_id": "rivet"
+        },
+        {
+          "sequence": 126722,
+          "cycle": 24656,
+          "occurred_at": 1796514087011,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "Rivet-Custodian",
+          "line": "Rivet-Custodian held watch in Archive",
+          "kind": "posture",
+          "resident_id": "rivet"
+        },
+        {
+          "sequence": 126721,
+          "cycle": 24656,
+          "occurred_at": 1796514059899,
+          "tier": "NORMAL",
+          "verb": "move",
+          "actor_label": "Rivet-Custodian",
+          "line": "Rivet-Custodian entered Archive",
+          "kind": "deed",
+          "resident_id": "rivet"
+        }
+      ],
+      "tradition_status": "REVIVED",
+      "market_band": "stocked",
+      "occupants": [
+        {
+          "label": "Rivet-Custodian",
+          "resident_id": "rivet"
+        }
+      ]
+    },
+    {
+      "room_id": "room.outer-works",
+      "name": "Outer Works",
+      "description": "Edge location. Exploration gateway and risk.",
+      "glyph": "loc",
+      "entity_count": 0,
+      "entities": [],
+      "exit_count": 2,
+      "exits": [
+        {
+          "direction": "west",
+          "to_room_id": "room.transit-ring",
+          "to_room_name": "Transit Ring",
+          "glyph": "threshold"
+        },
+        {
+          "direction": "south",
+          "to_room_id": "room.frontier-gate",
+          "to_room_name": "Frontier Gate",
+          "glyph": "threshold"
+        }
+      ],
+      "players_present": 0,
+      "player_glyph": "player",
+      "active": false
+    },
+    {
+      "room_id": "room.transit-ring",
+      "name": "Transit Ring",
+      "description": "Movement hub with multiple exits. Chokepoint potential.",
+      "glyph": "loc",
+      "entity_count": 0,
+      "entities": [],
+      "exit_count": 4,
+      "exits": [
+        {
+          "direction": "west",
+          "to_room_id": "room.civic-exchange",
+          "to_room_name": "Civic Exchange",
+          "glyph": "threshold"
+        },
+        {
+          "direction": "north",
+          "to_room_id": "room.foundry-corridor",
+          "to_room_name": "Foundry Corridor",
+          "glyph": "threshold"
+        },
+        {
+          "direction": "east",
+          "to_room_id": "room.outer-works",
+          "to_room_name": "Outer Works",
+          "glyph": "threshold"
+        },
+        {
+          "direction": "south",
+          "to_room_id": "room.frontier-gate",
+          "to_room_name": "Frontier Gate",
+          "glyph": "threshold"
+        }
+      ],
+      "players_present": 0,
+      "player_glyph": "player",
+      "active": false
+    },
+    {
+      "room_id": "room.frontier-gate",
+      "name": "Frontier Gate",
+      "description": "Edge of known map. Leads toward later expansion.",
+      "glyph": "loc",
+      "entity_count": 0,
+      "entities": [],
+      "exit_count": 2,
+      "exits": [
+        {
+          "direction": "north",
+          "to_room_id": "room.transit-ring",
+          "to_room_name": "Transit Ring",
+          "glyph": "threshold"
+        },
+        {
+          "direction": "north",
+          "to_room_id": "room.outer-works",
+          "to_room_name": "Outer Works",
+          "glyph": "threshold"
+        }
+      ],
+      "players_present": 0,
+      "player_glyph": "player",
+      "active": false
+    },
+    {
+      "room_id": "room.relay-quarter",
+      "name": "Relay Quarter",
+      "description": "Primary communication infrastructure. Early degradation pressure.",
+      "glyph": "loc",
+      "entity_count": 3,
+      "entities": [
+        {
+          "label": "relay-south",
+          "entity_type": "INFRASTRUCTURE",
+          "glyph": "infra"
+        },
+        {
+          "label": "failed-claim",
+          "entity_type": "RUIN",
+          "glyph": "distress",
+          "scar": true
+        },
+        {
+          "label": "archive-annex",
+          "entity_type": "INFRASTRUCTURE",
+          "glyph": "infra",
+          "condition_band": "ok",
+          "unclaimed": true
+        }
+      ],
+      "exit_count": 3,
+      "exits": [
+        {
+          "direction": "south",
+          "to_room_id": "room.civic-exchange",
+          "to_room_name": "Civic Exchange",
+          "glyph": "threshold"
+        },
+        {
+          "direction": "down",
+          "to_room_id": "room.infrastructure-vault",
+          "to_room_name": "Infrastructure Vault",
+          "glyph": "threshold"
+        },
+        {
+          "direction": "east",
+          "to_room_id": "room.generator-hall",
+          "to_room_name": "Generator Hall",
+          "glyph": "threshold"
+        }
+      ],
+      "players_present": 0,
+      "player_glyph": "player",
+      "active": false,
+      "traces": [
+        {
+          "kind": "scar",
+          "text": "A scar remains (failed-claim).",
+          "visibility": "public"
+        },
+        {
+          "kind": "construction",
+          "text": "A maintenance plate names Perigee-Surveyor as the last repairer.",
+          "visibility": "public"
+        },
+        {
+          "kind": "construction",
+          "text": "The archive annex is unclaimed.",
+          "visibility": "public"
+        }
+      ],
+      "tradition_status": "REVIVED",
+      "tradition_inherited": true
+    },
+    {
+      "room_id": "room.civic-exchange",
+      "name": "Civic Exchange",
+      "description": "Central meeting and trade hub. High visibility.",
+      "glyph": "loc",
+      "entity_count": 42,
+      "entities": [
+        {
+          "label": "salvage-cache",
+          "entity_type": "NODE",
+          "glyph": "event"
+        },
+        {
+          "label": "freight-cage",
+          "entity_type": "INFRASTRUCTURE",
+          "glyph": "infra"
+        },
+        {
+          "label": "exchange-fabricator",
+          "entity_type": "PRODUCTION",
+          "glyph": "event"
+        },
+        {
+          "label": "scarred-relay",
+          "entity_type": "RUIN",
+          "glyph": "distress",
+          "condition_band": "failed",
+          "scar": true
+        },
+        {
+          "label": "relay",
+          "entity_type": "INFRASTRUCTURE",
+          "glyph": "infra",
+          "condition_band": "ok",
+          "unclaimed": true
+        },
+        {
+          "label": "workshop",
+          "entity_type": "INFRASTRUCTURE",
+          "glyph": "infra",
+          "condition_band": "ok",
+          "unclaimed": true
+        },
+        {
+          "label": "route-link",
+          "entity_type": "INFRASTRUCTURE",
+          "glyph": "infra",
+          "condition_band": "ok",
+          "unclaimed": true
+        },
+        {
+          "label": "storage-bay",
+          "entity_type": "INFRASTRUCTURE",
+          "glyph": "infra",
+          "condition_band": "ok",
+          "unclaimed": true
+        },
+        {
+          "label": "generator",
+          "entity_type": "INFRASTRUCTURE",
+          "glyph": "infra",
+          "condition_band": "ok",
+          "unclaimed": true
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-economic",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        },
+        {
+          "label": "memorial-scarred-ground",
+          "entity_type": "MONUMENT",
+          "glyph": "event",
+          "condition_band": "ok"
+        }
+      ],
+      "exit_count": 4,
+      "exits": [
+        {
+          "direction": "north",
+          "to_room_id": "room.relay-quarter",
+          "to_room_name": "Relay Quarter",
+          "glyph": "threshold"
+        },
+        {
+          "direction": "east",
+          "to_room_id": "room.transit-ring",
+          "to_room_name": "Transit Ring",
+          "glyph": "threshold"
+        },
+        {
+          "direction": "west",
+          "to_room_id": "room.storage-district",
+          "to_room_name": "Storage District",
+          "glyph": "threshold"
+        },
+        {
+          "direction": "down",
+          "to_room_id": "room.archive",
+          "to_room_name": "Archive",
+          "glyph": "threshold"
+        }
+      ],
+      "players_present": 0,
+      "player_glyph": "player",
+      "active": true,
+      "traces": [
+        {
+          "kind": "scar",
+          "text": "A scar remains (scarred-relay).",
+          "visibility": "public"
+        },
+        {
+          "kind": "construction",
+          "text": "A maintenance plate names Perigee-Surveyor as the last repairer.",
+          "visibility": "public"
+        },
+        {
+          "kind": "construction",
+          "text": "A maintenance plate names Rivet-Custodian as the last repairer.",
+          "visibility": "public"
+        }
+      ],
+      "room_activity": [
+        {
+          "sequence": 126735,
+          "cycle": 24656,
+          "occurred_at": 1796514515581,
+          "tier": "NORMAL",
+          "verb": "inspect",
+          "actor_label": "Perigee-Surveyor",
+          "target_label": "generator",
+          "line": "Perigee-Surveyor inspected generator",
+          "kind": "posture",
+          "resident_id": "perigee"
+        },
+        {
+          "sequence": 126735,
+          "cycle": 24656,
+          "occurred_at": 1796514501587,
+          "tier": "NORMAL",
+          "verb": "inspect",
+          "actor_label": "Tallow-Quartermaster",
+          "target_label": "salvage-cache",
+          "line": "Tallow-Quartermaster inspected salvage-cache",
+          "kind": "posture",
+          "resident_id": "tallow"
+        },
+        {
+          "sequence": 126735,
+          "cycle": 24656,
+          "occurred_at": 1796514499950,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "Rivet-Custodian",
+          "line": "Rivet-Custodian held watch in Civic Exchange",
+          "kind": "posture",
+          "resident_id": "rivet"
+        },
+        {
+          "sequence": 126735,
+          "cycle": 24656,
+          "occurred_at": 1796514497738,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "reach-maint3",
+          "line": "reach-maint3 held watch in Civic Exchange",
+          "kind": "posture"
+        },
+        {
+          "sequence": 126735,
+          "cycle": 24656,
+          "occurred_at": 1796514491233,
+          "tier": "NORMAL",
+          "verb": "move",
+          "actor_label": "Cantor-Speaker",
+          "line": "Cantor-Speaker entered Civic Exchange",
+          "kind": "deed",
+          "resident_id": "cantor"
+        },
+        {
+          "sequence": 126733,
+          "cycle": 24656,
+          "occurred_at": 1796514472774,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "Rivet-Custodian",
+          "line": "Rivet-Custodian held watch in Civic Exchange",
+          "kind": "posture",
+          "resident_id": "rivet"
+        },
+        {
+          "sequence": 126733,
+          "cycle": 24656,
+          "occurred_at": 1796514453410,
+          "tier": "NORMAL",
+          "verb": "inspect",
+          "actor_label": "Perigee-Surveyor",
+          "target_label": "exchange-fabricator",
+          "line": "Perigee-Surveyor inspected exchange-fabricator",
+          "kind": "posture",
+          "resident_id": "perigee"
+        },
+        {
+          "sequence": 126733,
+          "cycle": 24656,
+          "occurred_at": 1796514447841,
+          "tier": "NORMAL",
+          "verb": "move",
+          "actor_label": "Rivet-Custodian",
+          "line": "Rivet-Custodian entered Civic Exchange",
+          "kind": "deed",
+          "resident_id": "rivet"
+        },
+        {
+          "sequence": 126732,
+          "cycle": 24656,
+          "occurred_at": 1796514440351,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "Tallow-Quartermaster",
+          "line": "Tallow-Quartermaster held watch in Civic Exchange",
+          "kind": "posture",
+          "resident_id": "tallow"
+        },
+        {
+          "sequence": 126732,
+          "cycle": 24656,
+          "occurred_at": 1796514438498,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "reach-maint3",
+          "line": "reach-maint3 held watch in Civic Exchange",
+          "kind": "posture"
+        },
+        {
+          "sequence": 126732,
+          "cycle": 24656,
+          "occurred_at": 1796514394654,
+          "tier": "NORMAL",
+          "verb": "move",
+          "actor_label": "Aphelia-Founder",
+          "line": "Aphelia-Founder entered Civic Exchange",
+          "kind": "deed",
+          "resident_id": "aphelia"
+        },
+        {
+          "sequence": 126731,
+          "cycle": 24656,
+          "occurred_at": 1796514391231,
+          "tier": "NORMAL",
+          "verb": "look",
+          "actor_label": "Perigee-Surveyor",
+          "line": "Perigee-Surveyor surveyed Civic Exchange",
+          "kind": "posture",
+          "resident_id": "perigee"
+        },
+        {
+          "sequence": 126731,
+          "cycle": 24656,
+          "occurred_at": 1796514378026,
+          "tier": "NORMAL",
+          "verb": "inspect",
+          "actor_label": "Tallow-Quartermaster",
+          "target_label": "salvage-cache",
+          "line": "Tallow-Quartermaster inspected salvage-cache",
+          "kind": "posture",
+          "resident_id": "tallow"
+        },
+        {
+          "sequence": 126731,
+          "cycle": 24656,
+          "occurred_at": 1796514375674,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "reach-maint3",
+          "line": "reach-maint3 held watch in Civic Exchange",
+          "kind": "posture"
+        },
+        {
+          "sequence": 126729,
+          "cycle": 24656,
+          "occurred_at": 1796514344357,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "Rivet-Custodian",
+          "line": "Rivet-Custodian held watch in Civic Exchange",
+          "kind": "posture",
+          "resident_id": "rivet"
+        },
+        {
+          "sequence": 126729,
+          "cycle": 24656,
+          "occurred_at": 1796514329405,
+          "tier": "NORMAL",
+          "verb": "inspect",
+          "actor_label": "Perigee-Surveyor",
+          "target_label": "scarred-relay",
+          "line": "Perigee-Surveyor inspected scarred-relay",
+          "kind": "posture",
+          "resident_id": "perigee"
+        }
+      ],
+      "scar_band": "deep",
+      "scar_fossilized": true,
+      "pressure_band": "low",
+      "protocol_band": "low",
+      "lore_state": "crystallized",
+      "lore_label": "scarred ground",
+      "tradition_status": "REVIVED",
+      "crime_band": "detected",
+      "occupants": [
+        {
+          "label": "Cantor-Speaker",
+          "resident_id": "cantor"
+        },
+        {
+          "label": "Perigee-Surveyor",
+          "resident_id": "perigee"
+        },
+        {
+          "label": "Tallow-Quartermaster",
+          "resident_id": "tallow"
+        }
+      ]
+    },
+    {
+      "room_id": "room.generator-hall",
+      "name": "Generator Hall",
+      "description": "Power generation. Critical for production modifiers.",
+      "glyph": "loc",
+      "entity_count": 0,
+      "entities": [],
+      "exit_count": 2,
+      "exits": [
+        {
+          "direction": "west",
+          "to_room_id": "room.relay-quarter",
+          "to_room_name": "Relay Quarter",
+          "glyph": "threshold"
+        },
+        {
+          "direction": "east",
+          "to_room_id": "room.foundry-corridor",
+          "to_room_name": "Foundry Corridor",
+          "glyph": "threshold"
+        }
+      ],
+      "players_present": 0,
+      "player_glyph": "player",
+      "active": false
+    },
+    {
+      "room_id": "room.foundry-corridor",
+      "name": "Foundry Corridor",
+      "description": "Production-focused corridor. Resource nodes and production infrastructure.",
+      "glyph": "loc",
+      "entity_count": 0,
+      "entities": [],
+      "exit_count": 2,
+      "exits": [
+        {
+          "direction": "south",
+          "to_room_id": "room.transit-ring",
+          "to_room_name": "Transit Ring",
+          "glyph": "threshold"
+        },
+        {
+          "direction": "west",
+          "to_room_id": "room.generator-hall",
+          "to_room_name": "Generator Hall",
+          "glyph": "threshold"
+        }
+      ],
+      "players_present": 0,
+      "player_glyph": "player",
+      "active": false
+    },
+    {
+      "room_id": "room.storage-district",
+      "name": "Storage District",
+      "description": "Logistics node. High storage_bay potential.",
+      "glyph": "loc",
+      "entity_count": 0,
+      "entities": [],
+      "exit_count": 2,
+      "exits": [
+        {
+          "direction": "east",
+          "to_room_id": "room.civic-exchange",
+          "to_room_name": "Civic Exchange",
+          "glyph": "threshold"
+        },
+        {
+          "direction": "north",
+          "to_room_id": "room.infrastructure-vault",
+          "to_room_name": "Infrastructure Vault",
+          "glyph": "threshold"
+        }
+      ],
+      "players_present": 0,
+      "player_glyph": "player",
+      "active": true,
+      "room_activity": [
+        {
+          "sequence": 126736,
+          "cycle": 24656,
+          "occurred_at": 1796514545714,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "Aphelia-Founder",
+          "line": "Aphelia-Founder held watch in Storage District",
+          "kind": "posture",
+          "resident_id": "aphelia"
+        },
+        {
+          "sequence": 126736,
+          "cycle": 24656,
+          "occurred_at": 1796514536911,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "Vellum-Archivist",
+          "line": "Vellum-Archivist held watch in Storage District",
+          "kind": "posture",
+          "resident_id": "vellum"
+        },
+        {
+          "sequence": 126734,
+          "cycle": 24656,
+          "occurred_at": 1796514486250,
+          "tier": "NORMAL",
+          "verb": "move",
+          "actor_label": "Aphelia-Founder",
+          "line": "Aphelia-Founder entered Storage District",
+          "kind": "deed",
+          "resident_id": "aphelia"
+        },
+        {
+          "sequence": 126733,
+          "cycle": 24656,
+          "occurred_at": 1796514474366,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "Vellum-Archivist",
+          "line": "Vellum-Archivist held watch in Storage District",
+          "kind": "posture",
+          "resident_id": "vellum"
+        },
+        {
+          "sequence": 126732,
+          "cycle": 24656,
+          "occurred_at": 1796514430813,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "Cantor-Speaker",
+          "line": "Cantor-Speaker held watch in Storage District",
+          "kind": "posture",
+          "resident_id": "cantor"
+        },
+        {
+          "sequence": 126731,
+          "cycle": 24656,
+          "occurred_at": 1796514383566,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "Vellum-Archivist",
+          "line": "Vellum-Archivist held watch in Storage District",
+          "kind": "posture",
+          "resident_id": "vellum"
+        },
+        {
+          "sequence": 126730,
+          "cycle": 24656,
+          "occurred_at": 1796514370207,
+          "tier": "NORMAL",
+          "verb": "move",
+          "actor_label": "Cantor-Speaker",
+          "line": "Cantor-Speaker entered Storage District",
+          "kind": "deed",
+          "resident_id": "cantor"
+        },
+        {
+          "sequence": 126729,
+          "cycle": 24656,
+          "occurred_at": 1796514331385,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "Aphelia-Founder",
+          "line": "Aphelia-Founder held watch in Storage District",
+          "kind": "posture",
+          "resident_id": "aphelia"
+        },
+        {
+          "sequence": 126729,
+          "cycle": 24656,
+          "occurred_at": 1796514321517,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "Vellum-Archivist",
+          "line": "Vellum-Archivist held watch in Storage District",
+          "kind": "posture",
+          "resident_id": "vellum"
+        },
+        {
+          "sequence": 126728,
+          "cycle": 24656,
+          "occurred_at": 1796514271120,
+          "tier": "NORMAL",
+          "verb": "move",
+          "actor_label": "Aphelia-Founder",
+          "line": "Aphelia-Founder entered Storage District",
+          "kind": "deed",
+          "resident_id": "aphelia"
+        },
+        {
+          "sequence": 126727,
+          "cycle": 24656,
+          "occurred_at": 1796514257247,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "Vellum-Archivist",
+          "line": "Vellum-Archivist held watch in Storage District",
+          "kind": "posture",
+          "resident_id": "vellum"
+        },
+        {
+          "sequence": 126724,
+          "cycle": 24656,
+          "occurred_at": 1796514196143,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "Vellum-Archivist",
+          "line": "Vellum-Archivist held watch in Storage District",
+          "kind": "posture",
+          "resident_id": "vellum"
+        },
+        {
+          "sequence": 126724,
+          "cycle": 24656,
+          "occurred_at": 1796514184355,
+          "tier": "NORMAL",
+          "verb": "move",
+          "actor_label": "Cantor-Speaker",
+          "line": "Cantor-Speaker entered Storage District",
+          "kind": "deed",
+          "resident_id": "cantor"
+        },
+        {
+          "sequence": 126723,
+          "cycle": 24656,
+          "occurred_at": 1796514145207,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "Aphelia-Founder",
+          "line": "Aphelia-Founder held watch in Storage District",
+          "kind": "posture",
+          "resident_id": "aphelia"
+        },
+        {
+          "sequence": 126722,
+          "cycle": 24656,
+          "occurred_at": 1796514134280,
+          "tier": "NORMAL",
+          "verb": "wait",
+          "actor_label": "Vellum-Archivist",
+          "line": "Vellum-Archivist held watch in Storage District",
+          "kind": "posture",
+          "resident_id": "vellum"
+        },
+        {
+          "sequence": 126722,
+          "cycle": 24656,
+          "occurred_at": 1796514083672,
+          "tier": "NORMAL",
+          "verb": "move",
+          "actor_label": "Aphelia-Founder",
+          "line": "Aphelia-Founder entered Storage District",
+          "kind": "deed",
+          "resident_id": "aphelia"
+        }
+      ],
+      "occupants": [
+        {
+          "label": "Aphelia-Founder",
+          "resident_id": "aphelia"
+        },
+        {
+          "label": "Vellum-Archivist",
+          "resident_id": "vellum"
+        }
+      ]
+    },
+    {
+      "room_id": "room.infrastructure-vault",
+      "name": "Infrastructure Vault",
+      "description": "Hardened maintenance and logistics space. Defensible.",
+      "glyph": "loc",
+      "entity_count": 0,
+      "entities": [],
+      "exit_count": 2,
+      "exits": [
+        {
+          "direction": "up",
+          "to_room_id": "room.relay-quarter",
+          "to_room_name": "Relay Quarter",
+          "glyph": "threshold"
+        },
+        {
+          "direction": "south",
+          "to_room_id": "room.storage-district",
+          "to_room_name": "Storage District",
+          "glyph": "threshold"
+        }
+      ],
+      "players_present": 0,
+      "player_glyph": "player",
+      "active": false
+    }
+  ],
+  "recent_events": [
+    {
+      "sequence": 126736,
+      "cycle": 24656,
+      "tier": "NORMAL",
+      "projection_id": "agent_move",
+      "line": "Rivet-Custodian entered Archive",
+      "glyph": "player",
+      "room_id": "room.archive",
+      "occurred_at": 1796514527565,
+      "actor_label": "Rivet-Custodian",
+      "resident_id": "rivet",
+      "verb": "move"
+    },
+    {
+      "sequence": 126735,
+      "cycle": 24656,
+      "tier": "NORMAL",
+      "projection_id": "agent_move",
+      "line": "Cantor-Speaker entered Civic Exchange",
+      "glyph": "player",
+      "room_id": "room.civic-exchange",
+      "occurred_at": 1796514491233,
+      "actor_label": "Cantor-Speaker",
+      "resident_id": "cantor",
+      "verb": "move"
+    }
+  ],
+  "notable_event": {
+    "sequence": 126736,
+    "cycle": 24656,
+    "tier": "NORMAL",
+    "projection_id": "agent_move",
+    "line": "Rivet-Custodian entered Archive",
+    "glyph": "player",
+    "room_id": "room.archive",
+    "occurred_at": 1796514527565,
+    "actor_label": "Rivet-Custodian",
+    "resident_id": "rivet",
+    "verb": "move"
+  },
+  "narrative": {
+    "now": {
+      "sequence": 126736,
+      "cycle": 24656,
+      "tier": "NORMAL",
+      "projection_id": "agent_move",
+      "line": "Rivet-Custodian entered Archive",
+      "glyph": "player",
+      "room_id": "room.archive",
+      "occurred_at": 1796514527565,
+      "actor_label": "Rivet-Custodian",
+      "resident_id": "rivet",
+      "verb": "move"
+    },
+    "recently": [
+      {
+        "sequence": 126735,
+        "cycle": 24656,
+        "tier": "NORMAL",
+        "projection_id": "agent_move",
+        "line": "Cantor-Speaker entered Civic Exchange",
+        "glyph": "player",
+        "room_id": "room.civic-exchange",
+        "occurred_at": 1796514491233,
+        "actor_label": "Cantor-Speaker",
+        "resident_id": "cantor",
+        "verb": "move"
+      }
+    ],
+    "world": {
+      "status": "ACTIVE",
+      "cycle": 24656,
+      "players_present": 0,
+      "rooms_present": 10,
+      "pulses": [
+        "A maintenance custom has become widely observed.",
+        "A public account is contested.",
+        "A practice has outlived its founders.",
+        "A report is circulating."
+      ]
+    }
+  },
+  "note": "Spectator projection is never world truth and never mutates the ledger."
+}
