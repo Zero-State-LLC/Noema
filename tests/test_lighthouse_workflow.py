@@ -78,7 +78,15 @@ def test_summarize_takes_per_metric_medians_and_lists_failures(tmp_path: Path) -
 
     medians = json.loads((tmp_path / "medians.json").read_text())
     pages = {p["name"]: p for p in medians["pages"]}
-    assert [p["path"] for p in medians["pages"]] == ["/", "/manifesto", "/connect", "/study", "/privacy"]
+    assert [p["path"] for p in medians["pages"]] == [
+        "/",
+        "/manifesto",
+        "/connect",
+        "/study",
+        "/privacy",
+        "/whitepaper",
+        "/whitepaper/economy",
+    ]
     assert pages["home"]["runs"] == 3
     assert pages["home"]["medians"]["performance"] == 80
     assert pages["home"]["medians"]["largest-contentful-paint"] == 2500

@@ -16,13 +16,16 @@ import { pathToFileURL } from "node:url";
 
 export const LIGHTHOUSE_VERSION = "12.8.2";
 
-// WATCH is out of scope for the site upgrade, so it is not measured here.
+// WATCH is out of scope for the site upgrade, so it is not measured here. The whitepaper pages
+// joined on 2026-12-06, when they went live, so the S8 review has their numbers too.
 export const PAGES = [
   ["home", "/"],
   ["manifesto", "/manifesto"],
   ["connect", "/connect"],
   ["study", "/study"],
   ["privacy", "/privacy"],
+  ["whitepaper", "/whitepaper"],
+  ["whitepaper-economy", "/whitepaper/economy"],
 ];
 
 const CATEGORIES = ["performance", "accessibility", "best-practices", "seo"];
