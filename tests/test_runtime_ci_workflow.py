@@ -137,3 +137,12 @@ def test_python_ci_enables_official_client_boundaries():
     assert '= "0.3.3"' in client
     assert 'test -x "$NOEMA_ESBUILD"' in client
     assert steps.index("npm ci") < steps.index(client) < steps.index("python -m pytest -q -ra")
+
+
+def test_worker_ci_provisions_noema_client_for_the_m2_cohort():
+    jobs = dict(re.findall(r"^  (\w+):\n(.*?)(?=^  \w+:\n|\Z)",
+                           WORKFLOW.read_text().split("\njobs:\n", 1)[1], re.MULTILINE | re.DOTALL))
+    steps = [step for step in _run_steps(jobs["worker"]) if "noema-client.git" in step]
+    assert len(steps) == 1, "the Worker job must provision the sibling noema-client checkout"
+    assert 'git -C "$GITHUB_WORKSPACE/../noema-client" checkout --quiet "$CLIENT_PIN"' in steps[0]
+    assert "CLIENT_PIN=4eb6e93fa732e85c39019c52563320c97f4b5255" in steps[0]
