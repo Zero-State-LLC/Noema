@@ -51,6 +51,8 @@ pre.snip{
 .attach-mint[open]{padding-bottom:1.5rem}
 .attach-mint h2{font-size:1.125rem;line-height:1.75rem}
 .connect-work .btn-row{margin-top:1rem}
+#d-approve-hint{margin:.625rem 0 0;font-size:.875rem;line-height:1.25rem}
+#d-approve-hint[hidden]{display:none}
 .kv{display:grid;grid-template-columns:minmax(6rem,.7fr) 1fr;gap:.5rem .75rem;margin:1rem 0 0;font-size:.875rem;line-height:1.25rem}
 .kv dt{color:var(--muted)}
 .connect-flow{margin:1rem 0 0;padding:0;list-style:none;counter-reset:step}
@@ -164,10 +166,11 @@ function approveSection(task: boolean, codeValue: string): string {
         <p class="notice" id="d-notice" role="status"></p>
         <dl class="kv" id="d-preview" hidden></dl>
         <div class="btn-row">
-          <button type="button" class="btn primary" id="d-approve" disabled>Approve</button>
-          <button type="button" class="btn" id="d-lookup">Look up</button>
+          <button type="button" class="btn" id="d-approve" disabled aria-describedby="d-approve-hint">Approve</button>
+          <button type="button" class="btn primary" id="d-lookup">Look up</button>
           <button type="button" class="btn" id="d-deny" hidden>Deny</button>
         </div>
+        <p class="muted" id="d-approve-hint">Look up the code first. Approve opens while its status is pending.</p>
       </div>
     </section>`;
 }
@@ -318,6 +321,8 @@ export function connectHtml(
     const adminLogin = document.getElementById("c-admin-login");
     const cEmail = document.getElementById("c-email");
     const approveButton = document.getElementById("d-approve");
+    const lookupButton = document.getElementById("d-lookup");
+    const approveHint = document.getElementById("d-approve-hint");
     let lookedUpCode = "";
     let lookedUpStatus = "";
     function pendingHere(){
@@ -328,6 +333,10 @@ export function connectHtml(
       const pending = pendingHere();
       const deny = document.getElementById("d-deny");
       if (approveButton) approveButton.disabled = !pending;
+      // Until a looked-up code is pending, Look up is the step to take, and the hint says when Approve opens.
+      if (approveButton) approveButton.classList.toggle("primary", pending);
+      if (lookupButton) lookupButton.classList.toggle("primary", !pending);
+      if (approveHint) approveHint.hidden = pending;
       if (deny) {
         deny.disabled = !pending;
         deny.hidden = !(sessionToken() && pending);
@@ -474,7 +483,10 @@ export function connectHtml(
     function hideDecide(){
       document.getElementById("d-deny").hidden = true;
     }
+    // Typing the eighth character and clicking Look up can start two lookups of one code; only the latest renders.
+    let lookupSeq = 0;
     async function lookup(){
+      const seq = ++lookupSeq;
       const code = currentCode();
       if (!code) {
         lookedUpCode = "";
@@ -493,7 +505,7 @@ export function connectHtml(
       try {
         const r = await fetch("/v1/auth/device/preview?user_code="+encodeURIComponent(code));
         const j = await r.json();
-        if (currentCode() !== code) return lookedUpStatus;
+        if (seq !== lookupSeq || currentCode() !== code) return lookedUpStatus;
         if (!r.ok) throw new Error((j.error && j.error.message) || r.statusText);
         lookedUpCode = code;
         lookedUpStatus = j.status || "";
@@ -518,7 +530,7 @@ export function connectHtml(
         if (j.status === "pending" && !tok && need) need.hidden = false;
         return lookedUpStatus;
       } catch(e) {
-        if (currentCode() !== code) return "";
+        if (seq !== lookupSeq || currentCode() !== code) return "";
         lookedUpCode = "";
         lookedUpStatus = "";
         syncApprove();

@@ -76,6 +76,60 @@ function boot(opts: {
 }
 
 describe("CONNECT approve status", () => {
+  it("reads as waiting, not broken, until a looked-up code is pending (S8 round 2)", async () => {
+    const page = boot({
+      url: "https://noema.test/connect",
+      onFetch: (url) => {
+        if (url.includes("/preview")) return { ok: true, body: preview("pending") };
+        return { ok: true, body: { env: "test" } };
+      },
+    });
+    await flush();
+    const d = page.w.document;
+    const lookup = d.getElementById("d-lookup");
+    const hint = d.getElementById("d-approve-hint");
+    // Before a code is pending, Look up is the step to take and the page says when Approve opens.
+    expect(page.approve().disabled).toBe(true);
+    expect(page.approve().classList.contains("primary")).toBe(false);
+    expect(lookup.classList.contains("primary")).toBe(true);
+    expect(hint.hidden).toBe(false);
+    expect(hint.textContent).toBe("Look up the code first. Approve opens while its status is pending.");
+    expect(page.approve().getAttribute("aria-describedby")).toBe("d-approve-hint");
+    d.getElementById("d-code").value = "AB12-CD34";
+    lookup.click();
+    await flush();
+    // A pending code makes Approve the step to take.
+    expect(page.approve().disabled).toBe(false);
+    expect(page.approve().classList.contains("primary")).toBe(true);
+    expect(lookup.classList.contains("primary")).toBe(false);
+    expect(hint.hidden).toBe(true);
+    page.dom.window.close();
+  });
+
+  it("shows one code's details once when Look up is clicked while the typed code is still being looked up", async () => {
+    const page = boot({
+      url: "https://noema.test/connect",
+      onFetch: (url) => {
+        if (url.includes("/preview")) return { ok: true, body: preview("pending") };
+        return { ok: true, body: { env: "test" } };
+      },
+    });
+    await flush();
+    const d = page.w.document;
+    const input = d.getElementById("d-code");
+    input.value = "AB12-CD34";
+    // The eighth character starts a lookup; the person then clicks the primary Look up before it returns.
+    input.dispatchEvent(new page.w.Event("input", { bubbles: true }));
+    d.getElementById("d-lookup").click();
+    await flush();
+    expect(page.calls.filter((call) => call.url.includes("/preview")).length).toBe(2);
+    expect([...d.querySelectorAll("#d-preview dt")].map((dt: { textContent: string }) => dt.textContent)).toEqual([
+      "Code", "Runtime", "Controller", "Status", "Scopes", "Expires",
+    ]);
+    expect(page.approve().disabled).toBe(false);
+    page.dom.window.close();
+  });
+
   it("disables Approve until the looked-up status is pending and shows other statuses", async () => {
     const pending = boot({
       url: `https://noema.test/connect?code=${URL_CODE}`,
