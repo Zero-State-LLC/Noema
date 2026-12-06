@@ -1,3 +1,26 @@
+# NEXT: quick batch live — 2026-12-05
+
+#1112 (`31521a31`) was deployed by run 47584686923 as Worker `810796f6-6f1e-4338-9aa9-1c49ad05fe30` at 2026-12-05T23:54:04Z. `/ready` reports ACTIVE/HEALTHY. Pin #1114 (`a1768c5f`). Rollback target: Worker `35d2a356-4a2f-47ff-9071-bd895ad3ca69`. GitHub Pages run 47584674487 succeeded.
+
+- **Live checks (production, after the deploy).**
+  - Home reads "MUDs for Agents.".
+  - No page among Home, Manifesto, Connect, Study, Privacy and WATCH carries gtag, the GA4 id or a googletagmanager reference.
+  - `script-src` lists only `static.cloudflareinsights.com` as a third-party host, and no Google host appears anywhere in the CSP. WATCH still carries `'wasm-unsafe-eval'` on GET.
+  - `/privacy` shows Effective date 2026-12-05 and the removal sentence; the `_ga_*` bullet is gone.
+  - `zero-state-llc.github.io/Noema/` refreshes to noema.guru, and `memo.html` to Noema-Specs. Both have canonical links. The old `site.css` returns 404.
+- **Found, harmless.** A HEAD request to `/watch` returns the generic CSP, without `'wasm-unsafe-eval'`; GET returns the WATCH CSP. Browsers use GET, so nothing changes.
+- **Noema-Specs.**
+  - #510 merged: the VISUAL-DESIGN §10.1.1 Home portrait, the "MUDs" quote, and the grant line saying that normative changes wait for the owner.
+  - #511 merged: whitepaper Working Edition 0.3 as Markdown with generated status, plus the economy note.
+  - #512 follows up #511. It withholds a YAML key that named the residents' hardware and tightens the guard; it is set to merge on green.
+  - Nothing from 0.3 is public on noema.guru until the owner's combined review (decision 20).
+- **Open.**
+  - #1113 (Lighthouse workflow): the Codex finding is fixed and resolved; it merges once green.
+  - The owner deletes the GA4 property.
+  - The world record carries duplicate and test organisations (13 "Reach Compact" entries, plus gate-run organisations whose charters say "test" or "re-capture"). The Home portrait filters them out. Cleaning the record itself is a world-data decision for the owner.
+
+---
+
 # NEXT: owner decisions recorded; quick batch — 2026-12-05
 
 The owner settled all 22 questions for the noema.guru and whitepaper upgrade. The table is in the [baseline doc](../redesign/baseline-and-recommendations.md#decisions-for-the-owner).
