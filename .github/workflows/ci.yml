@@ -31,6 +31,8 @@ jobs:
         cache-dependency-path: pyproject.toml
     - name: Install dependencies
       run: python -m pip install -e '.[dev]'
+    - name: Lint Python (ruff)
+      run: python -m ruff check .
     - name: Check AGENTS.md contract
       run: python3 scripts/check_agents_md.py
     - name: No tracked files that .gitignore excludes

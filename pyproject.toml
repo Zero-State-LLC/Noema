@@ -13,7 +13,7 @@ authors = [{ name = "Zero State LLC" }]
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "ruff==0.17.6"]
 postgres = ["psycopg[binary]>=3.1"]
 # Convenience: local PLAY + production backend + tests
 all = ["pytest>=8.0", "psycopg[binary]>=3.1"]
@@ -45,3 +45,32 @@ pythonpath = ["src"]
 markers = [
     "postgres: requires a live PostgreSQL DSN (NOEMA_TEST_PG_DSN or compose)",
 ]
+
+[tool.ruff]
+target-version = "py311"
+extend-exclude = [".agents", "graft", "workers", "site", "codemode/.work"]
+
+[tool.ruff.lint]
+# No silent `except Exception: pass` (S110) and no blind `except Exception`
+# that neither logs nor re-raises (BLE001). Catch the specific error, log it
+# with exc_info, or use contextlib.suppress for best-effort teardown.
+select = ["S110", "BLE001"]
+
+[tool.ruff.lint.per-file-ignores]
+# Broad catches that predate this rule. Most are error boundaries that turn any
+# failure into a FAIL check, an error response or a CLI message. Review before
+# removing a file from this list; new files get the rule.
+"src/noema/ops/verify.py" = ["BLE001"]
+"src/noema/persistence/store.py" = ["BLE001"]
+"src/noema/cli/agent.py" = ["BLE001"]
+"src/noema/cli/play.py" = ["BLE001"]
+"src/noema/cli/restore.py" = ["BLE001"]
+"src/noema/gateway/http_server.py" = ["BLE001"]
+"src/noema/harness/*.py" = ["BLE001"]
+"src/noema/research/capture.py" = ["BLE001"]
+"src/noema/world/state.py" = ["BLE001"]
+"scripts/m2_official_client_agent.py" = ["BLE001"]
+"ops/maint_evolve/patrol_hook.py" = ["BLE001"]
+"tests/**" = ["BLE001"]
+# Deprecated harness client: kept for server conformance CI, not extended.
+"clients/noema-llm-agent/**" = ["S110", "BLE001"]

@@ -66,8 +66,13 @@ def main_export(argv: list[str] | None = None) -> int:
         elif meta.get("seed_path") and not store.ready:
             try:
                 store.rehydrate_from_db(meta["seed_path"])
-            except Exception:
-                pass
+            except (OSError, ValueError, RuntimeError) as exc:
+                print(
+                    f"noema-export-evidence: cannot rehydrate world from recorded seed_path "
+                    f"{meta['seed_path']}: {exc}. Restore the seed file or pass --seed.",
+                    file=sys.stderr,
+                )
+                return 1
         events = store.list_event_rows()
         snaps = store.list_snapshots()
         world_id = meta.get("world_id") or "world.unknown"
