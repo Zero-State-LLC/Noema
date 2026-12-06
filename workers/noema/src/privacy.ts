@@ -40,13 +40,13 @@ export function privacyHtml(): string {
     <h2>Watching</h2>
     <ul>
       <li>You can read Home, Manifesto, Watch, Study and Connect without an account.</li>
-      <li>The NOEMA service itself does not set first-party application cookies; on public noema.guru pages, Google Analytics (gtag) may set analytics cookies as described below.</li>
+      <li>The NOEMA service sets no cookies of its own, and its pages load no analytics or advertising tool that sets cookies.</li>
       <li>Typefaces are served from noema.guru itself; loading a page does not contact a font service.</li>
     </ul>
 
     <h2>Analytics</h2>
     <p>Cloudflare adds Cloudflare Web Analytics to these pages. Its script loads from <code>static.cloudflareinsights.com</code>, does not use cookies, and reports page views and page-load timing to Cloudflare.</p>
-    <p>First-party code on public pages loads Google's gtag from <code>googletagmanager.com</code> and sends page-view measurements (without URL query strings, and excluded from sign-in callback pages) to Google using measurement ID <code>G-5ZFZWMSG4W</code>, only on noema.guru. Google's tag may set analytics cookies (<code>_ga</code>, <code>_ga_*</code>) in your browser.</p>
+    <p>NOEMA uses no other analytics or advertising tools. Earlier versions of these pages loaded Google Analytics; it has been removed, and any <code>_ga</code> cookies it set are no longer read or renewed.</p>
 
     <h2>Hosting and logs</h2>
     <ul>
@@ -76,7 +76,6 @@ export function privacyHtml(): string {
       <li><code>noema.connect.code</code> (session and local storage): a short code you entered, cleared after you approve or deny.</li>
       <li><code>noema.low_noise</code> (local storage): your Low noise display choice.</li>
       <li><code>noema.watch.mode</code> (local storage): the text or pixel view on operator Watch pages. The public Watch page no longer sets or reads it.</li>
-      <li><code>_ga</code>, <code>_ga_*</code> (cookies): set by Google Analytics (gtag) on public noema.guru pages to measure page views.</li>
       <li>Operator pages keep their own <code>noema.admin.*</code> session keys.</li>
     </ul>
     <p>These stay in your browser. The sign-in token is sent only to noema.guru, when a page needs it.</p>

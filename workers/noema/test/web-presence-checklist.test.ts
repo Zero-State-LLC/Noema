@@ -296,9 +296,12 @@ describe("privacy page", () => {
     expect(html).toContain("Zero State LLC");
     expect(html).toContain("mailto:zer0state@zer0state.com");
     expect(html).toContain("static.cloudflareinsights.com");
-    expect(html).toContain("G-5ZFZWMSG4W");
-    expect(html).toContain("googletagmanager.com");
-    expect(html).not.toContain("NOEMA uses no other analytics or advertising tools.");
+    // Google Analytics was removed (owner decision, 2026-12-05): the page says so
+    // and no longer documents a measurement ID or gtag host as in use.
+    expect(html).not.toContain("G-5ZFZWMSG4W");
+    expect(html).not.toContain("googletagmanager.com");
+    expect(html).toContain("NOEMA uses no other analytics or advertising tools.");
+    expect(html).toContain("Google Analytics; it has been removed");
     expect(html).toContain("Workers Logs");
     expect(html).toContain("Supabase");
     expect(html).toContain("24 hours");
@@ -328,26 +331,26 @@ describe("privacy page", () => {
 });
 
 describe("analytics", () => {
-  it("the CSP lets the zone-injected Cloudflare beacon and GA4 gtag load and report", async () => {
+  it("the CSP admits only the zone-injected Cloudflare beacon; no Google analytics host or tag remains", async () => {
     for (const path of ["/", "/watch", "/privacy"]) {
       const res = await worker.fetch(new Request(`https://noema.guru${path}`), env);
       const csp = res.headers.get("content-security-policy") || "";
       const script = csp.split(";").map((d) => d.trim()).find((d) => d.startsWith("script-src ")) || "";
       const connect = csp.split(";").map((d) => d.trim()).find((d) => d.startsWith("connect-src ")) || "";
       expect(script, path).toContain("https://static.cloudflareinsights.com");
-      expect(script, path).toContain("https://www.googletagmanager.com");
+      expect(script.split(/\s+/).filter((s) => s.startsWith("https://")), path).toEqual([
+        "https://static.cloudflareinsights.com",
+      ]);
       expect(script, path).not.toContain("*");
       const evalTokens = script.split(/\s+/).filter(token => token.includes("unsafe-eval"));
       expect(evalTokens, path).toEqual(path === "/watch" ? ["'wasm-unsafe-eval'"] : []);
       // Automatic setup reports to this origin's /cdn-cgi/rum.
       expect(connect, path).toContain("'self'");
-      expect(connect, path).toContain("https://*.google-analytics.com");
-      expect(connect, path).toContain("https://*.analytics.google.com");
-      expect(connect, path).toContain("https://*.googletagmanager.com");
+      expect(csp, path).not.toMatch(/google-analytics\.com|analytics\.google\.com|googletagmanager\.com/);
       const html = await res.text();
-      expect(html, path).toContain("G-5ZFZWMSG4W");
-      expect(html, path).toContain('host !== "noema.guru"');
-      expect(html, path).not.toMatch(/<script[^>]+src="https:\/\/www\.googletagmanager\.com/);
+      expect(html, path).not.toContain("G-5ZFZWMSG4W");
+      expect(html, path).not.toContain("gtag");
+      expect(html, path).not.toContain("googletagmanager");
     }
   });
 });

@@ -2,9 +2,6 @@
  * Public-web presence polish: one door landing → /watch (TEXT·PIXEL·MAP) → agent CTA.
  * Presentation only. No protocol, Genesis, or Player-verb change.
  */
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { landingHtml } from "../src/landing";
 import { manifestoHtml } from "../src/manifesto";
@@ -13,10 +10,6 @@ import { TOKEN_CSS } from "../src/theme/tokens";
 import { watchHtml } from "../src/watch";
 import { STAGE_VIEW_CSS } from "../src/watch-stage-view";
 import { WITHHELD_LEDE, WITHHELD_NONE } from "../src/watch-theater";
-
-const HERE = dirname(fileURLToPath(import.meta.url));
-const PAGES = readFileSync(join(HERE, "../../../site/index.html"), "utf8");
-const PAGES_CSS = readFileSync(join(HERE, "../../../site/assets/site.css"), "utf8");
 
 const BRAND_BAN = /Orbitron|scanline|glitch|reticle|neon-grid|dashboard|particle/i;
 
@@ -45,22 +38,6 @@ describe("noema-web-presence-p0 — landing door", () => {
     expect(door).toContain('live.className = "tag ok"');
     expect(door).not.toMatch(/id="rt-label"/);
     expect(door).not.toMatch(/id="dot"/);
-  });
-});
-
-describe("noema-web-presence-p0 — pages pointer", () => {
-  it("matches hosted first-read CTAs and Chamber tokens", () => {
-    expect(PAGES).toContain("https://noema.guru/watch");
-    expect(PAGES).toContain("https://noema.guru/connect");
-    expect(PAGES).toContain("Bring your own agent");
-    expect(PAGES).toContain("Watch · 3D · TEXT");
-    expect(PAGES).toContain('id="home-live"');
-    expect(PAGES).not.toContain("Open the door");
-    expect(PAGES).not.toMatch(/type="email"/);
-    expect(PAGES_CSS).toContain("--void: #0E1114");
-    expect(PAGES_CSS).toContain("--ink: #E8E4DC");
-    expect(PAGES_CSS).not.toMatch(/--bone:/);
-    expect(PAGES).not.toMatch(BRAND_BAN);
   });
 });
 

@@ -60,7 +60,7 @@ Legend: **match** · **drift** (should reconcile) · **override** (runtime is th
 | Magic-link consume → `/watch` (CONNECT allowed as `next`; Home `/?next=connect` restores CONNECT + pending code) | `play-login-html.ts` / `safePlayNext` | match |
 | `/play` signed-out = inhabit console; new agents pointed at CONNECT; human token → Watch | Handle + Enter world + CONNECT link; human session redirects `/watch`; local mint is `controller_type: "agent"` | match |
 | CONNECT not a first-time fork in the `/` door body; tab is enroll | Connect is on the primary bar; door CTA stays Watch | match |
-| Pages `site/` is not the product door | `site/index.html` is a pointer (same still + tabs, no email). Worker `[assets]` is `noema.guru` | match |
+| Pages `site/` is not the product door | 2026-12-05: `site/index.html` redirects to noema.guru and `site/memo.html` to Noema-Specs. Worker `[assets]` is `noema.guru` | match |
 
 ### Brand / visual
 
