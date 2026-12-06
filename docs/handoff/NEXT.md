@@ -1,3 +1,21 @@
+# NEXT: S8 round 2 scored 6.4; its fixes ready — 2026-12-06
+
+Branch `fix/s8-round2`. [Scorecard](../redesign/scorecard.md). Three fresh reviewers (Claude Sonnet 5.5) scored production (Worker `33e27b6f`) 6.2, 6.6 and 6.3, up from 6.1. Decision 21's two rounds are done. Home served its live first screen on all 6 captures. The lab checks are clean: 35 renders from 320 to 2560 px with no overflow or console errors, and axe 0 violations in 14 renders.
+
+- **What moved.** Dynamism +1.1, since the reviewers saw the live record this time. Assets −1.0, since drawn art replaced the last pictures. Mobile −0.5, since the phone map reads as clipped.
+- **Fixed on this branch** (not deployed; deploying needs the owner's OK):
+  - The whitepaper's sections list fades at its foot. The in-text Contents, the same 26 sections, is hidden beside it, and kept below 1200 px and in print.
+  - The economy note's eyebrow wraps as text: two lines at 390 px, where it had broken into three columns.
+  - Study's counts line is 10.5 px on phones (7.2 px before). The caption is left out there to make room. The caption and compass are 6.2:1 (3.5:1 and 2.0:1 before).
+- **Checks.** New tests in `whitepaper.test.ts` and `page-art.test.ts` failed first. The full Worker suite: 4,005 passed, 3 skipped, 1 failed. The failure was the PSR-2 dry-run test, whose `spawnSync python3` timed out under load; it passes alone. Typecheck is clean, and the ADR-014 guard has no findings. In Chrome: no overflow, axe 0 violations, no console errors. [Evidence](../redesign/evidence/2026-12-06/s8-round2-fixes/README.md).
+- **Owner questions** (the scorecard has the detail):
+  1. Home's first screen. *Recommended:* make "The Reach now", labelled and live, the hero, with the NOW card beside it. It replaces the faint constellation, which is the lever all three reviewers named. Keep the door rare with an hour's labelled-stale copy.
+  2. The phone map. *Recommended:* fit it to the phone's width instead of the sideways-scrolling frame.
+  3. Deploy these fixes.
+- **Open.** The owner-only items are unchanged.
+
+---
+
 # NEXT: Study's art and the S8 round-1 fixes live — 2026-12-06
 
 #1133 (`50a2b191`) and #1136 (`3b97beea`) were deployed together with the owner's OK by run 47705013774 as Worker `33e27b6f-efde-4e59-bd01-441d38c3c5b5` at 2026-12-06T21:39:34Z. `/ready` reports ACTIVE/HEALTHY. Pin #1137 (`fb3787bc`). Rollback target: Worker `c1af2239-0886-447c-bfae-e5b3fd1e5993`.

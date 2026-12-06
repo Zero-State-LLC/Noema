@@ -229,6 +229,59 @@ describe("Study's art", () => {
     narrow.window.close();
   });
 
+  it("keeps the trace's captions readable on a phone and against the dark (S8 round 2)", async () => {
+    // Round 2 found the counts line at 7.2 px on a phone and the brass caption and compass dim.
+    const record = live();
+    async function drawnAt(shown: number): Promise<any> {
+      const options: any = {
+        runScripts: "dangerously",
+        url: "https://noema.guru/study",
+        beforeParse(window: any) {
+          window.Element.prototype.getBoundingClientRect = () => ({ width: shown, height: (shown * 9) / 16, top: 0, left: 0, right: shown, bottom: 0, x: 0, y: 0 });
+          window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve(record) });
+        },
+      };
+      const dom = new JSDOM(studyHtml(), options);
+      const d: any = dom.window.document;
+      for (let i = 0; i < 50 && d.getElementById("study-art").getAttribute("data-trace") !== "live"; i++) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      return dom;
+    }
+    const px = (t: any, shown: number) => (Number(t.getAttribute("font-size")) * shown) / STUDY_W;
+    const hex = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const lum = (rgb: number[]) => {
+      const [r, g, b] = rgb.map((c) => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    // Contrast of a text's fill, at its opacity, over the figure's ground (#0B0F15).
+    const contrast = (t: any) => {
+      const ground = hex("#0B0F15");
+      const a = Number(t.getAttribute("opacity") ?? 1);
+      const fill = hex(t.getAttribute("fill")).map((c, i) => c * a + ground[i] * (1 - a));
+      const [hi, lo] = [lum(fill), lum(ground)].sort((x, y) => y - x);
+      return (hi + 0.05) / (lo + 0.05);
+    };
+
+    const wide = await drawnAt(584);
+    const texts = [...wide.window.document.querySelectorAll("#study-trace-svg text")];
+    const caption = texts.find((t: any) => /PUBLIC TRACE/.test(t.textContent));
+    const compass = texts.filter((t: any) => ["N", "E", "W"].includes(t.textContent));
+    expect(compass).toHaveLength(3);
+    for (const t of [caption, ...compass]) expect(contrast(t), t.textContent).toBeGreaterThanOrEqual(4.5);
+    const wideCount = texts.find((t: any) => /SITES/.test(t.textContent));
+    expect(px(wideCount, 584)).toBeCloseTo(10.9, 1); // unchanged on a wide screen
+    wide.window.close();
+
+    const narrow = await drawnAt(356);
+    const nTexts = [...narrow.window.document.querySelectorAll("#study-trace-svg text")];
+    const count = nTexts.find((t: any) => /SITES/.test(t.textContent));
+    expect(px(count, 356)).toBeGreaterThanOrEqual(10);
+    // At that size the caption and the counts would meet, so the phone keeps the counts.
+    expect(nTexts.some((t: any) => /PUBLIC TRACE/.test(t.textContent))).toBe(false);
+    narrow.window.close();
+  });
+
   it("steps the still aside once the trace has drawn, and keeps it in low noise", () => {
     const css = studyHtml();
     expect(css).toContain('.study-art[data-trace="live"] .study-still{opacity:0}');
