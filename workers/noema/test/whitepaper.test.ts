@@ -175,6 +175,25 @@ describe("whitepaper pages", () => {
     expect(uris).toContain("https://noema.guru/whitepaper/economy#14-conceptual-tokenized-agent-economy");
   });
 
+  it("keeps a sections list beside the text on wide screens (S8 round 1)", () => {
+    for (const render of [whitepaperHtml, whitepaperEconomyHtml]) {
+      const html = render();
+      const d = doc(html);
+      const nav = d.querySelector("nav.wp-toc");
+      expect(nav).not.toBeNull();
+      expect(nav.getAttribute("aria-label")).toBe("Sections");
+      // Sections; a document with fewer than 8 (the economy note) lists its subsections too.
+      const top = [...d.querySelectorAll("article.wp h2")].filter((h: any) => h.id !== "contents");
+      const sel = top.length < 8 ? "article.wp h2, article.wp h3" : "article.wp h2";
+      const sections = [...d.querySelectorAll(sel)].map((h: any) => h.id).filter((id: string) => id !== "contents");
+      expect(sections.length).toBeGreaterThan(10);
+      expect([...nav.querySelectorAll("a")].map((a: any) => a.getAttribute("href").slice(1))).toEqual(sections);
+      // Beside the text only where there is room, and never in the printed copy.
+      expect(html).toContain("@media(max-width:1199px){.wp-doc{display:block}.wp-toc{display:none}}");
+      expect(html).toMatch(/@media print\{[^@]*\.wp-toc[^{]*\{display:none!important\}/);
+    }
+  });
+
   it("stays a reasonable size", () => {
     expect(Buffer.byteLength(whitepaperHtml(), "utf8")).toBeLessThan(140 * KiB);
     expect(Buffer.byteLength(whitepaperEconomyHtml(), "utf8")).toBeLessThan(64 * KiB);
@@ -202,6 +221,14 @@ describe("whitepaper routes", () => {
     const res = await get("/NOEMA-Comprehensive-Whitepaper.docx");
     expect(res.status).toBe(301);
     expect(res.headers.get("location")).toBe("https://noema.guru/whitepaper");
+  });
+
+  it("every public page's footer links to the whitepaper (S8 round 1)", async () => {
+    for (const path of ["/", "/manifesto", "/connect", "/study", "/privacy", "/whitepaper", "/whitepaper/economy"]) {
+      const html = await (await get(path)).text();
+      const foot = html.slice(html.indexOf('<footer class="foot">'));
+      expect(foot, path).toContain('<a href="/whitepaper">Whitepaper</a>');
+    }
   });
 
   it("lists both pages for crawlers and for language models", async () => {

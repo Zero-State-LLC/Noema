@@ -157,6 +157,17 @@ export function studyHtml(): string {
       if (text != null) n.textContent = text;
       return n;
     }
+    let traceRecord = null;
+    let traceShownW = 0;
+    let traceResize = 0;
+    window.addEventListener("resize", () => {
+      clearTimeout(traceResize);
+      traceResize = setTimeout(() => {
+        const svg = document.getElementById("study-trace-svg");
+        const w = svg && svg.getBoundingClientRect ? svg.getBoundingClientRect().width : 0;
+        if (traceRecord && w && Math.abs(w - traceShownW) > 40) renderStudyTrace(traceRecord);
+      }, 200);
+    });
     function renderStudyTrace(data) {
       if (document.body && document.body.classList && document.body.classList.contains("is-low-noise")) return;
       const svg = document.getElementById("study-trace-svg");
@@ -165,6 +176,13 @@ export function studyHtml(): string {
       const rooms = Array.isArray(data.rooms) ? data.rooms.filter((r) => r && typeof r.room_id === "string") : [];
       if (!rooms.length) return;
       const W = 800, H = 450, CX = 400, CY = 224;
+      // Text is drawn in the box's units, so size it for the width the figure is shown at: 9.5
+      // units read as 6.6 px at 1440 px (S8 round 1). Below 520 px no size that fits is
+      // readable, so the site names are left out; the Public Now card above says the same.
+      const shownW = (svg.getBoundingClientRect && svg.getBoundingClientRect().width) || W;
+      const ts = Math.min(1.8, Math.max(1, (11.5 * W) / (9.5 * shownW)));
+      const showNames = shownW >= 520;
+      traceShownW = shownW;
       const events = Array.isArray(data.narrative && data.narrative.recently)
         ? data.narrative.recently
         : Array.isArray(data.recent_events) ? data.recent_events : [];
@@ -422,15 +440,15 @@ export function studyHtml(): string {
       svg.append(
         svgEl("text", {
           x: CX, y: 22, "text-anchor": "middle", fill: "#8C7558", opacity: "0.86",
-          "font-family": "IBM Plex Mono, ui-monospace, monospace", "font-size": "9", "font-weight": "600", "letter-spacing": "2",
+          "font-family": "IBM Plex Mono, ui-monospace, monospace", "font-size": (9 * ts).toFixed(2), "font-weight": "600", "letter-spacing": "2",
         }, "N"),
         svgEl("text", {
           x: W - 18, y: CY + 3, "text-anchor": "middle", fill: "#8C7558", opacity: "0.52",
-          "font-family": "IBM Plex Mono, ui-monospace, monospace", "font-size": "8.5", "letter-spacing": "1",
+          "font-family": "IBM Plex Mono, ui-monospace, monospace", "font-size": (8.5 * ts).toFixed(2), "letter-spacing": "1",
         }, "E"),
         svgEl("text", {
           x: 18, y: CY + 3, "text-anchor": "middle", fill: "#8C7558", opacity: "0.52",
-          "font-family": "IBM Plex Mono, ui-monospace, monospace", "font-size": "8.5", "letter-spacing": "1",
+          "font-family": "IBM Plex Mono, ui-monospace, monospace", "font-size": (8.5 * ts).toFixed(2), "letter-spacing": "1",
         }, "W"),
       );
 
@@ -535,34 +553,34 @@ export function studyHtml(): string {
         }
 
         const rawName = String(r.name || "").trim();
-        if (rawName && !ID_LEAK.test(rawName)) {
-          const chipW = Math.min(144, rawName.length * 6.1 + 16);
-          const chipH = 16;
+        if (showNames && rawName && !ID_LEAK.test(rawName)) {
+          const chipW = Math.min(144, rawName.length * 6.1 + 16) * ts;
+          const chipH = 16 * ts;
           const preferAbove = p.y < 145;
-          let ly = preferAbove ? p.y - 19 : p.y + 24;
+          let ly = preferAbove ? p.y - 19 * ts : p.y + 24 * ts;
           let lx = Math.max(chipW / 2 + 10, Math.min(W - chipW / 2 - 10, p.x));
           // Prevent any label overlap even on dense graphs.
           const overlaps = (x, y) => placedBoxes.some((b) =>
             Math.abs(x - b.x) < (chipW + b.w) / 2 + 6 && Math.abs(y - b.y) < chipH + 4,
           );
           if (overlaps(lx, ly)) {
-            const altY = preferAbove ? p.y + 24 : p.y - 19;
+            const altY = preferAbove ? p.y + 24 * ts : p.y - 19 * ts;
             if (!overlaps(lx, altY)) ly = altY;
-            else ly = Math.min(H - 36, ly + 18);
+            else ly = Math.min(H - 36, ly + 18 * ts);
           }
-          ly = Math.max(34, Math.min(H - 34, ly));
+          ly = Math.max(34, Math.min(H - 34, H - 21 - 14.5 * ts, ly));
           placedBoxes.push({ x: lx, y: ly, w: chipW });
           labelG.append(svgEl("rect", {
-            x: (lx - chipW / 2).toFixed(1), y: (ly - 10.5).toFixed(1),
-            width: chipW.toFixed(1), height: String(chipH), rx: "8",
+            x: (lx - chipW / 2).toFixed(1), y: (ly - 10.5 * ts).toFixed(1),
+            width: chipW.toFixed(1), height: chipH.toFixed(1), rx: (8 * ts).toFixed(1),
             fill: "#0B0F15", "fill-opacity": "0.88",
             stroke: major ? "#FFB020" : active ? "#3DDCFF" : "#263445",
             "stroke-opacity": major ? "0.68" : active ? "0.45" : "0.85", "stroke-width": "0.95",
           }));
           labelG.append(svgEl("text", {
-            x: lx.toFixed(1), y: (ly + 1).toFixed(1), "text-anchor": "middle",
+            x: lx.toFixed(1), y: (ly + ts).toFixed(1), "text-anchor": "middle",
             fill: major || active ? "#E8E4DC" : "#A8A39A",
-            "font-family": "IBM Plex Sans, system-ui, sans-serif", "font-size": "9.5", "font-weight": active || major ? "600" : "500",
+            "font-family": "IBM Plex Sans, system-ui, sans-serif", "font-size": (9.5 * ts).toFixed(2), "font-weight": active || major ? "600" : "500",
           }, rawName));
         }
       }
@@ -574,11 +592,11 @@ export function studyHtml(): string {
       svg.append(
         svgEl("text", {
           x: 20, y: H - 15, fill: "#8C7558", opacity: "0.85",
-          "font-family": "IBM Plex Mono, ui-monospace, monospace", "font-size": "9", "letter-spacing": "1.3",
+          "font-family": "IBM Plex Mono, ui-monospace, monospace", "font-size": (9 * ts).toFixed(2), "letter-spacing": (1.3 * ts).toFixed(2),
         }, "PUBLIC TRACE · PERIHELION REACH"),
         svgEl("text", {
           x: W - 20, y: H - 15, "text-anchor": "end", fill: "#9BB8C4", opacity: "0.9",
-          "font-family": "IBM Plex Mono, ui-monospace, monospace", "font-size": "9", "letter-spacing": "1.1",
+          "font-family": "IBM Plex Mono, ui-monospace, monospace", "font-size": (9 * ts).toFixed(2), "letter-spacing": (1.1 * ts).toFixed(2),
         }, countText),
       );
       if (art) art.setAttribute("data-trace", "live");
@@ -588,6 +606,7 @@ export function studyHtml(): string {
     fetch("/v1/watch/live", { credentials: "omit" }).then((r) => r.ok ? r.json() : null).then((d) => {
       const el = document.getElementById("study-now");
       if (el) el.textContent = homeExcerptFromLive(d).join("\\n");
+      traceRecord = d;
       renderStudyTrace(d);
     }).catch(() => {}).finally(() => {
       if (pending) pending.removeAttribute("aria-busy");

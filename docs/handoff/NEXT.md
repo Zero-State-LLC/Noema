@@ -1,3 +1,17 @@
+# NEXT: S8 round-1 fixes ready — 2026-12-06
+
+Branch `feat/s8-round1-fixes`. Not deployed: deploying it, and #1133 with it, needs the owner's OK.
+
+- **Study's figure.** The live trace sizes its text for the width the figure is shown at: site names 11.5 px at 1440 px (6.6 px in round 1). Below 520 px the names are left out, since nothing that fits is readable there and the Public Now card says the same in text. The trace redraws when the figure's width changes by more than 40 px.
+- **The whitepaper pages.** A sticky sections list beside the text from 1200 px up, filling the empty right side round 1 found. The economy note, with only 3 sections, lists its subsections too. The in-page contents list loses its bullets and runs in two columns. The list is never printed, so the PDF is unchanged.
+- **Footer.** Every page links to `/whitepaper`. Only Manifesto did before; the five tabs stay.
+- **Checks.** New tests in `page-art.test.ts` and `whitepaper.test.ts` failed first. The full Worker suite: 4,003 passed, 3 skipped, 1 failed. The failure was the PSR-1 dry-run test, timing out at load average about 100; it passes alone. Typecheck is clean; the ADR-014 guard has no findings. In Chrome from 320 to 2560 px: no overflow, axe 0 violations, no console errors. [Evidence](../redesign/evidence/2026-12-06/s8-fixes/README.md).
+- **Open.**
+  - The owner's OK to deploy this together with #1133, then S8 round 2.
+  - The owner's question on Home's first screen ([scorecard](../redesign/scorecard.md)).
+
+---
+
 # NEXT: S8 round 1 scored 6.1; fixes before round 2 — 2026-12-06
 
 [Scorecard](../redesign/scorecard.md). Three fresh reviewers (Claude Sonnet 5.5) scored production (Worker `c1af2239`) 5.8, 6.4 and 6.2. The lab checks are clean: 35 renders from 320 to 2560 px with no overflow or console errors, axe 0 violations in 14 renders, Lighthouse 97–99.

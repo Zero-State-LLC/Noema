@@ -234,8 +234,19 @@ const WP_CSS = `
 .wp-meta{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem 1rem;margin:var(--space-md) 0 var(--space-lg);padding:1rem 1.1rem;border:1px solid var(--line);border-radius:var(--r-md);background:var(--panel)}
 .wp-meta p{margin:0;flex:1 1 18rem;color:var(--faint);font-size:.875rem;line-height:1.5}
 .wp-meta .btn{min-height:2.5rem}
+.wp-doc{display:grid;grid-template-columns:minmax(0,46rem) minmax(0,15rem);gap:4rem;align-items:start}
+.wp-toc{position:sticky;top:6rem;max-height:calc(100dvh - 8rem);overflow:auto;margin-top:var(--space-lg);scrollbar-width:thin}
+.wp-toc-k{margin:0 0 1rem;color:var(--faint);font:600 .75rem/1rem var(--font-display);letter-spacing:.24em;text-transform:uppercase}
+.wp-toc ol{margin:0;padding:0;list-style:none}
+.wp-toc a{display:block;padding:.28rem 0 .28rem .65rem;border-left:2px solid transparent;color:var(--faint);text-decoration:none;font:500 .875rem/1.25rem var(--font-body);transition:color .2s var(--ease),border-color .2s var(--ease)}
+.wp-toc a:hover,.wp-toc a:focus-visible{color:var(--ink);border-left-color:var(--line-hot)}
+.wp-toc .is-sub a{padding-left:1.4rem;font-size:.8125rem}
+.wp h2#contents + ul{columns:2 16rem;column-gap:2.5rem;padding:0;list-style:none}
+.wp h2#contents + ul li{break-inside:avoid;margin:0 0 .45rem}
+@media(max-width:1199px){.wp-doc{display:block}.wp-toc{display:none}}
 @media print{
-  .top,.foot,.wp-meta,.skip{display:none!important}
+  .top,.foot,.wp-meta,.skip,.wp-toc{display:none!important}
+  .wp-doc{display:block}
   body{background:#fff;color:#111}
   .wp{max-width:none;margin:0}
   .wp *{color:#111!important;background:none!important}
@@ -260,13 +271,24 @@ function documentBody(key: DocKey, place: string, meta: string): string {
   const firstSection = blocks.findIndex((b) => b.startsWith("<h2"));
   const head = blocks.slice(0, firstSection < 0 ? blocks.length : firstSection).join("\n");
   const rest = firstSection < 0 ? "" : blocks.slice(firstSection).join("\n");
+  // Sections beside the text on wide screens, so a long read always has its way around (S8 round 1).
+  // A document with few sections (the economy note has 3) lists its subsections too.
+  const top = rendered(key).headings.filter((h) => h.level === 2 && h.id !== "contents");
+  const deep = top.length < 8;
+  const sections = rendered(key)
+    .headings.filter((h) => h.id !== "contents" && (h.level === 2 || (deep && h.level === 3)))
+    .map((h) => `<li${h.level === 3 ? ' class="is-sub"' : ""}><a href="#${h.id}">${escapeHtml(h.text)}</a></li>`)
+    .join("");
   return `
+  <div class="wp-doc">
   <article class="wp" aria-labelledby="${rendered(key).headings[0]?.id ?? ""}">
     <p class="place">${place}</p>
     ${head}
     <div class="wp-meta">${meta}</div>
     ${rest}
-  </article>`;
+  </article>
+  <nav class="wp-toc" aria-label="Sections"><p class="wp-toc-k">Sections</p><ol>${sections}</ol></nav>
+  </div>`;
 }
 
 export function whitepaperHtml(): string {
