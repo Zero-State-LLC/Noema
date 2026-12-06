@@ -6,6 +6,7 @@ fixture reports. No network and no browser: the script's `summarize` step is pur
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -103,3 +104,40 @@ def test_run_refuses_a_non_https_origin_without_failing(tmp_path: Path, base: st
     assert result.returncode == 0
     assert "--base must be an https origin" in result.stderr
     assert not out.exists()
+
+
+FAKE_LIGHTHOUSE = """#!/usr/bin/env node
+// Stands in for Lighthouse: writes one report with performance 0.9 to --output-path.
+const out = process.argv.find((a) => a.startsWith("--output-path=")).slice("--output-path=".length);
+require("fs").writeFileSync(out, JSON.stringify({ lighthouseVersion: "12.8.2", categories: { performance: { score: 0.9 } }, audits: {} }));
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_run_starts_clean_in_a_reused_folder(tmp_path: Path) -> None:
+    # Codex review on #1113: a reused folder mixed earlier reports into new medians.
+    out = tmp_path / "out"
+    out.mkdir()
+    for run in (1, 2, 3):
+        (out / f"home-{run}.json").write_text(json.dumps(_report(0.1, 9000)))
+    (out / "failures.json").write_text(json.dumps([{"page": "home", "run": 9, "reason": "old"}]))
+    (out / "keep-me.txt").write_text("not the script's file")
+    fake = tmp_path / "fake-lighthouse.cjs"
+    fake.write_text(FAKE_LIGHTHOUSE)
+    fake.chmod(0o755)
+
+    result = subprocess.run(
+        [NODE, str(SCRIPT), "run", "--base", "https://example.test", "--runs", "1", "--out", str(out)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "LIGHTHOUSE_BIN": str(fake)},
+    )
+    assert result.returncode == 0, result.stderr
+    medians = json.loads((out / "medians.json").read_text())
+    home = next(p for p in medians["pages"] if p["name"] == "home")
+    assert home["runs"] == 1
+    assert home["medians"]["performance"] == 90
+    assert medians["failures"] == []
+    assert not (out / "home-2.json").exists()
+    assert (out / "keep-me.txt").exists()

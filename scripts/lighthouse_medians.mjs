@@ -10,7 +10,7 @@
 // `run` interleaves the pages round by round, so a slow moment on the runner is spread across
 // pages instead of landing on one. Set LIGHTHOUSE_BIN to use a local Lighthouse instead of npx.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -58,9 +58,21 @@ export function extract(report) {
   return row;
 }
 
+const REPORT_FILE = /^[a-z]+-\d+\.json$/;
+const OWNED_FILES = ["failures.json", "medians.json", "medians.md"];
+
+// Each `run` starts clean, so a reused folder never mixes in reports from an earlier
+// run, another origin or another run count. Only this script's own files are removed.
+export function clearOwnedFiles(dir) {
+  if (!existsSync(dir)) return;
+  for (const f of readdirSync(dir)) {
+    if (REPORT_FILE.test(f) || OWNED_FILES.includes(f)) rmSync(join(dir, f), { force: true });
+  }
+}
+
 // Reports are named <page>-<run>.json. Failures are listed in failures.json by `run`.
 export function summarize(dir) {
-  const files = existsSync(dir) ? readdirSync(dir).filter((f) => /^[a-z]+-\d+\.json$/.test(f)) : [];
+  const files = existsSync(dir) ? readdirSync(dir).filter((f) => REPORT_FILE.test(f)) : [];
   const failures = existsSync(join(dir, "failures.json")) ? JSON.parse(readFileSync(join(dir, "failures.json"), "utf8")) : [];
   const pages = [];
   for (const [name, path] of PAGES) {
@@ -131,6 +143,7 @@ function run({ base, runs, out }) {
   const count = Number(runs);
   if (!Number.isInteger(count) || count < 1 || count > 9) throw new Error(`--runs must be 1–9, not ${runs}`);
   mkdirSync(out, { recursive: true });
+  clearOwnedFiles(out);
   const [bin, prefix] = lighthouseCommand();
   // GitHub's Ubuntu runners restrict unprivileged user namespaces, which Chrome's sandbox needs.
   const chromeFlags = process.platform === "linux" ? "--headless=new --no-sandbox" : "--headless=new";
