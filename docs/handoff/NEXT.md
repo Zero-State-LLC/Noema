@@ -1,4 +1,6 @@
-# NEXT: combined owner review of Study (#1116) and whitepaper 0.3 (#1118) — 2026-12-06
+# NEXT: combined owner review of Study (#1116) and whitepaper 0.3 (#1118): approved — 2026-12-06
+
+**Verdict: the owner accepted all six recommendations below on 2026-12-06.** Both PRs leave draft, merge once their required checks are green, and deploy once; Study's route-graph art follows as its own slice.
 
 Decision 20: one owner review covers both, then one deploy publishes both. Both drafts are rebased on main `8a9bcdb8` and pass their checks: Study 14 test files (414 tests) and whitepaper 8 files (163 tests); typecheck clean; ADR-014 guard 0 findings. Noema-Specs `main` is still `1a827d6`, the commit both were built from.
 
