@@ -1,3 +1,16 @@
+# NEXT: kept copy live; Home keeps the portrait when the world is slow — 2026-12-06
+
+#1120 (`0fbca01d`) was deployed with the owner's OK by run 47650651920 as Worker `83f0b85c-18ca-48d3-ad2f-5c3bd354f06b` at 2026-12-06T12:43:04Z. `/ready` reports ACTIVE/HEALTHY. Pin #1121 (`033d450a`). Rollback target: Worker `9a015692-55d5-4944-87ea-c1af60273d04`.
+
+- **Live checks (production, after the deploy).**
+  - 50 Home requests from one client: all 50 got the portrait (before the change, 3 of 10 got the door). 47 were labelled "live" and 3 "stale".
+  - Home's server time over 20 requests 2 s apart: median 94 ms, maximum 723 ms. The stale answers took 0.6–0.7 s, as designed: the copy was older than 15 s and the world had not answered within 600 ms.
+  - The browser check at 390 and 1440 px: the portrait with 10 sites and the 6 residents, tag "live", no band, no console errors, no sideways overflow, the refresh call returns 200, `og:image` is the route graph.
+  - Lighthouse after the deploy (run 47650863397): Home 98 (97 before), LCP 2,122 ms (2,355 ms), CLS 0 (0.020), 131 KiB. No failures.
+- **Open.** Unchanged from the entry below: the owner's combined review of #1116 and #1118 (including the whitepaper text as JSON data), then S8; the owner-only items.
+
+---
+
 # NEXT: Home portrait live; a kept copy for slow worlds — 2026-12-06
 
 #1117 (`d1d9fbcf`) was deployed with the owner's OK by run 47616991769 as Worker `9a015692-55d5-4944-87ea-c1af60273d04` at 2026-12-06T06:17:13Z. `/ready` reports ACTIVE. Pin #1119 (`1d24eef0`). Rollback target: Worker `810796f6-6f1e-4338-9aa9-1c49ad05fe30`.
