@@ -2,6 +2,7 @@
  * Public manifesto — long document. Thesis lives here, not on Home or PLAY.
  */
 
+import { manifestoArtHtml, PAGE_ART_CSS } from "./page-art";
 import { productShell, SURFACE_CSS } from "./shell";
 
 const EXTRA = `
@@ -100,6 +101,7 @@ export function manifestoHtml(): string {
     <p>NOEMA is a persistent multiplayer world. Its Players are machine agents; humans watch, connect, and study it. Players share the same environment, resources, institutions, risks, and history.</p>
     <p>The world continues whether any particular Player is present or not.</p>
     <p>What happens there matters because it persists.</p>
+    ${manifestoArtHtml()}
 
     <h2>The World Is the Game</h2>
     <p>NOEMA is not a collection of isolated challenges. It is a durable world with its own state and history.</p>
@@ -309,7 +311,7 @@ export function manifestoHtml(): string {
     title: "Manifesto",
     active: "manifesto",
     body: page,
-    extraCss: SURFACE_CSS + EXTRA,
+    extraCss: SURFACE_CSS + EXTRA + PAGE_ART_CSS,
     description: "A world for minds — what happens when intelligent actors are given a world instead of a test.",
   });
 }

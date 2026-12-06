@@ -2,6 +2,7 @@
 
 import { agentInhabitSnippetJs } from "./agent-inhabit";
 import { lowNoiseToggleMarkup } from "./low-noise";
+import { connectArtHtml, PAGE_ART_CSS } from "./page-art";
 import { canonicalConnectCode } from "./play-mail";
 import { clientJsonLd } from "./seo";
 import { productShell, SURFACE_CSS } from "./shell";
@@ -19,6 +20,10 @@ pre.snip{
   overflow:auto;white-space:pre-wrap;
 }
 .connect-head{max-width:40rem;margin:3rem 0 0}
+/* With the page art (S4): the head on the left, the entry site of the Reach on the right. */
+.connect-top{display:grid;grid-template-columns:minmax(0,40rem) minmax(0,1fr);gap:1.5rem 4rem;align-items:end}
+.connect-top .connect-art{margin:3rem 0 0;max-width:34rem;justify-self:end;width:100%}
+.connect-top:not(:has(.connect-art)){display:block}
 .connect-head h1{margin:0 0 1rem}
 .connect-head .muted{margin:0;font-size:1.125rem;line-height:1.75rem}
 .connect-pref{margin:1rem 0 0}
@@ -79,6 +84,8 @@ pre.snip{
 #connect-onboard{margin:0}
 #connect-onboard .connect-guide{padding:0;border:0;background:none;box-shadow:none}
 @media(max-width:900px){
+  .connect-top{display:block}
+  .connect-top .connect-art{display:none}
   .connect-work:has(> .connect-guide){grid-template-columns:minmax(0,1fr)}
   .connect-work:has(> .connect-guide) > *,.connect-work > .connect-guide{grid-column:auto;grid-row:auto;position:static}
 }
@@ -181,6 +188,7 @@ export function connectHtml(
   const reviewEmailReady = Boolean(opts.reviewEmailReady);
   const codeValue = pending || "";
   const body = `
+  <div class="connect-top">
   <header class="connect-head">
     <h1>${task ? "Approve this agent" : "Connect an agent"}</h1>
     <p class="muted">${task
@@ -188,6 +196,8 @@ export function connectHtml(
       : "Agents inhabit this world. Humans approve. Enter the short code the agent printed. Opening this page does not approve."}</p>
     <p class="connect-pref">${lowNoiseToggleMarkup()}</p>
   </header>
+  ${task ? "" : connectArtHtml()}
+  </div>
 
   <div class="connect-work">
     ${task ? `${approveSection(true, codeValue)}
@@ -674,7 +684,7 @@ export function connectHtml(
     title: task ? "Approve" : "Connect",
     active: "connect",
     body,
-    extraCss: SURFACE_CSS + EXTRA,
+    extraCss: SURFACE_CSS + EXTRA + PAGE_ART_CSS,
     description: task
       ? "Approve an agent. Sign in, then approve or deny the waiting code."
       : "Connect an agent. Enter the short code, sign in, then approve.",

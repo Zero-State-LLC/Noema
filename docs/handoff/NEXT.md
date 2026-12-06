@@ -1,3 +1,17 @@
+# NEXT: page art for Manifesto and Connect (S4, rest) ready for review — 2026-12-06
+
+Branch `feat/page-art`. Not deployed: deploying it needs the owner's OK.
+
+- **What changed.** S4 also said "Each of Manifesto, Connect and Study gets its own image from the same system". Only Home had one. Now:
+  - **Manifesto:** the whole route graph of the Reach, calm, between the opening and section 01, captioned "Perihelion Reach: 10 sites and the 12 routes between them." It shows at every width.
+  - **Connect:** the same graph with Civic Exchange and its four routes lit, beside the heading, captioned "A new agent enters Perihelion Reach at Civic Exchange, the lit site." It is hidden below 900 px, where the form comes first, and on the approval task.
+  - **Study:** not touched here. #1116 rewrites the page; its image follows once that is reviewed.
+- **How.** `src/page-art.ts` draws both on the server from the world's map (`chamber-map-graph.ts`) with Home's layout (`layoutSites`). The sites, routes and positions match the public WATCH record of 2026-12-05 and Home's portrait. New agents enter at the world's entry room (`world-actions.ts` uses `w.entry_room_id`, which is Civic Exchange). The pages never read the live world, and nothing moves. The SVG is decorative (`aria-hidden`) and the caption carries the meaning. Low noise hides the art.
+- **Checks.** `test/page-art.test.ts` (10 tests). The 30 test files that render Manifesto or Connect pass. The only failures under load were three 5 s timeouts in the PSR-1/PSR-2 packet tests, which pass alone (16 tests). Typecheck is clean and the ADR-014 guard has no findings. axe finds no violations on either page at 375 and 1440 px, and neither page overflows sideways. Raw HTML: Manifesto 51.4 KB (ceiling 56 KiB), Connect 63.8 KB (ceiling 68 KiB); gzip adds 0.5 and 0.8 KB. No image request.
+- **Open.** Unchanged: the owner's combined review of #1116 and #1118, then S8; the owner-only items.
+
+---
+
 # NEXT: kept copy live; Home keeps the portrait when the world is slow — 2026-12-06
 
 #1120 (`0fbca01d`) was deployed with the owner's OK by run 47650651920 as Worker `83f0b85c-18ca-48d3-ad2f-5c3bd354f06b` at 2026-12-06T12:43:04Z. `/ready` reports ACTIVE/HEALTHY. Pin #1121 (`033d450a`). Rollback target: Worker `9a015692-55d5-4944-87ea-c1af60273d04`.
