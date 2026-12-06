@@ -37,7 +37,7 @@ Branch `feat/home-portrait`. Not deployed: the S3/S4 deploy needs the owner's ex
 - **Open.**
   - #1113 (Lighthouse workflow): the Codex finding is fixed and resolved; it merges once green.
   - The owner deletes the GA4 property.
-  - The world record carries duplicate and test organisations (13 "Reach Compact" entries, plus gate-run organisations whose charters say "test" or "re-capture"). The Home portrait filters them out. Cleaning the record itself is a world-data decision for the owner.
+  - The world record carries duplicate and test organisations (12 "Reach Compact" entries, plus gate-run organisations whose charters say "test" or "re-capture"). The Home portrait filters them out. Cleaning the record itself is a world-data decision for the owner.
 
 ---
 
