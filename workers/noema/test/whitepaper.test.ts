@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { inflateSync } from "node:zlib";
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import worker from "../src/index";
@@ -152,6 +153,26 @@ describe("whitepaper pages", () => {
     expect(links.length).toBeGreaterThan(10);
     expect(links.filter((href) => !/^(#|https:\/\/)/.test(href))).toEqual([]);
     expect(md).not.toContain("<!--");
+  });
+
+  it("the PDF links to hosted pages, never to the local file it was printed from", () => {
+    // Chrome prints the page from a temporary file, so a root-relative link would become file:///…
+    const pdf = readFileSync(join(PUBLIC, `NOEMA-Whitepaper-${whitepaperEdition()}.pdf`));
+    const parts = [pdf];
+    const raw = pdf.toString("latin1");
+    for (const m of raw.matchAll(/stream\r?\n/g)) {
+      const start = (m.index ?? 0) + m[0].length;
+      const end = raw.indexOf("endstream", start);
+      try {
+        parts.push(inflateSync(pdf.subarray(start, end)));
+      } catch {
+        // Not a Flate stream (fonts, images): no link annotations there.
+      }
+    }
+    const uris = parts.flatMap((p) => [...p.toString("latin1").matchAll(/\/URI\s*\(([^)]*)\)/g)].map((m) => m[1]));
+    expect(uris.length).toBeGreaterThan(10);
+    expect(uris.filter((u) => !u.startsWith("https://"))).toEqual([]);
+    expect(uris).toContain("https://noema.guru/whitepaper/economy#14-conceptual-tokenized-agent-economy");
   });
 
   it("stays a reasonable size", () => {

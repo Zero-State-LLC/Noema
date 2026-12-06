@@ -96,23 +96,35 @@ if (downloads) {
       [
         `export { whitepaperHtml, whitepaperEdition, whitepaperMarkdownForExport } from ${JSON.stringify(join(root, "src/whitepaper.ts"))};`,
         `export { FONT_FACE_CSS } from ${JSON.stringify(join(root, "src/theme/font-faces.ts"))};`,
+        `export { PUBLIC_HOST } from ${JSON.stringify(join(root, "src/seo.ts"))};`,
       ].join("\n"),
     );
     const bundle = join(tmp, "entry.mjs");
     await esbuild.build({ entryPoints: [entry], bundle: true, format: "esm", platform: "node", outfile: bundle, logLevel: "error" });
-    const { whitepaperHtml, whitepaperEdition, whitepaperMarkdownForExport } = await import(pathToFileURL(bundle).href);
+    const { whitepaperHtml, whitepaperEdition, whitepaperMarkdownForExport, PUBLIC_HOST } = await import(pathToFileURL(bundle).href);
     const edition = whitepaperEdition();
     const base = join(root, "public", `NOEMA-Whitepaper-${edition}`);
 
-    // PDF: the page itself, printed with its print stylesheet and the self-hosted fonts.
+    // PDF: the page itself, printed with its print stylesheet and the self-hosted fonts. Chrome
+    // prints from a temporary file, so assets load from public/ and every other root-relative
+    // link (the economy note, other pages) points at the hosted site; #fragments stay in-document.
     const page = join(tmp, "whitepaper.html");
     const assets = pathToFileURL(join(root, "public", "assets")).href;
-    await writeFile(page, whitepaperHtml().replaceAll('href="/assets/', `href="${assets}/`).replaceAll("url(/assets/", `url(${assets}/`));
+    await writeFile(
+      page,
+      whitepaperHtml()
+        .replaceAll('href="/assets/', `href="${assets}/`)
+        .replaceAll("url(/assets/", `url(${assets}/`)
+        .replaceAll('href="/', `href="${PUBLIC_HOST}/`),
+    );
     const require = createRequire(join(process.env.PUPPETEER_CORE ?? root, "package.json"));
     const puppeteer = require(process.env.PUPPETEER_CORE ?? "puppeteer-core");
     const browser = await puppeteer.launch({
       executablePath: process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
       headless: true,
+      // A loaded machine can take over a minute to start Chrome; the default 30 s gives up.
+      timeout: 180000,
+      protocolTimeout: 180000,
     });
     try {
       const tab = await browser.newPage();
