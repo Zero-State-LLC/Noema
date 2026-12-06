@@ -147,9 +147,12 @@ describe("S5 /study — what the page must not show", () => {
     for (let i = 1; i < levels.length; i++) expect(levels[i] - levels[i - 1]).toBeLessThanOrEqual(1);
   });
 
-  it("keeps the Study art with its eager LCP hint", () => {
-    expect(html).toContain('srcset="/assets/study-traces-640.avif 640w, /assets/study-traces.avif 1280w"');
-    expect(html).toMatch(/<img src="\/assets\/study-traces\.jpg"[^>]*fetchpriority="high"/);
-    expect(html).not.toMatch(/study-traces[^>]*loading="lazy"/);
+  it("draws the Reach as the figure's still frame, not a raster image (S4)", () => {
+    const start = html.indexOf('<figure class="study-art"');
+    const fig = html.slice(start, html.indexOf("</figure>", start));
+    expect(fig).toContain('aria-hidden="true"');
+    expect(fig).toContain('<svg class="study-still" viewBox="0 0 800 450"');
+    expect(fig).toContain('id="study-trace-svg"');
+    expect(fig).not.toMatch(/<img|<picture|study-traces/);
   });
 });

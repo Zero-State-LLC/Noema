@@ -1,5 +1,5 @@
 /**
- * S4 page art: Manifesto and Connect each carry their own still of the Reach's route graph,
+ * S4 page art: Manifesto, Connect and Study each carry their own still of the Reach's route graph,
  * drawn from the world map with Home's layout. The fixture is the public /v1/watch/live record
  * of 2026-12-05, the same one the Home portrait tests use.
  */
@@ -10,9 +10,19 @@ import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import { CHAMBER_MAP_ENTRY_ROOM_ID } from "../src/chamber-map-graph";
 import { connectHtml } from "../src/connect";
-import { layoutSites, portraitFromLive } from "../src/home-portrait";
+import { GRAPH_H, GRAPH_W, layoutSites, portraitFromLive } from "../src/home-portrait";
 import { manifestoHtml } from "../src/manifesto";
-import { connectArtHtml, manifestoArtHtml, PAGE_ART_CSS, reachMap } from "../src/page-art";
+import {
+  connectArtHtml,
+  manifestoArtHtml,
+  PAGE_ART_CSS,
+  reachMap,
+  STUDY_H,
+  STUDY_W,
+  studyArtSvg,
+  studySitePositions,
+} from "../src/page-art";
+import { studyHtml } from "../src/study";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "watch-live-public-2026-12-05.json");
 const live = (): unknown => JSON.parse(readFileSync(FIXTURE, "utf8"));
@@ -107,5 +117,83 @@ describe("page art CSS", () => {
 
   it("does not move", () => {
     expect(PAGE_ART_CSS).not.toMatch(/animation|transition|@keyframes/);
+  });
+});
+
+describe("Study's art", () => {
+  const m = reachMap();
+  const at = studySitePositions();
+  const home = layoutSites(
+    m.sites.map((s) => s.slug),
+    m.routes,
+  );
+  const figure = (): any => doc(studyHtml()).getElementById("study-art");
+
+  it("places every site where Home does, scaled into the 800 × 450 box the live trace draws in", () => {
+    expect([STUDY_W, STUDY_H]).toEqual([800, 450]);
+    const k = Math.min(STUDY_W / GRAPH_W, STUDY_H / GRAPH_H);
+    expect(Object.keys(at).sort()).toEqual(m.sites.map((s) => `room.${s.slug}`).sort());
+    for (const { slug } of m.sites) {
+      const [x, y] = at[`room.${slug}`];
+      expect(x).toBeCloseTo((STUDY_W - GRAPH_W * k) / 2 + home[slug].x * k, 1);
+      expect(y).toBeCloseTo((STUDY_H - GRAPH_H * k) / 2 + home[slug].y * k, 1);
+      expect(x).toBeGreaterThan(40);
+      expect(x).toBeLessThan(STUDY_W - 40);
+      expect(y).toBeGreaterThan(40);
+      expect(y).toBeLessThan(STUDY_H - 40);
+    }
+  });
+
+  it("is the still frame of Study's figure, which hands the same places to the trace", () => {
+    const fig = figure();
+    expect(fig.getAttribute("aria-hidden")).toBe("true");
+    expect(JSON.parse(fig.getAttribute("data-sites"))).toEqual(at);
+    const still = fig.querySelector("svg.study-still");
+    expect(still.getAttribute("viewBox")).toBe(`0 0 ${STUDY_W} ${STUDY_H}`);
+    expect(still.querySelectorAll("line")).toHaveLength(m.routes.length);
+    const dots = [...still.querySelectorAll("circle")].map((c: any) => [Number(c.getAttribute("cx")), Number(c.getAttribute("cy"))]);
+    expect(dots.sort()).toEqual(Object.values(at).sort());
+    expect(fig.querySelector("#study-trace-svg")).not.toBeNull();
+    expect(fig.querySelector("img, picture")).toBeNull();
+    expect(studyArtSvg()).toBe(studyArtSvg());
+  });
+
+  it("the live trace puts each site in the record where the still frame does", async () => {
+    const record = live();
+    // Untyped for the same reason as doc(): the installed jsdom types omit beforeParse.
+    const options: any = {
+      runScripts: "dangerously",
+      url: "https://noema.guru/study",
+      beforeParse(window: any) {
+        window.fetch = (url: string) =>
+          String(url).includes("/v1/watch/live")
+            ? Promise.resolve({ ok: true, json: () => Promise.resolve(record) })
+            : Promise.reject(new Error(`unexpected fetch ${url}`));
+      },
+    };
+    const dom = new JSDOM(studyHtml(), options);
+    const d: any = dom.window.document;
+    for (let i = 0; i < 50 && d.getElementById("study-art").getAttribute("data-trace") !== "live"; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(d.getElementById("study-art").getAttribute("data-trace")).toBe("live");
+    const drawn = new Set(
+      [...d.querySelectorAll("#study-trace-svg circle")].map((c: any) => `${c.getAttribute("cx")},${c.getAttribute("cy")}`),
+    );
+    const rooms = (record as { rooms: Array<{ room_id: string }> }).rooms;
+    expect(rooms.length).toBe(m.sites.length);
+    for (const r of rooms) {
+      const [x, y] = at[r.room_id];
+      expect(drawn.has(`${x.toFixed(1)},${y.toFixed(1)}`), r.room_id).toBe(true);
+    }
+    dom.window.close();
+  });
+
+  it("steps the still aside once the trace has drawn, and keeps it in low noise", () => {
+    const css = studyHtml();
+    expect(css).toContain('.study-art[data-trace="live"] .study-still{opacity:0}');
+    expect(css).toContain('body.is-low-noise .study-art[data-trace="live"] .study-still{opacity:1}');
+    expect(css).toContain("body.is-low-noise .study-trace-layer{display:none!important}");
+    expect(css).toContain("@media(prefers-reduced-motion:reduce){.study-still{transition:none}}");
   });
 });

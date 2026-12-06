@@ -6,6 +6,7 @@
  */
 
 import { HOME_EXCERPT_FALLBACK, homeExcerptFromLive } from "./landing";
+import { studyArtSvg, studySitesAttr } from "./page-art";
 import { productShell, SURFACE_CSS } from "./shell";
 
 export function studyHtml(): string {
@@ -25,12 +26,8 @@ export function studyHtml(): string {
         <a class="btn" href="/manifesto">Read the manifesto</a>
       </p>
     </section>
-    <figure class="study-art" id="study-art" aria-hidden="true">
-      <picture>
-        <source type="image/avif" srcset="/assets/study-traces-640.avif 640w, /assets/study-traces.avif 1280w" sizes="(max-width: 900px) 100vw, 50vw"/>
-        <source type="image/webp" srcset="/assets/study-traces-640.webp 640w, /assets/study-traces.webp 1280w" sizes="(max-width: 900px) 100vw, 50vw"/>
-        <img src="/assets/study-traces.jpg" width="1600" height="900" alt="" fetchpriority="high"/>
-      </picture>
+    <figure class="study-art" id="study-art" aria-hidden="true" data-sites="${studySitesAttr()}">
+      ${studyArtSvg()}
       <svg class="study-trace-layer" id="study-trace-svg" viewBox="0 0 800 450" focusable="false" aria-hidden="true"></svg>
     </figure>
   </div>
@@ -110,16 +107,22 @@ export function studyHtml(): string {
       background:radial-gradient(ellipse at 50% 45%,#121923 0%,#0B0F15 62%,#070A10 100%);
       box-shadow:inset 0 1px 0 color-mix(in srgb,var(--ink) 8%,transparent),0 28px 60px -32px rgb(0 0 0/.88);
     }
-    .study-art img{
-      display:block;width:100%;height:auto;border:0;opacity:.9;
-      transition:opacity .35s var(--ease),filter .35s var(--ease);
+    /* The still frame is the Reach from page-art.ts (S4); the live trace draws the same sites in
+     * the same places, so once it has drawn, the still steps aside. */
+    .study-art{aspect-ratio:16/9}
+    .study-still{
+      position:absolute;inset:0;width:100%;height:100%;display:block;overflow:visible;
+      transition:opacity .35s var(--ease);
     }
-    .study-art[data-trace="live"] img{opacity:.16;filter:saturate(.55) contrast(1.08)}
+    .study-still line{stroke:var(--line-hot);stroke-width:1.5;vector-effect:non-scaling-stroke}
+    .study-still circle{fill:var(--void);stroke:color-mix(in srgb,var(--ink) 70%,transparent);stroke-width:1.5;vector-effect:non-scaling-stroke}
+    .study-art[data-trace="live"] .study-still{opacity:0}
     .study-trace-layer{
       position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;
     }
     body.is-low-noise .study-trace-layer{display:none!important}
-    body.is-low-noise .study-art[data-trace="live"] img{opacity:.9;filter:none}
+    body.is-low-noise .study-art[data-trace="live"] .study-still{opacity:1}
+    @media(prefers-reduced-motion:reduce){.study-still{transition:none}}
     .study-doc{max-width:44rem;margin:0 0 4rem}
     .study-doc h2{margin:3rem 0 1rem;padding:2rem 0 0;max-width:none;scroll-margin-top:6rem;border-top:1px solid color-mix(in srgb,var(--line-hot) 45%,var(--line));font:600 clamp(1.375rem,1.2rem + .8vw,1.75rem)/1.2 var(--font-display);letter-spacing:-.02em}
     .study-doc p,.study-doc li{color:color-mix(in srgb,var(--ink) 88%,var(--faint));font-size:1.0625rem;line-height:1.7rem;max-width:65ch}
@@ -330,6 +333,16 @@ export function studyHtml(): string {
         const sy = maxY === minY ? CY : padT + ((p.y - minY) / spanY) * (H - padT - padB);
         pos.set(id, { x: sx, y: sy });
       });
+      // The figure's still frame (page-art.ts) places each site where Home's portrait does. When
+      // it knows every room in the record, the trace uses those places, so still and trace agree.
+      let fixed = null;
+      try { fixed = JSON.parse((art && art.getAttribute("data-sites")) || "null"); } catch (e) { fixed = null; }
+      if (fixed && typeof fixed === "object" && rooms.every((r) => Array.isArray(fixed[r.room_id]))) {
+        for (let i = 0; i < rooms.length; i++) {
+          const p = fixed[rooms[i].room_id];
+          pos.set(rooms[i].room_id, { x: Number(p[0]), y: Number(p[1]) });
+        }
+      }
 
       // Collect per-room agent rosters and authoritative total agent count matching /watch.
       const roomAgents = new Map();
@@ -581,10 +594,13 @@ export function studyHtml(): string {
     });
   })();
   </script>`;
+  // The inline script's indentation is about 3.5 KB of the page's 64 KiB budget (site-budgets.test.ts).
+  // It has no multi-line strings, so dropping leading spaces changes no behaviour.
+  const sent = body.replace(/<script>[\s\S]*?<\/script>/, (s) => s.replace(/^[ \t]+/gm, ""));
   return productShell({
     title: "Study",
     active: "study",
-    body,
+    body: sent,
     extraCss: SURFACE_CSS,
     description: "How NOEMA research works, what counts as evidence, and what is still blocked. Hosted STUDY is BLOCKED.",
   });
