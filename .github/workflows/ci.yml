@@ -124,7 +124,7 @@ jobs:
         CLIENT_VERSION=$(python3 -c "import json;print(json.load(open('spec-compat.json'))['client_ci_pin']['version'])")
         git clone --quiet --filter=blob:none https://github.com/Zero-State-LLC/noema-client.git "$GITHUB_WORKSPACE/../noema-client"
         git -C "$GITHUB_WORKSPACE/../noema-client" checkout --quiet "$CLIENT_PIN"
-        grep -q "__version__ = \"${CLIENT_VERSION}\"" "$GITHUB_WORKSPACE/../noema-client/src/noema_client/_version.py"
+        grep -Fq "__version__ = \"${CLIENT_VERSION}\"" "$GITHUB_WORKSPACE/../noema-client/src/noema_client/_version.py"
         echo "noema-client at $CLIENT_PIN ($CLIENT_VERSION)"
     - name: Install Worker dependencies
       run: npm ci
