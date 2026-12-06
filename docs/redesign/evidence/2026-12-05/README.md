@@ -121,6 +121,20 @@ text (`p.lede`), not the art, and first paint is unchanged at about 1,700 ms. Th
 1,890, 2,370 and 2,025 ms; after, 2,399, 2,381 and 1,873 ms. That is runner variance in where the median lands, not
 a cost of the art. The art added 1 KiB to each page's weight.
 
+Production after Study (#1116) and the whitepaper route (#1118): the Lighthouse workflow after the deploy
+([run 47698978328](https://github.com/Zero-State-LLC/Noema/actions/runs/47698978328), GitHub runner, mobile, 3 runs,
+medians, Worker `c1af2239`):
+
+| Page | Perf | A11y | BP | SEO | LCP | TBT | CLS | Weight |
+|---|---|---|---|---|---|---|---|---|
+| / | 98 | 100 | 100 | 92 | 2,151 ms | 0 ms | 0.020 | 131 KiB |
+| /manifesto | 97 | 100 | 100 | 92 | 2,359 ms | 0 ms | 0 | 113 KiB |
+| /connect | 98 | 100 | 100 | 92 | 2,015 ms | 0 ms | 0 | 126 KiB |
+| /study | 98 | 100 | 100 | 92 | 2,003 ms | 0 ms | 0.023 | 138 KiB |
+| /privacy | 99 | 100 | 100 | 92 | 1,859 ms | 0 ms | 0 | 109 KiB |
+
+Study's new copy adds 2 KiB and its CLS halves. The workflow does not cover `/whitepaper` yet.
+
 ## Whitepaper pages (S6), before the owner's review
 
 `whitepaper-1440.webp`, `whitepaper-390.webp` and `whitepaper-econ-1440.webp` are the first screens of
@@ -135,3 +149,13 @@ headless Chrome 158.
 | HTML weight | whitepaper 118,185 B; economy note 46,520 B |
 | `NOEMA-Whitepaper-0.3.pdf` | 38 pages, A4, printed by Chrome from the page's print stylesheet |
 | `NOEMA-Whitepaper-0.3.docx` | pandoc 3 (pypandoc_binary 1.15); 27 section headings, 12 tables, absolute links; title, author and date set from the edition |
+
+Production after the deploy (Worker `c1af2239`, 2026-12-06T20:39Z, pin #1128):
+
+| Check | Result |
+|---|---|
+| `GET /whitepaper` | 200, `public, max-age=300`, 118,291 B, one h1, Working Edition 0.3 from Noema-Specs `1a827d6` |
+| `GET /whitepaper/economy` | 200, 46,626 B, one h1 |
+| PDF and Word copies served | byte-identical to the repo (SHA-256 `35101d07…`, `42ce85f3…`); the PDF's links are all `https://` |
+| `/NOEMA-Comprehensive-Whitepaper.docx` | 301 to `/whitepaper` |
+| Sitemap and `/llms.txt` | both list `/whitepaper` and `/whitepaper/economy` |
