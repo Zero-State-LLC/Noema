@@ -81,6 +81,26 @@ Branch `feat/page-art`. Not deployed: deploying it needs the owner's OK.
 
 ---
 
+# NEXT: whitepaper route (S6) ready for the combined review — 2026-12-05
+
+Branch `feat/whitepaper-route`. Draft: decision 20 holds Study (S5, #1116) and whitepaper 0.3 for one owner review, then one deploy.
+
+- **What changed (decisions 5, 6, 12).**
+  - `/whitepaper` is now an HTML page: Working Edition 0.3, rendered from the Noema-Specs Markdown at `1a827d6`.
+  - `/whitepaper/economy` holds the moved economy note.
+  - Downloads: `NOEMA-Whitepaper-0.3.pdf` and `NOEMA-Whitepaper-0.3.docx`.
+  - The 0.2 Word file is removed, and its URL redirects (301) to `/whitepaper`.
+  - Manifesto links to the page, and the sitemap and `llms.txt` list both pages.
+- **How the text gets here.** `workers/noema/scripts/build-whitepaper.mjs` copies both Markdown files at one Specs commit into `src/whitepaper-source.json`, recording their SHA-256. The copy is JSON data, not a TypeScript module, because the paper's account of the retired Lab scores names `_role_proxy`, and the ADR-014 guard rightly refuses that name in any string in Worker code. With `--downloads` it also prints the PDF in Chrome and converts the DOCX with pandoc, via the pypandoc_binary wheel through uv. Rerun it after any whitepaper change in Specs.
+- **Rendering.** A small renderer in `src/whitepaper.ts` covers the subset the documents use. Heading anchors follow GitHub's rule, so the paper's own contents links work. Relative Specs links open on GitHub at the source commit.
+- **Checks.**
+  - `test/whitepaper.test.ts` (15 tests) covers source integrity, the renderer, anchors, links, downloads on disk, the routes, and the sitemap and `llms.txt` entries.
+  - axe runs on both pages in `s5-axe-shell`, and a browser axe pass (contrast on) found 0 violations.
+  - Screenshots are in `docs/redesign/evidence/2026-12-05/`.
+- **Owner review (decision 20).** Read the 0.3 text, check the PDF and Word copies, and approve S5 #1116 and this PR together. Then merge both and deploy once.
+
+---
+
 # NEXT: Home portrait (S3/S4) ready for review — 2026-12-05
 
 Branch `feat/home-portrait`. Not deployed: the S3/S4 deploy needs the owner's explicit OK (it is not part of decision 16's pre-approval).
