@@ -1,0 +1,283 @@
+name: Reconcile live Worker pin
+
+# Compares GET https://noema.guru/version with the pins and opens one pull
+# request per live Worker version. This workflow publishes nothing. The
+# production publish path stays dispatch-only in deploy-worker-pin-pr.yml.
+on:
+  schedule:
+    # Twice an hour, offset from pin-currency's six-hour mark.
+    - cron: "11,41 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Print the pin plan and open no pull request
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: reconcile-live-worker-pin
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    name: Open a pin PR when live /version disagrees
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Read live /version and infer the main commit at deployed_at
+        id: evidence
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/noema-pin"
+          git fetch origin main
+          git show origin/main:spec-compat.json > "$RUNNER_TEMP/noema-pin/spec-compat.json"
+          curl -fsS --connect-timeout 5 --max-time 20 https://noema.guru/version > "$RUNNER_TEMP/noema-pin/live-version.json"
+          curl -fsS --connect-timeout 5 --max-time 20 https://noema.guru/ready > "$RUNNER_TEMP/noema-pin/ready.json"
+          LIVE=$(python3 -c 'import json,os; print(str(json.load(open(os.environ["RUNNER_TEMP"]+"/noema-pin/live-version.json")).get("worker_version_id") or "").strip().lower())')
+          DEPLOYED_AT=$(python3 -c 'import json,os; print(str(json.load(open(os.environ["RUNNER_TEMP"]+"/noema-pin/live-version.json")).get("deployed_at") or "").strip())')
+          if [ -z "$LIVE" ] || [ -z "$DEPLOYED_AT" ]; then
+            echo "::error::live /version is missing worker_version_id or deployed_at"
+            exit 1
+          fi
+          echo "live ${LIVE} deployed ${DEPLOYED_AT}"
+          # Include a commit stamped in the same second as deployed_at. git --before is strict.
+          SOURCE=$(git rev-list -n 1 --before="${DEPLOYED_AT} + 1 second" origin/main)
+          if [ -z "$SOURCE" ]; then
+            echo "::error::no origin/main commit at or before ${DEPLOYED_AT}"
+            exit 1
+          fi
+          FETCHED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+          {
+            echo "LIVE=$LIVE"
+            echo "DEPLOYED_AT=$DEPLOYED_AT"
+            echo "SOURCE=$SOURCE"
+            echo "FETCHED_AT=$FETCHED_AT"
+            echo "DRY_RUN=$DRY_RUN"
+          } >> "$GITHUB_ENV"
+          echo "Inferred source commit ${SOURCE} as origin/main at or before ${DEPLOYED_AT} (INFERRED)."
+
+      - name: Plan Noema and Specs pin updates
+        run: |
+          set -euo pipefail
+          args=(
+            reconcile
+            --compat "$RUNNER_TEMP/noema-pin/spec-compat.json"
+            --live "$RUNNER_TEMP/noema-pin/live-version.json"
+            --ready "$RUNNER_TEMP/noema-pin/ready.json"
+            --source-commit "$SOURCE"
+            --fetched-at "$FETCHED_AT"
+            --body-output "$RUNNER_TEMP/noema-pin/pr-body.md"
+            --plan-output "$RUNNER_TEMP/noema-pin/plan.json"
+          )
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          node workers/noema/scripts/worker-pin-pr.mjs "${args[@]}"
+          rm -rf "$RUNNER_TEMP/noema-pin/Noema-Specs"
+          git clone --quiet --filter=blob:none --branch main \
+            https://github.com/Zero-State-LLC/Noema-Specs.git "$RUNNER_TEMP/noema-pin/Noema-Specs"
+          specs_args=(
+            patch-specs
+            --state "$RUNNER_TEMP/noema-pin/Noema-Specs/specs/current-state.v1.yaml"
+            --worker-version-id "$LIVE"
+            --deployed-at "$DEPLOYED_AT"
+            --source-commit "$SOURCE"
+            --body-output "$RUNNER_TEMP/noema-pin/specs-body.md"
+            --plan-output "$RUNNER_TEMP/noema-pin/specs-plan.json"
+          )
+          if [ "$DRY_RUN" = "true" ]; then specs_args+=(--dry-run); fi
+          node workers/noema/scripts/worker-pin-pr.mjs "${specs_args[@]}"
+          cp "$RUNNER_TEMP/noema-pin/Noema-Specs/specs/current-state.v1.yaml" \
+            "$RUNNER_TEMP/noema-pin/current-state.patched.yaml"
+          git -C "$RUNNER_TEMP/noema-pin/Noema-Specs" checkout -- specs/current-state.v1.yaml
+          echo "Noema plan:"
+          cat "$RUNNER_TEMP/noema-pin/plan.json"
+          echo "Specs plan:"
+          cat "$RUNNER_TEMP/noema-pin/specs-plan.json"
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run. No pull request opened."
+            exit 0
+          fi
+
+      - name: Open or reuse the Noema pin pull request
+        if: env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.NOEMA_PIN_PR_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "::error::NOEMA_PIN_PR_TOKEN is required to open the pin pull request."
+            exit 1
+          fi
+          PLAN="$RUNNER_TEMP/noema-pin/plan.json"
+          ACTION=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['action'])" "$PLAN")
+          BRANCH=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['branch'])" "$PLAN")
+          TITLE="chore: pin live Worker ${LIVE}"
+          gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 100 --json number,headRefName \
+            > "$RUNNER_TEMP/noema-pin/open-prs.json"
+          BRANCH_PINS=false
+          git fetch origin "$BRANCH" || true
+          if git cat-file -e "refs/remotes/origin/${BRANCH}:spec-compat.json" 2>/dev/null; then
+            REMOTE=$(git show "origin/${BRANCH}:spec-compat.json" | python3 -c "import json,sys;print(json.load(sys.stdin)['hosted_live']['worker_version_id'].lower())")
+            if [ "$REMOTE" = "$LIVE" ]; then BRANCH_PINS=true; fi
+          fi
+          # plan.json keeps main's pin. The compat file beside it was already rewritten to the live version.
+          PINNED=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('pinned_worker_version_id') or '')" "$PLAN")
+          node workers/noema/scripts/worker-pin-pr.mjs decide \
+            --pinned "$PINNED" \
+            --live "$LIVE" \
+            --open-prs "$RUNNER_TEMP/noema-pin/open-prs.json" \
+            --branch-pins-live "$BRANCH_PINS" \
+            --plan-output "$RUNNER_TEMP/noema-pin/decision.json"
+          DECISION=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['action'])" "$RUNNER_TEMP/noema-pin/decision.json")
+          echo "Noema decision: $DECISION (plan $ACTION, branch pins live: $BRANCH_PINS)"
+
+          git config user.name "noema-pin-bot"
+          git config user.email "noema-pin-bot@users.noreply.github.com"
+          git config --unset-all http.https://github.com/.extraheader || true
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+
+          if [ "$DECISION" = "create" ]; then
+            if [ "$BRANCH_PINS" = "true" ]; then
+              git checkout -B "$BRANCH" "origin/$BRANCH"
+            else
+              if git cat-file -e "refs/remotes/origin/${BRANCH}" 2>/dev/null; then
+                git checkout -B "$BRANCH" "origin/$BRANCH"
+              else
+                git checkout -B "$BRANCH" origin/main
+              fi
+              cp "$RUNNER_TEMP/noema-pin/spec-compat.json" spec-compat.json
+              git add spec-compat.json
+              if git diff --cached --quiet; then
+                echo "Branch already contains this pin."
+              else
+                git commit -m "$TITLE"
+                if ! git push origin "$BRANCH"; then
+                  echo "::error::NOEMA_PIN_PR_TOKEN cannot push ${BRANCH}."
+                  echo "This workflow's GITHUB_TOKEN is contents: read, so the pin token has to push the branch."
+                  exit 1
+                fi
+              fi
+            fi
+            STATE=$(gh pr view "$BRANCH" --repo "$GITHUB_REPOSITORY" --json state --jq .state 2>/dev/null || true)
+            if [ "$STATE" = "OPEN" ]; then
+              gh pr edit "$BRANCH" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$RUNNER_TEMP/noema-pin/pr-body.md"
+            else
+              gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/noema-pin/pr-body.md"
+            fi
+          elif [ "$DECISION" = "reopen" ]; then
+            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/noema-pin/pr-body.md"
+          else
+            echo "Noema pin pull request for ${LIVE} needs no new commit ($DECISION)."
+          fi
+
+          python3 -c 'import json,os; d=json.load(open(os.environ["RUNNER_TEMP"]+"/noema-pin/decision.json")); print("\n".join(str(pr["number"]) for pr in d.get("close") or []))' \
+            | while IFS= read -r number; do
+                [ -n "$number" ] || continue
+                gh pr close "$number" --repo "$GITHUB_REPOSITORY" --comment "Superseded by live Worker ${LIVE}. One open pin pull request per live version." \
+                  || echo "::warning::could not close superseded pin PR #${number}"
+              done
+
+      - name: Open or reuse the Specs current-state pin pull request
+        if: env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.NOEMA_PIN_PR_TOKEN }}
+        run: |
+          set -euo pipefail
+          SPECS="$RUNNER_TEMP/noema-pin/Noema-Specs"
+          SPECS_ACTION=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['action'])" "$RUNNER_TEMP/noema-pin/specs-plan.json")
+          PREVIOUS=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('previous_worker_version_id') or '')" "$RUNNER_TEMP/noema-pin/specs-plan.json")
+          BRANCH="automation/worker-pin-${LIVE}"
+          TITLE="docs: sync live Worker pin to ${LIVE}"
+          if ! gh pr list --repo Zero-State-LLC/Noema-Specs --state open --limit 100 --json number,headRefName \
+            > "$RUNNER_TEMP/noema-pin/specs-open-prs.json"; then
+            echo "::error::NOEMA_PIN_PR_TOKEN cannot list pull requests on Zero-State-LLC/Noema-Specs."
+            echo "Add Noema-Specs (contents and pull requests) to NOEMA_PIN_PR_TOKEN."
+            exit 1
+          fi
+          BRANCH_PINS=false
+          git -C "$SPECS" fetch origin "$BRANCH" || true
+          if git -C "$SPECS" cat-file -e "refs/remotes/origin/${BRANCH}:specs/current-state.v1.yaml" 2>/dev/null; then
+            git -C "$SPECS" show "origin/${BRANCH}:specs/current-state.v1.yaml" > "$RUNNER_TEMP/noema-pin/specs-branch.yaml"
+            node workers/noema/scripts/worker-pin-pr.mjs patch-specs \
+              --state "$RUNNER_TEMP/noema-pin/specs-branch.yaml" \
+              --worker-version-id "$LIVE" \
+              --deployed-at "$DEPLOYED_AT" \
+              --source-commit "$SOURCE" \
+              --dry-run \
+              --plan-output "$RUNNER_TEMP/noema-pin/specs-branch-plan.json"
+            if [ "$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['action'])" "$RUNNER_TEMP/noema-pin/specs-branch-plan.json")" = "up-to-date" ]; then
+              BRANCH_PINS=true
+            fi
+          fi
+          node workers/noema/scripts/worker-pin-pr.mjs decide \
+            --pinned "${PREVIOUS:-$LIVE}" \
+            --live "$LIVE" \
+            --open-prs "$RUNNER_TEMP/noema-pin/specs-open-prs.json" \
+            --branch-pins-live "$BRANCH_PINS" \
+            --plan-output "$RUNNER_TEMP/noema-pin/specs-decision.json"
+          DECISION=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['action'])" "$RUNNER_TEMP/noema-pin/specs-decision.json")
+          echo "Specs decision: $DECISION (plan $SPECS_ACTION, branch pins live: $BRANCH_PINS)"
+
+          git -C "$SPECS" config user.name "noema-pin-bot"
+          git -C "$SPECS" config user.email "noema-pin-bot@users.noreply.github.com"
+          git -C "$SPECS" remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/Zero-State-LLC/Noema-Specs.git"
+
+          if [ "$DECISION" = "create" ]; then
+            if [ "$BRANCH_PINS" = "true" ]; then
+              git -C "$SPECS" checkout -B "$BRANCH" "origin/$BRANCH"
+            else
+              if git -C "$SPECS" cat-file -e "refs/remotes/origin/${BRANCH}" 2>/dev/null; then
+                git -C "$SPECS" checkout -B "$BRANCH" "origin/$BRANCH"
+              else
+                git -C "$SPECS" checkout -B "$BRANCH" origin/main
+              fi
+              cp "$RUNNER_TEMP/noema-pin/current-state.patched.yaml" "$SPECS/specs/current-state.v1.yaml"
+              git -C "$SPECS" add specs/current-state.v1.yaml
+              if git -C "$SPECS" diff --cached --quiet; then
+                echo "Specs branch already contains this pin."
+              else
+                git -C "$SPECS" commit -m "$TITLE"
+                if ! git -C "$SPECS" push origin "$BRANCH"; then
+                  echo "::error::NOEMA_PIN_PR_TOKEN cannot push Zero-State-LLC/Noema-Specs."
+                  echo "Add Noema-Specs (contents and pull requests) to NOEMA_PIN_PR_TOKEN."
+                  exit 1
+                fi
+              fi
+            fi
+            if [ ! -f "$RUNNER_TEMP/noema-pin/specs-body.md" ]; then
+              echo "::error::Specs pull request body was not generated."
+              exit 1
+            fi
+            STATE=$(gh pr view "$BRANCH" --repo Zero-State-LLC/Noema-Specs --json state --jq .state 2>/dev/null || true)
+            if [ "$STATE" = "OPEN" ]; then
+              gh pr edit "$BRANCH" --repo Zero-State-LLC/Noema-Specs --title "$TITLE" --body-file "$RUNNER_TEMP/noema-pin/specs-body.md"
+            else
+              gh pr create --repo Zero-State-LLC/Noema-Specs --base main --head "$BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/noema-pin/specs-body.md"
+            fi
+          elif [ "$DECISION" = "reopen" ]; then
+            gh pr create --repo Zero-State-LLC/Noema-Specs --base main --head "$BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/noema-pin/specs-body.md"
+          else
+            echo "Specs pin pull request for ${LIVE} needs no new commit ($DECISION)."
+          fi
+
+          python3 -c 'import json,os; d=json.load(open(os.environ["RUNNER_TEMP"]+"/noema-pin/specs-decision.json")); print("\n".join(str(pr["number"]) for pr in d.get("close") or []))' \
+            | while IFS= read -r number; do
+                [ -n "$number" ] || continue
+                gh pr close "$number" --repo Zero-State-LLC/Noema-Specs --comment "Superseded by live Worker ${LIVE}. One open pin pull request per live version." \
+                  || echo "::warning::could not close superseded pin PR #${number}"
+              done

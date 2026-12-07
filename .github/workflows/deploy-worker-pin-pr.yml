@@ -2,6 +2,7 @@ name: Deploy Worker and open pin PR
 
 # Merging this workflow does not deploy. Dispatch is the only trigger, and
 # acknowledge must be typed exactly. Do not add push or pull_request triggers.
+# Publishes that skip this workflow are recorded by reconcile-live-worker-pin.yml.
 on:
   workflow_dispatch:
     inputs:

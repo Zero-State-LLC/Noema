@@ -11,6 +11,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "../../..");
 const DEPLOY = readFileSync(join(ROOT, ".github/workflows/deploy-worker-pin-pr.yml"), "utf8");
 const PIN_CURRENCY = readFileSync(join(ROOT, ".github/workflows/pin-currency.yml"), "utf8");
+const RECONCILE = readFileSync(join(ROOT, ".github/workflows/reconcile-live-worker-pin.yml"), "utf8");
 const REQUIRED_ACK = "I_ACKNOWLEDGE_PRODUCTION_DEPLOY_AND_PIN";
 
 describe("deploy-worker-pin-pr workflow", () => {
@@ -60,5 +61,32 @@ describe("pin-currency PR gate", () => {
     expect(PIN_CURRENCY).toContain("pull_request:");
     expect(PIN_CURRENCY).toContain("spec-compat.json");
     expect(PIN_CURRENCY).toMatch(/paths:\n {6}- "spec-compat.json"/);
+  });
+
+  it("still fails when hosted_live.worker_version_id disagrees with live /version", () => {
+    expect(PIN_CURRENCY).toContain("hosted_live.worker_version_id is stale.");
+    expect(PIN_CURRENCY).toContain("exit 1");
+  });
+});
+
+describe("live worker pin reconciler workflow", () => {
+  it("is scheduled and dispatchable, and publishes nothing", () => {
+    expect(RECONCILE).toContain("schedule:");
+    expect(RECONCILE).toContain("workflow_dispatch:");
+    expect(RECONCILE).toContain("dry_run:");
+    expect(RECONCILE).toContain("https://noema.guru/version");
+    expect(RECONCILE).toContain("patch-specs");
+    expect(RECONCILE).toContain("automation/worker-pin-");
+    expect(RECONCILE).toContain("--dry-run");
+    expect(RECONCILE).toContain("pinned_worker_version_id");
+    const decide = RECONCILE.slice(RECONCILE.indexOf("worker-pin-pr.mjs decide"));
+    expect(decide.slice(0, 400)).toContain('"$PINNED"');
+    expect(decide.slice(0, 400)).not.toContain("spec-compat.json");
+    expect(RECONCILE).not.toContain("FALLBACK_GH_TOKEN");
+    expect(RECONCILE).toContain("could not close superseded pin PR");
+    expect(RECONCILE).not.toContain("npm run deploy");
+    expect(RECONCILE).not.toContain("wrangler deploy");
+    expect(RECONCILE).not.toMatch(/git push(?: --force-with-lease)? origin main\b/);
+    expect(RECONCILE).not.toContain("--force");
   });
 });
