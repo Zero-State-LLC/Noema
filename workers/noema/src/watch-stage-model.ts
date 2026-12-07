@@ -158,6 +158,12 @@ export type StageLive = {
   projection?: string;
   sequence?: number;
   rooms?: LiveRoom[] | null;
+  agents?: Array<{
+    label?: unknown;
+    room_id?: unknown;
+    resident_id?: unknown;
+    appearance?: unknown;
+  } | null> | null;
   recent_events?: PhosphorEvent[] | null;
 };
 

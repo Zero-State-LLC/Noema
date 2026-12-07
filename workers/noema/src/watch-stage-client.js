@@ -15,7 +15,10 @@ import {
   Raycaster, RepeatWrapping, RingGeometry, SRGBColorSpace, Scene, TorusGeometry, TubeGeometry, Vector2,
   Vector3, WebGLRenderer,
 } from "three";
-import { overviewRoleKind, automatonFrame, conduitRails, generatorFins, ironwork, relayTruss } from "./watch-stage-ironwork";
+import {
+  appearanceAccentHex, appearanceSignature, automatonFrame, automatonHeadParts,
+  conduitRails, generatorFins, ironwork, relayTruss, resolveAppearance, stanceMotion,
+} from "./watch-stage-ironwork";
 import { escarpmentAtlas, basinUvScale, cliffProfile, clearOfRoutes, vaultColumns } from "./watch-stage-geology";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
@@ -768,6 +771,7 @@ function mount(frame, opts) {
   let contextLost = false;
   let contextTimeout = 0;
   let residents = new Map();
+  let appearances = new Map();
   const assetModels = assetSlots(request, () => import(WATCH_GLTF_URL));
   let hoveredSiteId = "";
   let hoveredHandle = "";
@@ -794,16 +798,17 @@ function mount(frame, opts) {
     return m;
   }
 
-  /** A field automaton, with the same role cues as the Place cutaway. */
-  function buildAutomaton(accent, isNamed, handle) {
+  /** Modular procedural field automaton parameterized by RFC-0150 appearance/1. */
+  function buildAutomaton(accent, isNamed, handle, appearance) {
     const root = new Group();
     const mats = [];
-    const roleKind = overviewRoleKind(handle);
-    const shellColor = new Color(0x354357).lerp(new Color(accent), 0.42);
+    const genome = resolveAppearance(appearance, handle);
+    const effAccent = isNamed ? appearanceAccentHex(genome) : accent;
+    const shellColor = new Color(0x354357).lerp(new Color(effAccent), 0.36);
 
     // Subtle glowing ground halo ring under each agent
     const ringMat = new MeshBasicMaterial({
-      color: accent,
+      color: effAccent,
       transparent: true,
       opacity: isNamed ? 0.8 : 0.36,
       blending: AdditiveBlending,
@@ -818,20 +823,18 @@ function mount(frame, opts) {
     root.add(groundRing);
 
     // Reuse the shared cube. Release both instance buffers and material on departure.
-    const baseMat = new MeshStandardMaterial({ color: 0x303c4a, roughness: 0.38, metalness: 0.72 });
-    mats.push(baseMat);
-    const frame = ironwork(shared.unitBox, automatonFrame(roleKind));
+    const frame = ironwork(shared.unitBox, automatonFrame(genome));
     frame.castShadow = true;
     mats.push(frame, frame.material);
     root.add(frame);
 
     const bodyMat = applyRimGlow(new MeshStandardMaterial({
       color: shellColor,
-      emissive: accent,
+      emissive: effAccent,
       emissiveIntensity: isNamed ? 0.3 : 0.12,
       roughness: 0.38,
       metalness: 0.42,
-    }), accent, isNamed ? 0.38 : 0.16, 2.8);
+    }), effAccent, isNamed ? 0.38 : 0.16, 2.8);
     mats.push(bodyMat);
     const body = new Mesh(shared.pip, bodyMat);
     body.rotation.z = Math.PI;
@@ -843,8 +846,8 @@ function mount(frame, opts) {
 
     // Illuminated shoulder/visor collar
     const collarMat = new MeshStandardMaterial({
-      color: accent,
-      emissive: accent,
+      color: effAccent,
+      emissive: effAccent,
       emissiveIntensity: isNamed ? 1.25 : 0.4,
       roughness: 0.22,
       metalness: 0.48,
@@ -856,85 +859,22 @@ function mount(frame, opts) {
     collar.scale.set(0.82, 0.74, 0.64);
     root.add(collar);
 
-    // Recess the visor into a protective shell above the neck bearing.
     const head = new Group();
     head.position.y = 0.646;
-    const crownMat = new MeshStandardMaterial({
-      color: 0xf8fbff,
-      emissive: accent,
-      emissiveIntensity: isNamed ? 1.45 : 0.45,
-      roughness: 0.16,
-      metalness: 0.32,
-    });
-    mats.push(crownMat);
-    const visorMat = new MeshStandardMaterial({
-      color: 0x101820,
-      emissive: accent,
-      emissiveIntensity: isNamed ? 1.8 : 0.5,
-      roughness: 0.1,
-      metalness: 0.65,
-    });
-    mats.push(visorMat);
-    const brassMini = new MeshStandardMaterial({ color: 0xb69058, roughness: 0.32, metalness: 0.78 });
-    mats.push(brassMini);
-
-    if (roleKind === "archivist") {
-      // Pointed cowl hood + glowing ocular visor
-      const cowl = new Mesh(shared.arrow, bodyMat);
-      cowl.scale.set(1.05, 0.72, 1.05);
-      cowl.position.y = 0.04;
-      cowl.castShadow = true;
-      head.add(cowl);
-      const visor = new Mesh(shared.pipVisor, visorMat);
-      visor.position.set(0, -0.02, 0.08);
-      head.add(visor);
-    } else if (roleKind === "operator" || roleKind === "quartermaster") {
-      // Shrouded optical band with an overhanging brow.
-      const crt = makeBox(0.198, 0.173, 0.178, baseMat, true);
-      head.add(crt);
-      const scr = makeBox(0.171, 0.052, 0.035, crownMat, false);
-      scr.position.set(0, 0, 0.085);
-      head.add(scr);
-      const brow = makeBox(0.219, 0.035, 0.188, brassMini, true);
-      brow.position.set(0, 0.062, 0.018);
-      head.add(brow);
-    } else if (roleKind === "custodian") {
-      // Helm + vertical lantern staff finial
-      const crown = new Mesh(shared.pipHead, crownMat);
-      crown.castShadow = true;
-      head.add(crown);
-      const staff = makeBox(0.03, 0.52, 0.03, brassMini, false);
-      staff.position.set(0.19, 0.34, 0.05);
-      root.add(staff);
-      const lamp = new Mesh(shared.trailDot, crownMat);
-      lamp.position.set(0.19, 0.64, 0.05);
-      root.add(lamp);
-    } else if (roleKind === "surveyor") {
-      // Domed optic head + dual swept antenna fins
-      const crown = new Mesh(shared.pipHead, crownMat);
-      crown.scale.set(0.92, 0.86, 0.92);
-      crown.castShadow = true;
-      head.add(crown);
-      for (const sx of [-0.09, 0.09]) {
-        const fin = makeBox(0.025, 0.18, 0.05, brassMini, false);
-        fin.position.set(sx, 0.11, -0.04);
-        fin.rotation.set(-0.35, 0, sx < 0 ? 0.28 : -0.28);
-        head.add(fin);
-      }
-    } else {
-      // Founder / Speaker: ceremonial brass halo crest + luminous crown
-      const crown = new Mesh(shared.pipHead, crownMat);
-      crown.castShadow = true;
-      head.add(crown);
-      const crest = new Mesh(shared.pipCollar, brassMini);
-      crest.position.set(0, 0.08, -0.04);
-      crest.scale.setScalar(1.18);
-      head.add(crest);
-    }
+    const headMesh = ironwork(shared.unitBox, automatonHeadParts(genome));
+    headMesh.castShadow = true;
+    mats.push(headMesh, headMesh.material);
+    head.add(headMesh);
     root.add(head);
     root.scale.setScalar(1.14);
 
-    return { root, head, groundRing, bodyMat, ringMat, glowMats: [bodyMat, collarMat, crownMat, visorMat], mats };
+    return {
+      root, head, groundRing, bodyMat, ringMat,
+      accent: effAccent,
+      stance: genome.stance_band,
+      glowMats: [bodyMat, collarMat],
+      mats,
+    };
   }
 
   /** Build bespoke miniature architectural landmarks for each of the 10 Chamber rooms. */
@@ -1506,8 +1446,9 @@ function mount(frame, opts) {
       }
       for (const pawn of animatedPawns) {
         const ph = pawn.userData.phase || 0;
-        pawn.position.y = pawn.userData.baseY;
-        if (pawn.userData.head) pawn.userData.head.rotation.y = .34 * Math.sin(sec * .84 + ph);
+        const sm = stanceMotion(pawn.userData.stance, reduce);
+        pawn.position.y = pawn.userData.baseY + sm.bob * Math.sin(sec * sm.freq * 1.5 + ph);
+        if (pawn.userData.head) pawn.userData.head.rotation.y = sm.scan * Math.sin(sec * sm.freq + ph);
         if (pawn.userData.verbRing) {
           pawn.userData.verbRing.scale.setScalar(pawn.userData.verbActive ? (1.06 + Math.sin(sec * 3.8 + ph) * 0.14) : 1);
         }
@@ -1950,18 +1891,25 @@ function mount(frame, opts) {
 
     for (let i = 0; i < named.length; i++) {
       const tok = named[i];
-      const accent = agentAccent(tok.handle);
+      const app = appearances.get(tok.handle) || null;
+      const appSig = appearanceSignature(resolveAppearance(app, tok.handle));
+      const accent = app ? appearanceAccentHex(app) : agentAccent(tok.handle);
       const { xOffset, zOffset, row } = tokenSlotCoords(i, tokenCount, site.id);
       const act = activity && activity.actorActivity ? activity.actorActivity.get(tok.handle) : null;
       const ringColor = act && VERB_RING_COLORS[act.verbKind] ? VERB_RING_COLORS[act.verbKind] : accent;
       const ringOpacity = act ? 0.94 : 0.8;
 
       let entry = prevMap.get(tok.handle);
+      if (entry && entry.appSig !== appSig) {
+        disposeTokenEntry(layer, entry);
+        entry = undefined;
+      }
       if (!entry) {
-        const drone = buildAutomaton(accent, true, tok.handle);
+        const drone = buildAutomaton(accent, true, tok.handle, app);
         const pip = drone.root;
         pip.userData.handle = tok.handle;
         pip.userData.head = drone.head;
+        pip.userData.stance = drone.stance;
         pip.userData.verbRing = drone.groundRing;
         if (site.id === "room.foundry-corridor") drone.groundRing.geometry = shared.apronRing;
         layer.add(pip);
@@ -1972,7 +1920,7 @@ function mount(frame, opts) {
         npel.dataset.handle = tok.handle;
         const dot = document.createElement("span");
         dot.className = "stage3d-dot";
-        dot.style.background = "#" + accent.toString(16).padStart(6, "0");
+        dot.style.background = "#" + drone.accent.toString(16).padStart(6, "0");
         const handleSpan = document.createElement("span");
         handleSpan.textContent = tok.handle;
         const spPip = document.createElement("span");
@@ -1990,6 +1938,7 @@ function mount(frame, opts) {
           ringMat: drone.ringMat,
           glowMats: drone.glowMats,
           mats: drone.mats,
+          appSig,
           baseEmissives: drone.glowMats.map((m) => m.emissiveIntensity),
           baseRingOpacity: ringOpacity,
         };
@@ -3396,6 +3345,14 @@ function mount(frame, opts) {
     const prevHandleSites = handleSites;
     model = buildStageModel(live, ctx);
     residents = currentResidents(live?.agents);
+    appearances = new Map();
+    if (Array.isArray(live?.agents)) {
+      for (const a of live.agents) {
+        if (a && typeof a.label === "string" && !a.resident_id && a.appearance) {
+          appearances.set(a.label, a.appearance);
+        }
+      }
+    }
     for (const site of model.sites) {
       const bound = [...residents.values()].filter(agent => agent.room_id === site.id);
       const canonicalLabels = new Set(bound.map(agent => agent.label));
@@ -3423,6 +3380,7 @@ function mount(frame, opts) {
     const worldSig = JSON.stringify({
       topoSig,
       residents: [...residents.values()].map(a => [a.label, a.room_id, a.resident_id]),
+      appearances: [...appearances.entries()].map(([k, v]) => [k, appearanceSignature(v)]),
       activity: activity.sig,
       sites: model.sites.map((s) => [
         s.id, s.name, s.active, s.players, s.unnamed, s.more,

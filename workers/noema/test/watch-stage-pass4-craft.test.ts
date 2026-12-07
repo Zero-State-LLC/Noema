@@ -50,13 +50,16 @@ describe("WATCH Pass 4B: sculpted curved/instanced geometry and 6 role-matched a
     expect(roomSrc).toContain("buildExteriorContext");
   });
 
-  it("maps resident roles deterministically across 6 articulated automaton archetypes and overview pawns", () => {
-    expect(stageSrc).toContain("overviewRoleKind");
-    expect(roomSrc).toContain("roleArchetype");
+  it("wires the RFC-0150 modular procedural automaton rig across overview and room views", () => {
+    expect(stageSrc).toContain("resolveAppearance");
+    expect(stageSrc).toContain("automatonHeadParts");
+    expect(stageSrc).toContain("stanceMotion");
+    expect(stageSrc).not.toContain("overviewRoleKind");
+    expect(roomSrc).toContain("resolveAppearance");
+    expect(roomSrc).toContain("automatonHeadParts");
+    expect(roomSrc).toContain("stanceMotion");
+    expect(roomSrc).not.toContain("overviewRoleKind");
     expect(roomSrc).toContain("armGroup");
-    for (const role of ["archivist", "custodian", "surveyor", "founder", "quartermaster"]) {
-      expect(roomSrc).toContain(role);
-    }
   });
 });
 
