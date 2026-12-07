@@ -17,7 +17,7 @@ export interface ActionSignal {
   assumptions?: string[];
 }
 
-function clamp01(n: number): boolean {
+function inUnitRange(n: number): boolean {
   return Number.isFinite(n) && n >= 0 && n <= 1;
 }
 
@@ -34,7 +34,7 @@ export function parseActionSignal(raw: unknown): { ok: true; signal?: ActionSign
   const assumptions = o.assumptions;
   if (certainty !== undefined) {
     const n = typeof certainty === "number" ? certainty : Number(certainty);
-    if (!clamp01(n)) return { ok: false, error: "signal.certainty must be 0–1", code: "INVALID_REQUEST" };
+    if (!inUnitRange(n)) return { ok: false, error: "signal.certainty must be 0–1", code: "INVALID_REQUEST" };
     signal.certainty = n;
   }
   if (grounding !== undefined) {
@@ -46,7 +46,7 @@ export function parseActionSignal(raw: unknown): { ok: true; signal?: ActionSign
   }
   if (stochasticity !== undefined) {
     const n = typeof stochasticity === "number" ? stochasticity : Number(stochasticity);
-    if (!clamp01(n)) return { ok: false, error: "signal.stochasticity must be 0–1", code: "INVALID_REQUEST" };
+    if (!inUnitRange(n)) return { ok: false, error: "signal.stochasticity must be 0–1", code: "INVALID_REQUEST" };
     signal.stochasticity = n;
   }
   if (assumptions !== undefined) {

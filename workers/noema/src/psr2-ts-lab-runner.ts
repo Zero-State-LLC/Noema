@@ -33,6 +33,7 @@ import {
 import type { Checkpoint, PlayerPrincipal } from "./types";
 import { isSafeInWorldOwnerId } from "./study-export-policy";
 import { resumeFromCheckpoint, type ApplyWorldCommandOptions, type WorldRuntime } from "./world-actions";
+import { isPlainObject } from "./guards";
 
 export const LAB_RESULT_SCHEMA_VERSION = "lab-result/0.4" as const;
 export const LAB_AUDIT_SCHEMA_VERSION = "lab-audit/0.4" as const;
@@ -227,10 +228,6 @@ export interface TsLabAblationBundle {
     lab_result_digest: string;
     audit_chain_digest: string;
   };
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function isNonEmptyString(value: unknown): value is string {

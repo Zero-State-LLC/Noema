@@ -28,6 +28,7 @@ import {
   isForbiddenStudyKey,
   isSafeInWorldOwnerId,
 } from "./study-export-policy";
+import { isPlainObject } from "./guards";
 
 export { FORBIDDEN_STUDY_KEYS, STUDY_EXPORT_FREE_TEXT_FIELDS, isForbiddenStudyKey, isSafeInWorldOwnerId };
 
@@ -161,10 +162,6 @@ interface ScrubState {
   unknownCount: number;
   droppedUnknownKeys: Set<string>;
   redactedValueCount: number;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
 
 /** True when an entity-id key (inside an id-keyed container) is itself safe to export. */
