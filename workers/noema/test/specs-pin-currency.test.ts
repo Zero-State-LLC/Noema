@@ -1,15 +1,16 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { haveSpecsArtifacts } from "./specs-checkout";
+import { haveSpecsArtifacts, resolveSpecsRepo } from "./specs-checkout";
 
 const HERE = new URL(".", import.meta.url).pathname;
-const COMPAT = JSON.parse(readFileSync(join(HERE, "../../../spec-compat.json"), "utf8")) as {
+const REPO_ROOT = resolve(HERE, "../../..");
+const COMPAT = JSON.parse(readFileSync(join(REPO_ROOT, "spec-compat.json"), "utf8")) as {
   specs: { commit: string; ref: string };
   hosted_live: { specs_git: string };
 };
-const SPECS_REPO = join(HERE, "../../../../Noema-Specs");
+const SPECS_REPO = resolveSpecsRepo(REPO_ROOT);
 
 function inSpecs(args: string[]): string {
   return execFileSync("git", ["-C", SPECS_REPO, ...args], { encoding: "utf8" }).trim();

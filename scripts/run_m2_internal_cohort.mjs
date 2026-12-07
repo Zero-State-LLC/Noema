@@ -144,6 +144,7 @@ export function resolveNoemaClientSrc(overridePath) {
 export function resolveNoemaSpecsValidator(overridePath) {
   const candidates = [
     overridePath ? resolve(overridePath, "tools", "check_psr1_readiness.py") : null,
+    process.env.NOEMA_SPECS_DIR ? resolve(process.env.NOEMA_SPECS_DIR, "tools", "check_psr1_readiness.py") : null,
     process.env.NOEMA_SPECS_PATH ? resolve(process.env.NOEMA_SPECS_PATH, "tools", "check_psr1_readiness.py") : null,
     resolve(REPO_ROOT, "..", "Noema-Specs", "tools", "check_psr1_readiness.py"),
     resolve(REPO_ROOT, "..", "..", "Noema-Specs", "tools", "check_psr1_readiness.py"),
@@ -1779,6 +1780,7 @@ export function assertZeroSecretsInReceipt(receipt, forbiddenLiterals = []) {
  * @param {string} [options.specsPath]
  * @param {string} [options.outPath]
  * @param {"auto" | "loopback" | "direct"} [options.transport]
+ * @param {boolean} [options.requireSpecs]
  * @param {Record<string, any>} [options.engine]
  */
 export async function runM2InternalCohort({
@@ -1788,6 +1790,7 @@ export async function runM2InternalCohort({
   specsPath,
   outPath,
   transport = "auto",
+  requireSpecs = false,
   engine: providedEngine,
 } = {}) {
   assert.ok(cycles >= 24, `ADR-015 M2 requires cycles >= 24 (got ${cycles})`);
@@ -1795,6 +1798,28 @@ export async function runM2InternalCohort({
     worldId.toLowerCase().startsWith("test.") && worldId.toLowerCase() !== PRODUCTION_WORLD_ID,
     `worldId must be an isolated test.* world (got ${worldId})`,
   );
+
+  const effectiveRequireSpecs = Boolean(requireSpecs || process.env.NOEMA_REQUIRE_SPECS === "1");
+  if (effectiveRequireSpecs && !resolveNoemaSpecsValidator(specsPath)) {
+    throw new Error(
+      "Noema-Specs validator tools/check_psr1_readiness.py (with --internal-cohort) is required (--require-specs / NOEMA_REQUIRE_SPECS=1) but was not found.",
+    );
+  }
+
+  if (!["auto", "loopback", "direct"].includes(transport)) {
+    throw new Error(`Invalid transport "${transport}". Expected one of: auto, loopback, direct.`);
+  }
+
+  let resolvedServerMode = transport;
+  if (resolvedServerMode === "loopback") {
+    if (!(await canConnectLoopback())) {
+      throw new Error(
+        "Requested --transport loopback, but loopback TCP (127.0.0.1) is unavailable; refusing to fall back to direct in-process transport.",
+      );
+    }
+  } else if (resolvedServerMode === "auto") {
+    resolvedServerMode = (await canConnectLoopback()) ? "loopback" : "direct";
+  }
 
   const engine = providedEngine || (await loadCanonicalWorkerEngine());
   const pythonClientSrc = resolveNoemaClientSrc(clientPath);
@@ -1804,11 +1829,6 @@ export async function runM2InternalCohort({
 
   const runRoot = mkdtempSync(join(tmpdir(), "noema-m2-cohort-"));
   chmodSync(runRoot, 0o700);
-
-  let resolvedServerMode = transport;
-  if (resolvedServerMode === "auto") {
-    resolvedServerMode = (await canConnectLoopback()) ? "loopback" : "direct";
-  }
 
   const loopback = await startCanonicalServer(engine, {
     worldId,
@@ -2260,8 +2280,13 @@ export async function runM2InternalCohort({
       writeFileSync(absOut, `${JSON.stringify(receipt, null, 2)}\n`, "utf8");
     }
 
-    // Optional cross-repo validation via Noema-Specs/tools/check_psr1_readiness.py.
+    // Cross-repo validation via Noema-Specs/tools/check_psr1_readiness.py (required when --require-specs or NOEMA_REQUIRE_SPECS=1).
     const validatorScript = resolveNoemaSpecsValidator(specsPath);
+    if (effectiveRequireSpecs && !validatorScript) {
+      throw new Error(
+        "Noema-Specs validator tools/check_psr1_readiness.py (with --internal-cohort) is required (--require-specs / NOEMA_REQUIRE_SPECS=1) but was not found.",
+      );
+    }
     let specsValidation = { ran: false, exit_code: null, output: null };
     if (validatorScript) {
       const targetFile = outPath ? resolve(outPath) : join(runRoot, "receipt.json");
@@ -2305,6 +2330,7 @@ function parseCliArgs(argv) {
     clientPath: null,
     specsPath: null,
     transport: "auto",
+    requireSpecs: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
@@ -2314,9 +2340,10 @@ function parseCliArgs(argv) {
     else if (a === "--client-path" && argv[i + 1]) opts.clientPath = argv[++i];
     else if (a === "--specs-path" && argv[i + 1]) opts.specsPath = argv[++i];
     else if (a === "--transport" && argv[i + 1]) opts.transport = argv[++i];
+    else if (a === "--require-specs") opts.requireSpecs = true;
     else if (a === "--help" || a === "-h") {
       console.log(
-        "Usage: node scripts/run_m2_internal_cohort.mjs [--out path.json] [--cycles 24] [--world-id test.isolated-m2-cohort-001] [--transport auto|loopback|direct] [--client-path ../noema-client] [--specs-path ../Noema-Specs]",
+        "Usage: node scripts/run_m2_internal_cohort.mjs [--out path.json] [--cycles 24] [--world-id test.isolated-m2-cohort-001] [--transport auto|loopback|direct] [--client-path ../noema-client] [--specs-path ../Noema-Specs] [--require-specs]",
       );
       process.exit(0);
     }
