@@ -180,6 +180,8 @@ export function pinBranch(workerVersionId) {
   return `${PIN_BRANCH_PREFIX}${id}`;
 }
 
+// The workflow asks git (`rev-list --before`) instead of posting main's history
+// into this process. This is the same choice, kept here so the tests can run it.
 export function inferSourceCommit(commits, deployedAt) {
   const target = new Date(deployedAt).getTime();
   if (Number.isNaN(target)) fail(`deployed_at is not a valid timestamp: ${deployedAt}`);
@@ -372,6 +374,8 @@ export function patchSpecsCurrentState(text, fields) {
   let evidenceAlready = false;
   let productionAlready = false;
   for (let i = 0; i < lines.length; i += 1) {
+    // Pin keys are bare identifiers. A hyphen or a dot in the key is not one of
+    // those fields, so the line stays as written.
     const match = /^(\s*)([A-Za-z0-9_]+):(.*)$/.exec(lines[i]);
     if (!match) continue;
     const indent = match[1].length;

@@ -117,7 +117,6 @@ jobs:
         if: env.DRY_RUN != 'true'
         env:
           GH_TOKEN: ${{ secrets.NOEMA_PIN_PR_TOKEN }}
-          FALLBACK_GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           if [ -z "${GH_TOKEN}" ]; then
@@ -168,10 +167,9 @@ jobs:
               else
                 git commit -m "$TITLE"
                 if ! git push origin "$BRANCH"; then
-                  echo "::warning::NOEMA_PIN_PR_TOKEN push failed; retrying with GITHUB_TOKEN"
-                  git remote set-url origin "https://x-access-token:${FALLBACK_GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-                  git push origin "$BRANCH"
-                  export GH_TOKEN="${FALLBACK_GH_TOKEN}"
+                  echo "::error::NOEMA_PIN_PR_TOKEN cannot push ${BRANCH}."
+                  echo "This workflow's GITHUB_TOKEN is contents: read, so the pin token has to push the branch."
+                  exit 1
                 fi
               fi
             fi
@@ -190,14 +188,14 @@ jobs:
           python3 -c 'import json,os; d=json.load(open(os.environ["RUNNER_TEMP"]+"/noema-pin/decision.json")); print("\n".join(str(pr["number"]) for pr in d.get("close") or []))' \
             | while IFS= read -r number; do
                 [ -n "$number" ] || continue
-                gh pr close "$number" --repo "$GITHUB_REPOSITORY" --comment "Superseded by live Worker ${LIVE}. One open pin pull request per live version."
+                gh pr close "$number" --repo "$GITHUB_REPOSITORY" --comment "Superseded by live Worker ${LIVE}. One open pin pull request per live version." \
+                  || echo "::warning::could not close superseded pin PR #${number}"
               done
 
       - name: Open or reuse the Specs current-state pin pull request
         if: env.DRY_RUN != 'true'
         env:
           GH_TOKEN: ${{ secrets.NOEMA_PIN_PR_TOKEN }}
-          FALLBACK_GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           SPECS="$RUNNER_TEMP/noema-pin/Noema-Specs"
@@ -255,14 +253,9 @@ jobs:
               else
                 git -C "$SPECS" commit -m "$TITLE"
                 if ! git -C "$SPECS" push origin "$BRANCH"; then
-                  echo "::warning::NOEMA_PIN_PR_TOKEN cannot push Noema-Specs; retrying with GITHUB_TOKEN"
-                  git -C "$SPECS" remote set-url origin "https://x-access-token:${FALLBACK_GH_TOKEN}@github.com/Zero-State-LLC/Noema-Specs.git"
-                  if ! git -C "$SPECS" push origin "$BRANCH"; then
-                    echo "::error::Neither token can push Zero-State-LLC/Noema-Specs."
-                    echo "Add Noema-Specs (contents and pull requests) to NOEMA_PIN_PR_TOKEN."
-                    exit 1
-                  fi
-                  export GH_TOKEN="${FALLBACK_GH_TOKEN}"
+                  echo "::error::NOEMA_PIN_PR_TOKEN cannot push Zero-State-LLC/Noema-Specs."
+                  echo "Add Noema-Specs (contents and pull requests) to NOEMA_PIN_PR_TOKEN."
+                  exit 1
                 fi
               fi
             fi
@@ -285,5 +278,6 @@ jobs:
           python3 -c 'import json,os; d=json.load(open(os.environ["RUNNER_TEMP"]+"/noema-pin/specs-decision.json")); print("\n".join(str(pr["number"]) for pr in d.get("close") or []))' \
             | while IFS= read -r number; do
                 [ -n "$number" ] || continue
-                gh pr close "$number" --repo Zero-State-LLC/Noema-Specs --comment "Superseded by live Worker ${LIVE}. One open pin pull request per live version."
+                gh pr close "$number" --repo Zero-State-LLC/Noema-Specs --comment "Superseded by live Worker ${LIVE}. One open pin pull request per live version." \
+                  || echo "::warning::could not close superseded pin PR #${number}"
               done

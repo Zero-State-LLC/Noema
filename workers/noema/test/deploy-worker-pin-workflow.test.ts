@@ -82,6 +82,8 @@ describe("live worker pin reconciler workflow", () => {
     const decide = RECONCILE.slice(RECONCILE.indexOf("worker-pin-pr.mjs decide"));
     expect(decide.slice(0, 400)).toContain('"$PINNED"');
     expect(decide.slice(0, 400)).not.toContain("spec-compat.json");
+    expect(RECONCILE).not.toContain("FALLBACK_GH_TOKEN");
+    expect(RECONCILE).toContain("could not close superseded pin PR");
     expect(RECONCILE).not.toContain("npm run deploy");
     expect(RECONCILE).not.toContain("wrangler deploy");
     expect(RECONCILE).not.toMatch(/git push(?: --force-with-lease)? origin main\b/);
