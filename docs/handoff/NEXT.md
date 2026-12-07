@@ -1,3 +1,15 @@
+# NEXT: Packaged V1 RC deployed (af32ebd8) & live specs_git alignment — 2026-12-06
+
+Packaged V1 RC (#1154, `69022ed9`) was deployed via `deploy-worker-pin-pr.yml` (run `47751979462`) as live Worker `af32ebd8-7b13-4a88-8b5a-807c33fb0673` on `world.perihelion-reach-3` (`ACTIVE`/`HEALTHY`, zero reset). Pin PR #1155 (`8fadb0f2`) is merged, and `Noema-Specs#523` (`9ab9887`) is synced.
+
+- **Specs alignment (this PR).** Advances both `spec-compat.json` `hosted_live.specs_git` and `specs.commit` to `9ab9887a3732b7d7ae6dc6d298787ed7575b44bf` (which includes `RFC-0150` and `specs/appearance.v1.schema.json`) so the next `deploy-worker-pin-pr.yml` dispatch bakes `SPECS_GIT=9ab9887a3732b7d7ae6dc6d298787ed7575b44bf` into live `GET /version`. `hosted_live.worker_version_id` stays `af32ebd8-7b13-4a88-8b5a-807c33fb0673`.
+- **Residual items.**
+  - `#1153`: awaiting 1 GitHub UI approval click.
+  - Physical Orin `0.3.5 → 0.3.6`: queued after `#355` 24h soak (`2026-12-07 17:06 PST`).
+  - External validation `#421–#423`: `BLOCKED`.
+
+---
+
 # NEXT: Home's map hero, the round-2 fixes and Connect's waiting row live — 2026-12-06
 
 The owner said yes to deploying three PRs together: #1140 (`e6de51bf`), #1142 (`79cc8a1b`) and #1143 (`24982b65`). Run 47711287122 deployed them as Worker `ef774dbb-3b51-4ed2-b62f-b6946c81bf67` at 2026-12-06T22:39:42Z. `/ready` reports ACTIVE/HEALTHY. The pin is #1144 (`bc143441`). Rollback target: Worker `33e27b6f-efde-4e59-bd01-441d38c3c5b5`.
