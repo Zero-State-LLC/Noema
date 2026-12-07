@@ -14,18 +14,24 @@ NON_FIRST_PARTY_STYLES = frozenset({"framework-adapter", "custom-http-ws"})
 NON_FIRST_PARTY_TIERS = frozenset({"tier-2", "tier-3"})
 
 
+def _non_empty_str(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    return value.strip()
+
+
 def _operator_tier(record: dict[str, Any]) -> str:
-    raw = record.get("operator_tier")
-    if raw is None or str(raw).strip() == "":
-        raw = record.get("operator_class", "")
-    return str(raw).strip().lower()
+    return (
+        _non_empty_str(record.get("operator_tier"))
+        or _non_empty_str(record.get("operator_class"))
+    ).lower()
 
 
 def _integration_style(record: dict[str, Any]) -> str:
-    raw = record.get("integration_style")
-    if raw is None or str(raw).strip() == "":
-        raw = record.get("integration_path", "")
-    return str(raw).strip()
+    return (
+        _non_empty_str(record.get("integration_style"))
+        or _non_empty_str(record.get("integration_path"))
+    )
 
 
 def _actions_completed(record: dict[str, Any]) -> int:
@@ -40,7 +46,7 @@ def aggregate_cohort(records: list[dict[str, Any]], worker_version_id: str, worl
     for record in records:
         if not isinstance(record, dict):
             continue
-        cid = str(record.get("controller_id", "")).strip()
+        cid = _non_empty_str(record.get("controller_id"))
         if cid:
             controllers[cid] = record
 
@@ -55,7 +61,7 @@ def aggregate_cohort(records: list[dict[str, Any]], worker_version_id: str, worl
         }
     )
     tier3_operator_keys = {
-        str(r.get("operator_id", "")).strip() or cid
+        _non_empty_str(r.get("operator_id")) or cid
         for cid, r in controllers.items()
         if _operator_tier(r) == "tier-3"
     }

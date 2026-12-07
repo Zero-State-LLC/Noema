@@ -159,6 +159,59 @@ def test_aggregate_cohort_deduplicates_tier3_operator_id_and_supports_collector_
     assert summary["delta_cycle"] == 24
 
 
+def test_aggregate_cohort_ignores_null_or_non_string_identities() -> None:
+    mod = _load_module("aggregate_psr1_cohort", AGGREGATOR_PATH)
+    records = [
+        {
+            "controller_id": None,
+            "operator_tier": "tier-3",
+            "operator_id": None,
+            "integration_style": "custom-http-ws",
+            "actions_completed": 50,
+            "start_cycle": 1,
+            "end_cycle": 50,
+        },
+        {
+            "controller_id": "   ",
+            "operator_tier": "tier-2",
+            "integration_style": "framework-adapter",
+            "actions_completed": 30,
+        },
+        {
+            "controller_id": 12345,
+            "operator_tier": "tier-3",
+            "integration_style": "custom-http-ws",
+            "actions_completed": 30,
+        },
+        {
+            "controller_id": "ctrl-t3-a",
+            "operator_tier": "tier-3",
+            "operator_id": None,
+            "integration_style": "custom-http-ws",
+            "actions_completed": 20,
+            "start_cycle": 100,
+            "end_cycle": 124,
+        },
+        {
+            "controller_id": "ctrl-t3-b",
+            "operator_tier": "tier-3",
+            "operator_id": None,
+            "integration_style": "framework-adapter",
+            "actions_completed": 25,
+            "start_cycle": 100,
+            "end_cycle": 124,
+        },
+    ]
+    summary = mod.aggregate_cohort(records, worker_version_id="v1", world_id="world.test")
+    assert summary["total_controllers"] == 2
+    assert summary["non_first_party_controllers"] == 2
+    assert summary["tier3_operators"] == 2
+    assert summary["non_first_party_styles"] == ["custom-http-ws", "framework-adapter"]
+    assert summary["total_actions"] == 45
+    assert summary["min_actions_per_player"] == 20
+    assert summary["delta_cycle"] == 24
+
+
 def test_aggregate_cohort_cli_outputs_valid_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     mod = _load_module("aggregate_psr1_cohort", AGGREGATOR_PATH)
     input_file = tmp_path / "cohort_records.json"
