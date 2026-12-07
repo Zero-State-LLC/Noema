@@ -284,7 +284,7 @@ describe("Tier 1 world mutations", () => {
     w1.players[h.player_id].budgets.storage = 15;
     w2.players[a.player_id].budgets = cloneBudgets(DEFAULT_BUDGETS);
     w2.players[a.player_id].budgets.storage = 15;
-    const r1 = await run(w1, h, "repair scarred-conduit", { line: "repair scarred-conduit" });
+    await run(w1, h, "repair scarred-conduit", { line: "repair scarred-conduit" });
     // structured agent
     const r2 = await run(w2, a, "COMMIT", {
       operation: "REPAIR",
@@ -306,7 +306,6 @@ describe("Tier 1 world mutations", () => {
       async () => true,
     );
     // First human attempt may have failed if line path wrong - ensure both repaired
-    void r1;
     expect(r1b.ok || r2.ok).toBe(true);
     const c1 = w1.rooms["room.hub"].entities.find((e) => e.entity_id === "entity.relay-7")!.condition!;
     const c2 = w2.rooms["room.hub"].entities.find((e) => e.entity_id === "entity.relay-7")!.condition!;

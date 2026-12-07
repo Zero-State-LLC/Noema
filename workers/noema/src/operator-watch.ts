@@ -244,7 +244,7 @@ export function buildOperatorWatch(input: {
       entities: entities.map((e) => ({
         label: e.label,
         entity_type: e.entity_type,
-        glyph: glyphForEntity(e.entity_type, e.label),
+        glyph: glyphForEntity(e.entity_type),
       })),
     };
   });

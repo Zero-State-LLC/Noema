@@ -128,6 +128,8 @@ jobs:
         echo "noema-client at $CLIENT_PIN ($CLIENT_VERSION)"
     - name: Install Worker dependencies
       run: npm ci
+    - name: Lint Worker
+      run: npm run lint
     - name: Run complete Worker suite
       env:
         NOEMA_VITEST_JUNIT: ${{ runner.temp }}/vitest-junit.xml
