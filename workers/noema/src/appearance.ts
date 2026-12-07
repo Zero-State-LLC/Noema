@@ -4,6 +4,8 @@ import type { Env } from "./types";
 
 /** Same named DO as device/enrollment and revocation bags (strictly off-ledger). */
 const ENROLLMENT_DO_NAME = "__noema_enrollments__";
+/** Internal header gating `/appearance` routes to the dedicated off-ledger enrollment DO. */
+export const APPEARANCE_STORE_HEADER = "X-Noema-Appearance-Store";
 
 export const APPEARANCE_SCHEMA_VERSION = "appearance/1" as const;
 
@@ -294,17 +296,22 @@ export function applyPlayerAppearanceUpdate(
   }
 
   const prevMs = Date.parse(existing.declared_at);
-  if (Number.isFinite(prevMs)) {
-    const elapsedMs = opts.nowMs - prevMs;
-    if (elapsedMs < APPEARANCE_COOLDOWN_MS) {
-      const remainingMs = APPEARANCE_COOLDOWN_MS - Math.max(0, elapsedMs);
-      const retry_after_seconds = Math.max(1, Math.ceil(remainingMs / 1000));
-      return {
-        outcome: "cooldown",
-        retry_after_seconds,
-        record: existing,
-      };
-    }
+  if (!Number.isFinite(prevMs)) {
+    return {
+      outcome: "cooldown",
+      retry_after_seconds: APPEARANCE_COOLDOWN_SECONDS,
+      record: existing,
+    };
+  }
+  const elapsedMs = opts.nowMs - prevMs;
+  if (elapsedMs < APPEARANCE_COOLDOWN_MS) {
+    const remainingMs = APPEARANCE_COOLDOWN_MS - Math.max(0, elapsedMs);
+    const retry_after_seconds = Math.max(1, Math.ceil(remainingMs / 1000));
+    return {
+      outcome: "cooldown",
+      retry_after_seconds,
+      record: existing,
+    };
   }
 
   return {
@@ -375,11 +382,13 @@ export function memoryAppearanceStore(seed: PlayerAppearanceRecord[] = []): Appe
 
 export function durableAppearanceStore(env: Env): AppearanceStore {
   const stub = env.WORLD_DO.get(env.WORLD_DO.idFromName(ENROLLMENT_DO_NAME));
+  const storeHeaders = { [APPEARANCE_STORE_HEADER]: "1" };
   return {
     async get(playerId) {
       if (!playerId) return null;
       const res = await stub.fetch(
         `https://do/appearance?player_id=${encodeURIComponent(playerId)}`,
+        { headers: storeHeaders },
       );
       if (res.status === 404) return null;
       if (!res.ok) throw new Error("appearance load failed");
@@ -388,7 +397,7 @@ export function durableAppearanceStore(env: Env): AppearanceStore {
       return body as PlayerAppearanceRecord;
     },
     async list() {
-      const res = await stub.fetch("https://do/appearance/list");
+      const res = await stub.fetch("https://do/appearance/list", { headers: storeHeaders });
       if (!res.ok) throw new Error("appearance list failed");
       const body = (await res.json()) as { records?: Record<string, PlayerAppearanceRecord> };
       return body?.records && isPlainObject(body.records) ? body.records : {};
@@ -396,6 +405,7 @@ export function durableAppearanceStore(env: Env): AppearanceStore {
     async upsert(playerId, genome, opts) {
       const res = await stub.fetch("https://do/appearance", {
         method: "PUT",
+        headers: storeHeaders,
         body: JSON.stringify({
           player_id: playerId,
           genome,

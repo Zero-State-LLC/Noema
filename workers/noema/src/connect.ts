@@ -55,10 +55,10 @@ pre.snip{
 #d-approve-hint[hidden]{display:none}
 .kv{display:grid;grid-template-columns:minmax(6rem,.7fr) 1fr;gap:.5rem .75rem;margin:1rem 0 0;font-size:.875rem;line-height:1.25rem}
 .kv dt{color:var(--muted)}
-.appearance-preview{display:grid;grid-template-columns:96px minmax(0,1fr);gap:1rem;align-items:center;margin:1rem 0 0;padding:.875rem;border:1px solid color-mix(in srgb,var(--line-hot) 44%,var(--line));border-radius:var(--r-lg);background:color-mix(in srgb,var(--void-ink) 86%,var(--void))}
+.appearance-preview{display:grid;grid-template-columns:84px minmax(0,1fr);gap:.75rem;align-items:center;margin:.75rem 0 0;padding:.75rem;border:1px solid var(--line);border-radius:var(--r-lg)}
 .appearance-preview[hidden]{display:none}
-.appearance-preview svg{display:block;width:96px;height:120px;border-radius:var(--r-md);background:radial-gradient(circle at 50% 38%,color-mix(in srgb,var(--ink) 8%,transparent),transparent 72%)}
-.appearance-preview .kv{margin:0;font-size:.8rem;line-height:1.2rem;gap:.25rem .625rem}
+.appearance-preview svg{display:block;width:84px;height:105px}
+.appearance-preview .kv{margin:0;font-size:.8rem;line-height:1.2rem;gap:.2rem .5rem}
 .connect-flow{margin:1rem 0 0;padding:0;list-style:none;counter-reset:step}
 .connect-flow li{counter-increment:step;position:relative;margin:0;padding:0 0 1.25rem 2.5rem;color:var(--ink);line-height:1.5rem}
 .connect-flow li::before{
@@ -444,67 +444,53 @@ export function connectHtml(
     function row(k,v){ const d=document.createElement("dt"); d.textContent=k; const dd=document.createElement("dd"); dd.textContent=v; preview.appendChild(d); preview.appendChild(dd); }
     const preview = document.getElementById("d-preview");
     const appBox = document.getElementById("d-appearance");
-    const APP_TRIM = { brass:"#b69058", oxide:"#8e5645", chalk:"#d0ccc0", verdigris:"#5c9a8b", obsidian:"#262d36", ochre:"#c2984b" };
-    const APP_ACCENT = { cyan:"#3ddcff", amber:"#e69f38", mint:"#45d6a6", violet:"#9b7cff", rose:"#e06c9f", sky:"#62b4ff", ochre_light:"#d9b36c", slate_glow:"#9cb4c9" };
-    const APP_HEADS = new Set(["hooded","visor","lantern","dish","diadem","cowl","prism","helm"]);
-    const APP_MANTLES = new Set(["cloak","pauldron","apron","frame","sash","coat"]);
-    const APP_SIGILS = new Set(["compass","anvil","quill","scales","prism_mark","knot","lantern_mark","astrolabe","key","spire","crest_arch","ring_triple","loom","beacon","cairn","vane"]);
-    const APP_CAD = new Set(["calm","measured","brisk"]);
-    const APP_CUR = new Set(["low","mid","high"]);
-    function renderAppearancePreview(app) {
+    const AT = { brass:"#b69058", oxide:"#8e5645", chalk:"#d0ccc0", verdigris:"#5c9a8b", obsidian:"#262d36", ochre:"#c2984b" };
+    const AA = { cyan:"#3ddcff", amber:"#e69f38", mint:"#45d6a6", violet:"#9b7cff", rose:"#e06c9f", sky:"#62b4ff", ochre_light:"#d9b36c", slate_glow:"#9cb4c9" };
+    const AS = new Set("compass anvil quill scales prism_mark knot lantern_mark astrolabe key spire crest_arch ring_triple loom beacon cairn vane".split(" "));
+    const AC = new Set(["calm","measured","brisk"]), AQ = new Set(["low","mid","high"]);
+    const AM = {
+      cloak: ["M26 48H70L76 94H20Z", ""],
+      pauldron: ["M31 50H65V86H31Z", "M18 46H34V60H18ZM62 46H78V60H62Z"],
+      apron: ["M30 50H66V86H30Z", "M35 62H61V96H35Z"],
+      frame: ["M32 50H64V84H32Z", "M24 40H72V84H24Z"],
+      sash: ["M30 50H66V86H30Z", "M28 52L68 84"],
+      coat: ["M28 50H68V92H28Z", ""],
+    };
+    const AH = {
+      hooded: ["M48 14L66 44H30Z", "", "M40 31H56V35H40Z"],
+      visor: ["M32 20H64V44H32Z", "", "M35 28H61V35H35Z"],
+      lantern: ["", "M36 18H60V44H36Z", "M39 21H57V41H39Z"],
+      dish: ["", "M28 30A20 13 0 1 0 68 30A20 13 0 1 0 28 30Z", "M43 30A5 5 0 1 0 53 30A5 5 0 1 0 43 30Z"],
+      diadem: ["M35 24H61V44H35Z", "M30 24L48 12L66 24Z", "M44 19A4 4 0 1 0 52 19A4 4 0 1 0 44 19Z"],
+      cowl: ["M34 20H62V44H34Z", "", "M41 30H55V34H41Z"],
+      prism: ["M48 12L64 28L48 44L32 28Z", "", "M48 20L55 28L48 36L41 28Z"],
+      helm: ["M33 20H63V44H33Z", "M45 12H51V24H45Z", "M37 30H59V34H37Z"],
+    };
+    function renderAppearancePreview(a) {
       if (!appBox) return;
-      appBox.hidden = true;
-      appBox.textContent = "";
-      if (!app || typeof app !== "object" || app.schema_version !== "appearance/1") return;
-      if (
-        !APP_HEADS.has(app.head_form) ||
-        !APP_MANTLES.has(app.mantle_form) ||
-        !Object.prototype.hasOwnProperty.call(APP_TRIM, app.trim_motif) ||
-        !Object.prototype.hasOwnProperty.call(APP_ACCENT, app.accent_slot) ||
-        !APP_SIGILS.has(app.sigil_id)
-      ) return;
-      const cad = app.stance_band && app.stance_band.cadence;
-      const cur = app.stance_band && app.stance_band.curiosity;
-      if (!APP_CAD.has(cad) || !APP_CUR.has(cur)) return;
-      const trim = APP_TRIM[app.trim_motif];
-      const accent = APP_ACCENT[app.accent_slot];
-      const ns = "http://www.w3.org/2000/svg";
-      const el = (tag, attrs) => {
-        const n = document.createElementNS(ns, tag);
-        for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-        return n;
-      };
-      const svg = el("svg", { viewBox: "0 0 96 120", width: 96, height: 120, role: "img", "aria-label": "Proposed automaton appearance preview" });
-      svg.appendChild(el("ellipse", { cx: 48, cy: 108, rx: 28, ry: 6, fill: "none", stroke: accent, "stroke-width": 2, opacity: 0.7 }));
-      svg.appendChild(el("rect", { x: 35, y: 84, width: 9, height: 22, rx: 2, fill: "#5a6c7a" }));
-      svg.appendChild(el("rect", { x: 52, y: 84, width: 9, height: 22, rx: 2, fill: "#5a6c7a" }));
-      if (app.mantle_form === "cloak") svg.appendChild(el("polygon", { points: "26,48 70,48 76,94 20,94", fill: "#354556", stroke: trim, "stroke-width": 2 }));
-      else if (app.mantle_form === "pauldron") { svg.appendChild(el("rect", { x: 31, y: 50, width: 34, height: 36, rx: 4, fill: "#354556" })); svg.appendChild(el("rect", { x: 18, y: 46, width: 16, height: 14, rx: 3, fill: trim })); svg.appendChild(el("rect", { x: 62, y: 46, width: 16, height: 14, rx: 3, fill: trim })); }
-      else if (app.mantle_form === "apron") { svg.appendChild(el("rect", { x: 30, y: 50, width: 36, height: 36, rx: 3, fill: "#354556" })); svg.appendChild(el("rect", { x: 35, y: 62, width: 26, height: 34, rx: 2, fill: trim })); }
-      else if (app.mantle_form === "frame") { svg.appendChild(el("rect", { x: 24, y: 40, width: 48, height: 44, fill: "none", stroke: trim, "stroke-width": 3 })); svg.appendChild(el("rect", { x: 32, y: 50, width: 32, height: 34, rx: 3, fill: "#354556" })); }
-      else if (app.mantle_form === "sash") { svg.appendChild(el("rect", { x: 30, y: 50, width: 36, height: 36, rx: 4, fill: "#354556" })); svg.appendChild(el("line", { x1: 28, y1: 52, x2: 68, y2: 84, stroke: trim, "stroke-width": 6 })); }
-      else { svg.appendChild(el("rect", { x: 28, y: 50, width: 40, height: 42, rx: 5, fill: "#354556", stroke: trim, "stroke-width": 2 })); }
-      if (app.head_form === "hooded") { svg.appendChild(el("polygon", { points: "48,14 66,44 30,44", fill: "#3b4c5e", stroke: trim, "stroke-width": 2 })); svg.appendChild(el("rect", { x: 40, y: 31, width: 16, height: 4, fill: accent })); }
-      else if (app.head_form === "visor") { svg.appendChild(el("rect", { x: 32, y: 20, width: 32, height: 24, rx: 3, fill: "#3b4c5e", stroke: trim, "stroke-width": 2 })); svg.appendChild(el("rect", { x: 35, y: 28, width: 26, height: 7, fill: accent })); }
-      else if (app.head_form === "lantern") { svg.appendChild(el("rect", { x: 36, y: 18, width: 24, height: 26, rx: 2, fill: accent, stroke: trim, "stroke-width": 3 })); }
-      else if (app.head_form === "dish") { svg.appendChild(el("ellipse", { cx: 48, cy: 30, rx: 20, ry: 13, fill: trim })); svg.appendChild(el("circle", { cx: 48, cy: 30, r: 5, fill: accent })); }
-      else if (app.head_form === "diadem") { svg.appendChild(el("rect", { x: 35, y: 24, width: 26, height: 20, rx: 4, fill: "#3b4c5e" })); svg.appendChild(el("polygon", { points: "30,24 48,12 66,24", fill: trim })); svg.appendChild(el("circle", { cx: 48, cy: 19, r: 3.5, fill: accent })); }
-      else if (app.head_form === "cowl") { svg.appendChild(el("rect", { x: 34, y: 20, width: 28, height: 24, fill: "#161f29", stroke: trim, "stroke-width": 3 })); svg.appendChild(el("rect", { x: 41, y: 30, width: 14, height: 4, fill: accent })); }
-      else if (app.head_form === "prism") { svg.appendChild(el("polygon", { points: "48,12 64,28 48,44 32,28", fill: "#3b4c5e", stroke: trim, "stroke-width": 2 })); svg.appendChild(el("polygon", { points: "48,20 55,28 48,36 41,28", fill: accent })); }
-      else { svg.appendChild(el("rect", { x: 33, y: 20, width: 30, height: 24, rx: 6, fill: "#3b4c5e" })); svg.appendChild(el("rect", { x: 45, y: 12, width: 6, height: 12, fill: trim })); svg.appendChild(el("rect", { x: 37, y: 30, width: 22, height: 4, fill: accent })); }
-      svg.appendChild(el("circle", { cx: 48, cy: 66, r: 6, fill: "none", stroke: accent, "stroke-width": 2 }));
-      svg.appendChild(el("rect", { x: 45, y: 63, width: 6, height: 6, fill: accent }));
-      const dl = document.createElement("dl");
-      dl.className = "kv";
-      const addRow = (k, v) => { const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = v; dl.append(dt, dd); };
-      addRow("Head", app.head_form);
-      addRow("Mantle", app.mantle_form);
-      addRow("Trim", app.trim_motif);
-      addRow("Accent", app.accent_slot);
-      addRow("Sigil", app.sigil_id);
-      addRow("Stance", cad + " / " + cur);
-      appBox.append(svg, dl);
-      appBox.hidden = false;
+      appBox.hidden = true; appBox.textContent = "";
+      const has = Object.prototype.hasOwnProperty;
+      if (!a || typeof a !== "object" || a.schema_version !== "appearance/1") return;
+      const cad = a.stance_band && a.stance_band.cadence, cur = a.stance_band && a.stance_band.curiosity;
+      if (!has.call(AH, a.head_form) || !has.call(AM, a.mantle_form) || !has.call(AT, a.trim_motif) || !has.call(AA, a.accent_slot) || !AS.has(a.sigil_id) || !AC.has(cad) || !AQ.has(cur)) return;
+      const t = AT[a.trim_motif], c = AA[a.accent_slot], ns = "http://www.w3.org/2000/svg";
+      const s = document.createElementNS(ns, "svg");
+      s.setAttribute("viewBox", "0 0 96 120"); s.setAttribute("role", "img"); s.setAttribute("aria-label", "Appearance preview");
+      const p = (d, f, k, w) => { if (!d) return; const n = document.createElementNS(ns, "path"); n.setAttribute("d", d); n.setAttribute("fill", f); if (k) { n.setAttribute("stroke", k); n.setAttribute("stroke-width", w || "2"); } s.appendChild(n); };
+      p("M20 108A28 6 0 1 0 76 108A28 6 0 1 0 20 108Z", "none", c, "2");
+      p("M35 84H44V106H35ZM52 84H61V106H52Z", "#5a6c7a");
+      const [m0, m1] = AM[a.mantle_form], [h0, h1, h2] = AH[a.head_form];
+      p(m0, "#354556", m1 ? "" : t, "2");
+      p(m1, a.mantle_form === "frame" || a.mantle_form === "sash" ? "none" : t, a.mantle_form === "frame" || a.mantle_form === "sash" ? t : "", a.mantle_form === "sash" ? "6" : "3");
+      p(h0, a.head_form === "cowl" ? "#161f29" : "#3b4c5e", h1 ? "" : t, "2");
+      p(h1, t); p(h2, c);
+      p("M42 66A6 6 0 1 0 54 66A6 6 0 1 0 42 66Z", "none", c, "2");
+      p("M45 63H51V69H45Z", c);
+      const dl = document.createElement("dl"); dl.className = "kv";
+      for (const [k, v] of [["Head", a.head_form], ["Mantle", a.mantle_form], ["Trim", a.trim_motif], ["Accent", a.accent_slot], ["Sigil", a.sigil_id], ["Stance", cad + " / " + cur]]) {
+        const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = v; dl.append(dt, dd);
+      }
+      appBox.append(s, dl); appBox.hidden = false;
     }
     const dNotice = document.getElementById("d-notice");
     try {

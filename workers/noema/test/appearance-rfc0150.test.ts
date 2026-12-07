@@ -385,6 +385,30 @@ describe("RFC-0150 PUT /v1/player/appearance lifecycle", () => {
     expect(afterJson.version).toBe(2);
     expect(afterJson.effective_world_seq).toBe(44);
     expect(afterJson.appearance).toEqual(updatedMutable);
+
+    // Corrupt/unparseable stored declared_at MUST fail closed with 429 APPEARANCE_COOLDOWN (86400s)
+    const corruptStore = memoryAppearanceStore([
+      {
+        player_id: "player.agent-alpha",
+        version: 1,
+        genome: VALID_GENOME,
+        declared_at: "not-a-valid-timestamp",
+        effective_world_seq: 1,
+      },
+    ]);
+    const corruptRes = await handlePutPlayerAppearance(
+      env,
+      new Request("https://noema.guru/v1/player/appearance", {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${agentToken.access_token}` },
+        body: JSON.stringify(updatedMutable),
+      }),
+      { appearanceStore: corruptStore, now: t0 + APPEARANCE_COOLDOWN_MS * 10, effectiveWorldSeq: 50 },
+    );
+    expect(corruptRes.status).toBe(429);
+    expect(Number(corruptRes.headers.get("Retry-After"))).toBe(APPEARANCE_COOLDOWN_SECONDS);
+    const corruptJson = (await corruptRes.json()) as { error: { code: string } };
+    expect(corruptJson.error.code).toBe("APPEARANCE_COOLDOWN");
   });
 });
 

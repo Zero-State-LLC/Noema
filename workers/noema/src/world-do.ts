@@ -68,6 +68,7 @@ import {
 import type { EnrollmentRecord } from "./enrollment";
 import type { RevocationRecord } from "./controller-revocation";
 import {
+  APPEARANCE_STORE_HEADER,
   applyPlayerAppearanceUpdate,
   durableAppearanceStore,
   validateAppearanceGenome,
@@ -1263,6 +1264,12 @@ export class NoemaWorldDO {
     }
 
     if (path.endsWith("/appearance/list") || path === "/appearance/list") {
+      if (request.headers.get(APPEARANCE_STORE_HEADER) !== "1" || this.world) {
+        return Response.json(
+          { error: { code: "FORBIDDEN", message: "appearance store routes require enrollment DO" } },
+          { status: 403 },
+        );
+      }
       if (request.method !== "GET") return new Response("method not allowed", { status: 405 });
       const bag =
         (await this.state.storage.get<Record<string, PlayerAppearanceRecord>>("player_appearances")) || {};
@@ -1270,6 +1277,12 @@ export class NoemaWorldDO {
     }
 
     if (path.endsWith("/appearance") || path === "/appearance") {
+      if (request.headers.get(APPEARANCE_STORE_HEADER) !== "1" || this.world) {
+        return Response.json(
+          { error: { code: "FORBIDDEN", message: "appearance store routes require enrollment DO" } },
+          { status: 403 },
+        );
+      }
       if (request.method === "GET") {
         const playerId = (url.searchParams.get("player_id") || "").trim();
         if (!playerId) return new Response("{}", { status: 404 });
