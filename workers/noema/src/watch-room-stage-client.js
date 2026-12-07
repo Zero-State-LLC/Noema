@@ -3544,6 +3544,15 @@ function mount(frame, opts) {
       const isFollowed = !!followHandle && followHandle === handle;
       const eqCats = Array.isArray(info.equipped_categories) ? info.equipped_categories : [];
       const liveAppearance = residentId ? null : (info.appearance || null);
+      const nextAppSig = appearanceSignature(resolveAppearance(liveAppearance, handle));
+      let preservedPose = null;
+      if (st && !residentId && st.rig?.appearanceSig !== nextAppSig) {
+        preservedPose = { x: st.x, z: st.z, yaw: st.yaw };
+        disposeGroup(st.root);
+        dynamicGroup.remove(st.root);
+        agentStates.delete(handle);
+        st = undefined;
+      }
       if (!st) {
         const rig = buildAutomatonRig(handle, isFollowed, liveAppearance);
         if (haloTexture) {
@@ -3561,7 +3570,7 @@ function mount(frame, opts) {
           rig.equipProps.weapon.visible = eqCats.includes("weapon");
           rig.equipProps.rig.visible = eqCats.includes("rig");
         }
-        const [sx, sz] = arrivalPose(tx, tz, animateArrivals, arrivalRank++);
+        const [sx, sz] = preservedPose ? [preservedPose.x, preservedPose.z] : arrivalPose(tx, tz, animateArrivals, arrivalRank++);
         rig.root.position.set(sx, gateHeight(roomId, sx, sz), sz);
         dynamicGroup.add(rig.root);
 
@@ -3596,7 +3605,7 @@ function mount(frame, opts) {
           z: sz,
           tx,
           tz,
-          yaw: Math.atan2(lookX - sx, lookZ - sz),
+          yaw: preservedPose ? preservedPose.yaw : Math.atan2(lookX - sx, lookZ - sz),
           tyaw: Math.atan2(lookX - tx, lookZ - tz),
           accent: rig.accent,
           labelEl: lbl,
@@ -4374,7 +4383,9 @@ function mount(frame, opts) {
         if (st.rig.armGroup) {
           st.rig.armGroup.rotation.x = walking
             ? Math.sin(sec * 9.5 + st.phase) * 0.42
-            : (st.effAct ? -0.45 + Math.sin(sec * 5.2 + st.phase) * 0.24 : Math.sin(sec * 1.6 + st.phase) * 0.08);
+            : (st.effAct
+              ? -0.45 + Math.sin(sec * 5.2 + st.phase) * 0.24
+              : (reduce ? 0 : Math.sin(sec * 1.6 + st.phase) * 0.08));
         }
         if (st.rig.floatProp && st.rig.floatProp.userData.baseY !== undefined) {
           st.rig.floatProp.position.y = st.rig.floatProp.userData.baseY

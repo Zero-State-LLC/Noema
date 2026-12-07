@@ -422,7 +422,7 @@ export function durableAppearanceStore(env: Env): AppearanceStore {
   };
 }
 
-async function readWorldSequence(env: Env, worldId: string): Promise<number> {
+export async function readWorldSequence(env: Env, worldId: string): Promise<number> {
   try {
     if (!env.WORLD_DO) return 0;
     const stub = env.WORLD_DO.get(env.WORLD_DO.idFromName(worldId));

@@ -456,7 +456,13 @@ export function connectHtml(
       appBox.hidden = true;
       appBox.textContent = "";
       if (!app || typeof app !== "object" || app.schema_version !== "appearance/1") return;
-      if (!APP_HEADS.has(app.head_form) || !APP_MANTLES.has(app.mantle_form) || !APP_TRIM[app.trim_motif] || !APP_ACCENT[app.accent_slot] || !APP_SIGILS.has(app.sigil_id)) return;
+      if (
+        !APP_HEADS.has(app.head_form) ||
+        !APP_MANTLES.has(app.mantle_form) ||
+        !Object.prototype.hasOwnProperty.call(APP_TRIM, app.trim_motif) ||
+        !Object.prototype.hasOwnProperty.call(APP_ACCENT, app.accent_slot) ||
+        !APP_SIGILS.has(app.sigil_id)
+      ) return;
       const cad = app.stance_band && app.stance_band.cadence;
       const cur = app.stance_band && app.stance_band.curiosity;
       if (!APP_CAD.has(cad) || !APP_CUR.has(cur)) return;

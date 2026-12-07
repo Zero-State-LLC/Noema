@@ -1,6 +1,7 @@
 import { loginRedirectOrigin, resolveAdmin } from "./admin-auth";
 import {
   invalidateWorldWatchAppearanceCache,
+  readWorldSequence,
   sanitizePublicAppearance,
   validateAppearanceGenome,
   type AppearanceGenome,
@@ -752,15 +753,20 @@ async function persistApprovedDeviceAppearance(
   if (!rec.appearance || !opts?.appearanceStore) return null;
   const validated = validateAppearanceGenome(rec.appearance);
   if (!validated.ok) return err("INVALID_APPEARANCE", validated.error, 400);
+  const worldId =
+    opts.worldId || rec.approved_world_id || rec.review_world_id || String(env.DEFAULT_WORLD_ID || "world-01");
+  const effective_world_seq =
+    typeof opts.effectiveWorldSeq === "number"
+      ? opts.effectiveWorldSeq
+      : await readWorldSequence(env, worldId);
   const res = await opts.appearanceStore.upsert(player_id, validated.value, {
     nowMs: now,
-    effective_world_seq: opts.effectiveWorldSeq ?? 0,
+    effective_world_seq,
   });
   if (res.outcome === "immutable_conflict") {
     return err("IMMUTABLE_CORE_FIELD", res.message, 409);
   }
   if (res.outcome === "created" || res.outcome === "updated") {
-    const worldId = opts.worldId || rec.approved_world_id || rec.review_world_id || String(env.DEFAULT_WORLD_ID || "world-01");
     await invalidateWorldWatchAppearanceCache(env, worldId);
   }
   return null;

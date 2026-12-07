@@ -1892,8 +1892,9 @@ function mount(frame, opts) {
     for (let i = 0; i < named.length; i++) {
       const tok = named[i];
       const app = appearances.get(tok.handle) || null;
-      const appSig = appearanceSignature(resolveAppearance(app, tok.handle));
-      const accent = app ? appearanceAccentHex(app) : agentAccent(tok.handle);
+      const resolvedApp = resolveAppearance(app, tok.handle);
+      const appSig = appearanceSignature(resolvedApp);
+      const accent = appearanceAccentHex(resolvedApp);
       const { xOffset, zOffset, row } = tokenSlotCoords(i, tokenCount, site.id);
       const act = activity && activity.actorActivity ? activity.actorActivity.get(tok.handle) : null;
       const ringColor = act && VERB_RING_COLORS[act.verbKind] ? VERB_RING_COLORS[act.verbKind] : accent;
