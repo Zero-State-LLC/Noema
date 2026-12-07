@@ -136,8 +136,10 @@ jobs:
             REMOTE=$(git show "origin/${BRANCH}:spec-compat.json" | python3 -c "import json,sys;print(json.load(sys.stdin)['hosted_live']['worker_version_id'].lower())")
             if [ "$REMOTE" = "$LIVE" ]; then BRANCH_PINS=true; fi
           fi
+          # plan.json keeps main's pin. The compat file beside it was already rewritten to the live version.
+          PINNED=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('pinned_worker_version_id') or '')" "$PLAN")
           node workers/noema/scripts/worker-pin-pr.mjs decide \
-            --pinned "$(python3 -c "import json;print(json.load(open('$RUNNER_TEMP/noema-pin/spec-compat.json'))['hosted_live']['worker_version_id'])")" \
+            --pinned "$PINNED" \
             --live "$LIVE" \
             --open-prs "$RUNNER_TEMP/noema-pin/open-prs.json" \
             --branch-pins-live "$BRANCH_PINS" \

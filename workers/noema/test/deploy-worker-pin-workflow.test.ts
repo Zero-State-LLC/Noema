@@ -78,6 +78,10 @@ describe("live worker pin reconciler workflow", () => {
     expect(RECONCILE).toContain("patch-specs");
     expect(RECONCILE).toContain("automation/worker-pin-");
     expect(RECONCILE).toContain("--dry-run");
+    expect(RECONCILE).toContain("pinned_worker_version_id");
+    const decide = RECONCILE.slice(RECONCILE.indexOf("worker-pin-pr.mjs decide"));
+    expect(decide.slice(0, 400)).toContain('"$PINNED"');
+    expect(decide.slice(0, 400)).not.toContain("spec-compat.json");
     expect(RECONCILE).not.toContain("npm run deploy");
     expect(RECONCILE).not.toContain("wrangler deploy");
     expect(RECONCILE).not.toMatch(/git push(?: --force-with-lease)? origin main\b/);

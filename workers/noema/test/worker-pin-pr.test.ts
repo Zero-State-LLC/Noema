@@ -218,6 +218,36 @@ describe("live pin reconciler", () => {
     expect(body).not.toContain("Closes #554");
   });
 
+  test("the plan keeps main's pin after reconcile rewrites the compat file", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "noema-pin-"));
+    const compatPath = path.join(dir, "spec-compat.json");
+    const livePath = path.join(dir, "live-version.json");
+    const readyPath = path.join(dir, "ready.json");
+    const planPath = path.join(dir, "plan.json");
+    fs.writeFileSync(compatPath, `${JSON.stringify(compat(), null, 2)}\n`);
+    fs.writeFileSync(livePath, `${JSON.stringify(live(NEXT_WORKER), null, 2)}\n`);
+    fs.writeFileSync(readyPath, `${JSON.stringify(ready(), null, 2)}\n`);
+
+    const plan = runCli([
+      "reconcile",
+      "--compat", compatPath,
+      "--live", livePath,
+      "--ready", readyPath,
+      "--source-commit", INFERRED,
+      "--fetched-at", "2026-12-07T03:47:00.000Z",
+      "--plan-output", planPath,
+    ]);
+
+    expect(JSON.parse(fs.readFileSync(compatPath, "utf8")).hosted_live.worker_version_id).toBe(NEXT_WORKER);
+    expect(plan.pinned_worker_version_id).toBe("old-worker");
+    expect(runCli([
+      "decide",
+      "--pinned", plan.pinned_worker_version_id,
+      "--live", NEXT_WORKER,
+      "--branch-pins-live", "false",
+    ]).action).toBe("create");
+  });
+
   test("apply updates the worker pin and a second pass is up to date", () => {
     const result = reconcileHostedLivePin(compat(), {
       live: live(NEXT_WORKER),
