@@ -26,20 +26,20 @@
     "do_name": "world.perihelion-reach-3",
     "entry_room_id": "room.civic-exchange",
     "profile_id": "EWM_ENHANCED",
-    "worker_version_id": "9f16921d-9cba-49bd-9f93-97367d86ab00",
+    "worker_version_id": "541e95f9-ce2b-477d-b6d7-6300a0a2a727",
     "specs_git": "8ac14aef140d22415f07ed41d57da7b12bc83ad4",
     "official_client": "noema-client==0.3.6",
     "seal": "sha256:9b9c211c156a9b49e700fa39e409733099a38df9d95c7f6fb90ca3e9e740a395",
     "rfc": "RFC-0122",
-    "note": "Production PLAY default. Worker 9f16921d-9cba-49bd-9f93-97367d86ab00 published 2026-12-07T03:02:33.217Z, READ from GET /version after successful production deployment of source commit a0e241901d5a1420685ed08aaf5cd3c88361b7f5 (RFC-0150 appearance/1). Prior worker_version_id was 20db0417-03ed-4b94-81fe-d73a8203a06d (and before that ef774dbb-3b51-4ed2-b62f-b6946c81bf67). A new worker_version_id does not imply a Specs pin change; specs_git remains the live build's Specs alignment unless changed by the deployed source. Prior PLAY world.perihelion-reach-2 / genesis.dbeb43d198ce81b1 is not reseeding. Frozen first world remains genesis.ef578f4ffceeccd0 on world-01 (operator-only).",
-    "source_commit": "a0e241901d5a1420685ed08aaf5cd3c88361b7f5",
-    "deployed_at": "2026-12-07T03:02:33.217Z",
+    "note": "Production PLAY default. Worker 541e95f9-ce2b-477d-b6d7-6300a0a2a727 and deployed_at 2026-12-07T03:46:06.618055Z were OBSERVED from GET https://noema.guru/version; source_commit 036bac5d77076d9ee2ce1547db88813d26e8d639 (noema-client==0.3.6 promotion) is INFERRED by correlation with origin/main and Noema-Specs current-state because GET /version does not expose a runtime source SHA. Prior worker_version_id was 9f16921d-9cba-49bd-9f93-97367d86ab00 (and before that 20db0417-03ed-4b94-81fe-d73a8203a06d / ef774dbb-3b51-4ed2-b62f-b6946c81bf67). A new worker_version_id does not imply a Specs pin change; specs_git remains the live build's observed Specs alignment (8ac14aef140d22415f07ed41d57da7b12bc83ad4) unless changed by the deployed source. Prior PLAY world.perihelion-reach-2 / genesis.dbeb43d198ce81b1 is not reseeding. Frozen first world remains genesis.ef578f4ffceeccd0 on world-01 (operator-only).",
+    "source_commit": "036bac5d77076d9ee2ce1547db88813d26e8d639",
+    "deployed_at": "2026-12-07T03:46:06.618055Z",
     "version_evidence": {
       "url": "https://noema.guru/version",
-      "fetched_at": "2026-12-07T03:03:01.000Z",
-      "worker_version_id": "9f16921d-9cba-49bd-9f93-97367d86ab00",
-      "deployed_at": "2026-12-07T03:02:33.217Z",
-      "source_commit": "a0e241901d5a1420685ed08aaf5cd3c88361b7f5",
+      "fetched_at": "2026-12-07T04:22:49Z",
+      "worker_version_id": "541e95f9-ce2b-477d-b6d7-6300a0a2a727",
+      "deployed_at": "2026-12-07T03:46:06.618055Z",
+      "source_commit": "036bac5d77076d9ee2ce1547db88813d26e8d639",
       "world_id": "world.perihelion-reach-3",
       "genesis_id": "genesis.94d0961984b2b4f8",
       "env": "production",
@@ -73,14 +73,14 @@
         "C16": "offline-python-ops",
         "C17": "hosted-deploy-pin"
       },
-      "note": "Behavioral Worker tests on test.hosted-canonical.* only. Python remains ADR-005 digest authority. Perihelion is not a conformance target. C14/C16 stay Compose/Python; C17 is Worker deploy SHA + NOEMA_PROTOCOL_VERSION."
+      "note": "Behavioral Worker tests on test.hosted-canonical.* only. Per ADR-014, TypeScript is the canonical transition/replay/Lab authority; offline Python is historical C01–C26 conformance only. Perihelion is not a conformance target. C14/C16 stay Compose/Python; C17 is Worker deploy SHA + NOEMA_PROTOCOL_VERSION."
     }
   },
   "offline_runtime": {
     "host": "python-modular-monolith",
     "entry": "noema-serve",
     "compose": "docker-compose.yml",
-    "note": "C01–C26 / ADR-005 conformance. C14 C16 C17 run here (Compose + SQLite/Postgres). Not the live door."
+    "note": "Historical C01–C26 conformance only (per ADR-014, TypeScript is canonical transition/replay/Lab authority). C14 C16 C17 run here (Compose + SQLite/Postgres). Not the live door."
   },
   "persistence": {
     "local_default": "sqlite",
@@ -139,7 +139,7 @@
     "repository": "https://github.com/Zero-State-LLC/Noema-Specs",
     "pin_label": "v0.1-v0.7-core-loop-freeze",
     "pin_note": "Hosted Stage 0 is the Worker at noema.guru. Python src/noema is offline conformance for the v0.1–v0.7 freeze. This pin tracks Noema-Specs main and is hand-updated; it is the commit THIS REPOSITORY is aligned to. It is not hosted_live.specs_git, which is the commit the LIVE WORKER BUILD implements and moves per publish. They differ whenever Specs moves without a publish, and this one must never be older than that one.",
-    "commit": "8ac14aef140d22415f07ed41d57da7b12bc83ad4",
+    "commit": "b458ffe370bcda81d2f8a6b395a6dceee313d389",
     "ref": "main",
     "freeze_doc": "docs/SPEC-FREEZE-CORE-LOOP.md",
     "runtime_map": "docs/CORE-LOOP-RUNTIME.md",

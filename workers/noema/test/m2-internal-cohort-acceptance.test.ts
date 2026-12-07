@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { isSpecsRequired } from "./specs-checkout";
 import { enrichEntity } from "../src/actions";
 import worker from "../src/index";
 import { handleProtocolFrame } from "../src/protocol-ws";
@@ -110,6 +111,12 @@ describe("ADR-015 / Milestone M2 — Internal Autonomous Population Qualificatio
     expect(() => assertZeroSecretsInReceipt(receipt)).not.toThrow();
 
     const validatorScript = resolveNoemaSpecsValidator();
+    if (isSpecsRequired()) {
+      expect(
+        validatorScript,
+        "Noema-Specs tools/check_psr1_readiness.py missing while CI/NOEMA_REQUIRE_SPECS=1 is set",
+      ).not.toBeNull();
+    }
     if (validatorScript) {
       const check = spawnSync("python3", [validatorScript, "--internal-cohort", COMMITTED_RECEIPT_PATH], {
         encoding: "utf8",
@@ -128,6 +135,7 @@ describe("ADR-015 / Milestone M2 — Internal Autonomous Population Qualificatio
         worldId: DEFAULT_TEST_WORLD_ID,
         engine: CANONICAL_ENGINE,
         transport: "auto",
+        requireSpecs: isSpecsRequired(),
       });
 
       expect(validateInternalCohortReceiptStrict(receipt)).toEqual([]);
@@ -177,6 +185,12 @@ describe("ADR-015 / Milestone M2 — Internal Autonomous Population Qualificatio
       expect(receipt.world_summary.injected_retry_faults_recovered).toBeGreaterThanOrEqual(2);
       expect(receipt.world_summary.ws_connections_opened).toBeGreaterThanOrEqual(5);
 
+      if (isSpecsRequired()) {
+        expect(
+          specsValidation.ran,
+          "Noema-Specs validation did not run while CI/NOEMA_REQUIRE_SPECS=1 is set",
+        ).toBe(true);
+      }
       if (specsValidation.ran) {
         expect(specsValidation.exit_code).toBe(0);
         expect(specsValidation.output).toContain("[PASS] ADR-015/M2 (internal_cohort): schema-valid receipt");
