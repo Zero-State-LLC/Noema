@@ -436,7 +436,7 @@ export async function readWorldSequence(env: Env, worldId: string): Promise<numb
   try {
     if (!env.WORLD_DO) return 0;
     const stub = env.WORLD_DO.get(env.WORLD_DO.idFromName(worldId));
-    const res = await stub.fetch("https://do/meta");
+    const res = await stub.fetch("https://do/health");
     if (!res.ok) return 0;
     const meta = (await res.json()) as { sequence?: unknown };
     return typeof meta?.sequence === "number" && Number.isInteger(meta.sequence) && meta.sequence >= 0
