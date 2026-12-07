@@ -1,0 +1,76 @@
+{
+ "waiting-390": {
+  "approve": {
+   "text": "Sign in to approve",
+   "disabled": true,
+   "primary": false,
+   "opacity": "0.42",
+   "bg": "rgb(28, 35, 43)"
+  },
+  "lookup": {
+   "primary": true,
+   "bg": "rgb(61, 220, 255)"
+  },
+  "hint": {
+   "text": "Look up the code first. Approve opens while its status is pending.",
+   "px": "14px",
+   "shown": true
+  },
+  "overflow": 0,
+  "axe": [],
+  "errors": []
+ },
+ "pending-390": {
+  "approve": {
+   "text": "Sign in to approve",
+   "disabled": false,
+   "primary": true,
+   "opacity": "1",
+   "bg": "rgb(61, 220, 255)"
+  },
+  "lookup": {
+   "primary": false,
+   "bg": "rgb(28, 35, 43)"
+  },
+  "hint": null,
+  "overflow": 0,
+  "errors": []
+ },
+ "waiting-1440": {
+  "approve": {
+   "text": "Sign in to approve",
+   "disabled": true,
+   "primary": false,
+   "opacity": "0.42",
+   "bg": "rgb(28, 35, 43)"
+  },
+  "lookup": {
+   "primary": true,
+   "bg": "rgb(61, 220, 255)"
+  },
+  "hint": {
+   "text": "Look up the code first. Approve opens while its status is pending.",
+   "px": "14px",
+   "shown": true
+  },
+  "overflow": 0,
+  "axe": [],
+  "errors": []
+ },
+ "pending-1440": {
+  "approve": {
+   "text": "Sign in to approve",
+   "disabled": false,
+   "primary": true,
+   "opacity": "1",
+   "bg": "rgb(61, 220, 255)"
+  },
+  "lookup": {
+   "primary": false,
+   "bg": "rgb(28, 35, 43)"
+  },
+  "hint": null,
+  "overflow": 0,
+  "errors": []
+ }
+}

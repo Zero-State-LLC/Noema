@@ -21,7 +21,8 @@ import urllib.request
 import pytest
 
 
-CLIENT_PIN = "207d21149c6406024b2b7d3fafe0bbd666f18ae1"
+CLIENT_CI_PIN = json.loads((Path(__file__).resolve().parents[1] / "spec-compat.json").read_text())["client_ci_pin"]
+CLIENT_PIN = CLIENT_CI_PIN["commit"]
 
 # Executed by the installed client's interpreter, not an in-repo consumer copy.
 CLIENT_CHECK = r"""
@@ -38,7 +39,7 @@ from noema_client.types import ActionProposal
 
 cfg = json.load(sys.stdin)
 assert Path(cfg["checkout"]) in Path(noema_client.__file__).resolve().parents
-assert importlib.metadata.version("noema-client") == "0.3.3"
+assert importlib.metadata.version("noema-client") == cfg["client_version"]
 secrets = [cfg["admin_secret"], cfg["signing"]]
 def post(path, body, token=None):
     headers = {"content-type": "application/json"}
@@ -374,6 +375,7 @@ def test_s2_agent_semantics_with_pinned_official_client(
             input=json.dumps(
                 {
                     "checkout": str(checkout),
+                    "client_version": CLIENT_CI_PIN["version"],
                     "base": base,
                     "root": str(tmp_path),
                     "world": world,

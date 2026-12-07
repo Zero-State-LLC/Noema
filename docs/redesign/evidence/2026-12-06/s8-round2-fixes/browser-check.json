@@ -1,0 +1,112 @@
+{
+ "economy-eyebrow-320": {
+  "lines": 3,
+  "overflow": 0,
+  "errors": []
+ },
+ "economy-eyebrow-390": {
+  "lines": 2,
+  "overflow": 0,
+  "axe": [],
+  "errors": []
+ },
+ "economy-eyebrow-1440": {
+  "lines": 1,
+  "overflow": 0,
+  "axe": [],
+  "errors": []
+ },
+ "whitepaper-390": {
+  "contentsShown": true,
+  "railShown": false,
+  "railMask": "linear-gradient(rgb(0, 0, 0) calc(100% - 40px), rgba(0, 0, 0, 0))",
+  "railScrolls": false,
+  "overflow": 0,
+  "errors": [],
+  "axe": []
+ },
+ "whitepaper-1199": {
+  "contentsShown": true,
+  "railShown": false,
+  "railMask": "linear-gradient(rgb(0, 0, 0) calc(100% - 40px), rgba(0, 0, 0, 0))",
+  "railScrolls": false,
+  "overflow": 0,
+  "errors": []
+ },
+ "whitepaper-1200": {
+  "contentsShown": false,
+  "railShown": true,
+  "railMask": "linear-gradient(rgb(0, 0, 0) calc(100% - 40px), rgba(0, 0, 0, 0))",
+  "railScrolls": true,
+  "overflow": 0,
+  "errors": []
+ },
+ "whitepaper-1440": {
+  "contentsShown": false,
+  "railShown": true,
+  "railMask": "linear-gradient(rgb(0, 0, 0) calc(100% - 40px), rgba(0, 0, 0, 0))",
+  "railScrolls": true,
+  "overflow": 0,
+  "errors": [],
+  "lastReachable": {
+   "lastBottom": 861,
+   "fadeStarts": 861,
+   "visible": true
+  },
+  "print": {
+   "contentsShown": true,
+   "railShown": false
+  },
+  "axe": []
+ },
+ "whitepaper-2560": {
+  "contentsShown": false,
+  "railShown": true,
+  "railMask": "linear-gradient(rgb(0, 0, 0) calc(100% - 40px), rgba(0, 0, 0, 0))",
+  "railScrolls": true,
+  "overflow": 0,
+  "errors": []
+ },
+ "study-1440": {
+  "figureW": 582,
+  "countPx": "10.9",
+  "caption": true,
+  "captionPx": "10.9",
+  "gapUnits": 79,
+  "countLeft": 445,
+  "overflow": 0,
+  "axe": [],
+  "errors": []
+ },
+ "study-834": {
+  "figureW": 774,
+  "countPx": "10.9",
+  "caption": true,
+  "captionPx": "10.9",
+  "gapUnits": 248,
+  "countLeft": 528,
+  "overflow": 0,
+  "errors": []
+ },
+ "study-390": {
+  "figureW": 356,
+  "countPx": "10.5",
+  "caption": false,
+  "captionPx": null,
+  "gapUnits": null,
+  "countLeft": 252,
+  "overflow": 0,
+  "axe": [],
+  "errors": []
+ },
+ "study-320": {
+  "figureW": 286,
+  "countPx": "10.5",
+  "caption": false,
+  "captionPx": null,
+  "gapUnits": null,
+  "countLeft": 123,
+  "overflow": 0,
+  "errors": []
+ }
+}

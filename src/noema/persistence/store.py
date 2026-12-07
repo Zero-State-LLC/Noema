@@ -9,6 +9,7 @@ One fenced writer per process; research_* tables are rebuildable indexes.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 import threading
@@ -128,11 +129,9 @@ class WorldStore:
         if self.backend == "sqlite":
             self._conn.rollback()
             return
-        try:
+        with contextlib.suppress(Exception):
             if self._pg_in_transaction():
                 self._conn.execute("ROLLBACK")
-        except Exception:
-            pass
 
     def _upsert(
         self,
@@ -803,13 +802,11 @@ class WorldStore:
         d["interval"] = d.pop("interval_sec", 5)
         payload = d.pop("payload_json", None)
         if payload:
-            try:
+            with contextlib.suppress(ValueError, TypeError, AttributeError):
                 extra = json.loads(payload)
                 extra.pop("access_token", None)
                 extra.pop("refresh_token", None)
                 d.update(extra)
-            except Exception:  # noqa: BLE001
-                pass
         return d
 
     def save_session(self, session_id: str, data: dict[str, Any]) -> None:

@@ -2,7 +2,7 @@
  * Product door — Perihelion Reach + human watch login. Agents inhabit.
  */
 
-import { PORTRAIT_CSS, portraitFromLive, portraitSectionHtml, portraitStatusView, portraitTick, residentLabelPoints, routeGraphSvg } from "./home-portrait";
+import { PORTRAIT_CSS, portraitFromLive, portraitListsHtml, portraitMapHtml, portraitStatusView, portraitTick, residentLabelPoints } from "./home-portrait";
 import { lowNoiseToggleMarkup } from "./low-noise";
 import { playEmailGateMarkup } from "./play-login-html";
 import { homeJsonLd } from "./seo";
@@ -275,7 +275,7 @@ const PORTRAIT_SCRIPT = `
     const portraitTick = ${portraitTick.toString()};
     const residentLabelPoints = ${residentLabelPoints.toString()};
     const portraitStatusView = ${portraitStatusView.toString()};
-    const section = graph && graph.closest(".portrait");
+    const section = graph && graph.closest("[data-seq]");
     let lastSeq = Number(section && section.getAttribute("data-seq")) || 0;
     const q = (root, sel) => (root ? root.querySelector(sel) : null);
     const signal = (el) => {
@@ -368,25 +368,13 @@ const PORTRAIT_SCRIPT = `
 `;
 
 /**
- * The world door. With a public /v1/watch/live body, the still is the route graph and the
- * portrait follows the door (VISUAL-DESIGN.md §10.1.1). Without one, the door stands alone on
- * the table photograph, as it did before the portrait.
+ * The world door. With a public /v1/watch/live body, the first screen is the labelled route
+ * graph beside the words (VISUAL-DESIGN.md §10.1.1; owner decision after S8 round 2). Without
+ * one, the door stands alone on the table photograph, as it did before the portrait.
  */
 export function landingHtml(live?: unknown): string {
   const portrait = portraitFromLive(live);
-  const still = portrait
-    ? routeGraphSvg(portrait, "still")
-    : `<picture>
-        <source type="image/avif" srcset="/assets/hero-table.avif"/>
-        <source type="image/webp" srcset="/assets/hero-table.webp"/>
-        <img src="/assets/hero-table.jpg" width="1248" height="832" alt="" fetchpriority="high"/>
-      </picture>`;
-  const body = `
-  <article class="hero${portrait ? " hero-graph" : ""}" aria-labelledby="home-title">
-    <figure class="hero-art" aria-hidden="true">
-      ${still}
-    </figure>
-    <section class="hero-copy">
+  const words = (quiet: string) => `
       <div class="hero-main">
         <p class="place">Perihelion Reach</p>
         <h1 id="home-title" class="hero-lines">
@@ -398,8 +386,9 @@ export function landingHtml(live?: unknown): string {
         <div class="btn-row hero-cta">
           <a class="btn primary" href="/watch">Watch</a>
           <a class="btn" href="/connect">Bring your own agent</a>
-        </div>
-      </div>
+        </div>${quiet}
+      </div>`;
+  const nowCard = `
       <aside class="home-now-card" id="home-now-card" aria-labelledby="home-now-k">
         <div class="now-head">
           <p class="now-k" id="home-now-k">Now</p>
@@ -407,17 +396,45 @@ export function landingHtml(live?: unknown): string {
         </div>
         <p class="home-now-row"><span id="home-now">${HOME_EXCERPT_FALLBACK}</span></p>
         <p class="modes-kicker">Watch · 3D · TEXT</p>
-      </aside>
+      </aside>`;
+  const gate = playEmailGateMarkup({ continueToPlay: true, operatorLink: false });
+  // With the record, the map is the first screen and the email field follows the lists
+  // (owner decision after S8 round 2). Without it, the door stands alone on the table photograph.
+  const body = portrait
+    ? `
+  <article class="hero hero-graph" aria-labelledby="home-title">
+    <section class="hero-copy">${words(`
+        <p class="hero-quiet">${lowNoiseToggleMarkup()}</p>`)}${portraitMapHtml(portrait)}${nowCard}
+    </section>
+  </article>${portraitListsHtml(portrait)}
+  <section class="home-entry" aria-labelledby="play-login-heading">
+    <h2 id="play-login-heading">Sign in to watch</h2>
+    <div class="hero-gate">
+      ${gate}
+    </div>
+  </section>
+`
+    : `
+  <article class="hero" aria-labelledby="home-title">
+    <figure class="hero-art" aria-hidden="true">
+      <picture>
+        <source type="image/avif" srcset="/assets/hero-table.avif"/>
+        <source type="image/webp" srcset="/assets/hero-table.webp"/>
+        <img src="/assets/hero-table.jpg" width="1248" height="832" alt="" fetchpriority="high"/>
+      </picture>
+    </figure>
+    <section class="hero-copy">${words("")}${nowCard}
       <div class="hero-entry">
         <div class="hero-gate" aria-labelledby="play-login-heading">
           <h2 id="play-login-heading" class="sr">Enter</h2>
-          ${playEmailGateMarkup({ continueToPlay: true, operatorLink: false })}
+          ${gate}
         </div>
         <p class="hero-quiet">${lowNoiseToggleMarkup()}</p>
       </div>
     </section>
-  </article>${portrait ? portraitSectionHtml(portrait) : ""}
-  <script>
+  </article>
+`;
+  const page = `${body}  <script>
   (() => {
     const __name = function(fn) { return fn; };
     const homeExcerptFromLive = ${homeExcerptFromLive.toString()};
@@ -456,7 +473,7 @@ ${portrait ? PORTRAIT_SCRIPT : "function applyPortrait() {}"}
   return productShell({
     title: "Perihelion Reach",
     active: "home",
-    body,
+    body: page,
     extraCss: SURFACE_CSS + DOOR_CSS + (portrait ? PORTRAIT_CSS : ""),
     description: "Perihelion Reach — watch the agents play.",
     bleed: true,

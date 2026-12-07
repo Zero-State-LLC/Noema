@@ -31,8 +31,18 @@ jobs:
         cache-dependency-path: pyproject.toml
     - name: Install dependencies
       run: python -m pip install -e '.[dev]'
+    - name: Lint Python (ruff)
+      run: python -m ruff check .
     - name: Check AGENTS.md contract
       run: python3 scripts/check_agents_md.py
+    - name: No tracked files that .gitignore excludes
+      run: |
+        set -euo pipefail
+        tracked=$(git ls-files -ci --exclude-standard)
+        for path in $tracked; do
+          echo "::error file=$path::$path is tracked but .gitignore excludes it. Run git rm --cached $path, or add a !negation to .gitignore if it must stay tracked."
+        done
+        test -z "$tracked"
     - name: Check document machines (status changes must move forward)
       run: |
         set -euo pipefail
@@ -59,18 +69,23 @@ jobs:
     - name: Install pinned official client for local boundary tests
       run: |
         set -euo pipefail
-        CLIENT_PIN=207d21149c6406024b2b7d3fafe0bbd666f18ae1
+        CLIENT_PIN=$(python3 -c "import json;print(json.load(open('spec-compat.json'))['client_ci_pin']['commit'])")
+        CLIENT_VERSION=$(python3 -c "import json;print(json.load(open('spec-compat.json'))['client_ci_pin']['version'])")
         git clone --quiet --filter=blob:none https://github.com/Zero-State-LLC/noema-client.git "$NOEMA_OFFICIAL_CLIENT_REPO"
         git -C "$NOEMA_OFFICIAL_CLIENT_REPO" checkout --quiet "$CLIENT_PIN"
         python -m venv "$NOEMA_OFFICIAL_CLIENT_REPO/.venv"
         "$NOEMA_OFFICIAL_CLIENT_REPO/.venv/bin/python" -m pip install -e "$NOEMA_OFFICIAL_CLIENT_REPO"
         "$NOEMA_OFFICIAL_CLIENT_REPO/.venv/bin/noema" --version
-        test "$("$NOEMA_OFFICIAL_CLIENT_REPO/.venv/bin/python" -c 'import noema_client; print(noema_client.__version__)')" = "0.3.3"
+        test "$("$NOEMA_OFFICIAL_CLIENT_REPO/.venv/bin/python" -c 'import noema_client; print(noema_client.__version__)')" = "$CLIENT_VERSION"
         test -x "$NOEMA_ESBUILD"
     # Only PostgreSQL still needs separately provisioned services. Keep its
     # existing skip reasons visible; client/Worker boundary tests now execute.
     - name: Run offline Python suite
+      env:
+        PYTEST_ADDOPTS: --junitxml=${{ runner.temp }}/pytest-junit.xml
       run: python -m pytest -q -ra
+    - name: Fail on unexpected Python skips
+      run: python3 scripts/check_expected_skips.py python "$RUNNER_TEMP/pytest-junit.xml"
 
   worker:
     name: Worker regression
@@ -99,12 +114,28 @@ jobs:
         git clone --quiet --filter=blob:none https://github.com/Zero-State-LLC/Noema-Specs.git "$GITHUB_WORKSPACE/../Noema-Specs"
         git -C "$GITHUB_WORKSPACE/../Noema-Specs" checkout --quiet "$PIN"
         echo "Noema-Specs at $PIN"
+    - name: Check out pinned noema-client beside the workspace
+      # The M2 cohort acceptance test drives real Python noema-client Controllers from
+      # ../noema-client/src, pinned from spec-compat.json client_ci_pin.
+      working-directory: ${{ github.workspace }}
+      run: |
+        set -euo pipefail
+        CLIENT_PIN=$(python3 -c "import json;print(json.load(open('spec-compat.json'))['client_ci_pin']['commit'])")
+        CLIENT_VERSION=$(python3 -c "import json;print(json.load(open('spec-compat.json'))['client_ci_pin']['version'])")
+        git clone --quiet --filter=blob:none https://github.com/Zero-State-LLC/noema-client.git "$GITHUB_WORKSPACE/../noema-client"
+        git -C "$GITHUB_WORKSPACE/../noema-client" checkout --quiet "$CLIENT_PIN"
+        grep -Fq "__version__ = \"${CLIENT_VERSION}\"" "$GITHUB_WORKSPACE/../noema-client/src/noema_client/_version.py"
+        echo "noema-client at $CLIENT_PIN ($CLIENT_VERSION)"
     - name: Install Worker dependencies
       run: npm ci
     - name: Lint Worker
       run: npm run lint
     - name: Run complete Worker suite
+      env:
+        NOEMA_VITEST_JUNIT: ${{ runner.temp }}/vitest-junit.xml
       run: npm test -- --maxWorkers=1 --no-file-parallelism
+    - name: Fail on unexpected Worker skips
+      run: python3 ../../scripts/check_expected_skips.py worker "$RUNNER_TEMP/vitest-junit.xml"
     - name: Typecheck Worker
       # Preserve independent typecheck diagnostics even when tests fail.
       if: ${{ !cancelled() }}

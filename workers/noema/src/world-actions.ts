@@ -2184,12 +2184,7 @@ export async function runCommittedCycleWorldOps(
     payload: Record<string, unknown>,
     opts?: { ledger?: boolean },
   ) => { event_id: string; event_type: string; sequence: number; payload: Record<string, unknown> },
-  settleEv: (ev: {
-    event_id: string;
-    event_type: string;
-    sequence: number;
-    payload: Record<string, unknown>;
-  }) => Promise<void>,
+  settleEv: SettleEv,
 ): Promise<void> {
   for (const [pid, player] of Object.entries(w.players)) {
     player.budgets.influence = clampInfluence(player.budgets.influence, MAX_INFLUENCE);
@@ -2388,6 +2383,7 @@ export async function runPinnedTempoResolve(
         (err as Error & { code?: string }).code = "TEMPO_SETTLEMENT_FAILED";
         throw err;
       }
+      return true;
     };
     const cycleOpsEvents: NonNullable<CommandResult["events"]> = [];
     await runCommittedCycleWorldOps(
@@ -2941,6 +2937,7 @@ async function applyWorldCommandOnce(
       }
     }
     settled = ok || settled;
+    return ok;
   };
 
   // ——— ENTER ———
@@ -7881,7 +7878,7 @@ type SettleEv = (ev: {
   event_type: string;
   sequence: number;
   payload: Record<string, unknown>;
-}) => Promise<void>;
+}) => Promise<boolean | void>;
 
 function publicActRoomId(w: WorldRuntime, roomId?: string): string | undefined {
   const room = roomId ? w.rooms?.[roomId] : undefined;
@@ -9207,8 +9204,8 @@ async function applyReconstructCommand(
       set: { reconstruction_visibility: visibility, reconstruction_kind: "PLAYER_RECONSTRUCTION" },
       unset: [],
     });
-    await settleEv(ev);
-    const result = success(w, principal, request_id, events, `Reconstruction published (${visibility.toLowerCase()}).`, false);
+    const settled = Boolean(await settleEv(ev));
+    const result = success(w, principal, request_id, events, `Reconstruction published (${visibility.toLowerCase()}).`, settled);
     w.seen_idempotency[idem] = result;
     return result;
   }
@@ -9318,14 +9315,14 @@ async function applyReconstructCommand(
     inventory: [],
     state: {},
   });
-  await settleEv(created);
+  let settled = Boolean(await settleEv(created));
   if (prior) {
     const upd = pushEvent("ENTITY_UPDATE", {
       entity_id: prior.reconstruction_id,
       set: { reconstruction_status: "SUPERSEDED", superseded_by: reconstruction_id },
       unset: [],
     });
-    await settleEv(upd);
+    settled = Boolean(await settleEv(upd)) || settled;
   }
   const result = success(
     w,
@@ -9337,7 +9334,7 @@ async function applyReconstructCommand(
       : weakened
         ? `Reconstruction recorded of ${subject} (scar eased).`
         : `Reconstruction recorded of ${subject}.`,
-    false,
+    settled,
   );
   w.seen_idempotency[idem] = result;
   return result;
@@ -9895,8 +9892,8 @@ async function applyOfficeCommand(
         },
         unset: [],
       });
-      await settleEv(evPub);
-      const okPub = success(w, principal, request_id, events, `A governance rule is published for ${org.name}.`, false);
+      const settled = Boolean(await settleEv(evPub));
+      const okPub = success(w, principal, request_id, events, `A governance rule is published for ${org.name}.`, settled);
       w.seen_idempotency[idem] = okPub;
       return okPub;
     }
@@ -9984,14 +9981,14 @@ async function applyOfficeCommand(
           },
           unset: [],
         });
-        await settleEv(evCon);
+        const settled = Boolean(await settleEv(evCon));
         const okCon = success(
           w,
           principal,
           request_id,
           events,
           `Concurrence recorded for ${targetKey}.`,
-          false,
+          settled,
         );
         w.seen_idempotency[idem] = okCon;
         return okCon;
@@ -10050,14 +10047,14 @@ async function applyOfficeCommand(
         },
         unset: [],
       });
-      await settleEv(evDec);
+      const settled = Boolean(await settleEv(evDec));
       const okDec = success(
         w,
         principal,
         request_id,
         events,
         `The rule authorizes ${verdict.operation} for ${target}. The office still carries it out.`,
-        false,
+        settled,
       );
       w.seen_idempotency[idem] = okDec;
       return okDec;
@@ -10133,8 +10130,8 @@ async function applyOfficeCommand(
       },
       unset: [],
     });
-    await settleEv(ev);
-    const result = success(w, principal, request_id, events, `Notice posted for ${org.name}.`, false);
+    const settled = Boolean(await settleEv(ev));
+    const result = success(w, principal, request_id, events, `Notice posted for ${org.name}.`, settled);
     w.seen_idempotency[idem] = result;
     return result;
   }

@@ -1,0 +1,26 @@
+{
+  "python": [
+    {
+      "id": "tests.test_phase8_postgres::test_postgres_backend_play_restart_and_serializable",
+      "reason": "Needs PostgreSQL; the build job has none. The command-receipts job owns the PostgreSQL checks."
+    },
+    {
+      "id": "tests.test_phase8_postgres::test_postgres_stale_writer_fence",
+      "reason": "Needs PostgreSQL; the build job has none. The command-receipts job owns the PostgreSQL checks."
+    },
+    {
+      "id": "tests.test_phase9_ops::test_backup_restore_postgres",
+      "reason": "Needs PostgreSQL; the build job has none. The command-receipts job owns the PostgreSQL checks."
+    }
+  ],
+  "worker": [
+    {
+      "id": "test/civilization-integration-sdk.test.ts::official candidate SDK reads authenticated quiet snapshots over real loopback HTTP without ENTER_WORLD",
+      "reason": "Opt-in cross-repo qualification; runs only when CIVILIZATION_CLIENT_PATH is set by its dedicated runner."
+    },
+    {
+      "id": "test/mud-local-zombie-cleanup.test.ts::real OS owned group cleanup > rejects a real unreaped group that outlasts the bounded grace",
+      "reason": "macOS-only process-group behaviour; CI runs on Linux."
+    }
+  ]
+}
