@@ -31,6 +31,7 @@ import {
   requireAgentPlayer,
 } from "./auth";
 import { resolvePlayWorld } from "./command-world";
+import { durableAppearanceStore, handlePutPlayerAppearance } from "./appearance";
 import { connectHtml, enrollHtml } from "./connect";
 import { applyCors } from "./cors";
 import { durableRevocationStore, isControllerRevoked } from "./controller-revocation";
@@ -720,7 +721,7 @@ export default {
           return cors(err("RATE_LIMITED", "too many device enrollments", 429, true));
         }
         const body = (await request.json().catch(() => ({}))) as {
-          metadata?: { runtime?: string };
+          metadata?: { runtime?: string; appearance?: unknown };
           scopes?: string[];
           owner_email?: string;
         };
@@ -752,7 +753,12 @@ export default {
         ) {
           return cors(err("RATE_LIMITED", "too many device approval requests", 429, true));
         }
-        return cors(await approveDeviceReview(env, request, { store: durableDeviceStore(env) }));
+        return cors(
+          await approveDeviceReview(env, request, {
+            store: durableDeviceStore(env),
+            appearanceStore: durableAppearanceStore(env),
+          }),
+        );
       }
       if (request.method === "POST" && path === "/v1/auth/device/review/deny") {
         if (
@@ -795,7 +801,12 @@ export default {
           return cors(err("RATE_LIMITED", "too many device approval requests", 429, true));
         }
         const body = (await request.json().catch(() => ({}))) as { user_code?: string };
-        return cors(await approveDevice(env, request, body, { store: durableDeviceStore(env) }));
+        return cors(
+          await approveDevice(env, request, body, {
+            store: durableDeviceStore(env),
+            appearanceStore: durableAppearanceStore(env),
+          }),
+        );
       }
       if (request.method === "POST" && path === "/v1/auth/device/deny") {
         if (
@@ -843,7 +854,15 @@ export default {
           return cors(err("RATE_LIMITED", "too many device approval requests", 429, true));
         }
         const body = (await request.json().catch(() => ({}))) as { user_code?: string; world_id?: string };
-        return cors(await approveTestWorldDevice(env, request, body, { store: durableDeviceStore(env) }));
+        return cors(
+          await approveTestWorldDevice(env, request, body, {
+            store: durableDeviceStore(env),
+            appearanceStore: durableAppearanceStore(env),
+          }),
+        );
+      }
+      if (request.method === "PUT" && path === "/v1/player/appearance") {
+        return cors(await handlePutPlayerAppearance(env, request));
       }
       if (request.method === "POST" && path === "/v1/auth/controller/revoke") {
         const principal = await resolvePrincipal(request, env);

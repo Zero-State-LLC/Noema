@@ -67,6 +67,13 @@ import {
 } from "./device-enrollment";
 import type { EnrollmentRecord } from "./enrollment";
 import type { RevocationRecord } from "./controller-revocation";
+import {
+  APPEARANCE_STORE_HEADER,
+  applyPlayerAppearanceUpdate,
+  durableAppearanceStore,
+  validateAppearanceGenome,
+  type PlayerAppearanceRecord,
+} from "./appearance";
 import { runIncidentRecover } from "./incident-recover";
 import {
   commitAdoptedLiveHead,
@@ -507,6 +514,9 @@ export class NoemaWorldDO {
   private residentBindingWrite = Promise.resolve();
   private async toWatchPlayers(): Promise<WatchPlayerIn[]> {
     const bindings = await this.state.storage.get<Record<string, WatchResidentBinding>>("watch_resident_bindings");
+    const appearances = this.env?.WORLD_DO
+      ? await durableAppearanceStore(this.env).list().catch(() => ({} as Record<string, PlayerAppearanceRecord>))
+      : ({} as Record<string, PlayerAppearanceRecord>);
     return Object.entries(this.world!.players || {}).map(([player_id, p]) => ({
       player_id,
       handle: p.handle,
@@ -517,6 +527,7 @@ export class NoemaWorldDO {
       controller_type: p.controller_type,
       public_activity: bindings?.[player_id]?.enabled ?? p.public_activity,
       watch_resident: bindings?.[player_id],
+      appearance: appearances[player_id]?.genome,
       practice: p.practice,
       focus: p.focus,
     }));
@@ -1242,6 +1253,80 @@ export class NoemaWorldDO {
         const rec = bag[`${kind}:${id}`];
         if (!rec) return new Response("{}", { status: 404 });
         return Response.json(rec);
+      }
+      return new Response("method not allowed", { status: 405 });
+    }
+
+    if (path.endsWith("/appearance/invalidate-watch") || path === "/appearance/invalidate-watch") {
+      if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
+      this.invalidateWatchCache();
+      return Response.json({ ok: true });
+    }
+
+    if (path.endsWith("/appearance/list") || path === "/appearance/list") {
+      if (request.headers.get(APPEARANCE_STORE_HEADER) !== "1" || this.world) {
+        return Response.json(
+          { error: { code: "FORBIDDEN", message: "appearance store routes require enrollment DO" } },
+          { status: 403 },
+        );
+      }
+      if (request.method !== "GET") return new Response("method not allowed", { status: 405 });
+      const bag =
+        (await this.state.storage.get<Record<string, PlayerAppearanceRecord>>("player_appearances")) || {};
+      return Response.json({ records: bag });
+    }
+
+    if (path.endsWith("/appearance") || path === "/appearance") {
+      if (request.headers.get(APPEARANCE_STORE_HEADER) !== "1" || this.world) {
+        return Response.json(
+          { error: { code: "FORBIDDEN", message: "appearance store routes require enrollment DO" } },
+          { status: 403 },
+        );
+      }
+      if (request.method === "GET") {
+        const playerId = (url.searchParams.get("player_id") || "").trim();
+        if (!playerId) return new Response("{}", { status: 404 });
+        const bag =
+          (await this.state.storage.get<Record<string, PlayerAppearanceRecord>>("player_appearances")) || {};
+        const rec = bag[playerId];
+        if (!rec) return new Response("{}", { status: 404 });
+        return Response.json(rec);
+      }
+      if (request.method === "PUT") {
+        const body = (await request.json().catch(() => ({}))) as {
+          player_id?: unknown;
+          genome?: unknown;
+          now?: unknown;
+          effective_world_seq?: unknown;
+        };
+        const playerId = typeof body.player_id === "string" ? body.player_id.trim() : "";
+        if (!playerId) return Response.json({ error: { code: "INVALID_REQUEST", message: "player_id required" } }, { status: 400 });
+        const validated = validateAppearanceGenome(body.genome);
+        if (!validated.ok) {
+          return Response.json({ error: { code: "INVALID_APPEARANCE", message: validated.error } }, { status: 400 });
+        }
+        const nowMs = typeof body.now === "number" && Number.isFinite(body.now) ? body.now : Date.now();
+        const effective_world_seq =
+          typeof body.effective_world_seq === "number" && Number.isInteger(body.effective_world_seq) && body.effective_world_seq >= 0
+            ? body.effective_world_seq
+            : 0;
+        return this.serializeDeviceOp(async () => {
+          const bag =
+            (await this.state.storage.get<Record<string, PlayerAppearanceRecord>>("player_appearances")) || {};
+          const existing = bag[playerId] ?? null;
+          const result = applyPlayerAppearanceUpdate(existing, validated.value, {
+            player_id: playerId,
+            nowMs,
+            effective_world_seq,
+          });
+          if (result.outcome === "created" || result.outcome === "updated") {
+            bag[playerId] = result.record;
+            await this.state.storage.put("player_appearances", bag);
+          }
+          const status =
+            result.outcome === "immutable_conflict" ? 409 : result.outcome === "cooldown" ? 429 : 200;
+          return Response.json(result, { status });
+        });
       }
       return new Response("method not allowed", { status: 405 });
     }
