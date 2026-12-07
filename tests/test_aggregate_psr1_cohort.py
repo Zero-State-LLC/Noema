@@ -277,6 +277,33 @@ def test_aggregate_cohort_fail_closed_against_specs_validator(
     assert any(expected_error_fragment in e for e in errs), (mutation_name, errs)
 
 
+def test_first_party_framework_adapter_does_not_satisfy_non_first_party_styles() -> None:
+    validator_path = _specs_path("tools", "validate_locked_contracts.py")
+    require_specs(validator_path, "Noema-Specs validate_locked_contracts.py")
+
+    agg_mod = _load_module("aggregate_psr1_cohort", AGGREGATOR_PATH)
+    specs_mod = _load_module("validate_locked_contracts", validator_path)
+
+    records = [
+        {**r, "integration_style": "framework-adapter"}
+        if r["controller_id"] == "ctrl-fp-1"
+        else ({**r, "integration_style": "custom-http-ws"} if r["controller_id"] == "ctrl-t2-1" else r)
+        for r in _valid_cohort_records()
+    ]
+    summary = agg_mod.aggregate_cohort(
+        records,
+        worker_version_id="ef774dbb-3b51-4ed2-b62f-b6946c81bf67",
+        world_id="world.perihelion-reach-3",
+    )
+    assert summary["non_first_party_controllers"] == 2
+    assert summary["non_first_party_styles"] == ["custom-http-ws"]
+    errs = specs_mod.validate_psr1_cohort_summary(summary)
+    assert any(
+        "non_first_party_styles must include both 'framework-adapter' and 'custom-http-ws'" in e
+        for e in errs
+    ), errs
+
+
 def test_check_psr1_readiness_cli_end_to_end(tmp_path: Path) -> None:
     readiness_script = _specs_path("tools", "check_psr1_readiness.py")
     require_specs(readiness_script, "Noema-Specs check_psr1_readiness.py")

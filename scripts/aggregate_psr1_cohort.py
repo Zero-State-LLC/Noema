@@ -50,7 +50,7 @@ def aggregate_cohort(records: list[dict[str, Any]], worker_version_id: str, worl
     non_first_party_styles = sorted(
         {
             style
-            for r in controllers.values()
+            for r in non_first_party
             if (style := _integration_style(r)) in NON_FIRST_PARTY_STYLES
         }
     )
