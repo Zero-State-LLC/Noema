@@ -29,7 +29,7 @@ __all__ = ["require_specs"]
 
 
 def require_specs(path: Path, what: str) -> None:
-    """Skip when `path` is missing locally; fail when missing under CI.
+    """Skip when `path` is missing locally; fail when missing under CI or NOEMA_REQUIRE_SPECS=1.
 
     `what` names the artifact in the failure so the cause is actionable
     rather than a bare path.
@@ -42,6 +42,6 @@ def require_specs(path: Path, what: str) -> None:
         "If the artifact landed in Specs after that commit, advance the pin; "
         "otherwise fix the path. Skipping here would pass while checking nothing."
     )
-    if os.environ.get("CI"):
+    if os.environ.get("CI") or os.environ.get("NOEMA_REQUIRE_SPECS") == "1":
         pytest.fail(message, pytrace=False)
     pytest.skip(message)

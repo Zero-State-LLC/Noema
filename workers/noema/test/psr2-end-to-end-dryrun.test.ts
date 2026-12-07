@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { isSpecsRequired, locateSpecsSchemasDir } from "./specs-checkout";
 import { enrichEntity } from "../src/actions";
 import { mintControllerToken } from "../src/auth";
 import { canonicalStateMaterial } from "../src/canonical-state";
@@ -126,22 +127,15 @@ type CommandResponse = {
   };
 };
 
+const REQUIRED_PSR2_SPECS_SCHEMAS = [
+  "reproducibility-bundle.schema.json",
+  "compiler-result.schema.json",
+  "lab-result.schema.json",
+  "observatory-analysis-run.schema.json",
+] as const;
+
 function locateNoemaSpecsDir(): string | null {
-  const candidates = [
-    resolve(REPO_ROOT, "../Noema-Specs/specs"),
-    "/home/myslef/projects/noema-suite/Noema-Specs/specs",
-  ];
-  for (const dir of candidates) {
-    if (
-      existsSync(join(dir, "reproducibility-bundle.schema.json")) &&
-      existsSync(join(dir, "compiler-result.schema.json")) &&
-      existsSync(join(dir, "lab-result.schema.json")) &&
-      existsSync(join(dir, "observatory-analysis-run.schema.json"))
-    ) {
-      return dir;
-    }
-  }
-  return null;
+  return locateSpecsSchemasDir(REPO_ROOT, REQUIRED_PSR2_SPECS_SCHEMAS);
 }
 
 function validateBatchWithNoemaSpecsJsonSchema(
@@ -149,11 +143,18 @@ function validateBatchWithNoemaSpecsJsonSchema(
 ): { ran: boolean; validatedCount: number } {
   const specsDir = locateNoemaSpecsDir();
   if (!specsDir) {
+    if (isSpecsRequired()) {
+      throw new Error(
+        `Noema-Specs schemas missing while CI/NOEMA_REQUIRE_SPECS=1 is set (expected: ${REQUIRED_PSR2_SPECS_SCHEMAS.join(", ")}). Set NOEMA_SPECS_DIR or check out Noema-Specs beside this repo.`,
+      );
+    }
     return { ran: false, validatedCount: 0 };
   }
-  const resolved = checks
-    .map((item) => ({ schemaPath: join(specsDir, item.schemaFile), instance: item.instance }))
-    .filter((item) => existsSync(item.schemaPath));
+  const resolved = checks.map((item) => {
+    const schemaPath = join(specsDir, item.schemaFile);
+    expect(existsSync(schemaPath), `Missing Noema-Specs schema: ${item.schemaFile}`).toBe(true);
+    return { schemaPath, instance: item.instance };
+  });
 
   const py = [
     "import json, sys, jsonschema",
@@ -1334,7 +1335,7 @@ describe("PSR-2 Full Offline End-to-End Dry-Run Rehearsal (Slice N10 / ADR-014)"
           { schemaFile: "reproducibility-bundle.schema.json", instance: onDiskBundleJson },
         ];
         const schemaResult = validateBatchWithNoemaSpecsJsonSchema(schemaBatch);
-        if (locateNoemaSpecsDir()) {
+        if (isSpecsRequired() || locateNoemaSpecsDir()) {
           expect(schemaResult.ran).toBe(true);
           expect(schemaResult.validatedCount).toBe(schemaBatch.length);
         }
@@ -1496,7 +1497,7 @@ describe("PSR-2 Full Offline End-to-End Dry-Run Rehearsal (Slice N10 / ADR-014)"
     expect(compiledNullAblation.compiler_result.promotion_status).toBe("BLOCKED");
     expect(compiledNullAblation.compiler_result.reason_codes).toEqual(["CONTROL_FAILED"]);
 
-    validateBatchWithNoemaSpecsJsonSchema([
+    const blockedBatch = [
       { schemaFile: "compiler-result.schema.json", instance: compiledFailingSham.compiler_result },
       ...compiledFailingSham.compiler_audit_records.map((rec: unknown) => ({
         schemaFile: "compiler-audit-record.schema.json",
@@ -1507,6 +1508,11 @@ describe("PSR-2 Full Offline End-to-End Dry-Run Rehearsal (Slice N10 / ADR-014)"
         schemaFile: "compiler-audit-record.schema.json",
         instance: rec,
       })),
-    ]);
+    ];
+    const blockedSchemaResult = validateBatchWithNoemaSpecsJsonSchema(blockedBatch);
+    if (isSpecsRequired() || locateNoemaSpecsDir()) {
+      expect(blockedSchemaResult.ran).toBe(true);
+      expect(blockedSchemaResult.validatedCount).toBe(blockedBatch.length);
+    }
   });
 });

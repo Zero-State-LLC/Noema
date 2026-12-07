@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { isSpecsRequired, locateSpecsSchemasDir } from "./specs-checkout";
 import { enrichEntity } from "../src/actions";
 import { mintControllerToken } from "../src/auth";
 import { canonicalStateMaterial } from "../src/canonical-state";
@@ -151,23 +152,16 @@ type CommandResponse = {
   };
 };
 
+const REQUIRED_V10_SPECS_SCHEMAS = [
+  "reproducibility-bundle.schema.json",
+  "compiler-result.schema.json",
+  "lab-result.schema.json",
+  "observatory-analysis-run.schema.json",
+  ...LEARN_SCHEMA_FILES,
+] as const;
+
 function locateNoemaSpecsDir(): string | null {
-  const candidates = [
-    resolve(REPO_ROOT, "../Noema-Specs/specs"),
-    "/home/myslef/projects/noema-suite/Noema-Specs/specs",
-  ];
-  for (const dir of candidates) {
-    if (
-      existsSync(join(dir, "reproducibility-bundle.schema.json")) &&
-      existsSync(join(dir, "compiler-result.schema.json")) &&
-      existsSync(join(dir, "lab-result.schema.json")) &&
-      existsSync(join(dir, "observatory-analysis-run.schema.json")) &&
-      LEARN_SCHEMA_FILES.every((file) => existsSync(join(dir, file)))
-    ) {
-      return dir;
-    }
-  }
-  return null;
+  return locateSpecsSchemasDir(REPO_ROOT, REQUIRED_V10_SPECS_SCHEMAS);
 }
 
 function validateBatchWithNoemaSpecsJsonSchema(
@@ -175,6 +169,11 @@ function validateBatchWithNoemaSpecsJsonSchema(
 ): { ran: boolean; validatedCount: number; schemasChecked: string[] } {
   const specsDir = locateNoemaSpecsDir();
   if (!specsDir) {
+    if (isSpecsRequired()) {
+      throw new Error(
+        `Noema-Specs schemas missing while CI/NOEMA_REQUIRE_SPECS=1 is set (expected: ${REQUIRED_V10_SPECS_SCHEMAS.join(", ")}). Set NOEMA_SPECS_DIR or check out Noema-Specs beside this repo.`,
+      );
+    }
     return { ran: false, validatedCount: 0, schemasChecked: [] };
   }
   const resolved = checks.map((item) => {
@@ -1505,7 +1504,7 @@ describe("NOEMA v1.0 Full Offline Acceptance Dry-Run (Slice N29 / ADR-014)", () 
           })),
         ];
         const schemaResult = validateBatchWithNoemaSpecsJsonSchema(schemaBatch);
-        if (locateNoemaSpecsDir()) {
+        if (isSpecsRequired() || locateNoemaSpecsDir()) {
           expect(schemaResult.ran).toBe(true);
           expect(schemaResult.validatedCount).toBe(schemaBatch.length);
           expect(schemaResult.schemasChecked).toHaveLength(14);
@@ -1889,7 +1888,7 @@ describe("NOEMA v1.0 Full Offline Acceptance Dry-Run (Slice N29 / ADR-014)", () 
           })),
         ];
         const blockedSchemaResult = validateBatchWithNoemaSpecsJsonSchema(blockedSchemaBatch);
-        if (locateNoemaSpecsDir()) {
+        if (isSpecsRequired() || locateNoemaSpecsDir()) {
           expect(blockedSchemaResult.ran).toBe(true);
           expect(blockedSchemaResult.validatedCount).toBe(blockedSchemaBatch.length);
         }

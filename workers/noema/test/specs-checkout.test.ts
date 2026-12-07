@@ -7,9 +7,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { haveSpecsArtifacts } from "./specs-checkout";
 
 const CI = process.env.CI;
+const REQUIRE_SPECS = process.env.NOEMA_REQUIRE_SPECS;
 afterEach(() => {
   if (CI === undefined) delete process.env.CI;
   else process.env.CI = CI;
+  if (REQUIRE_SPECS === undefined) delete process.env.NOEMA_REQUIRE_SPECS;
+  else process.env.NOEMA_REQUIRE_SPECS = REQUIRE_SPECS;
 });
 
 describe("cross-repo artifact guard", () => {
@@ -17,11 +20,13 @@ describe("cross-repo artifact guard", () => {
     process.env.CI = "true";
     expect(haveSpecsArtifacts(__filename)).toBe(true);
     delete process.env.CI;
+    delete process.env.NOEMA_REQUIRE_SPECS;
     expect(haveSpecsArtifacts(__filename)).toBe(true);
   });
 
   it("skips locally when an artifact is missing", () => {
     delete process.env.CI;
+    delete process.env.NOEMA_REQUIRE_SPECS;
     expect(haveSpecsArtifacts("/nonexistent/noema-specs/fixture.json")).toBe(false);
   });
 
@@ -31,6 +36,14 @@ describe("cross-repo artifact guard", () => {
       /artifact missing in CI: \/nonexistent\/noema-specs\/fixture\.json/,
     );
     expect(() => haveSpecsArtifacts("/nonexistent/x.json")).toThrow(/advance the pin/);
+  });
+
+  it("fails when NOEMA_REQUIRE_SPECS=1 is set even outside CI", () => {
+    delete process.env.CI;
+    process.env.NOEMA_REQUIRE_SPECS = "1";
+    expect(() => haveSpecsArtifacts("/nonexistent/noema-specs/fixture.json")).toThrow(
+      /NOEMA_REQUIRE_SPECS=1/,
+    );
   });
 
   it("names every missing artifact, not just the first", () => {
