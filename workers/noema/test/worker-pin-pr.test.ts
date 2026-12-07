@@ -26,6 +26,7 @@ function compat() {
       world_id: "world.perihelion-reach-3",
       worker_version_id: "old-worker",
       specs_git: "26d840b13f789f2264c056bc6a97534e1977650d",
+      official_client: "noema-client==0.3.5",
       note: "old note",
     },
   };

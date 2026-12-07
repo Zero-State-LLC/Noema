@@ -222,6 +222,18 @@ function pinWarnings(compat, rawLive) {
   return warnings;
 }
 
+/**
+ * @param {object} compat
+ * @param {object} options
+ * @returns {{
+ *   action: "pin" | "up-to-date",
+ *   branch: string,
+ *   title: string,
+ *   pinnedWorkerVersionId: string,
+ *   compat: { hosted_live: { worker_version_id: string, source_commit: string, note: string, specs_git: string, official_client?: string } },
+ *   warnings: string[],
+ * }}
+ */
 export function reconcileHostedLivePin(compat, options) {
   const live = normalizeLiveVersion(options.live);
   const ready = normalizeReady(options.ready);
@@ -239,6 +251,7 @@ export function reconcileHostedLivePin(compat, options) {
       live,
       ready,
       warnings,
+      compat,
       sourceCommitAttribution: SOURCE_COMMIT_ATTRIBUTION,
     };
   }
@@ -317,6 +330,15 @@ export function reconcilePullRequestBody(result) {
     .join("\n");
 }
 
+/**
+ * @param {{
+ *   pinnedVersion?: string,
+ *   liveVersion: string,
+ *   openPrs?: { number: number, headRefName: string }[],
+ *   branchPinsLive?: boolean,
+ * }} input
+ * @returns {{ action: "up-to-date" | "already-open" | "reopen" | "create", branch: string, close: { number: number, headRefName: string }[] }}
+ */
 export function reconcileAction({ pinnedVersion, liveVersion, openPrs = [], branchPinsLive = false }) {
   const branch = pinBranch(liveVersion);
   const pinnedId = String(pinnedVersion || "").trim().toLowerCase();
