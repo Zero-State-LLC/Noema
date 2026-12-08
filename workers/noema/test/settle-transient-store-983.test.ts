@@ -47,12 +47,11 @@ describe("transient store settlement failure (Noema#983, statement timeout)", ()
     let commits = 0;
     h.env.SUPABASE_URL = "https://settlement.invalid";
     h.env.SUPABASE_SERVICE_ROLE_KEY = "local-fixture-only-not-a-service-key";
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
       if (url.pathname === "/rest/v1/noema_world_heads") return Response.json([structuredClone(head)]);
       if (url.pathname === "/rest/v1/rpc/noema_commit_canonical_settlement") {
         commits += 1;
-        void init;
         // A string is a non-JSON gateway page (Cloudflare 52x in front of PostgREST): rpcFailureCode gives HTTP_<status>.
         return typeof failure === "string"
           ? new Response(failure, { status, headers: { "content-type": "text/html" } })

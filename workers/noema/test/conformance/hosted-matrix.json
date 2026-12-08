@@ -8,7 +8,7 @@
     "world-01"
   ],
   "admitted_world_prefix": "test.hosted-canonical.",
-  "note": "Hosted C01–C26 is behavioral against the Worker on isolated worlds only. Python remains ADR-005 digest authority. Perihelion is not a conformance target.",
+  "note": "Hosted C01–C26 is behavioral against the Worker on isolated worlds only. Per ADR-014, TypeScript is the canonical transition/replay/Lab authority; offline Python is historical C01–C26 conformance only. Perihelion is not a conformance target.",
   "cases": [
     { "id": "C01", "title": "Protocol negotiation", "mode": "behavioral", "status": "pass", "phase": "H1", "test": "c01-c02.test.ts" },
     { "id": "C02", "title": "Identity authz denial", "mode": "behavioral", "status": "pass", "phase": "H1", "test": "c01-c02.test.ts" },

@@ -227,4 +227,60 @@ describe("GC6-S1 world integration", () => {
     expect(recs).toHaveLength(2);
     expect(new Set(recs.map((r) => r.epistemic))).toEqual(new Set(["CONTESTED"]));
   });
+
+  it("propagates settlement status on RECONSTRUCT, RECONSTRUCT_PUBLISH, and RECONSTRUCT_SUPERSEDE", async () => {
+    const w = fixtureWorld();
+    const a = principal("player.nacre", "agent");
+    await run(w, a, "ENTER_WORLD");
+    await gatherEvidence(w, a, true);
+
+    const recorded = await run(w, a, "RECONSTRUCT", {
+      subject_ref: "entity.relay-7",
+      claim: "The relay was damaged then restored.",
+      evidence: ["ARCHIVE_CLAIM", "LIVE_INSPECT"],
+      visibility: "PRIVATE",
+    });
+    expect(recorded.ok).toBe(true);
+    expect(recorded.settled).toBe(true);
+
+    const recId = Object.keys(w.reconstructions || {})[0];
+    w.players[a.player_id].budgets = cloneBudgets(DEFAULT_BUDGETS);
+    const published = await run(w, a, "RECONSTRUCT_PUBLISH", {
+      reconstruction_id: recId,
+      visibility: "PUBLIC",
+    });
+    expect(published.ok).toBe(true);
+    expect(published.settled).toBe(true);
+
+    w.players[a.player_id].budgets = cloneBudgets(DEFAULT_BUDGETS);
+    const superseded = await run(w, a, "RECONSTRUCT_SUPERSEDE", {
+      reconstruction_id: recId,
+      claim: "Revised account after re-inspection.",
+      evidence: ["LIVE_INSPECT"],
+    });
+    expect(superseded.ok).toBe(true);
+    expect(superseded.settled).toBe(true);
+
+    // When settlement fails, settled stays false and the event is queued in w.unsettled.
+    w.players[a.player_id].budgets = cloneBudgets(DEFAULT_BUDGETS);
+    const unsettled = await applyWorldCommand(
+      w,
+      a,
+      {
+        request_id: "r.reconstruct.unsettled",
+        idempotency_key: "i.reconstruct.unsettled",
+        command: "RECONSTRUCT",
+        arguments: {
+          subject_ref: "entity.relay-7",
+          claim: "Unsettled account.",
+          evidence: ["LIVE_INSPECT"],
+          visibility: "PRIVATE",
+        },
+      },
+      async () => false,
+    );
+    expect(unsettled.ok).toBe(true);
+    expect(unsettled.settled).toBe(false);
+    expect(w.unsettled.length).toBeGreaterThan(0);
+  });
 });

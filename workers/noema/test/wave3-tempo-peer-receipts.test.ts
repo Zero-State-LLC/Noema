@@ -275,13 +275,6 @@ describe("Wave 3 S12 — co-resolved tempo peer durable SQL receipts", () => {
     // Advance into a second tempo batch so `last_accepted_snapshot` is completely replaced, then cold-restart DO!
     vi.mocked(Date.now).mockReturnValue(clock + 10_001);
     await h.runAlarm();
-    const batch2Envelopes: CommandEnvelope[] = actors.map((actor, idx) => ({
-      request_id: `batch2.req.${idx}`,
-      idempotency_key: `batch2.key.${actor.player_id}`,
-      command: "LOOK",
-      arguments: {},
-      world_id: seed.world_id,
-    }));
     // Submit a mutating batch2 to force commit #2 and overwrite last_accepted_snapshot.
     const batch2Move: CommandEnvelope[] = actors.map((actor, idx) => ({
       request_id: `batch2.move.${idx}`,
@@ -290,7 +283,6 @@ describe("Wave 3 S12 — co-resolved tempo peer durable SQL receipts", () => {
       arguments: { surface: "BOARD", text: `batch2 ping ${idx}` },
       world_id: seed.world_id,
     }));
-    void batch2Envelopes;
     for (let i = 0; i < actors.length; i++) {
       expect((await send(i, batch2Move[i])).ok).toBe(true);
     }

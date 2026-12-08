@@ -10,16 +10,71 @@ from pathlib import Path
 from typing import Any
 
 
+NON_FIRST_PARTY_STYLES = frozenset({"framework-adapter", "custom-http-ws"})
+NON_FIRST_PARTY_TIERS = frozenset({"tier-2", "tier-3"})
+
+
+def _non_empty_str(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    return value.strip()
+
+
+def _operator_tier(record: dict[str, Any]) -> str:
+    return (
+        _non_empty_str(record.get("operator_tier"))
+        or _non_empty_str(record.get("operator_class"))
+    ).lower()
+
+
+def _integration_style(record: dict[str, Any]) -> str:
+    return (
+        _non_empty_str(record.get("integration_style"))
+        or _non_empty_str(record.get("integration_path"))
+    )
+
+
+def _actions_completed(record: dict[str, Any]) -> int:
+    raw = record.get("actions_completed")
+    if raw is None:
+        raw = record.get("total_actions", 0)
+    return int(raw)
+
+
 def aggregate_cohort(records: list[dict[str, Any]], worker_version_id: str, world_id: str) -> dict[str, Any]:
-    controllers = {str(r["controller_id"]): r for r in records if r.get("controller_id")}
-    styles = sorted({str(r.get("integration_style", "")) for r in controllers.values() if r.get("integration_style")})
-    non_first_party = [r for r in controllers.values() if r.get("operator_tier") in {"tier-2", "tier-3"}]
-    tier3_count = sum(1 for r in controllers.values() if r.get("operator_tier") == "tier-3")
-    total_actions = sum(int(r.get("actions_completed", 0)) for r in controllers.values())
-    min_actions = min((int(r.get("actions_completed", 0)) for r in controllers.values()), default=0)
-    cycles = [int(r.get("start_cycle", 0)) for r in controllers.values() if "start_cycle" in r]
-    end_cycles = [int(r.get("end_cycle", 0)) for r in controllers.values() if "end_cycle" in r]
-    delta_cycle = (max(end_cycles) - min(cycles)) if (cycles and end_cycles) else 0
+    controllers: dict[str, dict[str, Any]] = {}
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        cid = _non_empty_str(record.get("controller_id"))
+        if cid:
+            controllers[cid] = record
+
+    non_first_party = [
+        r for r in controllers.values() if _operator_tier(r) in NON_FIRST_PARTY_TIERS
+    ]
+    non_first_party_styles = sorted(
+        {
+            style
+            for r in non_first_party
+            if (style := _integration_style(r)) in NON_FIRST_PARTY_STYLES
+        }
+    )
+    tier3_operator_keys = {
+        _non_empty_str(r.get("operator_id")) or cid
+        for cid, r in controllers.items()
+        if _operator_tier(r) == "tier-3"
+    }
+    action_counts = [_actions_completed(r) for r in controllers.values()]
+    total_actions = sum(action_counts)
+    min_actions = min(action_counts, default=0)
+    cycles = [int(r["start_cycle"]) for r in controllers.values() if r.get("start_cycle") is not None]
+    end_cycles = [int(r["end_cycle"]) for r in controllers.values() if r.get("end_cycle") is not None]
+    delta_cycle = (
+        (max(end_cycles) - min(cycles))
+        if (cycles and end_cycles and max(end_cycles) >= min(cycles))
+        else 0
+    )
     regressions = sum(int(r.get("protocol_regressions", 0)) for r in controllers.values())
 
     return {
@@ -27,10 +82,10 @@ def aggregate_cohort(records: list[dict[str, Any]], worker_version_id: str, worl
         "recorded_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "world_id": world_id,
         "worker_version_id": worker_version_id,
-        "controller_count": len(controllers),
-        "non_first_party_count": len(non_first_party),
-        "tier3_operator_count": tier3_count,
-        "integration_styles": styles,
+        "total_controllers": len(controllers),
+        "non_first_party_controllers": len(non_first_party),
+        "non_first_party_styles": non_first_party_styles,
+        "tier3_operators": len(tier3_operator_keys),
         "delta_cycle": delta_cycle,
         "min_actions_per_player": min_actions,
         "total_actions": total_actions,

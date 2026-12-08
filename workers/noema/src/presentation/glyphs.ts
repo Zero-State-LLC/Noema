@@ -236,8 +236,7 @@ export function glyphForCommandVerb(command?: string): GlyphId {
   return "event";
 }
 
-export function glyphForEntity(entity_type?: string, labelText?: string, condition?: number): GlyphId {
-  void labelText;
+export function glyphForEntity(entity_type?: string, condition?: number): GlyphId {
   const t = String(entity_type || "").toUpperCase();
   if (t === "ARTIFACT") return "unknown";
   if (t === "INSTITUTION" || t === "ORG") return "org";

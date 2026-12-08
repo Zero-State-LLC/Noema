@@ -25,7 +25,10 @@ import { idleFollowOffset, arrivalPose, authoredStation, boardingSpot, gateWaypo
  * wall trace plaques, hero-table.jpg-inspired automaton rigs, verb VFX, resident speech bubbles,
  * and smooth close-up Agent-Follow camera.
  */
-import { automatonFrame, ironwork, overviewRoleKind } from "./watch-stage-ironwork";
+import {
+  appearanceAccentHex, appearanceSignature, appearanceTrimHex,
+  automatonFrame, automatonHeadParts, ironwork, resolveAppearance, stanceMotion,
+} from "./watch-stage-ironwork";
 import {
   ACESFilmicToneMapping,
   AdditiveBlending,
@@ -3097,26 +3100,13 @@ function mount(frame, opts) {
     }
   }
 
-  /**
-   * Expressive hero-table.jpg-inspired miniature automaton rigs (6 role-matched archetypes).
-   *   0: Hooded Archivist (tapered cloak + deep cowl + twin glowing eyes + floating ledger tablet)
-   *   1: CRT-Headed Operator (layered industrial coat + glowing CRT monitor head + shoulder lamp)
-   *   2: Lantern Custodian (armored tunic + visored helm + warm glowing lantern staff)
-   *   3: Relay Surveyor (sleek recon chassis + domed optical head + dual antenna fins)
-   *   4: Civic Envoy / Founder-Speaker (ceremonial brass mantle + radiant crest halo + charter scroll)
-   *   5: Quartermaster Factor (strapped cargo harness + brass balance-lantern + rugged visored helm)
-   */
-  function roleArchetype(kind) {
-    // The civic profile covers founder and speaker handles in both views.
-    return { archivist: 0, operator: 1, custodian: 2, surveyor: 3, civic: 4, quartermaster: 5 }[kind];
-  }
-
-  function buildAutomatonRig(handle, isFollowed) {
-    const accent = agentAccent(handle);
-    const kind = overviewRoleKind(handle);
-    const arch = roleArchetype(kind);
+  /** Modular procedural automaton rig parameterized by RFC-0150 appearance/1. */
+  function buildAutomatonRig(handle, isFollowed, appearance = null) {
+    const genome = resolveAppearance(appearance, handle);
+    const accent = handle ? appearanceAccentHex(genome) : agentAccent(handle);
+    const trimHex = appearanceTrimHex(genome);
     const root = new Group();
-    const cloakColor = new Color(0x1e2834).lerp(new Color(accent), 0.36);
+    const cloakColor = new Color(0x1e2834).lerp(new Color(accent), 0.34);
 
     const pick = (m) => { if (handle) m.userData.agentHandle = handle; return m; };
 
@@ -3136,8 +3126,8 @@ function mount(frame, opts) {
     groundRing.raycast = () => {};
     root.add(groundRing);
 
-    // Anchor the shared boot and shoulder assembly independently of torso motion.
-    const frame = pick(ironwork(shared.unitBox, automatonFrame(kind, true), true));
+    // Anchor the shared boot, mantle, and sigil assembly independently of torso motion.
+    const frame = pick(ironwork(shared.unitBox, automatonFrame(genome, true), true));
     frame.scale.setScalar(1.68);
     frame.castShadow = true;
     root.add(frame);
@@ -3153,8 +3143,8 @@ function mount(frame, opts) {
       roughness: 0.4,
       metalness: 0.4,
     }), accent, isFollowed ? 0.48 : 0.32, 2.6);
-    const trimMat = new MeshStandardMaterial({ color: 0x4b5f74, roughness: 0.38, metalness: 0.66 });
-    const brassMat = new MeshStandardMaterial({ color: 0xb69058, roughness: 0.34, metalness: 0.74 });
+    const trimMat = new MeshStandardMaterial({ color: trimHex, roughness: 0.38, metalness: 0.66 });
+    const brassMat = new MeshStandardMaterial({ color: trimHex, roughness: 0.34, metalness: 0.74 });
     const glowMat = new MeshStandardMaterial({
       color: 0xf4fbff,
       emissive: accent,
@@ -3162,228 +3152,29 @@ function mount(frame, opts) {
       roughness: 0.14,
       metalness: 0.25,
     });
-    const darkVisor = new MeshStandardMaterial({ color: 0x0b1118, roughness: 0.22, metalness: 0.75 });
+
+    const core = pick(new Mesh(shared.cylTaper, cloakMat));
+    core.scale.set(0.54, 0.41, 0.5);
+    core.position.y = 0.61;
+    core.castShadow = true;
+    core.receiveShadow = true;
+    bodyGroup.add(core);
+
+    const collar = new Mesh(shared.torus, glowMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.scale.setScalar(0.28);
+    collar.position.y = 0.84;
+    bodyGroup.add(collar);
 
     const headGroup = new Group();
-    let floatProp = null;
+    headGroup.position.y = 1.04;
+    const headMesh = pick(ironwork(shared.unitBox, automatonHeadParts(genome), true));
+    headMesh.scale.setScalar(1.68);
+    headMesh.castShadow = true;
+    headGroup.add(headMesh);
+    bodyGroup.add(headGroup);
 
-    if (arch === 0) {
-      // Archetype 0: Hooded Archivist
-      const robe = pick(new Mesh(shared.cylTaper, cloakMat));
-      robe.scale.set(0.57, 0.43, 0.55);
-      robe.position.y = 0.61;
-      robe.castShadow = true;
-      robe.receiveShadow = true;
-      bodyGroup.add(robe);
-
-      const shawl = pick(makeCyl(0.32, 0.42, 0.24, trimMat, true, true));
-      shawl.position.y = 0.82;
-      bodyGroup.add(shawl);
-
-      headGroup.position.y = 1.06;
-      const cowl = pick(new Mesh(shared.cone, cloakMat));
-      cowl.scale.set(0.56, 0.52, 0.58);
-      cowl.position.set(0, 0.14, -0.02);
-      cowl.castShadow = true;
-      headGroup.add(cowl);
-      const faceShadow = pick(makeBox(0.24, 0.22, 0.2, darkVisor, false));
-      faceShadow.position.set(0, 0.04, 0.08);
-      headGroup.add(faceShadow);
-      for (const ex of [-0.06, 0.06]) {
-        const eye = new Mesh(shared.sphere, glowMat);
-        eye.scale.setScalar(0.055);
-        eye.position.set(ex, 0.05, 0.19);
-        headGroup.add(eye);
-      }
-      bodyGroup.add(headGroup);
-
-      // Floating holographic ledger tablet
-      floatProp = new Group();
-      floatProp.position.set(0.38, 0.82, 0.26);
-      floatProp.userData.baseY = 0.82;
-      const tab = makeBox(0.28, 0.34, 0.04, glowMat, false);
-      tab.rotation.set(-0.22, -0.35, 0.08);
-      floatProp.add(tab);
-      bodyGroup.add(floatProp);
-    } else if (arch === 1) {
-      // Archetype 1: CRT-Headed Operator (direct hero-table.jpg homage!)
-      const coat = pick(makeBox(0.41, 0.36, 0.31, cloakMat, true));
-      coat.position.y = 0.61;
-      bodyGroup.add(coat);
-      const pack = pick(makeBox(0.38, 0.48, 0.22, trimMat, true));
-      pack.position.set(0, 0.56, -0.26);
-      bodyGroup.add(pack);
-      // Warm amber shoulder work-lamp
-      const lamp = new Mesh(shared.sphere, new MeshStandardMaterial({
-        color: 0xffe4a0, emissive: 0xffa82e, emissiveIntensity: 1.9, roughness: 0.18,
-      }));
-      lamp.scale.setScalar(0.14);
-      lamp.position.set(0.32, 0.88, 0.08);
-      bodyGroup.add(lamp);
-
-      // Boxy CRT monitor head with glowing screen face
-      headGroup.position.y = 1.06;
-      const casing = pick(makeBox(0.48, 0.4, 0.42, trimMat, true));
-      casing.position.y = 0.04;
-      headGroup.add(casing);
-      const bezel = pick(makeBox(0.4, 0.31, 0.06, darkVisor, false));
-      bezel.position.set(0, 0.04, 0.2);
-      headGroup.add(bezel);
-      const screen = pick(makeBox(0.34, 0.24, 0.04, glowMat, false));
-      screen.position.set(0, 0.04, 0.22);
-      headGroup.add(screen);
-      for (const ex of [-0.075, 0.075]) {
-        const mark = makeBox(0.045, 0.065, 0.02, darkVisor, false);
-        mark.position.set(ex, 0.06, 0.242);
-        headGroup.add(mark);
-      }
-      const ant = makeCyl(0.018, 0.025, 0.28, brassMat, false, false);
-      ant.position.set(-0.18, 0.34, -0.04);
-      ant.rotation.z = 0.18;
-      headGroup.add(ant);
-      bodyGroup.add(headGroup);
-    } else if (arch === 2) {
-      // Archetype 2: Lantern Custodian
-      const tunic = pick(new Mesh(shared.cylTaper, cloakMat));
-      tunic.scale.set(0.54, 0.39, 0.48);
-      tunic.position.y = 0.61;
-      tunic.castShadow = true;
-      bodyGroup.add(tunic);
-      for (const sx of [-0.34, 0.34]) {
-        const paul = pick(makeBox(0.18, 0.16, 0.28, brassMat, true));
-        paul.position.set(sx, 0.8, 0);
-        bodyGroup.add(paul);
-      }
-      headGroup.position.y = 1.06;
-      const helm = pick(makeCyl(0.21, 0.23, 0.36, trimMat, false, true));
-      helm.position.y = 0.04;
-      headGroup.add(helm);
-      const visor = pick(makeBox(0.32, 0.09, 0.14, glowMat, false));
-      visor.position.set(0, 0.06, 0.16);
-      headGroup.add(visor);
-      bodyGroup.add(headGroup);
-
-      // Tall brass custodian lantern staff
-      floatProp = new Group();
-      floatProp.position.set(0.44, 0, 0.16);
-      floatProp.userData.baseY = 0;
-      const staff = makeCyl(0.032, 0.036, 1.56, brassMat, false, true);
-      staff.position.y = 0.78;
-      floatProp.add(staff);
-      const lantern = new Mesh(shared.oct, new MeshStandardMaterial({
-        color: 0xffe49c, emissive: 0xffa62e, emissiveIntensity: 2.0, roughness: 0.15,
-      }));
-      lantern.scale.set(0.18, 0.26, 0.18);
-      lantern.position.set(0, 1.52, 0.08);
-      floatProp.add(lantern);
-      bodyGroup.add(floatProp);
-    } else if (arch === 3) {
-      // Archetype 3: Relay Surveyor
-      const chassis = pick(new Mesh(shared.cylTaper, cloakMat));
-      chassis.scale.set(0.51, 0.39, 0.48);
-      chassis.position.y = 0.61;
-      chassis.castShadow = true;
-      bodyGroup.add(chassis);
-      const core = new Mesh(shared.oct, glowMat);
-      core.scale.set(0.16, 0.22, 0.12);
-      core.position.set(0, 0.62, 0.24);
-      bodyGroup.add(core);
-      const pack = makeBox(0.34, 0.44, 0.22, trimMat, true);
-      pack.position.set(0, 0.58, -0.24);
-      bodyGroup.add(pack);
-
-      headGroup.position.y = 1.04;
-      const dome = pick(new Mesh(shared.sphere, trimMat));
-      dome.scale.set(0.4, 0.38, 0.42);
-      dome.position.y = 0.05;
-      dome.castShadow = true;
-      headGroup.add(dome);
-      const lens = new Mesh(shared.sphere, glowMat);
-      lens.scale.set(0.16, 0.14, 0.12);
-      lens.position.set(0, 0.05, 0.18);
-      headGroup.add(lens);
-      // Dual swept sensor antenna fins
-      for (const sx of [-0.18, 0.18]) {
-        const fin = makeBox(0.04, 0.34, 0.12, brassMat, false);
-        fin.position.set(sx, 0.24, -0.1);
-        fin.rotation.set(-0.42, 0, sx < 0 ? 0.24 : -0.24);
-        headGroup.add(fin);
-      }
-      bodyGroup.add(headGroup);
-    } else if (arch === 4) {
-      // Archetype 4: Civic Envoy (Founder / Speaker) — ceremonial brass mantle + radiant crest + charter scroll
-      const robe = pick(new Mesh(shared.cylTaper, cloakMat));
-      robe.scale.set(0.59, 0.44, 0.54);
-      robe.position.y = 0.61;
-      robe.castShadow = true;
-      bodyGroup.add(robe);
-      const mantle = pick(new Mesh(shared.torus, brassMat));
-      mantle.rotation.x = Math.PI / 2;
-      mantle.scale.setScalar(0.36);
-      mantle.position.y = 0.86;
-      bodyGroup.add(mantle);
-      const sash = makeBox(0.14, 0.62, 0.04, brassMat, false);
-      sash.position.set(0, 0.48, 0.29);
-      bodyGroup.add(sash);
-
-      headGroup.position.y = 1.08;
-      const helm = pick(new Mesh(shared.sphere, trimMat));
-      helm.scale.set(0.38, 0.42, 0.38);
-      helm.position.y = 0.05;
-      helm.castShadow = true;
-      headGroup.add(helm);
-      const brow = makeBox(0.3, 0.08, 0.12, glowMat, false);
-      brow.position.set(0, 0.08, 0.16);
-      headGroup.add(brow);
-      const crest = new Mesh(shared.torusThin, brassMat);
-      crest.scale.setScalar(0.3);
-      crest.position.set(0, 0.14, -0.06);
-      headGroup.add(crest);
-      bodyGroup.add(headGroup);
-
-      // Orbiting luminous charter scroll
-      floatProp = new Group();
-      floatProp.position.set(-0.4, 0.84, 0.22);
-      floatProp.userData.baseY = 0.84;
-      const scroll = makeCyl(0.055, 0.055, 0.36, glowMat, false, false);
-      scroll.rotation.z = 0.38;
-      floatProp.add(scroll);
-      bodyGroup.add(floatProp);
-    } else {
-      // Archetype 5: Quartermaster Factor — strapped cargo rig + warm headlamp + supply canister pack
-      const coat = pick(makeBox(0.42, 0.38, 0.32, cloakMat, true));
-      coat.position.y = 0.61;
-      bodyGroup.add(coat);
-      const cargoPack = pick(makeBox(0.46, 0.56, 0.28, brassMat, true));
-      cargoPack.position.set(0, 0.58, -0.32);
-      bodyGroup.add(cargoPack);
-      const cell = makeCyl(0.06, 0.06, 0.32, glowMat, false, false);
-      cell.position.set(0.18, 0.86, -0.32);
-      bodyGroup.add(cell);
-
-      headGroup.position.y = 1.06;
-      const hood = pick(makeCyl(0.24, 0.28, 0.36, trimMat, true, true));
-      hood.position.y = 0.04;
-      headGroup.add(hood);
-      const goggle = pick(makeBox(0.34, 0.12, 0.14, glowMat, false));
-      goggle.position.set(0, 0.05, 0.16);
-      headGroup.add(goggle);
-      bodyGroup.add(headGroup);
-
-      // Hanging trade balance-lantern
-      floatProp = new Group();
-      floatProp.position.set(0.42, 0.72, 0.2);
-      floatProp.userData.baseY = 0.72;
-      const bar = makeBox(0.26, 0.035, 0.035, brassMat, false);
-      floatProp.add(bar);
-      const orb = new Mesh(shared.oct, new MeshStandardMaterial({
-        color: 0xe6ff99, emissive: 0xc6ff3d, emissiveIntensity: 1.65, roughness: 0.16,
-      }));
-      orb.scale.setScalar(0.13);
-      orb.position.set(0.11, -0.14, 0);
-      floatProp.add(orb);
-      bodyGroup.add(floatProp);
-    }
+    const floatProp = null;
 
     // Articulated right gesture/tool arm pivot (animates during walking & active verbs)
     const armGroup = new Group();
@@ -3426,7 +3217,13 @@ function mount(frame, opts) {
     equipGroup.add(toolProp, weaponProp, rigProp);
     bodyGroup.add(equipGroup);
 
-    return { root, bodyGroup, mechanicalFrame: frame, headGroup, armGroup, floatProp, ringMat, groundRing, accent, equipProps: { tool: toolProp, weapon: weaponProp, rig: rigProp } };
+    return {
+      root, bodyGroup, mechanicalFrame: frame, headGroup, armGroup, floatProp,
+      ringMat, groundRing, accent,
+      stance: genome.stance_band,
+      appearanceSig: appearanceSignature(genome),
+      equipProps: { tool: toolProp, weapon: weaponProp, rig: rigProp },
+    };
   }
 
   /** Build diegetic verb VFX for an acting agent (beams, weld sparks, charter sigils, scanner cones, speech arcs). */
@@ -3746,8 +3543,18 @@ function mount(frame, opts) {
       const lookZ = atGauge ? tz - 1 : targetEnt ? targetEnt.z : -1.6;
       const isFollowed = !!followHandle && followHandle === handle;
       const eqCats = Array.isArray(info.equipped_categories) ? info.equipped_categories : [];
+      const liveAppearance = residentId ? null : (info.appearance || null);
+      const nextAppSig = appearanceSignature(resolveAppearance(liveAppearance, handle));
+      let preservedPose = null;
+      if (st && !residentId && st.rig?.appearanceSig !== nextAppSig) {
+        preservedPose = { x: st.x, z: st.z, yaw: st.yaw };
+        disposeGroup(st.root);
+        dynamicGroup.remove(st.root);
+        agentStates.delete(handle);
+        st = undefined;
+      }
       if (!st) {
-        const rig = buildAutomatonRig(handle, isFollowed);
+        const rig = buildAutomatonRig(handle, isFollowed, liveAppearance);
         if (haloTexture) {
           const contact = new Mesh(shared.plane, new MeshBasicMaterial({
             map: haloTexture, color: 0x100d09, transparent: true, opacity: 0.86, depthWrite: false,
@@ -3763,7 +3570,7 @@ function mount(frame, opts) {
           rig.equipProps.weapon.visible = eqCats.includes("weapon");
           rig.equipProps.rig.visible = eqCats.includes("rig");
         }
-        const [sx, sz] = arrivalPose(tx, tz, animateArrivals, arrivalRank++);
+        const [sx, sz] = preservedPose ? [preservedPose.x, preservedPose.z] : arrivalPose(tx, tz, animateArrivals, arrivalRank++);
         rig.root.position.set(sx, gateHeight(roomId, sx, sz), sz);
         dynamicGroup.add(rig.root);
 
@@ -3798,7 +3605,7 @@ function mount(frame, opts) {
           z: sz,
           tx,
           tz,
-          yaw: Math.atan2(lookX - sx, lookZ - sz),
+          yaw: preservedPose ? preservedPose.yaw : Math.atan2(lookX - sx, lookZ - sz),
           tyaw: Math.atan2(lookX - tx, lookZ - tz),
           accent: rig.accent,
           labelEl: lbl,
@@ -4561,21 +4368,24 @@ function mount(frame, opts) {
             }
           }
         }
-        // Stride bob + subtle forward lean & lateral roll when walking; gentle breathing + working sway when idle
+        // Stride bob + subtle forward lean & lateral roll when walking; stance_band motion when idle
+        const sm = stanceMotion(st.rig.stance, reduce);
         st.rig.bodyGroup.position.y = 0.09 + (walking
           ? Math.abs(Math.sin(sec * 9.5 + st.phase)) * 0.035
-          : Math.sin(sec * 2.1 + st.phase) * 0.024);
+          : Math.sin(sec * sm.freq * 2.2 + st.phase) * (sm.bob * 2.5));
         st.rig.bodyGroup.rotation.x = walking
           ? 0.09
           : (st.effAct ? Math.sin(sec * 3.8 + st.phase) * 0.04 : 0);
         st.rig.bodyGroup.rotation.z = walking ? Math.sin(sec * 9.5 + st.phase) * 0.055 : 0;
         if (st.rig.headGroup) {
-          st.rig.headGroup.rotation.y = walking ? 0 : Math.sin(sec * 1.15 + st.phase) * 0.14;
+          st.rig.headGroup.rotation.y = walking ? 0 : Math.sin(sec * sm.freq * 1.2 + st.phase) * (sm.scan * 0.45);
         }
         if (st.rig.armGroup) {
           st.rig.armGroup.rotation.x = walking
             ? Math.sin(sec * 9.5 + st.phase) * 0.42
-            : (st.effAct ? -0.45 + Math.sin(sec * 5.2 + st.phase) * 0.24 : Math.sin(sec * 1.6 + st.phase) * 0.08);
+            : (st.effAct
+              ? -0.45 + Math.sin(sec * 5.2 + st.phase) * 0.24
+              : (reduce ? 0 : Math.sin(sec * 1.6 + st.phase) * 0.08));
         }
         if (st.rig.floatProp && st.rig.floatProp.userData.baseY !== undefined) {
           st.rig.floatProp.position.y = st.rig.floatProp.userData.baseY

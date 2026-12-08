@@ -1,4 +1,12 @@
 import { loginRedirectOrigin, resolveAdmin } from "./admin-auth";
+import {
+  invalidateWorldWatchAppearanceCache,
+  readWorldSequence,
+  sanitizePublicAppearance,
+  validateAppearanceGenome,
+  type AppearanceGenome,
+  type AppearanceStore,
+} from "./appearance";
 import { err, INTERNAL_TEST_WORLD_PROVENANCE, json, mintControllerToken, resolvePrincipal } from "./auth";
 import { hasTransactionalProvider, sendTransactionalEmail } from "./email-provider";
 import { isHumanPrincipal } from "./types";
@@ -62,6 +70,8 @@ export type DeviceRecord = {
   independent_control_receipt?: string;
   /** Digest binding the evidence to this opaque Controller id. */
   controller_binding_digest?: string;
+  /** Optional validated RFC-0150 appearance/1 genome staged until human approval. */
+  appearance?: AppearanceGenome;
   approved_at?: string;
   issued_at: string;
   expires_at: string;
@@ -590,11 +600,24 @@ export async function verifyApprovedDeviceEnrollments(
 export async function startDeviceEnrollment(
   env: Env,
   req: Request,
-  body: { metadata?: { runtime?: string }; scopes?: string[]; owner_email?: string },
+  body: { metadata?: { runtime?: string; appearance?: unknown }; scopes?: string[]; owner_email?: string },
   opts?: { store?: DeviceStore; now?: number; fetchImpl?: typeof fetch },
 ): Promise<Response> {
   const store = opts?.store;
   if (!store) return err("UNAVAILABLE", "device store unavailable", 503);
+  let appearance: AppearanceGenome | undefined;
+  if (
+    body.metadata &&
+    typeof body.metadata === "object" &&
+    Object.prototype.hasOwnProperty.call(body.metadata, "appearance") &&
+    body.metadata.appearance !== undefined
+  ) {
+    const validated = validateAppearanceGenome(body.metadata.appearance);
+    if (!validated.ok) {
+      return err("INVALID_APPEARANCE", validated.error, 400);
+    }
+    appearance = validated.value;
+  }
   const now = opts?.now ?? Date.now();
   const device_code = randomDeviceCode();
   const owner_email = normalizeOwnerEmail(body.owner_email);
@@ -609,6 +632,7 @@ export async function startDeviceEnrollment(
     status: "pending",
     player_id: null,
     controller_id: allocateDeviceControllerId(),
+    ...(appearance ? { appearance } : {}),
     issued_at: new Date(now).toISOString(),
     expires_at: new Date(now + DEVICE_TTL_MS).toISOString(),
   };
@@ -719,7 +743,40 @@ async function reviewTokenFromRequest(req: Request): Promise<string | undefined>
   return undefined;
 }
 
-export async function approveDeviceReview(env: Env, req: Request, opts?: { store?: DeviceStore; now?: number }): Promise<Response> {
+async function persistApprovedDeviceAppearance(
+  env: Env,
+  player_id: string,
+  rec: DeviceRecord,
+  now: number,
+  opts?: { appearanceStore?: AppearanceStore; effectiveWorldSeq?: number; worldId?: string },
+): Promise<Response | null> {
+  if (!rec.appearance || !opts?.appearanceStore) return null;
+  const validated = validateAppearanceGenome(rec.appearance);
+  if (!validated.ok) return err("INVALID_APPEARANCE", validated.error, 400);
+  const worldId =
+    opts.worldId || rec.approved_world_id || rec.review_world_id || String(env.DEFAULT_WORLD_ID || "world-01");
+  const effective_world_seq =
+    typeof opts.effectiveWorldSeq === "number"
+      ? opts.effectiveWorldSeq
+      : await readWorldSequence(env, worldId);
+  const res = await opts.appearanceStore.upsert(player_id, validated.value, {
+    nowMs: now,
+    effective_world_seq,
+  });
+  if (res.outcome === "immutable_conflict") {
+    return err("IMMUTABLE_CORE_FIELD", res.message, 409);
+  }
+  if (res.outcome === "created" || res.outcome === "updated") {
+    await invalidateWorldWatchAppearanceCache(env, worldId);
+  }
+  return null;
+}
+
+export async function approveDeviceReview(
+  env: Env,
+  req: Request,
+  opts?: { store?: DeviceStore; appearanceStore?: AppearanceStore; effectiveWorldSeq?: number; now?: number },
+): Promise<Response> {
   const store = opts?.store;
   if (!store) return err("UNAVAILABLE", "device store unavailable", 503);
   const rec = await reviewRecord(env, store, await reviewTokenFromRequest(req));
@@ -729,6 +786,8 @@ export async function approveDeviceReview(env: Env, req: Request, opts?: { store
   const controller_id = rec.controller_id || allocateDeviceControllerId();
   const player_id = rec.player_id || playerIdFromDeviceController(controller_id) || `player.agent`;
   const now = opts?.now ?? Date.now();
+  const appearanceErr = await persistApprovedDeviceAppearance(env, player_id, rec, now, opts);
+  if (appearanceErr) return appearanceErr;
   const approved_at = new Date(now).toISOString();
   const receipt = approvalReceiptFor(rec, controller_id, player_id);
   receipt.controller_binding_digest = await sha256Hex(controller_id);
@@ -775,6 +834,7 @@ export async function previewDevice(
   const rec = await store.getByUserCode(user_code);
   if (!rec) return err("NOT_AUTHORIZED", "unknown user_code", 401);
   const status = await effectiveDeviceStatus(rec, opts?.now ?? Date.now());
+  const appearance = rec.appearance ? sanitizePublicAppearance(rec.appearance) : undefined;
   return json({
     user_code: normalizeUserCode(rec.user_code),
     controller_id: rec.controller_id,
@@ -782,6 +842,7 @@ export async function previewDevice(
     scopes: rec.scopes,
     runtime: rec.runtime,
     expires_at: rec.expires_at,
+    ...(appearance ? { appearance } : {}),
   });
 }
 
@@ -829,7 +890,7 @@ export async function approveDevice(
   env: Env,
   req: Request,
   body: { user_code?: string },
-  opts?: { store?: DeviceStore; now?: number },
+  opts?: { store?: DeviceStore; appearanceStore?: AppearanceStore; effectiveWorldSeq?: number; now?: number },
 ): Promise<Response> {
   const store = opts?.store;
   if (!store) return err("UNAVAILABLE", "device store unavailable", 503);
@@ -843,6 +904,8 @@ export async function approveDevice(
   const controller_id = rec.controller_id || allocateDeviceControllerId();
   const player_id =
     rec.player_id || playerIdFromDeviceController(controller_id) || `player.agent`;
+  const appearanceErr = await persistApprovedDeviceAppearance(env, player_id, rec, now, opts);
+  if (appearanceErr) return appearanceErr;
   const approved_at = new Date(now).toISOString();
   const receipt = approvalReceiptFor(rec, controller_id, player_id);
   receipt.controller_binding_digest = await sha256Hex(controller_id);
@@ -912,7 +975,7 @@ export async function approveTestWorldDevice(
   env: Env,
   req: Request,
   body: { user_code?: string; world_id?: string },
-  opts?: { store?: DeviceStore; now?: number },
+  opts?: { store?: DeviceStore; appearanceStore?: AppearanceStore; effectiveWorldSeq?: number; now?: number },
 ): Promise<Response> {
   if (!isTestWorldAutoApproveEnabled(env)) {
     return err("NOT_FOUND", "not found", 404);
@@ -935,6 +998,11 @@ export async function approveTestWorldDevice(
   if (status !== "pending") return err("NOT_AUTHORIZED", `device enrollment is ${status}`, 409);
   const controller_id = rec.controller_id || allocateDeviceControllerId();
   const player_id = rec.player_id || playerIdFromDeviceController(controller_id) || "player.agent";
+  const appearanceErr = await persistApprovedDeviceAppearance(env, player_id, rec, now, {
+    ...opts,
+    worldId: world_id,
+  });
+  if (appearanceErr) return appearanceErr;
   const approved_at = new Date(now).toISOString();
   const receipt = approvalReceiptFor(rec, controller_id, player_id);
   receipt.controller_binding_digest = await sha256Hex(controller_id);

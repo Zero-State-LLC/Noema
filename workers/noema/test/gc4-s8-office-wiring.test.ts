@@ -406,6 +406,7 @@ describe("structured publication and stable observation wire", () => {
     );
 
     expect(execRes.ok).toBe(true);
+    expect(execRes.settled).toBe(true);
     expect(execRes.request_id).toBe("r.1040.roundtrip");
     expect(w.organizations["org.compact"].governance_rule?.published).toBe(true);
     expect(w.organizations["org.compact"].governance_rule?.published_by).toBe(A.player_id);
@@ -428,5 +429,61 @@ describe("structured publication and stable observation wire", () => {
     expect(execRes.events?.some((e) => e.event_type === "ENTITY_UPDATE")).toBe(true);
     expect(w.unsettled).toHaveLength(0);
     expect(w.seen_idempotency[`${A.player_id}::idem.1040.roundtrip`]?.ok).toBe(true);
+  });
+
+  it("propagates settlement status on ORG_OFFICE_ACT governance decision, concurrence, and notice", async () => {
+    const w = fixture();
+    w.organizations["org.compact"].offices!["office.herald"] = {
+      office_id: "office.herald",
+      institution_id: "org.compact",
+      display_name: "Herald",
+      status: "OCCUPIED",
+      holder_player_id: "player.a",
+      authority_profile: "PUBLISH_NOTICE",
+      created_cycle: 1,
+      history: [],
+    };
+
+    const pub = await publish(w, {
+      ...goodRule,
+      decision: { offices: ["office.warden", "office.herald"], quorum: 2 },
+    });
+    expect(pub.ok).toBe(true);
+    expect(pub.settled).toBe(true);
+
+    const concurred = await decide(w, { concur: true });
+    expect(concurred.ok).toBe(true);
+    expect(concurred.settled).toBe(true);
+
+    const decided = await decide(w, { concurring: 2 });
+    expect(decided.ok).toBe(true);
+    expect(decided.settled).toBe(true);
+
+    const notice = await run(w, A, "ORG_OFFICE_ACT", {
+      org_id: "org.compact",
+      office_id: "office.herald",
+      notice: "Relay maintenance scheduled.",
+    });
+    expect(notice.ok).toBe(true);
+    expect(notice.settled).toBe(true);
+
+    const unsettledNotice = await applyWorldCommand(
+      w,
+      A,
+      {
+        request_id: "r.notice.unsettled",
+        idempotency_key: "i.notice.unsettled",
+        command: "ORG_OFFICE_ACT",
+        arguments: {
+          org_id: "org.compact",
+          office_id: "office.herald",
+          notice: "Unsettled notice.",
+        },
+      },
+      async () => false,
+    );
+    expect(unsettledNotice.ok).toBe(true);
+    expect(unsettledNotice.settled).toBe(false);
+    expect(w.unsettled.length).toBeGreaterThan(0);
   });
 });

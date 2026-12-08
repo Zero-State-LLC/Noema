@@ -4,6 +4,7 @@
  */
 
 import { isResidentAgent, isWatchResidentId, type WatchResidentBinding, type WatchResidentId } from "./watch-resident";
+import { sanitizePublicAppearance, type AppearanceGenome } from "./appearance";
 import { isHiddenRoom } from "./construction";
 import { hasSecretOrEmail, leakCheckViews } from "./leak-patterns";
 import { ensureCulture, siteMarks, traditionStatus, type CultureState, type TraditionStatus } from "./culture";
@@ -161,6 +162,7 @@ export type WatchPlayerIn = PresencePlayer & {
   practice?: PracticeState;
   focus?: FocusState;
   watch_resident?: WatchResidentBinding;
+  appearance?: AppearanceGenome;
 };
 
 export type HeldHeadline = Pick<WatchEvent, "sequence" | "tier" | "projection_id" | "line"> &
@@ -2090,7 +2092,7 @@ export function buildWatchLive(input: {
       return {
         label: e.label,
         entity_type: e.entity_type,
-        glyph: glyphForEntity(e.entity_type, e.label),
+        glyph: glyphForEntity(e.entity_type),
         ...(condBand ? { condition_band: condBand } : {}),
         ...(e.in_progress === true ? { in_progress: true as const } : {}),
         ...(e.unclaimed === true ? { unclaimed: true as const } : {}),
@@ -2380,6 +2382,10 @@ export function buildWatchLive(input: {
     const publicTitle = rawTitle ? sanitizePublicSpeech(rawTitle)?.slice(0, 120) : undefined;
     const rawFocus = liveIds.has(p.player_id) ? publicFocusLine(label, p.focus, p.practice, input.cycle, p.player_id) : undefined;
     const publicFocus = rawFocus ? sanitizePublicSpeech(rawFocus)?.slice(0, 120) : undefined;
+    const appearance =
+      !residentId && p.actor_kind !== "system" && p.appearance
+        ? sanitizePublicAppearance(p.appearance)
+        : undefined;
     return [
       {
         label,
@@ -2390,6 +2396,7 @@ export function buildWatchLive(input: {
         active: true,
         public_activity: isPublic,
         ...(residentId ? { resident_id: residentId } : {}),
+        ...(appearance ? { appearance } : {}),
         ...(lastVerb ? { last_verb: lastVerb } : {}),
         ...(lastTargetLabel ? { last_target_label: lastTargetLabel } : {}),
         ...(equippedCats.length ? { equipped_categories: equippedCats } : {}),

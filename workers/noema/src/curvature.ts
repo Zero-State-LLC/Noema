@@ -1,13 +1,11 @@
 /** Forman–Ricci on an undirected interaction graph. F(e) = 4 - deg(u) - deg(v).
  *  More negative mean curvature → higher cascading_risk. Same formula as economic_health.py. */
 
+import { clamp01 } from "./guards";
+
 export type InteractionEdge = { from: string; to: string; grounding?: string };
 
 const GROUNDED = new Set(["observed", "genesis", "inferred-from-stock"]);
-
-function clamp01(x: number): number {
-  return Math.max(0, Math.min(1, x));
-}
 
 export function formanCascadingRisk(edges: InteractionEdge[]): number {
   const raw = edges.filter((e) => e.from && e.to && e.from !== e.to);

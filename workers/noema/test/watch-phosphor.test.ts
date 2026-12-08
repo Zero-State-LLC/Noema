@@ -44,10 +44,6 @@ import {
 const NOW = 1_700_000_000_000;
 const here = dirname(fileURLToPath(import.meta.url));
 
-function roomsIn(): Record<string, PhosphorRoom & { room_id: string; name: string; description: string; exits: never[]; entities: never[] }> {
-  return {};
-}
-
 function worldRooms() {
   return {
     "room.market": {
@@ -164,7 +160,6 @@ describe("slice 1 — deterministic public topology", () => {
     expect(ids).not.toContain("room.vault");
     expect(JSON.stringify(layout)).not.toMatch(/vault|Sealed|Ghost|Hidden cache/i);
     expect(layout.edges.every((e) => e.from !== "room.vault" && e.to !== "room.vault")).toBe(true);
-    void roomsIn;
   });
 
   it("is deterministic for an identical public snapshot", () => {
