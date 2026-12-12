@@ -1,9 +1,9 @@
-import { COSTS, canPay, debit, isOrgMember, type CanonicalAction } from "../actions";
-import { fourBeatFromResult, playTextFromObservation } from "../play-ui";
-import { heraldComputeDiscount } from "../practice";
-import { noteGroundedProtocol } from "../reputation";
-import { activeFocusTrackIds } from "../focus";
-import { occupiedOfficesFor } from "../offices";
+import { COSTS, canPay, debit, isOrgMember, type CanonicalAction } from "./actions";
+import { fourBeatFromResult, playTextFromObservation } from "./play-ui";
+import { heraldComputeDiscount } from "./practice";
+import { noteGroundedProtocol } from "./reputation";
+import { activeFocusTrackIds } from "./focus";
+import { occupiedOfficesFor } from "./offices";
 import {
   allocateClaimId,
   ensureRumor,
@@ -14,7 +14,7 @@ import {
   resolveRetell,
   type ClaimPayload,
   type ClaimRecord,
-} from "../rumor";
+} from "./rumor";
 import {
   DELAY_CYCLES,
   DELAYED_MESSAGE,
@@ -24,14 +24,14 @@ import {
   collectLiveRelays,
   longRangeBand,
   type PendingMessage,
-} from "../communication";
-import { isHiddenRoom } from "../construction";
-import { type CommandResult } from "../types";
-import { safePlateHandle } from "../play-traces";
-import { publicOccupantLabel } from "../watch-live";
-import { failedAction, fail, success } from "./results";
-import { type WorldRuntime } from "./runtime";
-import { type SettleEv, type PushEv, type CommandContext } from "./events";
+} from "./communication";
+import { isHiddenRoom } from "./construction";
+import { type CommandResult } from "./types";
+import { safePlateHandle } from "./play-traces";
+import { publicOccupantLabel } from "./watch-live";
+import { failedAction, fail, success } from "./world-actions/results";
+import { type WorldRuntime } from "./world-actions/runtime";
+import { type SettleEv, type PushEv, type CommandContext } from "./world-actions/events";
 
 export async function deliverDelayedMessages(
   w: WorldRuntime,

@@ -2,7 +2,7 @@
 
 **OBSERVED** The hosted entry point in [world-actions.ts](src/world-actions.ts) validates the envelope, looks up idempotent results and controls tempo admission before dispatch. The [action map](src/actions.ts) retains the affordance templates read by the Controller contract checker. Its [model](src/actions/model.ts) defines costs and types. [Structured commands](src/actions/structured.ts) and [developer text](src/actions/text.ts) share [parsing utilities](src/actions/parse.ts).
 
-**OBSERVED** Movement, observation and entry checks stay in the dispatcher. Once it has established the Player context, it sends MESSAGE, TRADE, COMMIT and BUILD to their [domain modules](src/world-actions/). COMMIT checks institutional and civic operations before [resource operations](src/world-actions/resources.ts). The resource handler still checks a carried item before looking for a room entity. [Cycle operations](src/world-actions/cycle.ts) run after the cycle advances.
+**OBSERVED** Movement, observation and entry checks stay in the dispatcher. Once it has established the Player context, it sends MESSAGE, TRADE, COMMIT and BUILD to their domain modules in [src](src/), named `world-action-*.ts` so the closed event catalog sees every emitter. COMMIT checks institutional and civic operations before [resource operations](src/world-action-resources.ts). The resource handler still checks a carried item before looking for a room entity. [Cycle operations](src/world-action-cycle.ts) run after the cycle advances.
 
 ## Event acknowledgement within one command
 

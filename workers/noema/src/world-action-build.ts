@@ -7,17 +7,17 @@ import {
   type Budgets,
   type CanonicalAction,
   type EntityRuntime,
-} from "../actions";
-import { applyPracticeCredits, ARTIFICER_TRACK } from "../practice";
-import { TRADE_PROFILE, ensureTreasury, resolveInstitutionGrant, resolveOfficeConflict } from "../offices";
-import { emptyStallState } from "../shops";
+} from "./actions";
+import { applyPracticeCredits, ARTIFICER_TRACK } from "./practice";
+import { TRADE_PROFILE, ensureTreasury, resolveInstitutionGrant, resolveOfficeConflict } from "./offices";
+import { emptyStallState } from "./shops";
 import {
   constructStorageCost,
   consumeGenericCargoLots,
   reconcileMaterialLots,
   spendLot,
   spendOrigin,
-} from "../lots";
+} from "./lots";
 import {
   applyItemWear,
   carriedItemBulk,
@@ -25,8 +25,8 @@ import {
   equippedOperationalItem,
   itemEntityUpdatePayload,
   occupiedCargoExcludingItems,
-} from "../items";
-import { canConsumeCargo, consumeCargo } from "../cargo";
+} from "./items";
+import { canConsumeCargo, consumeCargo } from "./cargo";
 import {
   CONSTRUCT_COSTS,
   DISMANTLE_COST,
@@ -51,9 +51,9 @@ import {
   scarFromDismantle,
   withWorkshopStorage,
   workshopStorageDiscount,
-} from "../construction";
-import { type CommandResult } from "../types";
-import { fail, success, unknownAction } from "./results";
+} from "./construction";
+import { type CommandResult } from "./types";
+import { fail, success, unknownAction } from "./world-actions/results";
 import {
   roomEntities,
   findEntity,
@@ -61,9 +61,9 @@ import {
   publicExitDest,
   hasPublicReverse,
   isConstructSteward,
-} from "./rooms";
-import { reservedCargoFor } from "./trade";
-import { type CommandContext } from "./events";
+} from "./world-actions/rooms";
+import { reservedCargoFor } from "./world-action-trade";
+import { type CommandContext } from "./world-actions/events";
 
 export async function applyBuild(
   ctx: CommandContext,

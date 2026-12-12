@@ -9,8 +9,8 @@ import {
   type CanonicalAction,
   type Organization,
   type PlayerRuntime,
-} from "../actions";
-import { archivistAttentionDiscount } from "../practice";
+} from "./actions";
+import { archivistAttentionDiscount } from "./practice";
 import {
   attestOntologyError,
   bumpImage,
@@ -18,14 +18,14 @@ import {
   noteGroundedProtocol,
   refreshSecondOrder,
   signalQuarantineMessage,
-} from "../reputation";
+} from "./reputation";
 import {
   pushEvidenceFragment,
   ratchetOnAttest,
   reconstructionFidelity,
   weakenScarsForReconstruction,
-} from "../deep-time";
-import { activeFocusTrackIds } from "../focus";
+} from "./deep-time";
+import { activeFocusTrackIds } from "./focus";
 import {
   allocateReconstructionId,
   epistemicFromEvidence,
@@ -34,14 +34,14 @@ import {
   parseVisibility,
   type ReconstructionEvidence,
   type ReconstructionRecord,
-} from "../reconstruction";
-import { equippedOperationalItem } from "../items";
-import { isHiddenRoom, readyClassInRoom, withAnnexAttention } from "../construction";
-import { type CommandResult, type PlayerPrincipal } from "../types";
-import { coevolveAfterAction, fail, success } from "./results";
-import { type WorldRuntime } from "./runtime";
-import { roomEntities, findEntity, findEntityAnywhere } from "./rooms";
-import { type SettleEv, type PushEv } from "./events";
+} from "./reconstruction";
+import { equippedOperationalItem } from "./items";
+import { isHiddenRoom, readyClassInRoom, withAnnexAttention } from "./construction";
+import { type CommandResult, type PlayerPrincipal } from "./types";
+import { coevolveAfterAction, fail, success } from "./world-actions/results";
+import { type WorldRuntime } from "./world-actions/runtime";
+import { roomEntities, findEntity, findEntityAnywhere } from "./world-actions/rooms";
+import { type SettleEv, type PushEv } from "./world-actions/events";
 
 function canPublishInstitutional(org: Organization | undefined, playerId: string): boolean {
   if (!org || org.status !== "ACTIVE") return false;

@@ -7,11 +7,11 @@ import {
   type CanonicalAction,
   type Organization,
   type PlayerRuntime,
-} from "../actions";
-import { deterministicId } from "../ids";
-import { heraldComputeDiscount, isTrackRecognized, BROKER_TRACK, ENGINEER_TRACK } from "../practice";
-import { inheritAtSuccession } from "../deep-time";
-import { activeFocusTrackIds } from "../focus";
+} from "./actions";
+import { deterministicId } from "./ids";
+import { heraldComputeDiscount, isTrackRecognized, BROKER_TRACK, ENGINEER_TRACK } from "./practice";
+import { inheritAtSuccession } from "./deep-time";
+import { activeFocusTrackIds } from "./focus";
 import {
   HOSTED_ACT_PROFILES,
   allocateOfficeId,
@@ -23,14 +23,14 @@ import {
   applyPublishedPrecedence,
   sanitizeIdList,
   type OfficeRecord,
-} from "../offices";
+} from "./offices";
 import {
   evaluateGovernanceDecision,
   governanceTargetKey,
   parseGovernanceRule,
   verifiedGovernanceConcurring,
   type GovernanceDecisionRecord,
-} from "../governance";
+} from "./governance";
 import {
   EMERGENCY_DURATION,
   MAX_EMERGENCY_TEMPLATES_PER_ORG,
@@ -48,7 +48,7 @@ import {
   findEmergencyScope,
   type EmergencyScope,
   type EmergencyTemplate,
-} from "../emergency";
+} from "./emergency";
 import {
   activateEmergencySuccession,
   activateOfficeSuccession,
@@ -57,14 +57,14 @@ import {
   WATCH_SUCCESSION_PULSE,
   consentWinner,
   recordConsent,
-} from "../succession";
-import { allocateClaimId, ensureRumor, normalizeClaimText, rememberClaim } from "../rumor";
-import { isHiddenRoom } from "../construction";
-import { type CommandResult, type PlayerPrincipal } from "../types";
-import { fail, success } from "./results";
-import { type WorldRuntime, PROTOCOL_VERBS } from "./runtime";
-import { findEntityAnywhere } from "./rooms";
-import { type SettleEv, type PushEv } from "./events";
+} from "./succession";
+import { allocateClaimId, ensureRumor, normalizeClaimText, rememberClaim } from "./rumor";
+import { isHiddenRoom } from "./construction";
+import { type CommandResult, type PlayerPrincipal } from "./types";
+import { fail, success } from "./world-actions/results";
+import { type WorldRuntime, PROTOCOL_VERBS } from "./world-actions/runtime";
+import { findEntityAnywhere } from "./world-actions/rooms";
+import { type SettleEv, type PushEv } from "./world-actions/events";
 
 function publicActRoomId(w: WorldRuntime, roomId?: string): string | undefined {
   const room = roomId ? w.rooms?.[roomId] : undefined;

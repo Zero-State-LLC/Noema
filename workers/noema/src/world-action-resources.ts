@@ -14,7 +14,7 @@ import {
   titleCaseLabel,
   type Budgets,
   type CanonicalAction,
-} from "../actions";
+} from "./actions";
 import {
   applyPracticeCredits,
   artificerRefineComputeDiscount,
@@ -26,9 +26,9 @@ import {
   OVERHAUL_CONDITION_EXTRA,
   OVERHAUL_ENERGY_EXTRA,
   OVERHAUL_LINE,
-} from "../practice";
-import { noteHarvestTrajectory, pushEvidenceFragment } from "../deep-time";
-import { activeFocusTrackIds } from "../focus";
+} from "./practice";
+import { noteHarvestTrajectory, pushEvidenceFragment } from "./deep-time";
+import { activeFocusTrackIds } from "./focus";
 import {
   REPAIR_PROFILE,
   TRADE_PROFILE,
@@ -36,8 +36,8 @@ import {
   ensureTreasury,
   resolveInstitutionGrant,
   resolveOfficeConflict,
-} from "../offices";
-import { resolveEmergencyFor } from "../emergency";
+} from "./offices";
+import { resolveEmergencyFor } from "./emergency";
 import {
   consumeGenericCargoLots,
   consumeMaterialLots,
@@ -51,7 +51,7 @@ import {
   spendLot,
   spendOrigin,
   stabilizeWornLots,
-} from "../lots";
+} from "./lots";
 import {
   CARGO_RIG_CAPACITY_BONUS,
   DEPLETED_CELL_SPEC,
@@ -76,8 +76,8 @@ import {
   occupiedCargoExcludingItems,
   resolveCarriedItem,
   type PortableItem,
-} from "../items";
-import { canConsumeCargo, consumeCargo, ENERGY_GRANT } from "../cargo";
+} from "./items";
+import { canConsumeCargo, consumeCargo, ENERGY_GRANT } from "./cargo";
 import {
   isInProgress,
   infraClassOf,
@@ -85,14 +85,14 @@ import {
   readyClassInRoom,
   withWorkshopStorage,
   workshopStorageDiscount,
-} from "../construction";
-import { type CommandResult } from "../types";
-import { safePlateHandle } from "../play-traces";
-import { coevolveAfterAction, failedAction, fail, success, unknownAction } from "./results";
-import { roomEntities, findEntity, holdsNamedAssetOffice } from "./rooms";
-import { reservedCargoFor } from "./trade";
-import { noteInstitutionPulse } from "./institutions";
-import { type CommandContext } from "./events";
+} from "./construction";
+import { type CommandResult } from "./types";
+import { safePlateHandle } from "./play-traces";
+import { coevolveAfterAction, failedAction, fail, success, unknownAction } from "./world-actions/results";
+import { roomEntities, findEntity, holdsNamedAssetOffice } from "./world-actions/rooms";
+import { reservedCargoFor } from "./world-action-trade";
+import { noteInstitutionPulse } from "./world-action-institutions";
+import { type CommandContext } from "./world-actions/events";
 
 export async function applyResourceCommand(
   ctx: CommandContext,

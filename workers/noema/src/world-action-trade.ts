@@ -10,10 +10,10 @@ import {
   type CanonicalAction,
   type EntityRuntime,
   type OpenTrade,
-} from "../actions";
-import { creditCommitmentDelivery, hasPreferentialTrade } from "../diplomacy";
-import { applyPracticeCredits, brokerWaivesCaution, ARTIFICER_TRACK } from "../practice";
-import { mutationGroundingOk } from "../signal";
+} from "./actions";
+import { creditCommitmentDelivery, hasPreferentialTrade } from "./diplomacy";
+import { applyPracticeCredits, brokerWaivesCaution, ARTIFICER_TRACK } from "./practice";
+import { mutationGroundingOk } from "./signal";
 import {
   bumpImage,
   justifiedPunish,
@@ -22,8 +22,8 @@ import {
   noteGroundedProtocol,
   refreshSecondOrder,
   signalQuarantineMessage,
-} from "../reputation";
-import { activeFocusTrackIds } from "../focus";
+} from "./reputation";
+import { activeFocusTrackIds } from "./focus";
 import {
   creditAcceptedTrade,
   liveHostileToward,
@@ -31,7 +31,7 @@ import {
   liveInstitutionReliableToward,
   liveReliableToward,
   tradeCautionCost,
-} from "../social-memory";
+} from "./social-memory";
 import {
   REPAIR_PROFILE,
   TRADE_PROFILE,
@@ -40,8 +40,8 @@ import {
   occupiedOfficesFor,
   resolveInstitutionGrant,
   resolveOfficeConflict,
-} from "../offices";
-import { defaultEmergencyTemplates, resolveEmergencyFor, type EmergencyScope } from "../emergency";
+} from "./offices";
+import { defaultEmergencyTemplates, resolveEmergencyFor, type EmergencyScope } from "./emergency";
 import {
   STALL_DISCRETE_ITEMS_CAP,
   STALL_MAX_FILLS_PER_LISTING,
@@ -63,7 +63,7 @@ import {
   withdrawLotFromStall,
   type BarterStallState,
   type ShopListing,
-} from "../shops";
+} from "./shops";
 import {
   consumeGenericCargoLots,
   consumeMaterialLots,
@@ -74,7 +74,7 @@ import {
   spendLot,
   spendOrigin,
   totalMaterialLots,
-} from "../lots";
+} from "./lots";
 import {
   CARGO_RIG_CAPACITY_BONUS,
   carriedItemBulk,
@@ -87,21 +87,21 @@ import {
   itemEntityUpdatePayload,
   occupiedCargoExcludingItems,
   type PortableItem,
-} from "../items";
+} from "./items";
 import {
   applyTradeStorage,
   canConsumeCargo,
   consumeCargo,
   ENERGY_GRANT,
   reservedCargoFromTrades,
-} from "../cargo";
-import { infraClassOf, isHiddenRoom } from "../construction";
-import { type CommandResult } from "../types";
-import { fail, recordPractice, success, unknownAction } from "./results";
-import { type WorldRuntime } from "./runtime";
-import { roomEntities, findEntity, isConstructSteward } from "./rooms";
-import { noteInstitutionPulse } from "./institutions";
-import { type CommandContext } from "./events";
+} from "./cargo";
+import { infraClassOf, isHiddenRoom } from "./construction";
+import { type CommandResult } from "./types";
+import { fail, recordPractice, success, unknownAction } from "./world-actions/results";
+import { type WorldRuntime } from "./world-actions/runtime";
+import { roomEntities, findEntity, isConstructSteward } from "./world-actions/rooms";
+import { noteInstitutionPulse } from "./world-action-institutions";
+import { type CommandContext } from "./world-actions/events";
 
 export function reservedCargoFor(w: WorldRuntime, playerId: string): number {
   return reservedCargoFromTrades(Object.values(w.trades || {}), playerId);
@@ -1099,7 +1099,7 @@ export async function applyTrade(
     }
     debit(pl.budgets, tradeCost);
     const reserved: Record<string, number> = {};
-    const offered_grades: Partial<Record<keyof Budgets, import("../lots").LotGrade>> = {};
+    const offered_grades: Partial<Record<keyof Budgets, import("./lots").LotGrade>> = {};
     const offered_origins: NonNullable<OpenTrade["offered_origins"]> = {};
     for (const [res, amt] of Object.entries(offered)) {
       const key = res as keyof Budgets;

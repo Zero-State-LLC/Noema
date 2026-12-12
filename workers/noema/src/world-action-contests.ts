@@ -7,15 +7,15 @@ import {
   type Budgets,
   type CanonicalAction,
   type PlayerRuntime,
-} from "../actions";
+} from "./actions";
 import {
   AGREEMENT_CONTEST_BREACH_INFLUENCE_PENALTY,
   defenseSupportFor,
   forbiddenByNonAggression,
-} from "../diplomacy";
-import { creditMaintenanceOnly, ENGINEER_TRACK } from "../practice";
-import { evaluateContestCrime, pruneExpiredResidues } from "../crime";
-import { ensureTreasury, resolveInstitutionGrant, resolveOfficeConflict } from "../offices";
+} from "./diplomacy";
+import { creditMaintenanceOnly, ENGINEER_TRACK } from "./practice";
+import { evaluateContestCrime, pruneExpiredResidues } from "./crime";
+import { ensureTreasury, resolveInstitutionGrant, resolveOfficeConflict } from "./offices";
 import {
   FAILED_CONTEST_DOUBLE_WEAR_SCORE,
   applyItemWear,
@@ -25,8 +25,8 @@ import {
   itemSpec,
   selectSeizableUnequippedItem,
   type ContestEquipmentEffects,
-} from "../items";
-import { infraClassOf, isHiddenRoom, readyClassInRoom } from "../construction";
+} from "./items";
+import { infraClassOf, isHiddenRoom, readyClassInRoom } from "./construction";
 import {
   DECLARE_COST,
   DEFEND_COST,
@@ -50,13 +50,13 @@ import {
   type ContestTarget,
   type OpenContest,
   type StakeMap,
-} from "../contest";
-import { type CommandResult, type PlayerPrincipal } from "../types";
-import { fail, success } from "./results";
-import { type RoomState, type WorldRuntime } from "./runtime";
-import { roomEntities, findEntity, isAccessDenied } from "./rooms";
-import { emitAgreementBroken } from "./agreements";
-import { type SettleEv, type PushEv } from "./events";
+} from "./contest";
+import { type CommandResult, type PlayerPrincipal } from "./types";
+import { fail, success } from "./world-actions/results";
+import { type RoomState, type WorldRuntime } from "./world-actions/runtime";
+import { roomEntities, findEntity, isAccessDenied } from "./world-actions/rooms";
+import { emitAgreementBroken } from "./world-action-agreements";
+import { type SettleEv, type PushEv } from "./world-actions/events";
 
 function contestStakeBudgets(
   w: WorldRuntime,

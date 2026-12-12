@@ -1,11 +1,11 @@
-import { MAX_INFLUENCE, clampInfluence } from "../actions";
-import { expireDueContracts } from "../contracts";
+import { MAX_INFLUENCE, clampInfluence } from "./actions";
+import { expireDueContracts } from "./contracts";
 import {
   AGREEMENT_BREACH_INFLUENCE_PENALTY,
   expiredAgreements,
   firstMissedCommitmentClause,
   missedCommitments,
-} from "../diplomacy";
+} from "./diplomacy";
 import {
   ACCESS_CLASS,
   ACCESS_DURATION_CYCLES,
@@ -29,23 +29,23 @@ import {
   selectScheduleExit,
   selectScheduleNode,
   selectScheduleRelay,
-} from "../pressure";
+} from "./pressure";
 import {
   MAX_NODE_STOCK,
   NODE_STOCK_CAPACITY,
   previewStockRegen,
   productionModifier,
-} from "../resource-production";
+} from "./resource-production";
 import {
   BOARD_EXPIRE_AFTER_CYCLES,
   CHANNEL_EXPIRE_AFTER_CYCLES,
   NOTICE_EXPIRE_AFTER_CYCLES,
   SHOUT_EXPIRE_AFTER_CYCLES,
   TRADE_NOTICE_EXPIRE_AFTER_CYCLES,
-} from "../communication";
-import { publicReportLines, shouldWriteWorldReport } from "../world-reports";
-import { spoilPersonalMaterialLots, spoilWornLots } from "../lots";
-import { carriedItemBulk, effectiveStorageCapacity } from "../items";
+} from "./communication";
+import { publicReportLines, shouldWriteWorldReport } from "./world-reports";
+import { spoilPersonalMaterialLots, spoilWornLots } from "./lots";
+import { carriedItemBulk, effectiveStorageCapacity } from "./items";
 import {
   shouldAbandon,
   isMultiCycleClass,
@@ -53,14 +53,14 @@ import {
   infraClassOf,
   isHiddenRoom,
   readyClassInRoom,
-} from "../construction";
-import { type WorldRuntime } from "./runtime";
-import { roomEntities, findEntity } from "./rooms";
-import { emitAgreementBroken } from "./agreements";
-import { expireInstitutionEmergencies } from "./institutions";
-import { resolveDueContests } from "./contests";
-import { deliverDelayedMessages } from "./messages";
-import { type SettleEv, type PushEv } from "./events";
+} from "./construction";
+import { type WorldRuntime } from "./world-actions/runtime";
+import { roomEntities, findEntity } from "./world-actions/rooms";
+import { emitAgreementBroken } from "./world-action-agreements";
+import { expireInstitutionEmergencies } from "./world-action-institutions";
+import { resolveDueContests } from "./world-action-contests";
+import { deliverDelayedMessages } from "./world-action-messages";
+import { type SettleEv, type PushEv } from "./world-actions/events";
 
 /** Cycle aftermath runs once after World.cycle advances. */
 export async function runCommittedCycleWorldOps(

@@ -5,7 +5,7 @@ import {
   debit,
   type CanonicalAction,
   type PlayerRuntime,
-} from "../actions";
+} from "./actions";
 import {
   AGREEMENT_BREACH_INFLUENCE_PENALTY,
   AGREEMENT_FORM_COST,
@@ -24,20 +24,20 @@ import {
   samePair,
   type AgreementReason,
   type FormalAgreement,
-} from "../diplomacy";
+} from "./diplomacy";
 import {
   ACCESS_POLICY_COST,
   ACCESS_POLICY_DEFAULT_DURATION,
   parseAccessMode,
   parseAccessScope,
-} from "../access-policy";
-import { declareFocusTrack, focusSelfLine, focusSelfLines, parseFocusTrack, type FocusId } from "../focus";
-import { ACCESS_PROFILE, ensureTreasury, resolveInstitutionGrant } from "../offices";
-import { isHiddenRoom } from "../construction";
-import { type CommandResult, type PlayerPrincipal } from "../types";
-import { fail, success } from "./results";
-import { type WorldRuntime } from "./runtime";
-import { type SettleEv, type PushEv } from "./events";
+} from "./access-policy";
+import { declareFocusTrack, focusSelfLine, focusSelfLines, parseFocusTrack, type FocusId } from "./focus";
+import { ACCESS_PROFILE, ensureTreasury, resolveInstitutionGrant } from "./offices";
+import { isHiddenRoom } from "./construction";
+import { type CommandResult, type PlayerPrincipal } from "./types";
+import { fail, success } from "./world-actions/results";
+import { type WorldRuntime } from "./world-actions/runtime";
+import { type SettleEv, type PushEv } from "./world-actions/events";
 
 export async function emitAgreementBroken(
   w: WorldRuntime,

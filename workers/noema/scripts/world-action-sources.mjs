@@ -9,5 +9,7 @@ export async function worldActionSources(root) {
     const names = await readdir(join(root, dir), { recursive: true });
     files.push(...names.filter(name => name.endsWith('.ts')).sort().map(name => join(dir, name)));
   }
+  const top = await readdir(join(root, 'src'));
+  files.push(...top.filter(name => /^world-action-.*\.ts$/.test(name)).sort().map(name => join('src', name)));
   return files;
 }

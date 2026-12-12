@@ -14,7 +14,7 @@ import {
   type CanonicalAction,
   type EntityRuntime,
   type OrgRole,
-} from "../actions";
+} from "./actions";
 import {
   CONTRACT_CATALOG_ID,
   DEFAULT_CONTRACT_DURATION,
@@ -26,9 +26,9 @@ import {
   openContractsForOrg,
   parseContractKind,
   type CivicContract,
-} from "../contracts";
-import { deterministicId } from "../ids";
-import { creditCommitmentDelivery } from "../diplomacy";
+} from "./contracts";
+import { deterministicId } from "./ids";
+import { creditCommitmentDelivery } from "./diplomacy";
 import {
   ARC_LANCE_INFLUENCE_DISCOUNT,
   SANCTION_BASE_COST,
@@ -37,7 +37,7 @@ import {
   evaluateInvestigation,
   pruneExpiredResidues,
   sanctionInfluenceDebit,
-} from "../crime";
+} from "./crime";
 import {
   bumpImage,
   ensureCoevo,
@@ -45,7 +45,7 @@ import {
   noteGroundedProtocol,
   refreshSecondOrder,
   signalQuarantineMessage,
-} from "../reputation";
+} from "./reputation";
 import {
   captureBaseRegenRates,
   ensureDeepTime,
@@ -53,12 +53,12 @@ import {
   persistDeepTime,
   ratchetOnOrgCreate,
   recomputeEffectiveRegen,
-} from "../deep-time";
+} from "./deep-time";
 import {
   creditDangerEvidence,
   creditInstitutionDanger,
   liveInstitutionHostileToward,
-} from "../social-memory";
+} from "./social-memory";
 import {
   ACCESS_PROFILE,
   REPAIR_PROFILE,
@@ -69,14 +69,14 @@ import {
   resolveInstitutionGrant,
   resolveOfficeConflict,
   vacateHolderOffices,
-} from "../offices";
-import { defaultEmergencyTemplates } from "../emergency";
+} from "./offices";
+import { defaultEmergencyTemplates } from "./emergency";
 import {
   STALL_DISCRETE_ITEMS_CAP,
   STALL_MIN_OPERATIONAL_CONDITION,
   STALL_TOTAL_LOTS_CAP,
   depositLotIntoStall,
-} from "../shops";
+} from "./shops";
 import {
   consumeGenericCargoLots,
   consumeMaterialLots,
@@ -84,7 +84,7 @@ import {
   spendLot,
   spendOrigin,
   totalMaterialLots,
-} from "../lots";
+} from "./lots";
 import {
   carriedItemBulk,
   effectiveStorageCapacity,
@@ -95,14 +95,14 @@ import {
   parseItemArchetype,
   playerCarriedItems,
   type PortableItem,
-} from "../items";
-import { canConsumeCargo, consumeCargo, ENERGY_GRANT } from "../cargo";
-import { infraClassOf, isHiddenRoom, withWorkshopStorage, workshopStorageDiscount } from "../construction";
-import { type CommandResult } from "../types";
-import { fail, success } from "./results";
-import { roomEntities, findEntity } from "./rooms";
-import { reservedCargoFor } from "./trade";
-import { applyAgreementForm, applyAgreementTerminate, applyFocus, applyAccessPolicy } from "./agreements";
+} from "./items";
+import { canConsumeCargo, consumeCargo, ENERGY_GRANT } from "./cargo";
+import { infraClassOf, isHiddenRoom, withWorkshopStorage, workshopStorageDiscount } from "./construction";
+import { type CommandResult } from "./types";
+import { fail, success } from "./world-actions/results";
+import { roomEntities, findEntity } from "./world-actions/rooms";
+import { reservedCargoFor } from "./world-action-trade";
+import { applyAgreementForm, applyAgreementTerminate, applyFocus, applyAccessPolicy } from "./world-action-agreements";
 import {
   settleOfficeHandoff,
   settleEmergencyHandoff,
@@ -111,11 +111,11 @@ import {
   applySuccessionConsent,
   applyEmergencyCommand,
   applyOfficeCommand,
-} from "./institutions";
-import { applyContestDeclare, applyContestDefend, applyContestWithdraw } from "./contests";
-import { applyReconstructCommand, applyAttest } from "./history";
-import { type CommandContext } from "./events";
-import { applyResourceCommand } from "./resources";
+} from "./world-action-institutions";
+import { applyContestDeclare, applyContestDefend, applyContestWithdraw } from "./world-action-contests";
+import { applyReconstructCommand, applyAttest } from "./world-action-history";
+import { type CommandContext } from "./world-actions/events";
+import { applyResourceCommand } from "./world-action-resources";
 
 export async function applyCommit(
   ctx: CommandContext,

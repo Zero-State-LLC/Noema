@@ -85,17 +85,17 @@ import {
   isAccessDenied,
 } from "./world-actions/rooms";
 import { emptyPlayObservation, buildObservation } from "./world-actions/observation";
-import { applyTrade } from "./world-actions/trade";
-import { runCommittedCycleWorldOps } from "./world-actions/cycle";
-import { applyMessage } from "./world-actions/messages";
+import { applyTrade } from "./world-action-trade";
+import { runCommittedCycleWorldOps } from "./world-action-cycle";
+import { applyMessage } from "./world-action-messages";
 import {
   type SettleFn,
   type CommandContext,
   appendCommittedEvent,
   commandEvents,
 } from "./world-actions/events";
-import { applyCommit } from "./world-actions/commit";
-import { applyBuild } from "./world-actions/build";
+import { applyCommit } from "./world-action-commit";
+import { applyBuild } from "./world-action-build";
 
 export { MAX_NODE_STOCK } from "./resource-production";
 export { evictLeftoverHumanOccupancy, rebindDeviceAgentOccupancy, rekeyLivePlayerId } from "./world-occupancy";
@@ -112,7 +112,7 @@ export {
 export { resolvePlayRoom } from "./world-actions/rooms";
 export { buildObservation } from "./world-actions/observation";
 export { recordTradeMemory } from "./world-actions/results";
-export { runCommittedCycleWorldOps } from "./world-actions/cycle";
+export { runCommittedCycleWorldOps } from "./world-action-cycle";
 
 function isMessageIntent(line: string): boolean {
   const text = line.trim();
