@@ -1,4 +1,12 @@
-# NEXT: Packaged V1 RC deployed (af32ebd8) & live specs_git alignment — 2026-12-06
+# Worker verification handoff · 2026-12-12
+
+**OBSERVED** · The [hosted command map](../../workers/noema/COMMANDS.md) describes the action handlers and acknowledgement reducer. The [compatibility manifest](../../spec-compat.json) distinguishes deployed pins from CI inputs. Earlier release receipts below describe their dated environments only.
+
+**OBSERVED** · Run `python scripts/chamber_summary.py` to compare the isolated [Worker matrix](../../workers/noema/test/conformance/hosted-matrix.json) with the manifest. After reviewing a matrix change, add `--write` to refresh the counts and owners. The matrix records declared coverage. Vitest supplies execution evidence. The [offline cases](../../tests/test_c14_c16_c17.py) cover Compose deployment, backup and restore, and upgrade pins. They do not qualify those operations on the Worker.
+
+## Historical handoffs
+
+## NEXT: Packaged V1 RC deployed (af32ebd8) & live specs_git alignment — 2026-12-06
 
 Packaged V1 RC (#1154, `69022ed9`) was deployed via `deploy-worker-pin-pr.yml` (run `47751979462`) as live Worker `af32ebd8-7b13-4a88-8b5a-807c33fb0673` on `world.perihelion-reach-3` (`ACTIVE`/`HEALTHY`, zero reset). Pin PR #1155 (`8fadb0f2`) is merged, and `Noema-Specs#523` (`9ab9887`) is synced.
 

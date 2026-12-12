@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { worldActionSources } from './world-action-sources.mjs';
 import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } from 'miniflare';
 
 const [portText, database] = process.argv.slice(2);
@@ -122,7 +123,9 @@ async function sourceHashes() {
   const files = [
     'src/index.ts',
     'src/world-do.ts',
-    'src/world-actions.ts',
+    'src/world-bootstrap.ts',
+    'src/world-projections.ts',
+    ...await worldActionSources(root),
     'src/player-tempo.ts',
     'src/settle.ts',
     'src/world-snapshot-storage.ts',
