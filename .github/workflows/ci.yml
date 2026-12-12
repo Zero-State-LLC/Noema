@@ -136,6 +136,8 @@ jobs:
       run: npm test -- --maxWorkers=1 --no-file-parallelism
     - name: Fail on unexpected Worker skips
       run: python3 ../../scripts/check_expected_skips.py worker "$RUNNER_TEMP/vitest-junit.xml"
+    - name: Reconcile isolated Chamber cases with Worker results
+      run: python3 ../../scripts/chamber_summary.py --junit "$RUNNER_TEMP/vitest-junit.xml"
     - name: Typecheck Worker
       # Preserve independent typecheck diagnostics even when tests fail.
       if: ${{ !cancelled() }}
