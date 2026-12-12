@@ -147,7 +147,8 @@ import {
   advanceTempoAdmissionClock,
   changeTempoMode,
   isPlayerTempoPinned,
-  nextTempoAlarmAt,
+  planTempoAlarm,
+  type TempoAlarmEvent,
   operatorTempoTrigger,
   pinPlayerTempo,
   publicTempoProjection,
@@ -1652,7 +1653,7 @@ export class NoemaWorldDO {
         await this.state.storage.put("world_meta", this.meta);
         await this.save();
         // Canonical recovery is also a successful exit from the incident hold.
-        await this.scheduleTempoAlarm(Date.now(), { rearmHeld: true });
+        await this.scheduleTempoAlarm(Date.now(), "rearm");
         return Response.json({
           ok: true,
           status: this.meta!.status,
@@ -1675,7 +1676,7 @@ export class NoemaWorldDO {
       this.invalidateWatchCache();
       await this.state.storage.put("world_meta", this.meta);
       // Rearm held work only after a successful authenticated lifecycle exit.
-      await this.scheduleTempoAlarm(Date.now(), { rearmHeld: action === "close" || action === "resume" });
+      await this.scheduleTempoAlarm(Date.now(), action === "close" || action === "resume" ? "rearm" : "refresh");
       return Response.json({
         ok: true,
         status: this.meta!.status,
@@ -1739,9 +1740,7 @@ export class NoemaWorldDO {
           if (!resolved.ok) {
             this.afterTempoContention(now);
             await this.save();
-            await this.scheduleTempoAlarm(now, {
-              retryHeadRead: resolved.result.error?.code === "SETTLEMENT_RESYNC",
-            });
+            await this.scheduleTempoAlarm(now, resolved.result.error?.code === "SETTLEMENT_RESYNC" ? "retry" : "refresh");
             if (resolved.result.error?.code === "SETTLEMENT_RESYNC") {
               return Response.json(resolved.result, { status: 200 });
             }
@@ -2272,15 +2271,7 @@ export class NoemaWorldDO {
       typeof this.state.storage.getAlarm === "function" &&
       (await this.state.storage.getAlarm()) == null
     ) {
-      const now = Date.now();
-      const tempo = this.world.player_tempo;
-      const overdueCollect = tempo?.phase === "COLLECT" && tempo.accepted.length > 0 &&
-        typeof tempo.collect_deadline_ms === "number" && tempo.collect_deadline_ms <= now;
-      const overduePresentation = tempo?.phase === "PRESENT" &&
-        typeof tempo.presentation_not_before_ms === "number" && tempo.presentation_not_before_ms <= now;
-      if (overdueCollect || overduePresentation || nextTempoAlarmAt(tempo, now) != null) {
-        await this.scheduleTempoAlarm(now, { rearmHeld: true });
-      }
+      await this.scheduleTempoAlarm(Date.now(), "restore");
     }
   }
 
@@ -3246,45 +3237,27 @@ export class NoemaWorldDO {
     }
   }
 
-  private async scheduleTempoAlarm(now: number, opts?: { retryHeadRead?: boolean; rearmHeld?: boolean }): Promise<void> {
+  private async scheduleTempoAlarm(now: number, event: TempoAlarmEvent = "refresh"): Promise<void> {
     if (!this.world || !isPlayerTempoPinned(this.world)) return;
-    if (this.meta?.status === "INCIDENT") {
-      await this.state.storage.deleteAlarm();
-      return;
-    }
-    const tempo = this.world.player_tempo;
-    const overdueCollect = tempo?.phase === "COLLECT" && tempo.accepted.length > 0 &&
-      typeof tempo.collect_deadline_ms === "number" && tempo.collect_deadline_ms <= now;
-    const overduePresentation = tempo?.phase === "PRESENT" &&
-      typeof tempo.presentation_not_before_ms === "number" && tempo.presentation_not_before_ms <= now;
-    if (overdueCollect || overduePresentation) {
-      if (opts?.rearmHeld) {
-        await this.state.storage.setAlarm(now + 1);
+    const plan = planTempoAlarm(this.world.player_tempo, now, event, this.meta?.status);
+    const storage = this.state.storage;
+    switch (plan.kind) {
+      case "keep":
+        return;
+      case "cancel":
+        await storage.deleteAlarm();
+        return;
+      case "backoff": {
+        const retryAt = nextWorldHeadReadRetryAt(this.world.world_id) ?? now + HEAD_READ_BACKOFF_MS;
+        await storage.setAlarm(Math.max(retryAt, now + 1));
         return;
       }
-      // Cached command replays do not service the admission clock. Retain an
-      // existing wakeup without postponing it or replacing head-read backoff.
-      // If the alarm was dropped (e.g. retryAlarm: false eviction), re-arm
-      // instead of falling through to deleteAlarm().
-      if (!opts?.retryHeadRead) {
-        if (typeof this.state.storage.getAlarm === "function" && (await this.state.storage.getAlarm()) != null) {
-          return;
-        }
-        await this.state.storage.setAlarm(now + 1);
+      case "ensure":
+      case "set":
+        if (plan.kind === "ensure" && typeof storage.getAlarm === "function" && (await storage.getAlarm()) != null) return;
+        await storage.setAlarm(plan.at);
         return;
-      }
     }
-    const next = nextTempoAlarmAt(this.world.player_tempo, now);
-    if (next != null) {
-      await this.state.storage.setAlarm(next);
-      return;
-    }
-    if (opts?.retryHeadRead) {
-      const retryAt = nextWorldHeadReadRetryAt(this.world.world_id) ?? now + HEAD_READ_BACKOFF_MS;
-      await this.state.storage.setAlarm(Math.max(retryAt, now + 1));
-      return;
-    }
-    await this.state.storage.deleteAlarm();
   }
 
   /** Preserve the batch's slot outcomes after SQL acceptance, including failures.
@@ -3440,9 +3413,7 @@ export class NoemaWorldDO {
       if (!resolved.ok) {
         this.afterTempoContention(now);
         await this.save();
-        await this.scheduleTempoAlarm(now, {
-          retryHeadRead: resolved.result.error?.code === "SETTLEMENT_RESYNC",
-        });
+        await this.scheduleTempoAlarm(now, resolved.result.error?.code === "SETTLEMENT_RESYNC" ? "retry" : "refresh");
         return;
       }
       if (resolved.events.length) {

@@ -6,6 +6,8 @@
 
 **OBSERVED** · The [delayed receipt comparison](../../workers/noema/COMMANDS.md#delayed-command-receipts) follows a lost commit reply, a second Player’s write and object eviction. The PostgreSQL and workerd CI job reports `delayedRetry` for each storage mode. From workers/noema, run `node_modules/.bin/vitest run test/delayed-receipt.test.ts` for the local comparison tests. The isolated database job supplies the integration evidence.
 
+**OBSERVED** · The [alarm transition table](../../workers/noema/COMMANDS.md#admitted-actions-and-alarms) covers loading an empty alarm slot, ordinary activity, verified recovery and head-read retry. From workers/noema, run `node_modules/.bin/vitest run test/tempo-alarm-plan.test.ts test/tempo-lifecycle.test.ts test/civilization-lifecycle-policy.test.ts` to check the clock, the two-Player model and the existing failure cases. The new tests use the isolated Gateway and controlled storage. The original hold proposal remains historical.
+
 ## Historical handoffs
 
 ## NEXT: Packaged V1 RC deployed (af32ebd8) & live specs_git alignment — 2026-12-06
