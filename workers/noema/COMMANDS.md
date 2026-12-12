@@ -78,3 +78,31 @@ stateDiagram-v2
 **OBSERVED** · The [clock cases](test/tempo-alarm-plan.test.ts) cover 13 clock inputs, three statuses and four scheduling events. The [Gateway comparison](test/tempo-lifecycle.test.ts) checks nine events independently from each combination of three statuses and four checkpoints. Two longer sequences alternate the originating Player, reject a replacement during each hold, discard an alarm on restart, and replay the original request after two cycles. The [reference model](test/tempo-lifecycle-model.ts) imports no Worker rules. It counts committed movements independently from the stored clock.
 
 **NOT_COMPUTABLE** · The Gateway comparison uses isolated storage and a controlled clock. It cannot qualify cold PostgreSQL recovery or deployed alarm delivery.
+
+## PSR-2 checkpoint preparation
+
+**OBSERVED** · The Lab and Compiler share [one input path](src/psr2-checkpoint.ts). Each compares the caller’s world before and after replay. The [research fork](src/research-lab.ts) restores the snapshot on a private copy before any observation or command. The restored Deep Time blob supplies evidence fragments, lore attractors and norm ratchets. A Controller may choose no action.
+
+| Input | Event | Result | Evidence |
+|---|---|---|---|
+| World alone | Capture | Derive a new checkpoint and digest on the copy | OBSERVED |
+| Research checkpoint | Restore | Derive the digest from the saved state, ignoring any supplied digest | OBSERVED |
+| Snapshot with an embedded or separate world | Restore | Apply the snapshot to that base, even if the base advanced | OBSERVED |
+| Restored Deep Time blob | Prepare | Rehydrate before taking the source digest or running an arm | OBSERVED |
+| Legacy snapshot without Deep Time | Prepare | Leave absent history absent | OBSERVED |
+| Missing world or incomplete checkpoint wrapper | Prepare | Reject before running an arm | OBSERVED |
+
+```mermaid
+stateDiagram-v2
+    [*] --> Received
+    Received --> Rejected : missing base or checkpoint
+    Received --> Captured : world alone
+    Received --> Restored : snapshot and base
+    Restored --> Prepared : rehydrate saved history if present
+    Captured --> Prepared : use captured state
+    Prepared --> Replay : fork for each arm
+```
+
+**OBSERVED** · Run `node_modules/.bin/vitest run test/psr2-checkpoint.test.ts` from this directory. The [comparison](test/psr2-checkpoint.test.ts) exercises both entry points, serialization, a later base, invalid input and forks before any Controller observation. The [low-level resume](src/world-actions/runtime.ts) still invalidates derived caches. Hashing that intermediate object can omit saved history.
+
+**NOT_COMPUTABLE** · A partial snapshot cannot recover unrelated world fields missing from its base. These comparisons do not qualify a deployed study or establish equivalence with the Chamber.

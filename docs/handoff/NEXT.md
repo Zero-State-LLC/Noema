@@ -8,6 +8,8 @@
 
 **OBSERVED** · The [alarm transition table](../../workers/noema/COMMANDS.md#admitted-actions-and-alarms) covers loading an empty alarm slot, ordinary activity, verified recovery and head-read retry. From workers/noema, run `node_modules/.bin/vitest run test/tempo-alarm-plan.test.ts test/tempo-lifecycle.test.ts test/civilization-lifecycle-policy.test.ts` to check the clock, the two-Player model and the existing failure cases. The new tests use the isolated Gateway and controlled storage. The original hold proposal remains historical.
 
+**OBSERVED** · The [PSR-2 checkpoint table](../../workers/noema/COMMANDS.md#psr-2-checkpoint-preparation) describes how the Lab and Compiler derive the same source digest before replay. From workers/noema, run `node_modules/.bin/vitest run test/psr2-checkpoint.test.ts` to compare fresh and supplied checkpoints, including Deep Time and a later base world. No production world is required.
+
 ## Historical handoffs
 
 ## NEXT: Packaged V1 RC deployed (af32ebd8) & live specs_git alignment — 2026-12-06
