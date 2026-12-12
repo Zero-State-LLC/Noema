@@ -4,6 +4,8 @@
 
 **OBSERVED** · Run `python scripts/chamber_summary.py` to compare the isolated [Worker matrix](../../workers/noema/test/conformance/hosted-matrix.json) with the manifest. After reviewing a matrix change, add `--write` to refresh the counts and owners. The matrix records declared coverage. Vitest supplies execution evidence. The [offline cases](../../tests/test_c14_c16_c17.py) cover Compose deployment, backup and restore, and upgrade pins. They do not qualify those operations on the Worker.
 
+**OBSERVED** · The [delayed receipt comparison](../../workers/noema/COMMANDS.md#delayed-command-receipts) follows a lost commit reply, a second Player’s write and object eviction. The PostgreSQL and workerd CI job reports `delayedRetry` for each storage mode. From workers/noema, run `node_modules/.bin/vitest run test/delayed-receipt.test.ts` for the local comparison tests. The isolated database job supplies the integration evidence.
+
 ## Historical handoffs
 
 ## NEXT: Packaged V1 RC deployed (af32ebd8) & live specs_git alignment — 2026-12-06

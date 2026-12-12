@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { verifyDelayedReceipt } from './delayed-receipt.mjs';
 import { worldActionSources } from './world-action-sources.mjs';
 import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } from 'miniflare';
 
@@ -121,6 +122,8 @@ const storageFlags = storageMode === 'split' ? {NOEMA_BOUNDED_REPLAY_STORAGE:'1'
 
 async function sourceHashes() {
   const files = [
+    'scripts/command-receipt-verification.mjs',
+    'scripts/delayed-receipt.mjs',
     'src/index.ts',
     'src/world-do.ts',
     'src/world-bootstrap.ts',
@@ -371,12 +374,55 @@ async function main() {
   assert.equal(recovered.observation.location.room_id,'room.anchor');
   delta(afterSave,await counts('new command after fault recovery'),1);
 
+  // Drop a post-commit RPC reply, let a different Player reuse the key, then
+  // evict before retrying the first Player's intent with a fresh request ID.
+  const sharedKey = 'delayed-shared';
+  const actors = ['player.receipt-0', 'player.receipt-1'];
+  const move = (slot, request_id, direction = 'east') => post('/v1/command', {
+    command: 'MOVE', arguments: {direction}, client_action_sequence: 7,
+    request_id, idempotency_key: sharedKey,
+  }, tokens[slot]);
+  async function capture(label) {
+    const {sequence, revision, events, receipts} = await counts(label);
+    const {rows:[state]} = await pool.query(
+      `select state_digest, ledger_head_digest, ledger_head_event_id, state_json->'players' as players
+         from public.noema_world_heads where world_id=$1 and revision=$2`, [world, revision]
+    );
+    assert.ok(state, 'head changed during capture');
+    const {rows:moves} = await pool.query(
+      `select c.actor_id, c.settlement_id, c.outcome, e.player_id, e.event_type, e.sequence, e.event_id, e.payload
+         from public.noema_command_settlements c join public.noema_settled_events e using (world_id, settlement_id)
+        where c.world_id=$1 and c.idempotency_key=$2 order by e.sequence`, [world, sharedKey]
+    );
+    return {sequence, revision, events, receipts, ...state, moves};
+  }
+  const initial = await capture('before delayed reply');
+  const previousLosses = lostReplyCount;
+  loseNextCommitReply = true;
+  await move(0, 'delayed-original');
+  const dropped = lostReplyCount - previousLosses;
+  const first = await capture('original committed behind lost reply');
+  const nextResult = await move(1, 'delayed-peer');
+  const newer = await capture('peer committed under same key');
+  const retryStart = backendCalls.length;
+  await evict();
+  const replay = await move(0, 'delayed-retry');
+  const afterReplay = await capture('original replayed after eviction');
+  const cacheRevision = (await diagnostic('root')).metaRevision;
+  const changed = await move(0, 'delayed-conflict', 'west');
+  const afterConflict = await capture('changed delayed intent refused');
+  const retryWrites = backendCalls.slice(retryStart).filter(call => call.name.startsWith('noema_commit_')).length;
+  const delayedRetry = verifyDelayedReceipt({
+    actors, dropped, before:initial, first, newer, nextResult, replay, afterReplay,
+    cacheRevision, changed, afterConflict, retryWrites,
+  });
+
   assert.deepEqual(await sourceHashes(),provenance,'tested source changed during the probe');
   console.log(JSON.stringify({postgres:serverVersion,backend:'sqlite',controllers:tokens.length,source_sha256:provenance,
     storage:storageMode,flags:{NOEMA_COMMAND_RECEIPTS:'1',...storageFlags},
     faults:{lostResponse:lost.error?.code ?? 'recovered',chunkSave:save.error?.code ?? 'recovered',
       stagedChunks:failedChunkWrite.stagedChunks,chunkRollbackVerified:true,fence:fenced.error?.code},
-    phases,backendCalls},null,2));
+    delayedRetry,phases,backendCalls},null,2));
 }
 
 try { await main(); }

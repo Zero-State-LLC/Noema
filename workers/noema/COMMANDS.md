@@ -30,3 +30,18 @@ stateDiagram-v2
 ## Evidence paths
 
 **OBSERVED** The [receipt probe](scripts/command-receipt-verification.mjs) hashes the [action source list](scripts/world-action-sources.mjs), [bootstrap](src/world-bootstrap.ts) and [projections](src/world-projections.ts) together with the Durable Object and settlement code. [Projection tests](test/world-projections.test.ts) cover attribution, message joins and independent demo state. The browser trace probe includes [WATCH styles](src/watch-styles.ts) in its input hashes.
+
+## Delayed command receipts
+
+**OBSERVED** The PostgreSQL and workerd job runs the [receipt probe](scripts/command-receipt-verification.mjs) in both split and native storage. The probe now includes a retry after another Player has advanced the head. Both Agent Players start at the anchor and use the same idempotency key. Each Controller sends a new request ID while retaining the action sequence for a retry.
+
+| Step | Evidence checked by the [comparison](scripts/delayed-receipt.mjs) |
+|---|---|
+| First MOVE east | OBSERVED · The adapter drops one successful database reply. The original actor has one receipt, one matching movement event and one energy charge. |
+| Second Player moves east | OBSERVED · A different settlement advances the head. The first receipt, location and energy remain unchanged. |
+| Eviction and exact retry | OBSERVED · The result equals the original SQL outcome. The database head and local revision retain the later write. |
+| Same key with direction west | OBSERVED · The expected error is IDEMPOTENCY_CONFLICT. Neither retry attempts a new settlement. |
+
+**OBSERVED** The [local comparison tests](test/delayed-receipt.test.ts) check a synthetic history and reject inconsistent histories. The integration job obtains the outcomes, events, balances and head digests from its isolated database. A successful recovery inside the first HTTP call is allowed because the dropped reply is between PostgreSQL and the Worker.
+
+**NOT_COMPUTABLE** The fixture does not measure deployed recovery latency, production data or traffic during migration.
