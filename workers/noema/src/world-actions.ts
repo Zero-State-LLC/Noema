@@ -1,5 +1,5 @@
 import { fieldClaim, fieldCommand, fieldOffer, fieldParticipant } from "./participant";
-import { annexIndustry, commissionAnnex, gantry, nextAnnex, prices, site, type Annex } from "./annex";
+import { annexIndustry, isIndustryTrial, commissionAnnex, gantry, nextAnnex, prices, site, type Annex } from "./annex";
 /**
  * Hosted world command application — Tier 1 Player Action Map.
  * Same semantics for human text, GUI, and agent structured commands.
@@ -2974,6 +2974,7 @@ async function applyWorldCommandOnce(
   }
   const events: NonNullable<CommandResult["events"]> = [];
   let settled = false;
+  let settlementFailed = false;
   const entry = w.entry_room_id || "room.relay-quarter";
 
   const OBS_EVENT_TYPES = new Set(["LOOK", "OBSERVATION_GENERATED", "INSPECT", "WAIT"]);
@@ -3000,6 +3001,7 @@ async function applyWorldCommandOnce(
   }) => {
     const ok = await settle(ev);
     if (!ok) {
+      settlementFailed = true;
       w.unsettled = w.unsettled || [];
       if (!w.unsettled.some((u) => u.event_id === ev.event_id)) {
         w.unsettled.push({
@@ -3177,12 +3179,22 @@ async function applyWorldCommandOnce(
     const bulk = carriedItemBulk(w.items, principal.player_id);
     const reserved = reservedCargoFor(w, principal.player_id);
     const free = pl.budgets.storage;
+    const energyBeforeFuel = pl.budgets.energy;
     if (!applyLockoutRest(pl.budgets, cap, bulk, reserved)) {
       applyCargoFuel(pl.budgets, cap, ENERGY_GRANT, bulk, reserved);
     }
     const spent = pl.budgets.storage - free;
+    let fuelSettled = false;
     if (spent > 0) {
       spendPersonalCargoLots(pl, occupiedHold(free, cap) - bulk, spent);
+      if (isIndustryTrial(w)) {
+        // This debit has a ledger sequence even when the WAIT itself did not reach quorum.
+        await settleEv(pushEvent("BUDGET_CONSUMED", {
+          player_id: principal.player_id, reason: "WAIT_FUEL", cost_paid: { storage: spent },
+          energy_gained: pl.budgets.energy - energyBeforeFuel,
+        }));
+        fuelSettled = !settlementFailed;
+      }
     }
     const spoilNote = (pl.spoil_lines || []).join(" ");
     const currentSpoilNote = committed ? spoilNote : "";
@@ -3194,7 +3206,7 @@ async function applyWorldCommandOnce(
       request_id,
       events,
       currentSpoilNote ? `You wait. ${currentSpoilNote}` : "You wait.",
-      false,
+      fuelSettled,
       "wait",
       currentSpoilNote ? `${waitChange} ${currentSpoilNote}` : waitChange,
     );
@@ -10883,7 +10895,7 @@ async function applyResourceProduction(
       w.annex!.industry_cycle = w.cycle;
       await settleEv(pushEvent("ENTITY_UPDATE", {
         entity_id: node.entity_id, field: "condition", from: condition, to: node.condition,
-        operation: "INDUSTRY_WEAR", authorizer: "schedule", delivered,
+        operation: "INDUSTRY_WEAR", authorizer: "schedule", cycle: w.cycle, delivered,
       }));
     }
   }
