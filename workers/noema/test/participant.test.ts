@@ -2,7 +2,7 @@ import { buildWatchLive } from "../src/watch-live";
 import { describe, expect, it } from "vitest";
 import { previewGenesis } from "../src/genesis";
 import { cycle0ToWorld } from "../src/world-do";
-import { applyWorldCommand, buildObservation, installFoundry, installPaths, type WorldRuntime } from "../src/world-actions";
+import { applyWorldCommand, buildObservation, installFoundry, installPaths, validatePaths, type WorldRuntime } from "../src/world-actions";
 import type { CommandEnvelope, PlayerPrincipal } from "../src/types";
 
 const guest: PlayerPrincipal = {
@@ -143,7 +143,7 @@ describe("isolated Guest counter", () => {
   const terms = (cycle: number) => ({ phase: "propose", counterparty_id: maker.player_id,
     offered: { energy: 1 }, requested: { storage: 3 }, expires_cycle: cycle + 3 });
 
-  async function counter({ travel = false, atOpening = false } = {}) {
+  async function counter({ travel = false, atOpening = false, yard = false } = {}) {
     const t = await trial();
     const { w, run, offers } = t;
     Object.assign(w, { industry_version: "industry/1", foundry_version: "foundry/1",
@@ -153,6 +153,7 @@ describe("isolated Guest counter", () => {
       expect(installPaths(w)).toBe(true);
       w.rambler_version = "rambler/1";
     }
+    if (yard) Object.assign(w, { yard_version: "yard/1", commons_version: "commons/1" });
     const menu = () => offers().filter(a => a.verb === "TRADE");
     for (const p of [maker, guest]) expect((await run(enter, p)).ok).toBe(true);
     const gather = async (name: string, amount: number, p = maker) => {
@@ -549,5 +550,152 @@ describe("isolated Guest counter", () => {
     expect(await run(cmd)).toMatchObject({ ok: true, settled: true });
     delete w.commons_version;
     await deny(cmd);
+  });
+
+  const helper: PlayerPrincipal = { ...maker, player_id: "player.Iris", controller_id: "ctrl.Iris",
+    session_id: "sess.Iris", agent_id: "agent.Iris" };
+  const plot = "site.entry.south", project = "project.entry.yard", plant = "infra.entry.yard.generator";
+  const yardId = "room.civic-exchange.yard";
+  const solar = (operation: string, entity_id = plot) => ({
+    request_id: "yard-" + operation, command: "BUILD", arguments: { operation, entity_id },
+  });
+  const survey = solar("SURVEY_SITE"), extend = solar("EXTEND"), finish = solar("BUILD_CONTRIBUTE", project);
+
+  async function outage() {
+    const t = await counter({ travel: true, yard: true });
+    const { w, run, deny, gen, gather, wait } = t;
+    const quote = (p = maker) => buildObservation(w, p).affordances!.find(a => a.verb === "BUILD" &&
+      [plot, project].includes(a.target_id!));
+    const restore = solar("RESTORE", gen().entity_id);
+    expect(gen().unclaimed).toBe(true);
+    expect(quote()).toBeUndefined();
+    await deny(survey, maker);
+    await gather("rebuild", 5);
+    expect(await run(restore, maker)).toMatchObject({ ok: true, settled: true });
+    expect(w.yard_need).toEqual({ generator_id: gen().entity_id, owner_id: maker.player_id, restored_cycle: 13 });
+    for (let i = 0; i < 12; i++) {
+      expect(quote()).toBeUndefined();
+      await wait();
+    }
+    expect(w.yard_need?.lost_cycle).toBe(25);
+    expect(gen().unclaimed).toBe(true);
+    expect(quote()).toMatchObject({ action: "BUILD", operation: "SURVEY_SITE", target_id: plot,
+      target_label: "Solar Yard", direction: "south", requires: { energy: 1, compute: 1 }, available: true });
+    w.seen_idempotency = {};
+    return { ...t, quote };
+  }
+
+  it("commissions one reciprocal Solar Yard with settled work, real traversal and anonymous grid delivery", async () => {
+    const { w, run, deny, gather, quote, settled, offers } = await outage();
+    const view = (events: Parameters<typeof buildWatchLive>[0]["events"] = []) =>
+      buildWatchLive({ world_id: w.world_id, industry_version: w.industry_version, foundry_version: w.foundry_version,
+        grid_version: w.grid_version, yard_version: w.yard_version, cycle: w.cycle, sequence: w.sequence, rooms: w.rooms,
+        players: Object.entries(w.players).map(([player_id,p]) => ({ ...p, player_id })),
+        events: events.map(e => ({ ...e, cycle: w.cycle })),
+      });
+    const rooms = () => view().rooms as { room_id: string; entities: { label: string; in_progress?: boolean }[] }[];
+    const gantry = () => rooms().find(r => r.room_id === w.entry_room_id)!.entities.find(e => e.label === "solar gantry");
+    expect((await run(enter, helper)).ok).toBe(true);
+    await deny(survey, helper);
+    await deny(survey, guest);
+    await deny(extend, maker);
+    const rollback = async (cmd: CommandEnvelope, p: PlayerPrincipal, refused: string) => {
+      const before = structuredClone(w);
+      const result = await applyWorldCommand(w, p, cmd, async e => e.event_type !== refused);
+      expect(result).toMatchObject({ ok: false, error: { code: "SETTLEMENT_FAILED" } });
+      expect(w).toEqual(before);
+    };
+    await rollback(survey, maker, "SITE_SURVEYED");
+    expect((await run(survey, maker)).events).toMatchObject([
+      { payload: { reason: "SURVEY_SITE", cost_paid: { energy: 1, compute: 1 } } },
+      { event_type: "SITE_SURVEYED", payload: { site_id: plot, direction: "south" } },
+    ]);
+    expect(quote()).toMatchObject({ operation: "EXTEND", available: false,
+      requires: { energy: 6, compute: 3, storage: 5 } });
+    await deny(extend, maker);
+    await gather("stock", 5);
+    await rollback(extend, maker, "ENTITY_CREATE");
+    expect((await run(extend, maker)).events).toMatchObject([
+      { payload: { reason: "EXTEND", cost_paid: { energy: 6, compute: 3, storage: 5 } } },
+      { event_type: "ENTITY_CREATE", payload: { entity_id: project, label: "solar gantry", site_id: plot } },
+    ]);
+    expect(w.players[maker.player_id].material_lots).toEqual([]);
+    expect(gantry()?.in_progress).toBe(true);
+    expect(rooms().some(r => r.room_id === yardId)).toBe(false);
+    expect(quote(helper)).toMatchObject({ operation: "BUILD_CONTRIBUTE", available: false, direction: "south",
+      target_id: project, target_label: "solar gantry", player_id: maker.player_id,
+      requires: { energy: 2, compute: 1, storage: 1 } });
+    expect(quote()).toBeUndefined();
+    await deny(finish, maker);
+    await deny(finish, guest);
+    await gather("support", 1, helper);
+    await deny(solar("CONTRIBUTE", project), helper);
+    await deny(solar("BUILD_CONTRIBUTE", "solar gantry"), helper);
+    await deny({ ...finish, arguments: { ...finish.arguments, acting_for: "org.test" } }, helper);
+    for (const refused of ["BUDGET_CONSUMED", "ENTITY_UPDATE", "ROOM_COMMISSIONED"]) await rollback(finish, helper, refused);
+    const done = await run(finish, helper);
+    expect(done).toMatchObject({ ok: true, settled: true, events: [
+      { payload: { reason: "BUILD_CONTRIBUTE", cost_paid: { energy: 2, compute: 1, storage: 1 } } },
+      { payload: { entity_id: project, completed: true } },
+      { event_type: "ROOM_COMMISSIONED", payload: { direction: "south", room_id: yardId, project_id: project } },
+    ] });
+    expect(w.players[helper.player_id].material_lots).toEqual([]);
+    expect(gantry()?.in_progress).toBeUndefined();
+    expect(w.rooms[yardId].entities[0]).toMatchObject({ entity_id: plant, condition: 100, owner_id: maker.player_id });
+    expect(validatePaths(w)).toEqual([]);
+    Object.assign(w, JSON.parse(JSON.stringify(w)));
+    const count = settled.length;
+    expect((await run(finish, helper)).events).toEqual(done.events);
+    expect(settled).toHaveLength(count);
+    await deny({ ...finish, request_id: "late" }, helper);
+    await deny({ ...finish, command: "WAIT" }, helper);
+    await deny(finish, { ...helper, scopes: [] });
+    await deny({ ...survey, request_id: "again" }, maker);
+    const draw = { request_id: "draw", command: "COMMIT", arguments: { operation: "RECHARGE", entity_id: plant } };
+    await deny(draw);
+    expect(offers().find(a => a.target_id === "south")?.available).toBe(true);
+    const draws = [];
+    for (const p of [guest, helper]) {
+      expect((await run(move("south"), p)).ok).toBe(true);
+      const r = await run(draw, p);
+      expect(r).toMatchObject({ ok: true, settled: true, events: [{ payload: {
+        actor_id: p.player_id, operation: "RECHARGE", entity_id: plant, energy_delta: 4,
+      } }] });
+      draws.push(...r.events!);
+      expect((await run(move("north"), p)).ok).toBe(true);
+    }
+    expect(w.rooms[yardId].entities[0].condition).toBe(96);
+    const f = view(draws);
+    const power = (f.rooms as {room_id: string; entities: {power?: unknown}[]}[]).find(r => r.room_id === yardId)!;
+    expect(power.entities[0].power).toEqual({ cycle: w.cycle, draws: 2, sequence: draws[1].sequence });
+    expect(JSON.stringify(f)).not.toMatch(/Guest|energy_delta|actor_id|RECHARGE|budgets|player_id|infra\.entry\.yard/i);
+    w.rooms[yardId].exits[0].hidden = true;
+    expect(JSON.stringify(view(draws))).not.toContain('"power":');
+  });
+
+  it("expires survey rights and rejects missing history, ownership drift or invalid geometry without charging", async () => {
+    const { w, quote, deny, run, wait, gen } = await outage();
+    const original = structuredClone(w);
+    for (const change of [
+      () => delete w.yard_need, () => delete w.yard_version, () => delete w.commons_version,
+      () => delete w.paths_version, () => delete w.annex,
+      () => w.yard_need!.lost_cycle = 13, () => gen().co_owner_id = helper.player_id,
+      () => gen().owner_id = helper.player_id, () => gen().hidden = true,
+      () => w.rooms[w.entry_room_id].exits.push({ direction: "south", to_room_id: "room.archive" }),
+      () => w.rooms["room.archive"].exits = [],
+      () => w.rooms["room.archive"].entities.push({ ...gen(), entity_id: plant }),
+      () => { for (let i=0;i<22;i++) w.rooms["extra"+i]={ ...w.rooms["room.archive"], room_id:"extra"+i }; },
+    ]) {
+      change();
+      expect(quote()).toBeUndefined();
+      await deny(survey, maker);
+      Object.assign(w, structuredClone(original));
+      for (const id of Object.keys(w.rooms)) if (id.startsWith("extra")) delete w.rooms[id];
+    }
+    expect((await run(survey, maker)).ok).toBe(true);
+    for (let i=0;i<3;i++) await wait();
+    expect(quote()?.operation).toBe("SURVEY_SITE");
+    await deny(extend, maker);
+    await deny({ ...survey, request_id:"wrong" }, { ...maker, scopes: [] });
   });
 });
