@@ -1,39 +1,12 @@
-import { counterEnabled, ramblerEnabled, commonsEnabled, yardEnabled } from "./field-profile";
-import { openYard, yardRoom, yardGenerator } from "./yard";
-// Local fixture only. The hosted gateway never issues this principal.
-import type { CommandEnvelope, ObservationAffordance, PlayerPrincipal } from "./types";
+import { counterEnabled, ramblerEnabled, commonsEnabled, yardEnabled, handoverEnabled, guest, exact } from "./field-profile";
+import { openYard, yardRoom, yardGenerator, yardProject } from "./yard";
+export { fieldParticipant, fieldClaim } from "./field-profile";
+import type { CommandEnvelope, ObservationAffordance } from "./types";
 import { infraClassOf, isHiddenEntity, isHiddenRoom } from "./construction";
 import { carriedItemBulk, effectiveStorageCapacity, resolveCarriedItem } from "./items";
 import { CHAMBER_MAP_ENTRY_ROOM_ID, CHAMBER_MAP_ROOM_IDS } from "./chamber-map-graph";
 import { isPathDirection, usablePath } from "./paths";
 import type { WorldRuntime } from "./world-actions";
-
-const guest = {
-  player_id: "player.Guest", agent_id: "agent.Guest", controller_id: "ctrl.Guest", session_id: "sess.Guest",
-  controller_type: "human", authentication_context: "local-participant", protocol_version: "1",
-  world_id: "test.hosted-canonical.ewm-cutover", provenance: "isolated_field_trial",
-};
-const scopes = ["noema.player.read", "noema.world.observe", "noema.action.submit"];
-
-export function fieldClaim(w: WorldRuntime, p: PlayerPrincipal) {
-  return p.authentication_context === guest.authentication_context || p.provenance === guest.provenance ||
-    (w.participation_version !== undefined && (p.player_id === guest.player_id || p.controller_type !== "agent"));
-}
-
-function exact(value: unknown, keys: string[]): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype &&
-    Reflect.ownKeys(value).length === keys.length && keys.every(k => Object.hasOwn(value, k));
-}
-
-export function fieldParticipant(w: WorldRuntime, p: PlayerPrincipal) {
-  const existing = w.players?.[guest.player_id];
-  return w.world_id === guest.world_id && w.frontier_version === "annex/1" &&
-    w.participation_version === "field/1" &&
-    exact(p, [...Object.keys(guest), "scopes"]) && Object.entries(guest).every(([k, v]) => p[k] === v) &&
-    Array.isArray(p.scopes) && p.scopes.length === scopes.length && scopes.every((s, i) => p.scopes[i] === s) &&
-    (!existing || (existing.controller_type === "human" && existing.controlling_session_id === guest.session_id &&
-      existing.lifecycle_status === "ACTIVE"));
-}
 
 const travelRooms = new Set<string>([...CHAMBER_MAP_ROOM_IDS, CHAMBER_MAP_ENTRY_ROOM_ID + ".annex"]);
 
@@ -149,7 +122,8 @@ export function fieldCommand(w: WorldRuntime, e: CommandEnvelope, gantry: string
         ? a.direction === "up" || a.direction === "down"
         : ramblerEnabled(w) && isPathDirection(a.direction));
     case "BUILD":
-      return exact(a, ["operation", "entity_id"]) && a.operation === "BUILD_CONTRIBUTE" && a.entity_id === gantry;
+      return exact(a, ["operation", "entity_id"]) && a.operation === "BUILD_CONTRIBUTE" &&
+        (a.entity_id === gantry || (handoverEnabled(w) && a.entity_id === yardProject));
     case "COMMIT":
       if (a?.operation === "RECHARGE") return commonsEnabled(w) && exact(a, ["operation", "entity_id"]) &&
         typeof a.entity_id === "string" && (/^entity\.generator\.[0-9a-f]{8}$/.test(a.entity_id) ||
@@ -172,7 +146,11 @@ export function fieldOffer(w: WorldRuntime, a: ObservationAffordance, gantry: st
     case "WAIT":
       return true;
     case "BUILD":
-      return a.operation === "BUILD_CONTRIBUTE" && a.target_id === gantry;
+      return a.operation === "BUILD_CONTRIBUTE" &&
+        (a.target_id === gantry || (handoverEnabled(w) && w.yard?.phase === "building" &&
+          a.target_id === yardProject && a.action === "BUILD" && !a.acting_for && !a.office_id &&
+          [actor.budgets.energy, actor.budgets.compute, actor.budgets.storage].every(
+            n => Number.isSafeInteger(n) && n >= 0)));
     case "COMMIT":
       if (a.operation === "RECHARGE") return commonsOffer(w, a);
       // Travel does not confer extraction rights at newly reachable sites.
