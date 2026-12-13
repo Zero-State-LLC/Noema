@@ -1,3 +1,4 @@
+import { fieldParticipant } from "./participant";
 import type { WorldRuntime } from "./world-actions";
 import type { PlayerPrincipal } from "./types";
 import { isHiddenRoom } from "./construction";
@@ -18,9 +19,10 @@ export type Annex = {
 
 // One fixed socket. Recompute eligibility at every write, including the final contribution.
 export function nextAnnex(w: WorldRuntime, p: PlayerPrincipal) {
+  const participant = fieldParticipant(w, p);
   if (w.frontier_version !== "annex/1" || w.world_id !== "test.hosted-canonical.ewm-cutover" ||
       (p.world_id !== undefined && p.world_id !== w.world_id) ||
-      p.controller_type !== "agent" || !p.scopes?.includes("noema.action.submit")) return;
+      (!participant && p.controller_type !== "agent") || !p.scopes?.includes("noema.action.submit")) return;
   const actor = w.players[p.player_id];
   const parent = w.rooms[w.entry_room_id];
   const id = w.entry_room_id + ".annex";
@@ -31,6 +33,7 @@ export function nextAnnex(w: WorldRuntime, p: PlayerPrincipal) {
       r.entities.some(e => e.entity_id === workshop))) return;
   const projects = rooms.flatMap(r => r.entities.filter(e => e.entity_id === gantry));
   const a = w.annex;
+  if (participant && a?.phase !== "building") return;
   if (!a) return projects.length ? undefined : "SURVEY_SITE";
   if (a.parent_room_id !== parent.room_id || !a.surveyor_id) return;
   if (a.phase === "surveyed" && !projects.length) {
