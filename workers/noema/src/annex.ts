@@ -4,7 +4,7 @@ import type { PlayerPrincipal } from "./types";
 import { isHiddenRoom, isHiddenEntity } from "./construction";
 
 export const gantry = "project.entry.annex";
-const workshop = "infra.entry.annex.workshop";
+export const workshop = "infra.entry.annex.workshop";
 export const site = "site.entry.up";
 export const prices = {
   SURVEY_SITE: { energy: 1, compute: 1, storage: 0 },
