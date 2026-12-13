@@ -389,7 +389,7 @@ import {
   type ClearingTapeEntry,
   type ShopListing,
 } from "./shops";
-import { planPersonalCargoTrade, spendPersonalCargoLots } from "./trade-materials";
+import { creditPersonalCargoLot, planPersonalCargoTrade, refreshCargoSummary, spendPersonalCargoLots } from "./trade-materials";
 import { consultLine, isServiceConsultLine, resolveService, servicesAtRoom } from "./world-services";
 import { publicReportLines, shouldWriteWorldReport } from "./world-reports";
 import {
@@ -1060,6 +1060,25 @@ function inspectDetail(entity: EntityRuntime): string {
   return `${label} is here.`;
 }
 
+// Personal REPAIR and RESTORE have already checked reservations and capacity.
+function consumeMaintenanceCargo(w: WorldRuntime, id: string, pl: PlayerRuntime, units: number, cap: number) {
+  if (units > 0) {
+    const occupied = occupiedCargoExcludingItems(pl.budgets.storage, w.items, id);
+    if (isIndustryTrial(w)) {
+      spendPersonalCargoLots(pl, occupied, units);
+    } else {
+      const lots = reconcileMaterialLots(pl.material_lots, occupied, pl.lot_grades?.storage || "SOUND");
+      pl.material_lots = consumeGenericCargoLots(lots, units).lots;
+    }
+  }
+  consumeCargo(pl.budgets, units, cap);
+  if (!isIndustryTrial(w) || !units) {
+    const remaining = occupiedCargoExcludingItems(pl.budgets.storage, w.items, id);
+    pl.lot_grades = spendLot(pl.lot_grades, remaining, "storage");
+    pl.lot_origins = spendOrigin(pl.lot_origins, remaining, "storage");
+  }
+}
+
 function cooperativeService(w: WorldRuntime): boolean {
   return w.world_id === "test.hosted-canonical.ewm-cutover" && w.service_version === "coop/1";
 }
@@ -1257,7 +1276,7 @@ export function buildObservation(
         condition: e.condition,
         stock_resource: e.stock_resource,
         stock_amount: e.stock_amount,
-        repairable: isRepairable(e),
+        repairable: isRepairable(e, isIndustryTrial(w)),
         harvestable: isHarvestable(e),
         scar: e.scar === true ? true : undefined,
       })),
@@ -1395,7 +1414,7 @@ export function buildObservation(
         condition: e.condition,
         harvestable: isHarvestable(e),
         stock_amount: e.stock_amount,
-        repairable: isRepairable(e),
+        repairable: isRepairable(e, isIndustryTrial(w)),
       })),
       has_stocked_barter_stall: roomHasSupersedingStall(w.stalls, entities),
       local_clearing_tape: recentLocalClearingTape(w.clearing_tape, room.room_id, w.cycle),
@@ -2234,6 +2253,8 @@ export async function runCommittedCycleWorldOps(
     if (hasWornMaterialLots) {
       const matSpoil = spoilPersonalMaterialLots(player.material_lots, player.budgets, cap, false);
       player.material_lots = matSpoil.lots;
+      // Legacy spoilage temporarily suppresses the storage grade to avoid a duplicate debit.
+      if (isIndustryTrial(w)) refreshCargoSummary(player);
       extraSpoilLines.push(...matSpoil.lines);
       if (matSpoil.spoiledUnits > 0) {
         const spoilEv = pushEvent("BUDGET_CONSUMED", {
@@ -6721,7 +6742,7 @@ async function applyWorldCommandOnce(
     }
 
     if (action.arguments.operation === "REPAIR") {
-      if (!isRepairable(entity)) {
+      if (!isRepairable(entity, isIndustryTrial(w))) {
         return failedAction(w, principal, request_id, "FORBIDDEN",
           "That is not repairable here.", "That is not repairable here.", "repair");
       }
@@ -6823,15 +6844,7 @@ async function applyWorldCommandOnce(
       const quality = repairConditionDelta(pl.practice, entity.entity_id, w.cycle, activeFocusTrackIds(pl.focus));
       debit(payFrom, fuel);
       if (payFrom === pl.budgets) {
-        if (cargoNeed > 0) {
-          const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
-          const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
-          pl.material_lots = consumeGenericCargoLots(reconciled, cargoNeed).lots;
-        }
-        consumeCargo(pl.budgets, cargoNeed, storageCap);
-        const remaining = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
-        pl.lot_grades = spendLot(pl.lot_grades, remaining, "storage");
-        pl.lot_origins = spendOrigin(pl.lot_origins, remaining, "storage");
+        consumeMaintenanceCargo(w, principal.player_id, pl, cargoNeed, storageCap);
       } else {
         debit(payFrom, { storage: cargoNeed });
       }
@@ -6992,39 +7005,36 @@ async function applyWorldCommandOnce(
       const cutterBonus = plasmaCutter
         ? Math.min(2, Math.max(0, (entity.stock_amount ?? 0) - amount), Math.max(0, (pl.budgets.storage ?? 0) - amount))
         : 0;
-      const actualAmount = amount + cutterBonus;
+      // Regeneration is fractional, while cargo slots and material lots are whole units.
+      const typedHarvest = fillsHoldOnly && isIndustryTrial(w);
+      const actualAmount = amount + (typedHarvest ? Math.floor(cutterBonus) : cutterBonus);
       debit(pl.budgets, harvestCost);
       entity.stock_amount = (entity.stock_amount ?? 0) - actualAmount;
 
-      pl.budgets.storage = (pl.budgets.storage ?? 0) - actualAmount;
+      const incoming = harvestGrade(entity.condition, Boolean(plasmaCutter));
+      const source = isHiddenRoom(room) ? undefined : room;
+      const origin = publicHarvestOrigin(source, principal.player_id);
       const credited = (
         fillsHoldOnly ? "storage" : stockKind in pl.budgets ? stockKind : "energy"
       ) as keyof Budgets;
-      const incoming = harvestGrade(entity.condition, Boolean(plasmaCutter));
-      if (!fillsHoldOnly) {
-        if (credited === "influence") {
+      const freeBefore = pl.budgets.storage ?? 0;
+      pl.budgets.storage = freeBefore - actualAmount;
+      if (typedHarvest) {
+        creditPersonalCargoLot(pl, occupiedCargoExcludingItems(freeBefore, w.items, principal.player_id), {
+          material: roomMaterialArchetype(room.room_id), grade: incoming, amount: actualAmount, origin_room_id: source?.room_id,
+        }, origin);
+      } else {
+        if (fillsHoldOnly) {
+          pl.material_lots = creditMaterialLot(pl.material_lots, roomMaterialArchetype(room.room_id), incoming,
+            actualAmount, source?.room_id);
+        } else if (credited === "influence") {
           creditBoundedInfluence(pl.budgets, actualAmount, MAX_INFLUENCE);
         } else {
           pl.budgets[credited] = (pl.budgets[credited] ?? 0) + actualAmount;
         }
-      } else {
-        const archetype = roomMaterialArchetype(room.room_id);
-        pl.material_lots = creditMaterialLot(
-          pl.material_lots,
-          archetype,
-          incoming,
-          actualAmount,
-          isHiddenRoom(room) ? undefined : room.room_id,
-        );
+        pl.lot_grades = creditLot(pl.lot_grades, pl.budgets, credited, actualAmount, incoming);
+        pl.lot_origins = creditOrigin(pl.lot_origins, pl.budgets, credited, actualAmount, origin);
       }
-      pl.lot_grades = creditLot(pl.lot_grades, pl.budgets, credited, actualAmount, incoming);
-      pl.lot_origins = creditOrigin(
-        pl.lot_origins,
-        pl.budgets,
-        credited,
-        actualAmount,
-        publicHarvestOrigin(isHiddenRoom(room) ? undefined : room, principal.player_id),
-      );
       if (plasmaCutter) {
         const wres = applyItemWear(w.items!, plasmaCutter, 3, pl.budgets);
         const toolEv = pushEvent(
@@ -7626,17 +7636,7 @@ async function applyWorldCommandOnce(
         return fail(request_id, "BUDGET_EXCEEDED", "You do not have materials in hold.");
       }
       debit(pl.budgets, fuel);
-      if (cargoNeed > 0) {
-        const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
-        const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
-        pl.material_lots = consumeGenericCargoLots(reconciled, cargoNeed).lots;
-      }
-      consumeCargo(pl.budgets, cargoNeed, storageCap);
-      if (cargoNeed) {
-        const remaining = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
-        pl.lot_grades = spendLot(pl.lot_grades, remaining, "storage");
-        pl.lot_origins = spendOrigin(pl.lot_origins, remaining, "storage");
-      }
+      consumeMaintenanceCargo(w, principal.player_id, pl, cargoNeed, storageCap);
       here.unclaimed = undefined;
       here.last_steward_cycle = w.cycle;
       here.condition = Math.min(here.condition ?? 100, RESTORE_CONDITION_CAP);
