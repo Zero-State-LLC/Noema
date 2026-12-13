@@ -1,3 +1,5 @@
+import { usablePath } from "./paths";
+export { installPaths, validatePaths } from "./paths";
 import { permitsCommandReceipt } from "./auth";
 import { counterDetails, counterOpen, fieldClaim, fieldCommand, fieldOffer, fieldParticipant } from "./participant";
 import { annexIndustry, isIndustryTrial, commissionAnnex, gantry, nextAnnex, prices, site, type Annex } from "./annex";
@@ -746,6 +748,7 @@ export type WorldRuntime = {
   industry_version?: "industry/1";
   foundry_version?: "foundry/1";
   grid_version?: "grid/1";
+  paths_version?: "paths/1";
   counter_version?: "counter/1";
   service_version?: "coop/1";
   participation_version?: "field/1";
@@ -1028,6 +1031,8 @@ function publicExits(
   room: RoomState | undefined,
 ): Array<{ direction: string; to_room_id: string }> {
   return (room?.exits || []).filter((exit) => {
+    if (w.paths_version === "paths/1" && w.frontier_version === "annex/1" &&
+        w.world_id === "test.hosted-canonical.ewm-cutover") return usablePath(w, room!, exit);
     if (exit.hidden === true) return false;
     return !isHiddenRoom(w.rooms[exit.to_room_id]);
   });
