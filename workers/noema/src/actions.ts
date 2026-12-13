@@ -4152,6 +4152,8 @@ export function deriveAffordances(input: {
   industryTrial?: boolean;
   foundryTrial?: boolean;
   gridTrial?: boolean;
+  /** Only the local field trial quotes a paid unreserved material lot. */
+  fieldRepairCargo?: boolean;
   selfId: string;
   cautionToward?: Record<string, boolean>;
   practice?: PracticeState | null;
@@ -5931,7 +5933,11 @@ export function deriveAffordances(input: {
       }
       if (it.condition < it.max_condition && it.archetype !== "depleted_cell" && hasReadyWorkshop) {
         const repairFuel = ITEM_REPAIR_WORKSHOP.budget_cost;
-        const ok = canPay(budgets, repairFuel);
+        const field = input.fieldRepairCargo !== undefined;
+        // Match the executor's room-first lookup. Never quote a colliding tool ID.
+        const exact = !field || (input.items?.[it.item_id] === it && !entities.some(e =>
+          e.entity_id.toLowerCase() === it.item_id.toLowerCase() || e.label.toLowerCase() === it.item_id.toLowerCase()));
+        const ok = exact && canPay(budgets, repairFuel) && input.fieldRepairCargo !== false;
         out.push({
           action: "REPAIR",
           verb: "COMMIT",
@@ -5940,7 +5946,7 @@ export function deriveAffordances(input: {
           cmd: `repair ${it.item_id}`,
           target_id: it.item_id,
           item_id: it.item_id,
-          requires: repairFuel,
+          requires: field ? { ...repairFuel, storage: ITEM_REPAIR_WORKSHOP.lot_cost } : repairFuel,
           available: ok,
           kind: "utility",
         });
