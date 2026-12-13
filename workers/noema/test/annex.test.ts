@@ -512,3 +512,177 @@ describe("Industry RESTORE price", () => {
     }
   });
 });
+
+describe("Industry stewardship", () => {
+  it("rejects stale repairs without spending until the owner restores the abandoned node", async () => {
+    const { w, run, unit, tick } = await industryTrial();
+    const entity_id = unit().entity_id;
+    const view = () => buildObservation(w, partner);
+    const repairs = () => view().affordances!.filter(a => a.operation === "REPAIR" && a.target_id === entity_id);
+    for (let i = 0; i < 11; i++) await tick();
+    expect(repairs().some(a => a.available)).toBe(true);
+    await tick();
+    expect(unit().unclaimed).toBe(true);
+    expect(repairs()).toEqual([]);
+    expect(view().location!.entities.find(e => e.entity_id === entity_id)?.repairable).toBe(false);
+    expect((await run(maker, "visit", "MOVE", { direction: "up" })).ok).toBe(true);
+    const before = structuredClone(unit());
+    const sequence = w.sequence;
+    for (const p of [partner, maker]) {
+      const budgets = { ...w.players[p.player_id].budgets };
+      const denied = await run(p, "stale", "COMMIT", { operation: "REPAIR", entity_id });
+      expect(denied.ok).toBe(false);
+      expect(denied.events ?? []).toEqual([]);
+      expect(w.players[p.player_id].budgets).toEqual(budgets);
+      expect(unit()).toEqual(before);
+      expect(w.sequence).toBe(sequence);
+    }
+    const args = { operation: "RESTORE", entity_id };
+    expect((await run(maker, "not-owner", "BUILD", args)).ok).toBe(false);
+    expect((await run(partner, "fetch", "MOVE", { direction: "down" })).ok).toBe(true);
+    expect((await run(partner, "materials", "HARVEST", { entity_id: "entity.salvage-cache", amount: 3 })).ok).toBe(true);
+    expect((await run(partner, "return", "MOVE", { direction: "up" })).ok).toBe(true);
+    expect(await run(partner, "restore", "BUILD", args)).toMatchObject({ ok: true, settled: true });
+    expect(repairs().some(a => a.available)).toBe(true);
+    expect(await run(partner, "restore-service", "COMMIT", { operation: "REPAIR", entity_id }))
+      .toMatchObject({ ok: true, settled: true });
+    expect(unit().condition).toBeGreaterThan(50);
+  });
+
+  it("preserves WORN pricing after committed spoilage even when no cargo is burned", async () => {
+    const { w, run, unit, tick } = await industryTrial();
+    for (let i = 0; i < 12; i++) await tick();
+    const player = w.players[partner.player_id];
+    player.budgets.energy = 80;
+    player.budgets.storage = 12;
+    player.material_lots = [{ material: "SALVAGE_COMPOSITE", grade: "WORN", amount: 4 }];
+    player.lot_grades = { storage: "WORN" };
+    const { result } = await tick();
+    expect(result.events!.filter(e => e.payload?.reason === "SPOILAGE")).toHaveLength(1);
+    expect(result.events!.some(e => e.payload?.reason === "WAIT_FUEL")).toBe(false);
+    expect(player.material_lots).toMatchObject([{ grade: "WORN", amount: 3 }]);
+    expect(player.lot_grades?.storage).toBe("WORN");
+    const entity_id = unit().entity_id;
+    expect(offers(w, partner, "RESTORE").find(a => a.target_id === entity_id))
+      .toMatchObject({ requires: { storage: 4 }, available: false });
+    expect((await run(partner, "short", "BUILD", { operation: "RESTORE", entity_id })).ok).toBe(false);
+    expect(player.budgets.storage).toBe(13);
+  });
+
+  it("retains ordinary access to repair an unclaimed node outside industry/1", async () => {
+    const { w, run, unit, tick } = await industryTrial();
+    await tick();
+    delete w.industry_version;
+    unit().unclaimed = true;
+    const entity_id = unit().entity_id;
+    expect(buildObservation(w, partner).affordances!.some(a => a.operation === "REPAIR" && a.target_id === entity_id)).toBe(true);
+    expect((await run(partner, "prior", "COMMIT", { operation: "REPAIR", entity_id })).ok).toBe(true);
+    expect(unit().unclaimed).toBe(true);
+  });
+});
+
+describe("Industry cargo provenance", () => {
+  it("does not overwrite the existing grade and origin with the harvest that fills the hold", async () => {
+    const { w, run } = await trial();
+    Object.assign(w, { industry_version: "industry/1" });
+    const p = w.players[partner.player_id];
+    p.budgets.storage = 3;
+    p.material_lots = [{ material: "SILICA_CELL", grade: "WORN", amount: 13, origin_room_id: "room.archive" }];
+    p.lot_grades = { storage: "WORN" };
+    p.lot_origins = { storage: { room_id: "room.archive", room_name: "Archive", producer_id: maker.player_id } };
+    const args = { entity_id: "entity.salvage-cache", amount: 3 };
+    const result = await run(partner, "fill", "HARVEST", args);
+    expect(result).toMatchObject({ ok: true, settled: true });
+    expect(p.budgets.storage).toBe(0);
+    expect(p.material_lots).toContainEqual({
+      material: "SALVAGE_COMPOSITE", grade: "SOUND", amount: 3, origin_room_id: w.entry_room_id,
+    });
+    expect(p.lot_grades?.storage).toBe("WORN");
+    expect(p.lot_origins?.storage).toBeUndefined();
+    expect((await run(partner, "fill", "HARVEST", args)).events).toEqual(result.events);
+    expect(p.material_lots?.reduce((n, l) => n + l.amount, 0)).toBe(16);
+  });
+
+  it.each(["same", "other", "unknown"] as const)("preserves only verified attribution for %s producer", async source => {
+    const { w, run } = await trial();
+    Object.assign(w, { industry_version: "industry/1" });
+    const p = w.players[partner.player_id];
+    p.budgets.storage = 15;
+    p.material_lots = [{ material: "SALVAGE_COMPOSITE", grade: "SOUND", amount: 1,
+      origin_room_id: source === "unknown" ? undefined : w.entry_room_id }];
+    const origin = { room_id: w.entry_room_id, room_name: w.rooms[w.entry_room_id].name,
+      producer_id: source === "other" ? maker.player_id : partner.player_id };
+    if (source !== "unknown") p.lot_origins = { storage: origin };
+    expect((await run(partner, "fill", "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 })).ok).toBe(true);
+    expect(p.material_lots).toHaveLength(1);
+    expect(p.material_lots![0].amount).toBe(2);
+    expect(p.material_lots![0].origin_room_id).toBe(source === "unknown" ? undefined : w.entry_room_id);
+    expect(p.lot_origins?.storage).toEqual(source === "same" ? origin : undefined);
+  });
+
+  it("preserves legacy personal inventory behavior in a different world", async () => {
+    const { w, run } = await trial();
+    Object.assign(w, { industry_version: "industry/1", world_id: "world.other" });
+    const p = w.players[partner.player_id];
+    p.budgets.storage = 14;
+    p.lot_grades = { storage: "WORN" };
+    delete p.material_lots;
+    expect((await run(partner, "legacy", "HARVEST", { entity_id: "entity.salvage-cache", amount: 1 })).ok).toBe(true);
+    expect(p.material_lots).toMatchObject([{ grade: "SOUND", amount: 1 }]);
+    expect(p.budgets.storage).toBe(13);
+    expect(p.lot_grades?.storage).toBe("WORN");
+  });
+
+  it("credits only whole units from fractional stock and excludes tool bulk", async () => {
+    const { w, run } = await trial();
+    Object.assign(w, { industry_version: "industry/1" });
+    const p = w.players[partner.player_id];
+    p.budgets.storage = 15;
+    w.items = { tool: {
+      item_id: "tool", archetype: "plasma_cutter", category: "TOOL", equipped_slot: "TOOL_SLOT",
+      condition: 100, max_condition: 100, quality: "STANDARD", label: "Cutter", bulk: 2, equipped_bulk: 1,
+      location: { kind: "CONTAINER", container_entity_id: partner.player_id },
+      owner_id: partner.player_id, creator_id: partner.player_id, forged_cycle: 0,
+    } };
+    const entity_id = "entity.salvage-cache";
+    const source = () => w.rooms[w.entry_room_id].entities.find(e => e.entity_id === entity_id)!;
+    source().stock_amount = 2.5;
+    source().condition = 100;
+    const result = await run(partner, "gather", "HARVEST", { entity_id, amount: 1 });
+    expect(result.ok).toBe(true);
+    expect(result.events!.find(e => e.event_type === "RESOURCE_TRANSFER")!.payload).toMatchObject({ amount: 2 });
+    expect(source().stock_amount).toBe(0.5);
+    expect(p.material_lots).toMatchObject([{ grade: "REFINED", amount: 2 }]);
+    expect(p.budgets.storage).toBe(13);
+    expect(p.lot_grades?.storage).toBe("REFINED");
+  });
+
+  it("regrades partial RESTORE and REPAIR debits and does not invent a surviving producer", async () => {
+    const { w, unit, run, tick } = await industryTrial();
+    for (let i = 0; i < 12; i++) await tick();
+    const p = w.players[partner.player_id];
+    p.budgets.storage = 10;
+    p.material_lots = [
+      { material: "SALVAGE_COMPOSITE", grade: "WORN", amount: 4, origin_room_id: w.entry_room_id },
+      { material: "SALVAGE_COMPOSITE", grade: "SOUND", amount: 1, origin_room_id: w.entry_room_id },
+      { material: "SILICA_CELL", grade: "REFINED", amount: 1, origin_room_id: "room.archive" },
+    ];
+    p.lot_grades = { storage: "WORN", compute: "SOUND" };
+    const entity_id = unit().entity_id;
+    expect(await run(partner, "restore", "BUILD", { operation: "RESTORE", entity_id }))
+      .toMatchObject({ ok: true, settled: true });
+    expect(p.budgets.storage).toBe(14);
+    expect(p.lot_grades).toEqual({ storage: "SOUND", compute: "SOUND" });
+    expect(p.lot_origins?.storage).toBeUndefined();
+    expect((await run(maker, "visit", "MOVE", { direction: "up" })).ok).toBe(true);
+    expect((await run(maker, "dismantle", "BUILD", {
+      operation: "DISMANTLE", entity_id: "infra.entry.annex.workshop",
+    })).ok).toBe(true);
+    expect(await run(partner, "repair", "COMMIT", { operation: "REPAIR", entity_id }))
+      .toMatchObject({ ok: true, settled: true });
+    expect(p.budgets.storage).toBe(15);
+    expect(p.lot_grades).toEqual({ storage: "REFINED", compute: "SOUND" });
+    expect(p.material_lots).toEqual([{ material: "SILICA_CELL", grade: "REFINED", amount: 1, origin_room_id: "room.archive" }]);
+    expect(p.lot_origins?.storage).toBeUndefined();
+  });
+});
