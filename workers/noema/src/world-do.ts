@@ -579,6 +579,14 @@ export class NoemaWorldDO {
   }
 
   private toWatchSourceEvents(windowEvents: DigestEvent[]): WatchSourceEvent[] {
+    // Remove both halves before attribution, room notices and history paging.
+    // Redacting only text would still connect a participant to a private order.
+    const relayView = this.world!.world_id === "test.hosted-canonical.ewm-cutover" &&
+      this.world!.relay_version === "relay/1";
+    if (relayView) {
+      windowEvents = windowEvents.filter(e =>
+        !["MESSAGE", "MESSAGE_DELIVERED"].includes(String(e.event_type).toUpperCase()));
+    }
     const fieldView = handoverEnabled(this.world!);
     if (fieldView) {
       windowEvents = windowEvents.filter(event => {
@@ -596,7 +604,7 @@ export class NoemaWorldDO {
       });
     }
     const msgById = new Map<string, { sender_id?: string; recipient_id?: string; text?: string }>();
-    for (const m of this.world!.messages || []) {
+    for (const m of relayView ? [] : this.world!.messages || []) {
       if (m && typeof m.message_id === "string" && m.message_id) {
         msgById.set(m.message_id, {
           sender_id: m.sender_id,
@@ -751,6 +759,7 @@ export class NoemaWorldDO {
         payload:{entity_id, field, operation, authorizer, cycle, delivered}}];
     }) : undefined;
     const snap = buildWatchLive({
+      relay_version: this.world!.relay_version,
       field_industry: fieldIndustry,
       field_repairs: field && this.world!.annex?.phase === "open"
         ? (events.some(e => e.payload?.reason === "REPAIR_ITEM" && e.cycle === this.world!.cycle)
