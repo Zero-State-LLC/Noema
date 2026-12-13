@@ -96,6 +96,7 @@ import {
   effectiveStorageCapacity,
   equippedOperationalItem,
   hasRequiredCraftInfra,
+  itemSpec,
   occupiedCargoExcludingItems,
   parseItemArchetype,
   playerCarriedItems,
@@ -481,6 +482,17 @@ export const COSTS = {
   WAIT: {} as Partial<Budgets>,
 };
 
+/** A tool which breaks during harvest occupies its full carried bulk. */
+export function personalHarvestQuote(budgets: Budgets, cutter: PortableItem | undefined, foundry = false) {
+  const cost = cutter
+    ? { ...COSTS.HARVEST, energy: Math.max(1, (COSTS.HARVEST.energy || 2) - 1) }
+    : COSTS.HARVEST;
+  const wear = foundry && cutter ? itemSpec("plasma_cutter")!.wear_per_use : 3;
+  const extraBulk = foundry && cutter && cutter.condition <= wear
+    ? Math.max(0, cutter.bulk - cutter.equipped_bulk) : 0;
+  return { cost, wear, space: Math.max(0, (budgets.storage ?? 0) - extraBulk) };
+}
+
 /** Apply material quality before the workshop discount, matching construction. */
 export function restoreCost(classId: ConstructibleClass, grade: LotGrade | undefined, discount: number) {
   const base = CONSTRUCT_COSTS[classId];
@@ -758,6 +770,7 @@ export type Affordance = {
   rule_id?: string;
   /** RFC-0139: portable item crafting, refining, equipment, use, and scrap fields. */
   recipe_id?: string;
+  craft_lots?: Partial<Record<MaterialArchetype, number>>;
   item_id?: string;
   slot?: EquipSlot;
   material?: MaterialArchetype;
@@ -4127,6 +4140,7 @@ export function deriveAffordances(input: {
   organizations?: Organization[];
   cooperativeService?: boolean;
   industryTrial?: boolean;
+  foundryTrial?: boolean;
   selfId: string;
   cautionToward?: Record<string, boolean>;
   practice?: PracticeState | null;
@@ -4181,7 +4195,8 @@ export function deriveAffordances(input: {
     organizations.some((org) => org.status === "ACTIVE" && isOrgMember(org, selfId) && isOrgMember(org, p.player_id));
 
   const hasWelder = Boolean(equippedOperationalItem(input.items, selfId, "arc_welder"));
-  const hasCutter = Boolean(equippedOperationalItem(input.items, selfId, "plasma_cutter"));
+  const cutter = equippedOperationalItem(input.items, selfId, "plasma_cutter");
+  const harvest = personalHarvestQuote(budgets, cutter, input.foundryTrial);
   const hasLens = Boolean(equippedOperationalItem(input.items, selfId, "chrono_lens"));
   const hasRig = Boolean(equippedOperationalItem(input.items, selfId, "cargo_rig"));
   const storageCap = effectiveStorageCapacity(input.items, selfId);
@@ -4295,12 +4310,9 @@ export function deriveAffordances(input: {
       });
     }
     if (e.stock_resource) {
-      const harvestCost = hasCutter
-        ? { ...COSTS.HARVEST, energy: Math.max(1, (COSTS.HARVEST.energy || 2) - 1) }
-        : COSTS.HARVEST;
       const hasStock = (e.stock_amount ?? 0) >= 1;
-      const hasStorage = (budgets.storage ?? 0) >= 1;
-      const canFuel = canPay(budgets, harvestCost);
+      const hasStorage = harvest.space >= 1;
+      const canFuel = canPay(budgets, harvest.cost);
       const ok = hasStock && hasStorage && canFuel;
       const reason = ok
         ? undefined
@@ -4308,7 +4320,7 @@ export function deriveAffordances(input: {
           ? "Not enough stock available."
           : !hasStorage
             ? "You do not have enough free storage."
-            : "You need energy 2 and compute 1 to harvest.";
+            : `You need energy ${input.foundryTrial ? harvest.cost.energy : 2} and compute 1 to harvest.`;
       out.push({
         action: "HARVEST",
         verb: "COMMIT",
@@ -4317,7 +4329,7 @@ export function deriveAffordances(input: {
         cmd: `harvest ${e.label} 1`,
         target_id: e.entity_id,
         target_label: e.label,
-        requires: COSTS.HARVEST,
+        requires: input.foundryTrial ? harvest.cost : COSTS.HARVEST,
         available: ok,
         reason,
         hint: (input.harvestPressure || 0) > 4 ? "compact grounded signal preferred" : undefined,
@@ -5804,9 +5816,14 @@ export function deriveAffordances(input: {
       (e) => infraClassOf(e) === "generator" && !e.in_progress && !e.scar && (e.condition ?? 0) >= 50,
     );
     if (hasReadyWorkshop || hasReadyGenerator50) {
+      const reserved = input.foundryTrial ? reservedCargoFromTrades(openTrades, selfId) : 0;
       for (const spec of ITEM_CATALOG) {
         const infra = hasRequiredCraftInfra(spec, entities);
         if (!infra.ok) continue;
+        if (reserved) {
+          const requiredUnits = Object.values(spec.craft_lots).reduce((n, count) => n + count, 0);
+          if (!canConsumeCargo(budgets.storage, requiredUnits, reserved, storageCap, playerItemBulk)) continue;
+        }
         const canLots = Object.entries(spec.craft_lots).every(
           ([mat, qty]) => materialCount(input.materialLots, mat as MaterialArchetype, "WORN") >= (qty || 0),
         );
@@ -5819,6 +5836,7 @@ export function deriveAffordances(input: {
           label: `Craft ${spec.label}`,
           cmd: `craft ${spec.archetype}`,
           recipe_id: spec.archetype,
+          ...(input.foundryTrial && { craft_lots: { ...spec.craft_lots } }),
           requires: spec.craft_budgets,
           available: ok,
           reason: ok ? undefined : !canLots ? "You lack the required regional material lots." : "You lack energy or compute to craft.",
