@@ -15,3 +15,15 @@ Set `rambler_version` to `rambler/1` on a fresh isolated field trial after succe
 Once the annex opens, intersect visible exits with available personal MOVE offers by exact direction. Submit only `{request_id, command: "MOVE", arguments: {direction}}`. Spell out northeast and southwest. The Worker rechecks the offer for each new command, including reciprocal links, current restrictions, cost with cargo and a post-move energy floor of 12. The floor does not guarantee a trip home. An outstanding Guest offer blocks departure. Keep an acknowledged receipt for retries and roll back host settlement writes on failure.
 
 The extension confers no remote harvesting authority. Workshop participation and the existing fixed offer at Civic Exchange use the original field and counter rules.
+
+## Shared generator access
+
+The optional `commons/1` extension requires the full local `rambler/1` profile. Set `commons_version` on that fresh trial only. At Civic Exchange, after the annex opens, find an available personal offer with `verb: "COMMIT"` and `operation: "RECHARGE"`. Submit the exact request with a fresh request ID and the quoted entity ID.
+
+```js
+{ request_id, command: "COMMIT", arguments: { operation: "RECHARGE", entity_id: offer.target_id } }
+```
+
+The unique active generator must remain owned and stewarded by its resident creator. Guest draws follow the shared grid rules. A draw adds at most four energy up to 80, costs two condition even for a partial top-up, and starts a three-cycle personal cooldown. The minimum pre-draw condition is 25. Drawing does not extend stewardship. The Guest cannot restore the generator, recharge carried cells or draw during an open Guest offer.
+
+Keep receipts private. WATCH exposes aggregate current-cycle draws and coarse condition only. The local host supplies keyed players, omits private travel and messages, and rolls back staged settlement writes when acknowledgement fails. Aggregate changes can still imply service use in a small population.
