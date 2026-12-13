@@ -761,6 +761,7 @@ export type WorldRuntime = {
   yard_version?: "yard/1";
   yard_contact_version?: "yard-contact/1";
   yard_upkeep_version?: "yard-upkeep/1";
+  repair_credit_version?: "repair-credit/1";
   handover_version?: "handover/1";
   field_service?: FieldService;
   power_version?: "reserve/1";
@@ -1976,7 +1977,9 @@ function recordPractice(
   }
   const byPlayer = new Map<string, PracticeCredit[]>();
   for (const ev of events) {
-    for (const credit of creditsFromEvent(ev as PracticeEvent, { actingPlayerId, trades })) {
+    for (const credit of creditsFromEvent(ev as PracticeEvent, {
+      actingPlayerId, trades, repairCreditVersion: w.repair_credit_version,
+    })) {
       const list = byPlayer.get(credit.player_id) || [];
       list.push({
         track_id: credit.track_id,
@@ -7104,13 +7107,18 @@ async function applyWorldCommandOnce(
         entity.last_repair_handle = plateHandle;
       }
       if (acting_for) noteInstitutionPulse(w, "Institution infrastructure was repaired.", room.room_id);
-      pushEvent("BUDGET_CONSUMED", {
+      const debitEvent = pushEvent("BUDGET_CONSUMED", {
         player_id: principal.player_id,
         cost_paid: repairCost,
         reason: "REPAIR",
         acting_for: acting_for || null,
         office_id: grantOfficeId || null,
       });
+      const personalRepair = w.repair_credit_version === "repair-credit/1" &&
+        !acting_for && !office_id && !action.arguments.emergency_scope_id &&
+        entity.entity_type === "INFRASTRUCTURE" && Number.isSafeInteger(before) && before >= 0 &&
+        Number.isSafeInteger(entity.condition) && entity.condition > before;
+      if (personalRepair) await settleEv(debitEvent);
       const ev = pushEvent("ENTITY_UPDATE", {
         entity_id: entity.entity_id,
         field: "condition",
@@ -7125,6 +7133,13 @@ async function applyWorldCommandOnce(
         last_repair_handle: entity.last_repair_handle ?? null,
       });
       await settleEv(ev);
+      // settleEv accumulates failures, including any tool wear and debit.
+      // Award after computing the outcome so this repair cannot improve itself.
+      if (personalRepair && settled && !w.unsettled.length) {
+        pl.practice = applyPracticeCredits(pl.practice, [
+          { track_id: ENGINEER_TRACK, unit: ev.event_id, recognition_unit: entity.entity_id },
+        ], w.cycle);
+      }
       if (settled && !acting_for) notePower(w,entity.entity_id,principal.player_id,"REPAIR",ev.sequence,entity.condition);
       const practiced =
         quality.bonus > 0
@@ -11020,7 +11035,8 @@ async function resolveDueContests(
     }
 
     // RFC-0144 §1.3: Legal CONTEST_DEFEND on an unfavorable or partial contest grants 1 maintenance unit (0 recognition).
-    if (!expired && activelyDefended && contest.defender_id && (outcome === "SUCCESS" || outcome === "PARTIAL_SUCCESS")) {
+    if (w.repair_credit_version === undefined && !expired && activelyDefended && contest.defender_id &&
+        (outcome === "SUCCESS" || outcome === "PARTIAL_SUCCESS")) {
       const defPlayer = w.players[contest.defender_id];
       if (defPlayer) {
         defPlayer.practice = creditMaintenanceOnly(defPlayer.practice, ENGINEER_TRACK, w.cycle);
