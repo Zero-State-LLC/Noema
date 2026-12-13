@@ -386,6 +386,7 @@ import {
   type ClearingTapeEntry,
   type ShopListing,
 } from "./shops";
+import { planPersonalCargoTrade } from "./trade-materials";
 import { consultLine, isServiceConsultLine, resolveService, servicesAtRoom } from "./world-services";
 import { publicReportLines, shouldWriteWorldReport } from "./world-reports";
 import {
@@ -4694,6 +4695,18 @@ async function applyWorldCommandOnce(
           : creditTradeStorage(previewPay, trade.offered.storage, payIsPack);
         if (!preview.ok) return tradeStorageFail(request_id, preview);
       }
+      const offeredUnits = trade.offered.storage ?? 0;
+      const requestedUnits = trade.requested.storage ?? 0;
+      if (payIsPack && requestedUnits && !canConsumeCargo(
+        payFrom.storage ?? 0, requestedUnits, reservedCargoFor(w, principal.player_id), payCap, payItemBulk,
+      )) return tradeStorageFail(request_id, { ok: false, code: "GIVER_NOT_CARRYING" });
+      const applyLots = payIsPack && propIsPack && (offeredUnits || requestedUnits)
+        ? planPersonalCargoTrade(
+            w.players[trade.proposer_id],
+            occupiedCargoExcludingItems(proposerDest.storage ?? 0, w.items, trade.proposer_id), offeredUnits,
+            pl, occupiedCargoExcludingItems(payFrom.storage ?? 0, w.items, principal.player_id), requestedUnits,
+          )
+        : undefined;
       debit(pl.budgets, acceptCost);
       for (const [res, amt] of Object.entries(trade.requested)) {
         const key = res as keyof Budgets;
@@ -4751,6 +4764,7 @@ async function applyWorldCommandOnce(
           );
         }
       }
+      applyLots?.();
       trade.reserved = {};
       trade.status = "SETTLED";
       bumpImage(pl, 1);
