@@ -242,6 +242,10 @@ export interface ObservationAffordance {
   slot?: string;
   material?: string;
   grade?: string;
+  /** Fixed personal terms on the isolated counter offer only. */
+  offered?: { energy: number };
+  requested?: { storage: number };
+  expires_cycle?: number;
   /** RFC-0140: storefront barter phases & listings. */
   phase?: string;
   stall_id?: string;
