@@ -1,9 +1,10 @@
+import { noteFieldDelivery } from "../src/field-service";
 import { buildWatchLive } from "../src/watch-live";
 import { describe, expect, it } from "vitest";
 import { previewGenesis } from "../src/genesis";
-import { cycle0ToWorld } from "../src/world-do";
+import { cycle0ToWorld, localField, NoemaWorldDO } from "../src/world-do";
 import { applyWorldCommand, buildObservation, installFoundry, installPaths, validatePaths, type WorldRuntime } from "../src/world-actions";
-import type { CommandEnvelope, PlayerPrincipal } from "../src/types";
+import type { Env, CommandEnvelope, PlayerPrincipal } from "../src/types";
 
 const guest: PlayerPrincipal = {
   player_id: "player.Guest", agent_id: "agent.Guest", controller_id: "ctrl.Guest", session_id: "sess.Guest",
@@ -560,6 +561,136 @@ describe("isolated Guest counter", () => {
     request_id: "yard-" + operation, command: "BUILD", arguments: { operation, entity_id },
   });
   const survey = solar("SURVEY_SITE"), extend = solar("EXTEND"), finish = solar("BUILD_CONTRIBUTE", project);
+
+  async function serviceTrial() {
+    const t = await counter({ travel: true, yard: true });
+    const { w, run, gen } = t;
+    w.handover_version = "handover/1";
+    w.service_version = "coop/1";
+    w.players[guest.player_id].budgets.energy = 76;
+    const commit = (operation: string, args: Record<string, unknown>) =>
+      ({ command: "COMMIT", request_id: "office-" + operation, arguments: { operation, ...args } });
+    expect((await run(enter, helper)).ok).toBe(true);
+    const form = await run(commit("ORG_CREATE", { name: "Maintenance Mutual",
+      charter: "Supply three materials to the founder for maintenance fuel." }), helper);
+    expect(form.ok).toBe(true);
+    const org_id = Object.keys(w.organizations)[0], agent_id = maker.player_id;
+    expect((await run(commit("ORG_MEMBER_ADD", { org_id, agent_id, role: "member" }), helper)).ok).toBe(true);
+    const create = await run(commit("ORG_OFFICE_CREATE", {
+      org_id, display_name: "Works", profile: "OPERATE_RESOURCE_ACCOUNT",
+    }), helper);
+    expect(create.ok).toBe(true);
+    const office_id = Object.keys(w.organizations[org_id].offices!)[0];
+    expect((await run(commit("ORG_OFFICE_ASSIGN", { office_id, agent_id }), helper)).ok).toBe(true);
+    const entity_id = buildObservation(w, maker).location!.entities.find(e =>
+      e.stock_resource === "materials" && e.stock_amount! >= 3)!.entity_id;
+    const grant = { acting_for: org_id, office_id, amount: 3 };
+    expect((await run(commit("HARVEST", { ...grant, entity_id }), maker)).ok).toBe(true);
+    const supply = commit("SUPPLY", { ...grant, resource: "storage", player_id: helper.player_id });
+    const request = { command: "MESSAGE", request_id: "call-service", arguments: {
+      recipient_id: agent_id, text: "Request generator service for " + gen().entity_id,
+    } };
+    return { ...t, request, supply };
+  }
+
+  it("checks fresh personal need, terms, grant and settlement even after replay pruning", async () => {
+    const { w, run, deny, offers, gen, supply, request, proposal } = await serviceTrial();
+    const available = () => offers().some(a => a.verb === "MESSAGE");
+    await deny(request);
+    const result = await run(supply, maker);
+    expect(result.settled).toBe(true);
+    noteFieldDelivery(w, { ...result, settled:false });
+    expect(available()).toBe(false);
+    noteFieldDelivery(w, result);
+    expect(available()).toBe(true);
+    const saved = structuredClone(w);
+    for (const change of [
+      () => delete w.handover_version,
+      () => delete w.service_version,
+      () => w.players[guest.player_id].budgets.energy = 77,
+      () => w.players[guest.player_id].budgets.compute = 0,
+      () => w.players[maker.player_id].entered = false,
+      () => w.players[maker.player_id].room_id += ".annex",
+      () => gen().unclaimed = false,
+      () => w.rooms[w.entry_room_id].entities.push({ ...gen(), entity_id:"entity.generator.11111111" }),
+      () => delete w.organizations[w.field_service!.org_id].offices,
+      () => w.field_service!.operator = helper.player_id,
+    ]) {
+      change();
+      expect(available()).toBe(false);
+      await deny(request);
+      Object.assign(w,structuredClone(saved));
+    }
+    w.players[guest.player_id].budgets.energy = 75;
+    expect((await run(proposal)).ok).toBe(true);
+    expect(available()).toBe(false);
+    await deny(request);
+    Object.assign(w,structuredClone(saved));
+    for (const extra of [{ text:request.arguments.text+"!" }, { text:"Request generator service for entity.generator.00000000" },
+        { recipient_id:helper.player_id }, { acting_for:w.field_service!.org_id }])
+      await deny({ ...request, arguments:{ ...request.arguments, ...extra } });
+    await deny(request,{ ...guest, session_id:"other" });
+    const before = structuredClone(w);
+    expect(await applyWorldCommand(w,guest,request,async e=>e.event_type!=="MESSAGE_DELIVERED"))
+      .toMatchObject({ok:false,error:{code:"SETTLEMENT_FAILED"}});
+    expect(w).toEqual(before);
+    expect((await run(request)).ok).toBe(true);
+    expect(w.players[guest.player_id].budgets.compute).toBe(before.players[guest.player_id].budgets.compute - 1);
+    await deny({ ...request, arguments:{ ...request.arguments, recipient_id:helper.player_id } });
+    w.seen_idempotency = {};
+    w.messages = [];
+    noteFieldDelivery(w, result);
+    await deny(request);
+    expect(available()).toBe(false);
+  });
+
+  it("delivers one private call only after local SUPPLY, across DO restarts", async () => {
+    const { w, request, supply, gen } = await serviceTrial();
+    const world_id = w.world_id;
+    const rows = new Map<string, unknown>([["world", w]]);
+    const state = {
+      storage: {
+        async get(key: string) { return structuredClone(rows.get(key)); },
+        async put(key: string | Record<string, unknown>, value?: unknown) {
+          for (const [k,v] of Object.entries(typeof key === "string" ? {[key]:value} : key)) rows.set(k,structuredClone(v));
+        },
+        async deleteAlarm() {},
+      },
+      getWebSockets() { return []; },
+    } as unknown as DurableObjectState;
+    const env = { NOEMA_ENV:"test", DEFAULT_WORLD_ID:"local-unused", ISOLATED_WATCH_WORLD_ID:world_id,
+      [localField]:true } as unknown as Env;
+    let service = new NoemaWorldDO(state, env);
+    const send = async (envelope: CommandEnvelope) => (await service.fetch(new Request("https://local.invalid/do/command",{
+      method:"POST",body:JSON.stringify({world_id,principal:maker,envelope}),
+    }))).json();
+    let turn = 0;
+    const observe = () => send({ command: "OBSERVE", request_id: "agent-view-" + (++turn) });
+    const offer = async () => (await service[localField](guest)).observation!.affordances!.filter(a => a.verb === "MESSAGE");
+    expect(await observe()).toMatchObject({ok:true});
+    expect(await offer()).toEqual([]);
+    expect(await send(supply)).toMatchObject({ok:true,settled:true});
+    service = new NoemaWorldDO(state, env);
+    expect(await observe()).toMatchObject({ok:true});
+    expect(await offer()).toMatchObject([{target_id:maker.player_id,subject_id:gen().entity_id,available:true,requires:{compute:1}}]);
+    const result = await service[localField](guest,request);
+    expect(result).toMatchObject({ok:true,settled:true,events:[
+      {event_type:"MESSAGE",payload:{...request.arguments,cost_paid:{compute:1}}},
+      {event_type:"MESSAGE_DELIVERED"},
+    ]});
+    expect(result.observation!.affordances!.some(a=>a.verb==="MESSAGE")).toBe(false);
+    expect(JSON.stringify(await observe())).toContain(request.arguments.text);
+    service = new NoemaWorldDO(state, env);
+    expect(await observe()).toMatchObject({ok:true});
+    expect(await offer()).toEqual([]);
+    expect(await service[localField](guest,request)).toEqual(result);
+    expect((await service[localField](guest,{...request,request_id:"again"})).ok).toBe(false);
+    for (const url of ["watch","watch?before_sequence=10000"]) {
+      const response=await service.fetch(new Request("https://local.invalid/do/"+url,{headers:{"x-noema-world-id":world_id}}));
+      expect(response.status).toBe(200);
+      expect(await response.text()).not.toMatch(/Guest|Request generator service|field_service|MESSAGE_DELIVERED/);
+    }
+  });
 
   async function outage() {
     const t = await counter({ travel: true, yard: true });
