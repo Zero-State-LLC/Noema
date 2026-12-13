@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { previewGenesis } from "../src/genesis";
-import { cycle0ToWorld } from "../src/world-do";
+import { cycle0ToWorld, NoemaWorldDO } from "../src/world-do";
 import { applyWorldCommand, buildObservation, type WorldRuntime } from "../src/world-actions";
-import type { PlayerPrincipal } from "../src/types";
+import type { CommandEnvelope, Env, PlayerPrincipal } from "../src/types";
 
 const isolated = "test.hosted-canonical.ewm-cutover";
 
@@ -774,5 +774,86 @@ describe("Delayed annex contributions", () => {
     expect((await run(maker, "raise", "BUILD", extend)).ok).toBe(false);
     expect(snapshot(t)).toEqual(returned);
     expect(w.annex).toMatchObject({ phase: "open", surveyor_id: maker.player_id });
+  });
+});
+
+describe("Current authority on stored receipts", () => {
+  it("rechecks submission, world and player on replay without charging a rotated session", async () => {
+    const { t, id } = await started();
+    const { w } = t;
+    const args = { operation: "BUILD_CONTRIBUTE", entity_id: id };
+    const envelope = { request_id: "first", command: "BUILD", arguments: args, idempotency_key: "finish-stored" };
+    const receipt = await applyWorldCommand(w, partner, envelope, async () => true);
+    expect(receipt).toMatchObject({ ok: true, settled: true });
+    Object.assign(w, JSON.parse(JSON.stringify(w)));
+    const after = snapshot(t);
+    const retry = { ...envelope, request_id: "retry" };
+    const noSettlement = async () => { throw new Error("replayed a settlement"); };
+    const observer = { ...partner, scopes: ["noema.world.observe"] };
+    for (const [actor, command] of [
+      [observer, retry],
+      [observer, { ...retry, command: "OBSERVE", arguments: {} }],
+      [{ ...partner, scopes: [] }, retry],
+      [{ ...partner, controller_type: "human" }, retry],
+      [{ ...partner, world_id: "test.another" }, retry],
+      [partner, { ...retry, player_id: maker.player_id }],
+    ] satisfies Array<[PlayerPrincipal, CommandEnvelope]>) {
+      const denied = await applyWorldCommand(w, actor, command, noSettlement);
+      expect(denied).toMatchObject({ ok: false, error: { code: "FORBIDDEN" } });
+      expect(denied.events).toBeUndefined();
+      expect(denied.observation).toBeUndefined();
+      expect(snapshot(t)).toEqual(after);
+    }
+    const rotated = { ...partner, session_id: "sess.renewed", world_id: isolated };
+    const valid = await applyWorldCommand(w, rotated, retry, noSettlement);
+    expect(valid.events).toEqual(receipt.events);
+    expect(valid.provenance).toEqual(receipt.provenance);
+    expect(snapshot(t)).toEqual(after);
+  });
+
+  it("protects stored and warm observation replies through the hosted command boundary", async () => {
+    const { t, id } = await started();
+    const built = await t.run(partner, "hosted", "BUILD", { operation: "BUILD_CONTRIBUTE", entity_id: id });
+    expect(built.ok).toBe(true);
+    const store = new Map<string, unknown>([
+      ["world", t.w], ["world_meta", { status: "ACTIVE", settlement_health: "HEALTHY" }],
+    ]);
+    const state = {
+      storage: {
+        async get(key: string) { return structuredClone(store.get(key)); },
+        async put(key: string | Record<string, unknown>, value?: unknown) {
+          if (typeof key === "string") store.set(key, structuredClone(value));
+          else for (const [k, v] of Object.entries(key)) store.set(k, structuredClone(v));
+        },
+        async setAlarm() {},
+        async deleteAlarm() {},
+      },
+      getWebSockets() { return []; },
+    } as unknown as DurableObjectState;
+    const object = new NoemaWorldDO(state, { NOEMA_ENV: "test", DEFAULT_WORLD_ID: isolated } as Env);
+    const send = async (scopes: string[], command = "BUILD") => {
+      const envelope = {
+        request_id: "hosted", command,
+        arguments: command === "BUILD" ? { operation: "BUILD_CONTRIBUTE", entity_id: id } : {},
+      };
+      const response = await object.fetch(new Request("https://do/command", {
+        method: "POST", body: JSON.stringify({ world_id: isolated, principal: { ...partner, scopes }, envelope }),
+      }));
+      return response.json();
+    };
+    expect(await send(["noema.world.observe"])).toMatchObject({ ok: false, error: { code: "FORBIDDEN" } });
+    expect(await send(["noema.world.observe"], "OBSERVE")).toMatchObject({ ok: false, error: { code: "FORBIDDEN" } });
+    expect(await send(partner.scopes)).toMatchObject({ ok: true, events: built.events });
+  });
+
+  it.each(["LOOK", "OBSERVE"])("retains %s retries with just observation scope", async command => {
+    const t = await trial();
+    const observer = { ...partner, scopes: ["noema.world.observe"] };
+    const result = await t.run(observer, "view", command);
+    expect(result.ok).toBe(true);
+    const after = snapshot(t);
+    expect(await t.run(observer, "view", command)).toEqual(result);
+    expect((await t.run({ ...partner, scopes: ["noema.player.read"] }, "view", command)).ok).toBe(false);
+    expect(snapshot(t)).toEqual(after);
   });
 });
