@@ -1,3 +1,4 @@
+import { openPower, permitsPower, permitsServiceWork, notePower, type PowerService } from "./power-service";
 import { destinationKind } from "./wayfinding";
 import { serviceOffer, noteGuestCharge, noteFieldLapse, type FieldService } from "./field-service";
 import { cloneWithReplay } from "./immutable-replay";
@@ -759,6 +760,9 @@ export type WorldRuntime = {
   yard_version?: "yard/1";
   handover_version?: "handover/1";
   field_service?: FieldService;
+  power_version?: "reserve/1";
+  power_service?: PowerService;
+  power_restores?: number[];
   yard_need?: YardNeed;
   yard?: Omit<Annex, "industry_cycle">;
   counter_version?: "counter/1";
@@ -1313,6 +1317,9 @@ export function buildObservation(
   const field = fieldClaim(w, principal);
   const participant = field && fieldParticipant(w, principal);
   const affordances = rawAffordances
+    .filter(a => !w.power_service || permitsServiceWork(w,principal.player_id,a.operation,a.target_id,
+      !!(a.acting_for || a.office_id),a.convert_mode))
+    .filter(a => a.operation !== "RECHARGE" || permitsPower(w,principal.player_id,!!a.item_id))
     .filter(a => !field || (participant && fieldOffer(w, a, gantry, playerNames[a.target_id || ""])))
     .filter(a => a.target_id !== gantry || step === "BUILD_CONTRIBUTE" && a.operation === step)
     .map(a => a.target_id === gantry ? { ...a, direction: "up", player_id: w.annex?.surveyor_id } : a)
@@ -1328,7 +1335,7 @@ export function buildObservation(
       }
       return a;
     });
-  const request = participant && serviceOffer(w);
+  const request = participant && w.power_version === undefined && w.power_service === undefined && serviceOffer(w);
   if (request) affordances.push(request);
   const available_actions = [
     ...new Set(
@@ -2385,6 +2392,7 @@ export async function runCommittedCycleWorldOps(
       const acknowledged = await settleEv(ev);
       if (acknowledged && yardEnabled(w) && !w.unsettled.length) {
         noteCivicService(w, ent.entity_id, "ABANDON");
+        notePower(w,ent.entity_id,"","ABANDON",ev.sequence);
         if (w.field_service) noteFieldLapse(w, ent.entity_id, ev.sequence);
       }
     }
@@ -3910,6 +3918,7 @@ async function applyWorldCommandOnce(
     }
     await settleEv(ev1);
     await settleEv(ev2);
+    if (settled && w.power_version) openPower(w,principal.player_id,recipient_id,deliverText,ev2.sequence);
     noteGroundedProtocol(w, pl.room_id, action.arguments.signal);
     const roomRefs = Object.values(w.rooms);
     const publicRecipient = publicOccupantLabel(
@@ -5944,6 +5953,8 @@ async function applyWorldCommandOnce(
         return fail(request_id, "INVALID_REQUEST", "convert_mode must be power or compute.");
       }
       const ents = roomEntities(room);
+      if (!permitsServiceWork(w,principal.player_id,"CONVERT",undefined,false,mode))
+        return fail(request_id,"FORBIDDEN","Generator is reserved.");
       const requiredClass = mode === "power" ? "generator" : "archive_annex";
       const infra = ents.find(
         (e) => infraClassOf(e) === requiredClass && !e.in_progress && !e.scar && (e.condition ?? 0) >= 50,
@@ -6737,7 +6748,7 @@ async function applyWorldCommandOnce(
                 (e.condition ?? 0) >= 50,
             )
           : undefined;
-        if (!gen) {
+        if (!gen || !permitsPower(w,principal.player_id,true)) {
           return fail(request_id, "FORBIDDEN", "Recharging a depleted cell requires an operational generator (condition >= 50) here.");
         }
         if (!canPay(pl.budgets, DEPLETED_CELL_SPEC.recharge_cost)) {
@@ -6848,6 +6859,7 @@ async function applyWorldCommandOnce(
     if (action.arguments.operation === "RECHARGE") {
       const grid = gridTrial(w);
       const cap = rechargeCap(grid);
+      if (!permitsPower(w,principal.player_id)) return fail(request_id,"FORBIDDEN","No power allocation available.");
       if (!activeGenerator(entity, grid)) {
         return failedAction(
           w,
@@ -6905,6 +6917,7 @@ async function applyWorldCommandOnce(
         energy_delta: energyDelta,
       });
       await settleEv(ev);
+      if (settled) notePower(w,entity.entity_id,principal.player_id,"RECHARGE",ev.sequence,condAfter);
       if (settled && w.field_service && fieldParticipant(w, principal) && energyDelta > 0)
         noteGuestCharge(w, entity.entity_id, ev.sequence);
       const line = `You draw +${energyDelta} energy from ${titleCaseLabel(entity.label)} (energy ${energyAfter}/${cap}).`;
@@ -6914,6 +6927,9 @@ async function applyWorldCommandOnce(
     }
 
     if (action.arguments.operation === "REPAIR") {
+      if (!permitsServiceWork(w,principal.player_id,"REPAIR",entity.entity_id,
+          !!(action.arguments.acting_for || action.arguments.office_id)))
+        return fail(request_id,"FORBIDDEN","Generator is reserved.");
       if (!isRepairable(entity, isIndustryTrial(w))) {
         return failedAction(w, principal, request_id, "FORBIDDEN",
           "That is not repairable here.", "That is not repairable here.", "repair");
@@ -7075,6 +7091,7 @@ async function applyWorldCommandOnce(
         last_repair_handle: entity.last_repair_handle ?? null,
       });
       await settleEv(ev);
+      if (settled && !acting_for) notePower(w,entity.entity_id,principal.player_id,"REPAIR",ev.sequence,entity.condition);
       const practiced =
         quality.bonus > 0
           ? ` ${PRACTICED_REPAIR_LINE.replace("{label}", titleCaseLabel(entity.label))}`
@@ -7276,6 +7293,11 @@ async function applyWorldCommandOnce(
     if (!room) {
       return fail(request_id, "NOT_FOUND", "You are not in a known room.");
     }
+
+    if (w.power_service && "entity_id" in action.arguments && action.arguments.entity_id &&
+        !permitsServiceWork(w,principal.player_id,action.arguments.operation,
+          findEntity(room,action.arguments.entity_id)?.entity_id))
+      return fail(request_id,"FORBIDDEN","Generator is reserved.");
 
     if (action.arguments.operation === "SURVEY_SITE" || action.arguments.operation === "EXTEND") {
       const op = action.arguments.operation;
@@ -7839,6 +7861,7 @@ async function applyWorldCommandOnce(
         operation: "RESTORE",
       });
       await settleEv(ev);
+      if (settled) notePower(w,here.entity_id,principal.player_id,"RESTORE",ev.sequence,here.condition);
       if (settled && yardEnabled(w)) noteCivicService(w, here.entity_id, "RESTORE");
       const posted = success(
         w,
