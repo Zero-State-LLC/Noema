@@ -2,7 +2,7 @@ import { powerDeadline, expirePower, openPower, permitsPower, permitsServiceWork
 import { destinationKind } from "./wayfinding";
 import { serviceOffer, noteGuestCharge, noteFieldLapse, type FieldService } from "./field-service";
 import { cloneWithReplay } from "./immutable-replay";
-import { commissionYard, exactYardBuild, nextYard, noteCivicService, yardProject, yardSite, type YardNeed } from "./yard";
+import { yardContact, yardGenerator, commissionYard, exactYardBuild, nextYard, noteCivicService, yardProject, yardSite, type YardNeed } from "./yard";
 import { yardEnabled } from "./field-profile";
 import { usablePath } from "./paths";
 export { installPaths, validatePaths } from "./paths";
@@ -759,6 +759,7 @@ export type WorldRuntime = {
   rambler_version?: "rambler/1";
   commons_version?: "commons/1";
   yard_version?: "yard/1";
+  yard_contact_version?: "yard-contact/1";
   handover_version?: "handover/1";
   field_service?: FieldService;
   power_version?: "reserve/1";
@@ -1043,6 +1044,13 @@ function roomEntities(room: RoomState | null | undefined): EntityRuntime[] {
   return room.entities.filter((e) => !isHiddenEntity(e));
 }
 
+// Entity normalization rewrites the room and discards tag-only visibility.
+// In the contact study, a remote lookup must preserve that boundary.
+function attestationEntities(w: WorldRuntime, r: RoomState) {
+  if (w.yard_contact_version !== "yard-contact/1") return roomEntities(r);
+  return roomEntities({ ...r, entities: r.entities.filter(e => !isHiddenEntity(e)) });
+}
+
 function publicExits(
   w: WorldRuntime,
   room: RoomState | undefined,
@@ -1279,7 +1287,7 @@ export function buildObservation(
     reconstructions: Object.values(w.reconstructions || {}).filter((r) => r.status === "RECORDED"),
     attestSubjects: Object.values(w.rooms || {})
       .filter((r) => !isHiddenRoom(r))
-      .flatMap((r) => roomEntities(r))
+      .flatMap((r) => attestationEntities(w, r))
       .filter((e) => (e.entity_type || "").toUpperCase() === "INFRASTRUCTURE"),
     proposerImage: Object.fromEntries(
       Object.entries(w.players).map(([id, p]) => [id, p.image_score || 0]),
@@ -1338,6 +1346,16 @@ export function buildObservation(
     });
   const request = participant && w.power_version === undefined && w.power_service === undefined && serviceOffer(w);
   if (request) affordances.push(request);
+  const contact = yardContact(w, principal);
+  if (contact && !isAccessDenied(w, principal.player_id, room.room_id, "south") &&
+      !isAccessDenied(w, contact, room.room_id, "south")) {
+    const offers = affordances.filter(a => a.verb === "MESSAGE" && a.target_id === contact);
+    const offer = offers[0];
+    if (offers.length === 1 && offer.available === true && offer.action === "MESSAGE" &&
+        offer.acting_for === undefined && offer.office_id === undefined && offer.subject_id === undefined) {
+      offer.subject_id = yardGenerator;
+    }
+  }
   const available_actions = [
     ...new Set(
       affordances.filter((a) => a.available).map((a) => a.operation || a.verb),
@@ -3105,7 +3123,7 @@ async function applyWorldCommandOnce(
         reconstructions: Object.values(w.reconstructions || {}).filter((r) => r.status === "RECORDED"),
         attestSubjects: Object.values(w.rooms || {})
           .filter((r) => !isHiddenRoom(r))
-          .flatMap((r) => roomEntities(r))
+          .flatMap((r) => attestationEntities(w, r))
           .filter((e) => (e.entity_type || "").toUpperCase() === "INFRASTRUCTURE"),
       });
       const text = helpText(topic, aff.filter(executableSuggestion));
