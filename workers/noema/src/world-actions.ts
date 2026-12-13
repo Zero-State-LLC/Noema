@@ -1,4 +1,4 @@
-import { openPower, permitsPower, permitsServiceWork, notePower, type PowerService } from "./power-service";
+import { powerDeadline, expirePower, openPower, permitsPower, permitsServiceWork, notePower, type PowerService } from "./power-service";
 import { destinationKind } from "./wayfinding";
 import { serviceOffer, noteGuestCharge, noteFieldLapse, type FieldService } from "./field-service";
 import { cloneWithReplay } from "./immutable-replay";
@@ -1317,7 +1317,7 @@ export function buildObservation(
   const field = fieldClaim(w, principal);
   const participant = field && fieldParticipant(w, principal);
   const affordances = rawAffordances
-    .filter(a => !w.power_service || permitsServiceWork(w,principal.player_id,a.operation,a.target_id,
+    .filter(a => w.power_service === undefined || permitsServiceWork(w,principal.player_id,a.operation,a.target_id,
       !!(a.acting_for || a.office_id),a.convert_mode))
     .filter(a => a.operation !== "RECHARGE" || permitsPower(w,principal.player_id,!!a.item_id))
     .filter(a => !field || (participant && fieldOffer(w, a, gantry, playerNames[a.target_id || ""])))
@@ -2729,13 +2729,20 @@ export async function applyWorldCommand(
     return result;
   }
   const resolvedEvents: NonNullable<CommandResult["events"]> = [];
-  const result = await applyWorldCommandOnce(w, principal, envl, settle, {
+  // As in the field participant path, stage the deadline WAIT so a refused
+  // cycle effect cannot consume the last chance to commit this transition.
+  const candidate = envl.command === "WAIT" && powerDeadline(w) ? cloneWithReplay(w) : w;
+  const result = await applyWorldCommandOnce(candidate, principal, envl, settle, {
     ...opts,
     onTempoResolved: (outcomes, events) => {
       resolvedEvents.push(...events);
       opts?.onTempoResolved?.(outcomes, events);
     },
   });
+  if (candidate !== w) {
+    if (!result.ok) return result;
+    Object.assign(w, candidate);
+  }
   // Non-service treasury paths (trade, construction) move scalar units only.
   // Consume typed units on debit. New untyped cargo cannot inherit a known source.
   if (cooperativeService(w)) {
@@ -3356,9 +3363,10 @@ async function applyWorldCommandOnce(
     pl.wait_until_cycle = w.cycle + waitCycles;
     pl.budgets.attention = Math.min(DEFAULT_BUDGETS.attention, pl.budgets.attention + 2);
     pl.budgets.compute = Math.min(DEFAULT_BUDGETS.compute, pl.budgets.compute + 4);
+    const deadline = powerDeadline(w);
     const committed = isPlayerTempoPinned(w) ? false : commitCycleIfReady(w);
     const ledgerWait = isPlayerTempoPinned(w) || committed;
-    pushEvent(
+    const waitEvent = pushEvent(
       "WAIT",
       {
         player_id: principal.player_id,
@@ -3393,6 +3401,11 @@ async function applyWorldCommandOnce(
         }));
         fuelSettled = settled;
       }
+    }
+    if (deadline) {
+      if (settlementFailed || w.unsettled?.length)
+        return fail(request_id, "SETTLEMENT_FAILED", "Power deadline WAIT was not committed.");
+      if (committed) expirePower(w, waitEvent.sequence);
     }
     const spoilNote = (pl.spoil_lines || []).join(" ");
     const currentSpoilNote = committed ? spoilNote : "";
@@ -7294,7 +7307,7 @@ async function applyWorldCommandOnce(
       return fail(request_id, "NOT_FOUND", "You are not in a known room.");
     }
 
-    if (w.power_service && "entity_id" in action.arguments && action.arguments.entity_id &&
+    if (w.power_service !== undefined && "entity_id" in action.arguments && action.arguments.entity_id &&
         !permitsServiceWork(w,principal.player_id,action.arguments.operation,
           findEntity(room,action.arguments.entity_id)?.entity_id))
       return fail(request_id,"FORBIDDEN","Generator is reserved.");
