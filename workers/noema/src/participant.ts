@@ -106,6 +106,10 @@ export function fieldCommand(w: WorldRuntime, e: CommandEnvelope, gantry: string
   if (typeof e.request_id !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(e.request_id)) return false;
   const a = e.arguments;
   switch (e.command) {
+    case "MESSAGE":
+      return handoverEnabled(w) && w.service_version === "coop/1" && exact(a, ["recipient_id", "text"]) &&
+        typeof a.recipient_id === "string" && /^player\.[A-Za-z0-9_.-]{1,121}$/.test(a.recipient_id) &&
+        typeof a.text === "string" && /^Request generator service for entity\.generator\.[0-9a-f]{8}$/.test(a.text);
     case "TRADE":
       if (!counterEnabled(w)) return false;
       if (a?.phase === "cancel") return exact(a, ["phase", "trade_id"]) &&
