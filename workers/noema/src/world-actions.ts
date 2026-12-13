@@ -1101,6 +1101,23 @@ function consumeMaintenanceCargo(w: WorldRuntime, id: string, pl: PlayerRuntime,
   }
 }
 
+function fieldToolCare(w: WorldRuntime) {
+  return w.participation_version === "field/1" && foundryTrial(w);
+}
+
+// In this trial typed lots already exist. Never turn untracked occupancy
+// (or a worn tool's own bulk) into a repair payment via legacy reconciliation.
+function fieldRepairCargo(w: WorldRuntime, id: string) {
+  const actor = w.players[id];
+  if (!actor?.entered || (actor.disabled_until_cycle ?? 0) > w.cycle || !actor.room_id ||
+      w.rooms[actor.room_id]?.room_id !== actor.room_id ||
+      ![actor.budgets.storage, actor.budgets.compute, actor.budgets.energy].every(n => Number.isSafeInteger(n) && n >= 0))
+    return false;
+  const units = occupiedCargoExcludingItems(actor.budgets.storage, w.items, id);
+  return totalMaterialLots(actor.material_lots) === units &&
+    units - reservedCargoFor(w, id) >= ITEM_REPAIR_WORKSHOP.lot_cost;
+}
+
 function gridTrial(w: WorldRuntime) {
   return foundryTrial(w) && w.grid_version === "grid/1";
 }
@@ -1235,6 +1252,7 @@ export function buildObservation(
     industryTrial: isIndustryTrial(w),
     foundryTrial: foundryTrial(w),
     gridTrial: gridTrial(w),
+    fieldRepairCargo: fieldToolCare(w) ? fieldRepairCargo(w, principal.player_id) : undefined,
     orgCreateExtraInfluence: orgCreateExtraInfluence(w),
     selfId: principal.player_id,
     cautionToward,
@@ -3048,6 +3066,7 @@ async function applyWorldCommandOnce(
         industryTrial: isIndustryTrial(w),
         foundryTrial: foundryTrial(w),
         gridTrial: gridTrial(w),
+        fieldRepairCargo: fieldToolCare(w) ? fieldRepairCargo(w, principal.player_id) : undefined,
         last_recharge_cycle: gridTrial(w) ? pl.last_recharge_cycle : undefined,
         ...(foundryTrial(w) && { items: w.items, materialLots: pl.material_lots }),
         legacyMaterialGrade: isIndustryTrial(w) ? pl.lot_grades?.storage : undefined,
@@ -6782,7 +6801,8 @@ async function applyWorldCommandOnce(
           }
           const storageCap = effectiveStorageCapacity(w.items, principal.player_id);
           const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
-          if (occCargo - reservedCargoFor(w, principal.player_id) < ITEM_REPAIR_WORKSHOP.lot_cost) {
+          if (fieldToolCare(w) ? !fieldRepairCargo(w, principal.player_id)
+            : occCargo - reservedCargoFor(w, principal.player_id) < ITEM_REPAIR_WORKSHOP.lot_cost) {
             return fail(request_id, "BUDGET_EXCEEDED", "You need 1 cargo lot in hold to repair an item.");
           }
           const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
@@ -6790,6 +6810,7 @@ async function applyWorldCommandOnce(
           debit(pl.budgets, repairFuel);
           pl.material_lots = spent.lots;
           pl.budgets.storage = Math.min(storageCap, Math.max(0, Math.floor(pl.budgets.storage ?? 0)) + ITEM_REPAIR_WORKSHOP.lot_cost);
+          if (fieldToolCare(w)) refreshCargoSummary(pl);
           const before = item.condition;
           item.condition = Math.min(item.max_condition, before + ITEM_REPAIR_WORKSHOP.condition_delta);
           pushEvent("BUDGET_CONSUMED", {
