@@ -28,6 +28,7 @@ import {
   isRepairable,
   normalizeStructuredCommand,
   orgCreateCost,
+  personalHarvestQuote,
   restoreCost,
   matchClarifyPick,
   observationFingerprint,
@@ -741,6 +742,7 @@ export type RoomState = {
 
 export type WorldRuntime = {
   industry_version?: "industry/1";
+  foundry_version?: "foundry/1";
   service_version?: "coop/1";
   participation_version?: "field/1";
   frontier_version?: "annex/1";
@@ -1079,6 +1081,35 @@ function consumeMaintenanceCargo(w: WorldRuntime, id: string, pl: PlayerRuntime,
   }
 }
 
+function foundryTrial(w: WorldRuntime) {
+  return isIndustryTrial(w) && w.foundry_version === "foundry/1";
+}
+
+/** Fresh isolated genesis extension, never an action, migration or stock refill. */
+export function installFoundry(w: WorldRuntime): boolean {
+  if (!foundryTrial(w) || w.cycle !== 0 || w.sequence !== 0 || Object.keys(w.players).length ||
+      w.entry_room_id !== "room.civic-exchange") return false;
+  const entry = w.rooms[w.entry_room_id];
+  const transit = w.rooms["room.transit-ring"];
+  const foundry = w.rooms["room.foundry-corridor"];
+  const connects = (room: RoomState, direction: string, destination: RoomState) => {
+    const matches = room.exits.filter(e => e.direction.toLowerCase() === direction);
+    return matches.length === 1 && !matches[0].hidden && matches[0].direction === direction &&
+      matches[0].to_room_id === destination.room_id;
+  };
+  if (!entry || !transit || !foundry || entry.room_id !== w.entry_room_id ||
+      transit.room_id !== "room.transit-ring" || foundry.room_id !== "room.foundry-corridor" ||
+      [entry, transit, foundry].some(isHiddenRoom) || !connects(entry, "east", transit) ||
+      !connects(transit, "west", entry) || !connects(transit, "north", foundry) ||
+      !connects(foundry, "south", transit) || foundry.entities.some(e => e.stock_resource) ||
+      Object.values(w.rooms).some(r => r.entities.some(e => e.entity_id === "entity.foundry-ore"))) return false;
+  foundry.entities.push({
+    entity_id: "entity.foundry-ore", entity_type: "NODE", label: "ferrous seam", condition: 100,
+    stock_resource: "materials", stock_amount: 6, max_stock: 6, regen_rate: 1,
+  });
+  return true;
+}
+
 function cooperativeService(w: WorldRuntime): boolean {
   return w.world_id === "test.hosted-canonical.ewm-cutover" && w.service_version === "coop/1";
 }
@@ -1178,6 +1209,7 @@ export function buildObservation(
     organizations: orgs,
     cooperativeService: cooperativeService(w),
     industryTrial: isIndustryTrial(w),
+    foundryTrial: foundryTrial(w),
     orgCreateExtraInfluence: orgCreateExtraInfluence(w),
     selfId: principal.player_id,
     cautionToward,
@@ -1477,6 +1509,7 @@ export function buildObservation(
       successors: a.successors,
       rule_id: a.rule_id,
       recipe_id: a.recipe_id,
+      ...(a.craft_lots && { craft_lots: { ...a.craft_lots } }),
       item_id: a.item_id,
       slot: a.slot,
       material: a.material,
@@ -2909,6 +2942,8 @@ async function applyWorldCommandOnce(
         organizations: Object.values(w.organizations || {}).filter((o) => o.status === "ACTIVE"),
         cooperativeService: cooperativeService(w),
         industryTrial: isIndustryTrial(w),
+        foundryTrial: foundryTrial(w),
+        ...(foundryTrial(w) && { items: w.items, materialLots: pl.material_lots }),
         legacyMaterialGrade: isIndustryTrial(w) ? pl.lot_grades?.storage : undefined,
         orgCreateExtraInfluence: orgCreateExtraInfluence(w),
         selfId: principal.player_id,
@@ -6235,6 +6270,9 @@ async function applyWorldCommandOnce(
           `You need ${consumed.required} ${consumed.missingMaterial} (have ${consumed.available}) to craft ${spec.label}.`,
         );
       }
+      if (foundryTrial(w) && consumed.totalUnits > occCargo - reservedCargoFor(w, principal.player_id)) {
+        return fail(request_id, "BUDGET_EXCEEDED", "Materials are reserved for a trade.");
+      }
       const freeAfterLots = Math.min(storageCap, Math.max(0, Math.floor(pl.budgets.storage ?? 0)) + consumed.totalUnits);
       const slotEmpty = Boolean(spec.equip_slot && !equippedItemsMap(w.items, principal.player_id)[spec.equip_slot]);
       const neededBulk = slotEmpty ? spec.equipped_bulk : spec.bulk;
@@ -6257,6 +6295,7 @@ async function applyWorldCommandOnce(
       });
       w.items[item.item_id] = item;
       const auto = autoEquipIfSlotEmpty(w.items, principal.player_id, item, pl.budgets);
+      if (foundryTrial(w)) refreshCargoSummary(pl);
       const remCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
       pl.lot_grades = spendLot(pl.lot_grades, remCargo, "storage");
       pl.lot_origins = spendOrigin(pl.lot_origins, remCargo, "storage");
@@ -6269,6 +6308,7 @@ async function applyWorldCommandOnce(
         player_id: principal.player_id,
         cost_paid: spec.craft_budgets,
         reason: "CRAFT",
+        ...(foundryTrial(w) && { consumed_lots: consumed.consumed }),
       });
       const ev = pushEvent("ENTITY_CREATE", itemEntityCreatePayload(item));
       await settleEv(ev);
@@ -6987,10 +7027,8 @@ async function applyWorldCommandOnce(
         return result;
       }
       const plasmaCutter = equippedOperationalItem(w.items, principal.player_id, "plasma_cutter");
-      const harvestCost = plasmaCutter
-        ? { ...COSTS.HARVEST, energy: Math.max(1, (COSTS.HARVEST.energy || 2) - 1) }
-        : COSTS.HARVEST;
-      if ((pl.budgets.storage ?? 0) < amount) {
+      const { cost: harvestCost, space, wear } = personalHarvestQuote(pl.budgets, plasmaCutter, foundryTrial(w));
+      if (space < amount) {
         return failedAction(w, principal, request_id, "BUDGET_EXCEEDED",
           "You do not have enough free storage.",
           "You do not have enough free storage.", "harvest");
@@ -7003,7 +7041,7 @@ async function applyWorldCommandOnce(
       const stockKind = (entity.stock_resource || "energy").toLowerCase();
       const fillsHoldOnly = stockKind === "materials" || stockKind === "cargo" || stockKind === "storage";
       const cutterBonus = plasmaCutter
-        ? Math.min(2, Math.max(0, (entity.stock_amount ?? 0) - amount), Math.max(0, (pl.budgets.storage ?? 0) - amount))
+        ? Math.min(2, Math.max(0, (entity.stock_amount ?? 0) - amount), Math.max(0, space - amount))
         : 0;
       // Regeneration is fractional, while cargo slots and material lots are whole units.
       const typedHarvest = fillsHoldOnly && isIndustryTrial(w);
@@ -7036,7 +7074,7 @@ async function applyWorldCommandOnce(
         pl.lot_origins = creditOrigin(pl.lot_origins, pl.budgets, credited, actualAmount, origin);
       }
       if (plasmaCutter) {
-        const wres = applyItemWear(w.items!, plasmaCutter, 3, pl.budgets);
+        const wres = applyItemWear(w.items!, plasmaCutter, wear, pl.budgets);
         const toolEv = pushEvent(
           "ENTITY_UPDATE",
           itemEntityUpdatePayload(plasmaCutter.item_id, {
@@ -7090,7 +7128,7 @@ async function applyWorldCommandOnce(
         request_id,
         events,
         harvestConsequence,
-        settled,
+        settled && (!foundryTrial(w) || !settlementFailed),
         "harvest",
         harvestConsequence,
       );
