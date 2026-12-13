@@ -739,6 +739,7 @@ export type RoomState = {
 };
 
 export type WorldRuntime = {
+  service_version?: "coop/1";
   participation_version?: "field/1";
   frontier_version?: "annex/1";
   annex?: Annex;
@@ -1057,6 +1058,10 @@ function inspectDetail(entity: EntityRuntime): string {
   return `${label} is here.`;
 }
 
+function cooperativeService(w: WorldRuntime): boolean {
+  return w.world_id === "test.hosted-canonical.ewm-cutover" && w.service_version === "coop/1";
+}
+
 export function buildObservation(
   w: WorldRuntime,
   principal: PlayerPrincipal,
@@ -1150,6 +1155,7 @@ export function buildObservation(
     otherPlayers,
     openTrades,
     organizations: orgs,
+    cooperativeService: cooperativeService(w),
     orgCreateExtraInfluence: orgCreateExtraInfluence(w),
     selfId: principal.player_id,
     cautionToward,
@@ -2551,6 +2557,23 @@ export async function applyWorldCommand(
       opts?.onTempoResolved?.(outcomes, events);
     },
   });
+  // Non-service treasury paths (trade, construction) move scalar units only.
+  // Consume typed units on debit. New untyped cargo cannot inherit a known source.
+  if (cooperativeService(w)) {
+    for (const org of Object.values(w.organizations || {})) {
+      const cargo = org.treasury_cargo;
+      if (!cargo) continue;
+      const tracked = totalMaterialLots(cargo.material_lots);
+      const actual = org.treasury?.storage ?? 0;
+      if (tracked > actual) spendPersonalCargoLots(cargo, tracked, tracked - actual);
+      if (tracked < actual) {
+        org.treasury_cargo = {
+          material_lots: reconcileMaterialLots(cargo.material_lots, actual)
+            .map(({ material, grade, amount }) => ({ material, grade, amount })),
+        };
+      }
+    }
+  }
   // Overdue resolution precedes admission of the triggering command. Its events
   // belong to this candidate even if the new command waits, reads, or fails.
   if (!resolvedEvents.length) return result;
@@ -2860,6 +2883,7 @@ async function applyWorldCommandOnce(
         })),
         openTrades: Object.values(w.trades || {}).filter((t) => t.status === "OPEN"),
         organizations: Object.values(w.organizations || {}).filter((o) => o.status === "ACTIVE"),
+        cooperativeService: cooperativeService(w),
         orgCreateExtraInfluence: orgCreateExtraInfluence(w),
         selfId: principal.player_id,
         practice: pl.practice,
@@ -5284,6 +5308,12 @@ async function applyWorldCommandOnce(
         return fail(request_id, "BUDGET_EXCEEDED", "You need compute 1.");
       }
       debit(pl.budgets, COSTS.ORG_OFFICE_ACT);
+      if (res === "storage" && cooperativeService(w)) {
+        const org = w.organizations[grant.org_id];
+        const cargo = org.treasury_cargo ??= {};
+        planPersonalCargoTrade(cargo, treasury.storage, amount, to,
+          occupiedCargoExcludingItems(to.budgets.storage, w.items, toId), 0)();
+      }
       treasury[res] = (treasury[res] ?? 0) - amount;
       if (res === "energy") {
         to.budgets.energy = (to.budgets.energy ?? 0) + amount;
@@ -6899,6 +6929,17 @@ async function applyWorldCommandOnce(
         }
         debit(pl.budgets, COSTS.HARVEST);
         entity.stock_amount = (entity.stock_amount ?? 0) - amount;
+        if (cooperativeService(w)) {
+          const org = w.organizations[grant.org_id];
+          const source = isHiddenRoom(room) ? undefined : room;
+          const grade = harvestGrade(entity.condition);
+          const incoming = {
+            material_lots: creditMaterialLot([], roomMaterialArchetype(room.room_id), grade, amount, source?.room_id),
+            lot_origins: { storage: publicHarvestOrigin(source, principal.player_id) },
+          };
+          const cargo = org.treasury_cargo ??= {};
+          planPersonalCargoTrade(incoming, amount, amount, cargo, vault.storage, 0)();
+        }
         vault.storage = (vault.storage ?? 0) + amount;
         pushEvent("BUDGET_CONSUMED", { player_id: principal.player_id, cost_paid: COSTS.HARVEST, reason: "HARVEST" });
         pushEvent("RESOURCE_TRANSFER", {
@@ -9787,14 +9828,14 @@ async function applyOfficeCommand(
       inventory: [],
       state: {},
     });
-    await settleEv(ev);
+    const settled = await settleEv(ev);
     const result = success(
       w,
       principal,
       request_id,
       events,
       `Office ${display_name} created (${office_id}).`,
-      false,
+      cooperativeService(w) && settled === true,
     );
     w.seen_idempotency[idem] = result;
     return result;
@@ -9854,14 +9895,14 @@ async function applyOfficeCommand(
       },
       unset: [],
     });
-    await settleEv(ev);
+    const settled = await settleEv(ev);
     const result = success(
       w,
       principal,
       request_id,
       events,
       `Assigned ${office.display_name} to ${target.handle || agent_id}.`,
-      false,
+      cooperativeService(w) && settled === true,
     );
     w.seen_idempotency[idem] = result;
     return result;
