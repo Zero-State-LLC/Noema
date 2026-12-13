@@ -104,6 +104,7 @@ import {
 } from "./items";
 import {
   MATERIAL_ARCHETYPES,
+  constructStorageCost,
   consumeMaterialLots,
   materialCount,
   reconcileMaterialLots,
@@ -479,6 +480,13 @@ export const COSTS = {
   ORG_JOIN: { compute: 1 } as Partial<Budgets>,
   WAIT: {} as Partial<Budgets>,
 };
+
+/** Apply material quality before the workshop discount, matching construction. */
+export function restoreCost(classId: ConstructibleClass, grade: LotGrade | undefined, discount: number) {
+  const base = CONSTRUCT_COSTS[classId];
+  const storage = constructStorageCost(base.storage || 0, grade);
+  return withWorkshopStorage({ ...base, storage: storage || undefined }, discount);
+}
 
 /** Shared executor/observation ORG_CREATE price; the world supplies its live ratchet premium. */
 export function orgCreateCost(extraInfluence = 0): Partial<Budgets> {
@@ -4117,6 +4125,7 @@ export function deriveAffordances(input: {
   openTrades: OpenTrade[];
   organizations?: Organization[];
   cooperativeService?: boolean;
+  industryTrial?: boolean;
   selfId: string;
   cautionToward?: Record<string, boolean>;
   practice?: PracticeState | null;
@@ -5362,8 +5371,8 @@ export function deriveAffordances(input: {
         !e.scar &&
         (e.entity_type || "").toUpperCase() !== "RUIN"
       ) {
-        const base = CONSTRUCT_COSTS[classId];
-        const cost = withWorkshopStorage({ ...base }, workshopStorageDiscount(entities));
+        const cost = restoreCost(classId, input.industryTrial ? input.legacyMaterialGrade : undefined,
+          workshopStorageDiscount(entities));
         const need = cost.storage || 0;
         const fuel = { ...cost, storage: undefined };
         const ok = canPay(budgets, fuel) && cargoOk(need);
