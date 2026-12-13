@@ -2101,6 +2101,9 @@ export function buildWatchLive(input: MutualEvidence & {
   foundry_version?: "foundry/1";
   settlement_pending?: boolean;
   industry_version?: "industry/1";
+  // Scheduled production is independent of who cast the final wait.
+  // This evidence never enters history, actor attribution or headlines.
+  field_industry?: WatchSourceEvent[];
   world_id: string;
   cycle: number;
   sequence: number;
@@ -2175,7 +2178,10 @@ export function buildWatchLive(input: MutualEvidence & {
     !(grid && e.event_type === "ENTITY_UPDATE" && e.payload?.operation === "RECHARGE") &&
     !(e.event_type === "ENTITY_CREATE" && String(e.payload?.entity_type).toUpperCase() === "OBJECT") &&
     !(e.event_type === "BUDGET_CONSUMED" && e.payload?.reason === "CRAFT")) };
-  const delivery = deliveredService(input);
+  const delivery = input.settlement_pending ? undefined : deliveredService({
+    world_id: input.world_id, cycle: input.cycle, sequence: input.sequence,
+    industry_version: input.industry_version, events: input.field_industry ?? input.events,
+  });
   const uniqueProducer = delivery && Object.values(input.rooms).reduce((count, room) =>
     count + (room.entities || []).filter(e => e.entity_id === delivery.producer).length, 0) === 1;
   const publicRooms: Record<string, WatchRoomIn> = {};
