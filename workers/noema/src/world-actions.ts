@@ -1,5 +1,5 @@
 import { fieldClaim, fieldCommand, fieldOffer, fieldParticipant } from "./participant";
-import { commissionAnnex, gantry, nextAnnex, prices, site, type Annex } from "./annex";
+import { annexIndustry, commissionAnnex, gantry, nextAnnex, prices, site, type Annex } from "./annex";
 /**
  * Hosted world command application — Tier 1 Player Action Map.
  * Same semantics for human text, GUI, and agent structured commands.
@@ -739,6 +739,7 @@ export type RoomState = {
 };
 
 export type WorldRuntime = {
+  industry_version?: "industry/1";
   service_version?: "coop/1";
   participation_version?: "field/1";
   frontier_version?: "annex/1";
@@ -10842,7 +10843,11 @@ async function applyResourceProduction(
     if (!room || isHiddenRoom(room)) continue;
     const ents = roomEntities(room);
     const mod = productionModifier(ents);
-    for (const entity of ents) {
+    const industry = room === w.rooms[w.entry_room_id] && mod > 0 ? annexIndustry(w) : undefined;
+    let delivered = 0;
+    // Resolve competing deficits in stable identifier order without reordering world entities.
+    const targets = industry ? [...ents].sort((a, b) => a.entity_id < b.entity_id ? -1 : a.entity_id > b.entity_id ? 1 : 0) : ents;
+    for (const entity of targets) {
       if (!entity.stock_resource) continue;
       if (typeof entity.regen_rate !== "number" || entity.regen_rate <= 0) continue;
       const rawCap =
@@ -10852,8 +10857,12 @@ async function applyResourceProduction(
       const cap = Math.min(MAX_NODE_STOCK, rawCap);
       const regen = entity.regen_rate;
       const before = Math.max(0, Number.isFinite(entity.stock_amount) ? (entity.stock_amount as number) : 0);
-      const after = previewStockRegen(before, mod, regen, cap);
-      if (after <= before) continue;
+      const ordinary = previewStockRegen(before, mod, regen, cap);
+      if (ordinary <= before) continue;
+      const bonus = industry && entity.stock_resource === "materials" && isAuthorizedHarvestNode(entity.entity_id)
+        ? Math.min(cap - ordinary, industry.capacity - delivered) : 0;
+      const after = bonus > 1e-9 ? ordinary + bonus : ordinary;
+      if (after > ordinary) delivered += bonus;
       entity.stock_amount = after;
       const idx = room.entities.findIndex((e) => e.entity_id === entity.entity_id);
       if (idx >= 0) room.entities[idx] = entity;
@@ -10864,8 +10873,18 @@ async function applyResourceProduction(
         to: after,
         authorizer: "schedule",
         operation: "PRODUCTION",
+        ...(industry && after > ordinary ? { industry_bonus: bonus, producer_id: industry.node.entity_id } : {}),
       });
       await settleEv(ev);
+    }
+    if (industry && delivered > 0) {
+      const { node, condition } = industry;
+      node.condition = condition - 5;
+      w.annex!.industry_cycle = w.cycle;
+      await settleEv(pushEvent("ENTITY_UPDATE", {
+        entity_id: node.entity_id, field: "condition", from: condition, to: node.condition,
+        operation: "INDUSTRY_WEAR", authorizer: "schedule", delivered,
+      }));
     }
   }
 }
