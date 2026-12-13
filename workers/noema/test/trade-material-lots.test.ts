@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { phraseWatchEvent } from "../src/watch-live";
 import type { PlayerPrincipal } from "../src/types";
 import type { MaterialLot } from "../src/lots";
 import { applyWorldCommand, type WorldRuntime } from "../src/world-actions";
@@ -166,4 +167,9 @@ describe("Acknowledgement of the full personal exchange", () => {
     expect(restored.players[buyer.player_id].budgets).toEqual(recipient.budgets);
     expect(restored.players[proposer.player_id].material_lots).toEqual(seller.material_lots);
   });
+});
+
+it("reports public acceptance without assuming all settlement legs succeeded", () => {
+  expect(phraseWatchEvent({ event_type: "TRADE_ACCEPTED", sequence: 8 }, {}))
+    .toBe("A player accepted a trade");
 });
