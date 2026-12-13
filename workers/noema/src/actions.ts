@@ -989,7 +989,8 @@ export function enrichEntity(e: {
   };
 }
 
-export function isRepairable(e: EntityRuntime): boolean {
+export function isRepairable(e: EntityRuntime, industryTrial = false): boolean {
+  if (industryTrial && e.unclaimed && infraClassOf(e) === "production_node") return false;
   if (e.scar === true) return false;
   // ARTIFACT ledgers/archives with condition wear (e.g. Cold Ledger) are conservable.
   if (
@@ -4211,7 +4212,7 @@ export function deriveAffordances(input: {
       reason: canPay(budgets, inspectCost) ? undefined : "You do not have enough attention.",
       kind: "primary",
     });
-    if (isRepairable(e)) {
+    if (isRepairable(e, input.industryTrial)) {
       const baseRepair = { ...COSTS.REPAIR };
       if (hasWelder && (baseRepair.energy || 0) > 1) baseRepair.energy = (baseRepair.energy || 0) - 1;
       const repairCost = withWorkshopStorage(baseRepair, workshopStorageDiscount(entities));
