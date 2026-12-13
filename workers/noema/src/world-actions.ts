@@ -39,7 +39,8 @@ import {
   TREASURY_STORAGE_CAP,
   TREASURY_CONSTRUCT_CLASSES,
   RECHARGE_ENERGY_GRANT,
-  RECHARGE_ENERGY_CAP,
+  activeGenerator,
+  rechargeCap,
   RECHARGE_COOLDOWN_CYCLES,
   RECHARGE_GENERATOR_WEAR,
   RECHARGE_MIN_GENERATOR_CONDITION,
@@ -744,6 +745,7 @@ export type RoomState = {
 export type WorldRuntime = {
   industry_version?: "industry/1";
   foundry_version?: "foundry/1";
+  grid_version?: "grid/1";
   service_version?: "coop/1";
   participation_version?: "field/1";
   frontier_version?: "annex/1";
@@ -1082,6 +1084,10 @@ function consumeMaintenanceCargo(w: WorldRuntime, id: string, pl: PlayerRuntime,
   }
 }
 
+function gridTrial(w: WorldRuntime) {
+  return foundryTrial(w) && w.grid_version === "grid/1";
+}
+
 function foundryTrial(w: WorldRuntime) {
   return isIndustryTrial(w) && w.foundry_version === "foundry/1";
 }
@@ -1211,6 +1217,7 @@ export function buildObservation(
     cooperativeService: cooperativeService(w),
     industryTrial: isIndustryTrial(w),
     foundryTrial: foundryTrial(w),
+    gridTrial: gridTrial(w),
     orgCreateExtraInfluence: orgCreateExtraInfluence(w),
     selfId: principal.player_id,
     cautionToward,
@@ -2954,6 +2961,8 @@ async function applyWorldCommandOnce(
         cooperativeService: cooperativeService(w),
         industryTrial: isIndustryTrial(w),
         foundryTrial: foundryTrial(w),
+        gridTrial: gridTrial(w),
+        last_recharge_cycle: gridTrial(w) ? pl.last_recharge_cycle : undefined,
         ...(foundryTrial(w) && { items: w.items, materialLots: pl.material_lots }),
         legacyMaterialGrade: isIndustryTrial(w) ? pl.lot_grades?.storage : undefined,
         orgCreateExtraInfluence: orgCreateExtraInfluence(w),
@@ -6725,12 +6734,9 @@ async function applyWorldCommandOnce(
     }
 
     if (action.arguments.operation === "RECHARGE") {
-      if (
-        infraClassOf(entity) !== "generator" ||
-        isInProgress(entity) ||
-        entity.scar ||
-        (entity.condition ?? 0) < RECHARGE_MIN_GENERATOR_CONDITION
-      ) {
+      const grid = gridTrial(w);
+      const cap = rechargeCap(grid);
+      if (!activeGenerator(entity, grid)) {
         return failedAction(
           w,
           principal,
@@ -6756,7 +6762,7 @@ async function applyWorldCommandOnce(
         );
       }
       const energyBefore = pl.budgets.energy ?? 0;
-      if (energyBefore >= RECHARGE_ENERGY_CAP) {
+      if (energyBefore >= cap) {
         return failedAction(
           w,
           principal,
@@ -6767,12 +6773,13 @@ async function applyWorldCommandOnce(
           "recharge",
         );
       }
-      const energyAfter = Math.min(RECHARGE_ENERGY_CAP, energyBefore + RECHARGE_ENERGY_GRANT);
+      const energyAfter = Math.min(cap, energyBefore + RECHARGE_ENERGY_GRANT);
       const energyDelta = energyAfter - energyBefore;
       pl.budgets.energy = energyAfter;
       pl.last_recharge_cycle = w.cycle;
       const condBefore = entity.condition ?? 0;
-      const condAfter = Math.max(RECHARGE_MIN_GENERATOR_CONDITION, condBefore - RECHARGE_GENERATOR_WEAR);
+      // In grid trials the threshold controls admission, never the wear debit.
+      const condAfter = Math.max(grid ? 0 : RECHARGE_MIN_GENERATOR_CONDITION, condBefore - RECHARGE_GENERATOR_WEAR);
       entity.condition = condAfter;
       const eIdx = room.entities.findIndex((e) => e.entity_id === entity.entity_id);
       if (eIdx >= 0) room.entities[eIdx] = entity;
@@ -6786,7 +6793,7 @@ async function applyWorldCommandOnce(
         energy_delta: energyDelta,
       });
       await settleEv(ev);
-      const line = `You draw +${energyDelta} energy from ${titleCaseLabel(entity.label)} (energy ${energyAfter}/${RECHARGE_ENERGY_CAP}).`;
+      const line = `You draw +${energyDelta} energy from ${titleCaseLabel(entity.label)} (energy ${energyAfter}/${cap}).`;
       const result = success(w, principal, request_id, events, line, settled, "recharge", line);
       w.seen_idempotency[idem] = result;
       return result;
