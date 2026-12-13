@@ -754,6 +754,7 @@ export type WorldRuntime = {
   rambler_version?: "rambler/1";
   commons_version?: "commons/1";
   yard_version?: "yard/1";
+  handover_version?: "handover/1";
   yard_need?: YardNeed;
   yard?: Omit<Annex, "industry_cycle">;
   counter_version?: "counter/1";
@@ -2611,6 +2612,8 @@ export async function applyWorldCommand(
     const deny = () => fail(typeof envl?.request_id === "string" ? envl.request_id : "", "FORBIDDEN", "Field action denied.");
     if (opts !== undefined || !fieldParticipant(w, principal) || !fieldCommand(w, envl, gantry)) return deny();
 
+    const handover = envl.command === "BUILD" && envl.arguments?.entity_id === yardProject;
+    if (handover && isPlayerTempoPinned(w)) return deny();
     // Test harness serializes actions. Isolate incidental observation, migration and presence writes on failures.
     principal = structuredClone(principal);
     envl = structuredClone(envl);
@@ -2633,6 +2636,9 @@ export async function applyWorldCommand(
       if (!offered) return deny();
     }
     const result = await applyWorldCommandOnce(candidate, principal, envl, settle);
+    if (handover && result.ok && !result.settled) {
+      return fail(envl.request_id, "SETTLEMENT_FAILED", "Yard work was not committed.");
+    }
     if (envl.command === "COMMIT" && envl.arguments?.operation === "RECHARGE" && result.ok && !result.settled) {
       return fail(envl.request_id, "SETTLEMENT_FAILED", "Field recharge was not committed.");
     }
