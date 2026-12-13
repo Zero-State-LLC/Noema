@@ -671,6 +671,7 @@ export class NoemaWorldDO {
       presenceUntil = Math.min(presenceUntil, player.last_seen_ms + PRESENCE_IDLE_MS);
     }
     const snap = buildWatchLive({
+      industry_version: this.world!.industry_version,
       now,
       world_id: this.world!.world_id,
       cycle: this.world!.cycle,
