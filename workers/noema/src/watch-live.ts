@@ -663,7 +663,7 @@ export function phraseWatchEvent(
     case "TRADE_REJECTED":
       return `${who} refused a trade`;
     case "TRADE_ACCEPTED":
-      return `${who} settled a trade`;
+      return `${who} accepted a trade`;
     case "TRADE_CANCELLED":
       return `${who} withdrew a trade`;
     case "MESSAGE_DELIVERED":
