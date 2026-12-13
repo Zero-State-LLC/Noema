@@ -593,6 +593,60 @@ describe("isolated Guest counter", () => {
     return { ...t, request, supply };
   }
 
+  it("reserves Civic wear in the Worker, even without a host admission filter", async () => {
+    const { w, run, deny, offers, gen, supply, request, gather } = await serviceTrial();
+    w.power_version = "reserve/1";
+    noteFieldDelivery(w, await run(supply, maker));
+    expect(offers().some(a => a.verb === "MESSAGE")).toBe(false);
+    await deny(request);
+    const entity_id = gen().entity_id;
+    const draw = (request_id:string) => ({ command:"COMMIT", request_id, arguments:{operation:"RECHARGE",entity_id} });
+    const available = () => offers().some(a => a.operation === "RECHARGE" && a.available);
+    const call = { command:"MESSAGE", request_id:"peer", arguments:{
+      recipient_id:maker.player_id, text:"Maintenance power request for "+entity_id,
+    }};
+    const founder = w.players[helper.player_id];
+    founder.budgets.energy = 30;
+    founder.material_lots = [];
+    const prior = structuredClone(w);
+    expect((await run(call,helper)).ok).toBe(true);
+    expect(w.power_service).toBeUndefined();
+    Object.assign(w,prior);
+    // Seed the historical six-work checkpoint. The integrated test reconstructs
+    // these references from the actual settled plant restoration events.
+    w.power_restores = Array.from({length:6}, () => ++w.sequence);
+    expect((await run(call,helper)).settled).toBe(true);
+    expect(w.power_service?.request).toBe(w.sequence);
+    await deny(draw("early"));
+    await gather("repair-cargo", 5);
+    await gather("extra-cargo", 2);
+    expect((await run(solar("RESTORE",entity_id), maker)).ok).toBe(true);
+    for (const request_id of ["one","two"]) {
+      const repair = {command:"COMMIT",request_id,arguments:{operation:"REPAIR",entity_id}};
+      expect(await run(repair,maker)).toMatchObject({ok:true});
+      expect(available()).toBe(false);
+    }
+    expect((await run(draw("founder"),helper)).ok).toBe(true);
+    await deny(draw("only-founder"));
+    expect((await run(draw("operator"),maker)).ok).toBe(true);
+    expect(available()).toBe(true);
+    const original = structuredClone(w);
+    const cmd = draw("extra");
+    expect((await applyWorldCommand(w,guest,cmd,async()=>false)).ok).toBe(false);
+    expect(w).toEqual(original);
+    const before = gen().condition!;
+    const result = await run(cmd);
+    expect(result).toMatchObject({ok:true,settled:true});
+    expect(w.power_service?.visitor_draw).toBe(w.sequence);
+    expect(await run(cmd)).toEqual(result);
+    expect(gen().condition).toBe(before-2);
+    w.seen_idempotency = {};
+    w.players[guest.player_id].budgets.energy = 72;
+    w.cycle += 3;
+    await deny(draw("duplicate"));
+    expect(available()).toBe(false);
+  });
+
   it("checks fresh personal need, terms, grant and settlement even after replay pruning", async () => {
     const { w, run, deny, offers, gen, supply, request, proposal } = await serviceTrial();
     const available = () => offers().some(a => a.verb === "MESSAGE");
