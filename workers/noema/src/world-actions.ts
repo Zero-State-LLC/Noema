@@ -1,4 +1,4 @@
-import { serviceOffer, requestText, type FieldService } from "./field-service";
+import { serviceOffer, noteGuestCharge, noteFieldLapse, type FieldService } from "./field-service";
 import { cloneWithReplay } from "./immutable-replay";
 import { commissionYard, exactYardBuild, nextYard, noteCivicService, yardProject, yardSite, type YardNeed } from "./yard";
 import { yardEnabled } from "./field-profile";
@@ -2362,7 +2362,10 @@ export async function runCommittedCycleWorldOps(
         operation: "ABANDON",
       });
       const acknowledged = await settleEv(ev);
-      if (acknowledged && yardEnabled(w) && !w.unsettled.length) noteCivicService(w, ent.entity_id, "ABANDON");
+      if (acknowledged && yardEnabled(w) && !w.unsettled.length) {
+        noteCivicService(w, ent.entity_id, "ABANDON");
+        if (w.field_service) noteFieldLapse(w, ent.entity_id, ev.sequence);
+      }
     }
   }
   for (const room of Object.values(w.rooms)) {
@@ -2631,25 +2634,32 @@ export async function applyWorldCommand(
     if (envl.command === "ENTER_WORLD" ? entered : !entered) return deny();
     if (envl.command === "LEAVE_WORLD" && counterOpen(w)) return deny();
     const candidate = cloneWithReplay(w);
+    let requestedGenerator: string | undefined;
     if (envl.command !== "ENTER_WORLD" && envl.command !== "LEAVE_WORLD") {
       const args = envl.arguments;
       const target = args?.direction ?? args?.entity_id ?? args?.counterparty_id ?? args?.trade_id ?? args?.recipient_id;
-      const offered = buildObservation(candidate, principal).affordances?.some(a =>
+      const offered = buildObservation(candidate, principal).affordances?.find(a =>
         a.available && a.verb === envl.command && a.operation === envl.arguments?.operation &&
         (a.verb === "WAIT" || a.target_id === target) &&
-        (a.verb !== "MESSAGE" || (a.subject_id && requestText(a.subject_id) === args?.text)) &&
+        (a.verb !== "MESSAGE" || (a.subject_id && a.cmd === "MESSAGE " + target + " " + args?.text)) &&
         (a.verb !== "TRADE" || (a.phase === args?.phase && a.expires_cycle === args?.expires_cycle)));
       if (!offered) return deny();
+      if (envl.command === "MESSAGE") requestedGenerator = offered.subject_id;
     }
     const result = await applyWorldCommandOnce(candidate, principal, envl, settle);
     if (envl.command === "MESSAGE" && result.ok) {
       const [sent, delivered] = result.events ?? [];
-      if (!result.settled || !candidate.field_service || sent?.event_type !== "MESSAGE" ||
+      if (!result.settled || !candidate.field_service || !requestedGenerator || sent?.event_type !== "MESSAGE" ||
           sent.payload?.sender_id !== principal.player_id || sent.payload.recipient_id !== envl.arguments?.recipient_id ||
           sent.payload.text !== envl.arguments?.text || delivered?.event_type !== "MESSAGE_DELIVERED" ||
           delivered.payload?.message_id !== sent.payload.message_id || delivered.sequence !== candidate.sequence)
         return fail(envl.request_id, "SETTLEMENT_FAILED", "Service request was not delivered.");
-      candidate.field_service.requested = candidate.sequence;
+      const service = candidate.field_service;
+      service.visits++;
+      service.generator_id = requestedGenerator;
+      service.requested = candidate.sequence;
+      delete service.charged;
+      delete service.lapsed;
     }
     if (handover && result.ok && !result.settled) {
       return fail(envl.request_id, "SETTLEMENT_FAILED", "Yard work was not committed.");
@@ -6871,6 +6881,8 @@ async function applyWorldCommandOnce(
         energy_delta: energyDelta,
       });
       await settleEv(ev);
+      if (settled && w.field_service && fieldParticipant(w, principal) && energyDelta > 0)
+        noteGuestCharge(w, entity.entity_id, ev.sequence);
       const line = `You draw +${energyDelta} energy from ${titleCaseLabel(entity.label)} (energy ${energyAfter}/${cap}).`;
       const result = success(w, principal, request_id, events, line, settled, "recharge", line);
       w.seen_idempotency[idem] = result;
