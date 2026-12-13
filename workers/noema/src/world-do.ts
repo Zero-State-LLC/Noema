@@ -387,8 +387,12 @@ export class NoemaWorldDO {
     );
   }
 
+  private localTestStore(): boolean {
+    return this.env.NOEMA_ENV === "test" && !(this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY);
+  }
+
   private serializesWorldWrites(): boolean {
-    return this.commandReceiptsEnabled() || this.env.NOEMA_BOUNDED_REPLAY_STORAGE === "1";
+    return this.localTestStore() || this.commandReceiptsEnabled() || this.env.NOEMA_BOUNDED_REPLAY_STORAGE === "1";
   }
 
   private serializeCommand<T>(operation: () => Promise<T>): Promise<T> {
@@ -1092,6 +1096,20 @@ export class NoemaWorldDO {
 
   async fetch(request: Request): Promise<Response> {
     try {
+      // The local test store mutates a working copy until save or rollback.
+      // Preserve the bounded read-only OBSERVE path inside the same queue.
+      if (this.localTestStore() && (request.method === "GET" || request.method === "POST")) {
+        return await this.serializeCommand(async () => {
+          if (request.method === "POST" && this.env.NOEMA_BOUNDED_REPLAY_STORAGE === "1") {
+            const url = new URL(request.url);
+            if (url.pathname === "/do/command") {
+              const fast = await this.tryReadOnlyObserveRequest(request, url);
+              if (fast) return fast;
+            }
+          }
+          return this.handleRequest(request);
+        });
+      }
       if (request.method === "POST" && this.serializesWorldWrites()) {
         const url = new URL(request.url);
         if (url.pathname === "/do/command") {
@@ -2496,9 +2514,9 @@ export class NoemaWorldDO {
 
 
   /** Persist current memory, or restore `prior` so a failed write cannot remain live. */
-  private async persistOrRestore(prior: WorldState): Promise<boolean> {
+  private async persistOrRestore(prior: WorldState, extra?: Record<string, unknown>): Promise<boolean> {
     try {
-      const persisted = await this.save();
+      const persisted = await this.save(undefined, extra);
       if (!persisted) this.world = prior;
       return persisted;
     } catch (error) {
@@ -2512,6 +2530,7 @@ export class NoemaWorldDO {
     stats: CompactionStats,
     mode: "standard" | "emergency",
     meta?: WorldMeta,
+    extra?: Record<string, unknown>,
   ): Promise<boolean> {
     const beforeDigest =
       this.localStateDigest ?? (await canonicalStateDigestView(this.world!)).state_digest;
@@ -2538,6 +2557,7 @@ export class NoemaWorldDO {
     // Persist compacted snapshot, updated world_meta (do_digest + force_next_checkpoint +
     // last_compaction_receipt), and compaction_receipts atomically in one storage transaction.
     await this.snapshotStorage.save(compacted, nextMeta, false, {
+      ...extra,
       [COMPACTION_RECEIPTS_STORAGE_KEY]: nextReceipts,
     });
     // Publish compacted world + recomputed digest + forced checkpoint latch only after
@@ -2561,11 +2581,11 @@ export class NoemaWorldDO {
     return true;
   }
 
-  private async save(meta?: WorldMeta): Promise<boolean> {
+  private async save(meta?: WorldMeta, extra?: Record<string, unknown>): Promise<boolean> {
     if (!this.world) return true;
     this.invalidateWatchCache();
     try {
-      await this.snapshotStorage.save(this.world, meta);
+      await this.snapshotStorage.save(this.world, meta, false, extra);
       return true;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -2594,7 +2614,7 @@ export class NoemaWorldDO {
         return false;
       }
       try {
-        return await this.persistCompactedWorld(candidate.world, candidate.stats, candidateMode, meta);
+        return await this.persistCompactedWorld(candidate.world, candidate.stats, candidateMode, meta, extra);
       } catch (e2) {
         const msg2 = e2 instanceof Error ? e2.message : String(e2);
         if (!msg2.includes("TOOBIG")) throw e2;
@@ -2630,7 +2650,7 @@ export class NoemaWorldDO {
               totalTrimmed: candidate.stats.totalTrimmed + emergency.stats.totalTrimmed,
             };
             try {
-              return await this.persistCompactedWorld(emergency.world, combinedStats, "emergency", meta);
+              return await this.persistCompactedWorld(emergency.world, combinedStats, "emergency", meta, extra);
             } catch (e3) {
               const msg3 = e3 instanceof Error ? e3.message : String(e3);
               if (!msg3.includes("TOOBIG")) throw e3;
@@ -3117,7 +3137,9 @@ export class NoemaWorldDO {
         }
       }
     }
+    const local = this.localTestStore();
     const w = receipt ? cloneWorldForCandidate(this.world!) : this.world!;
+    const priorLocal = local ? structuredClone(w) : undefined;
     evictLeftoverHumanOccupancy(w, principal.player_id);
     const replayKey = envl.idempotency_key || envl.request_id;
     if (!mutating && this.commandReceiptsEnabled() &&
@@ -3194,7 +3216,7 @@ export class NoemaWorldDO {
 
     // Reducers may mutate only behind a durable commit.  Preserve the precise
     // pre-command state so an RPC rejection cannot become DO-only truth.
-    const before = receipt ? this.world! : structuredClone(w);
+    const before = priorLocal ?? (receipt ? this.world! : structuredClone(w));
     const resolvedTempoOutcomes: ResolvedTempoOutcome[] = [];
     let result: CommandResult;
     try {
@@ -3404,29 +3426,30 @@ export class NoemaWorldDO {
       this.invalidateWatchCache();
       await this.state.storage.put("world_meta", this.meta);
     }
-    if ((result.ok || hasResolvedTempoBatch) && result.events?.length && !idempotentReplay) {
-      await this.recordDigestEvents(principal, result.events, w.cycle);
-      await this.pushWatchSnapshot().catch(() => {});
-    }
-    this.finalizeCommandState(w, principal, result);
-    if (
-      result.ok &&
-      !idempotentReplay &&
-      inferActorKind(
-        principal.player_id,
-        w.players[principal.player_id]?.actor_kind,
-        principal.controller_type,
-      ) === "system"
-    ) {
-      await this.recordOperatorWatch(principal, envl, result);
-    }
+    // Without a remote commit the local snapshot is the authoritative boundary.
+    // Publish its history in the same transaction, including compaction retries.
+    const staged: Record<string, unknown> | undefined = local ? {} : undefined;
+    const publish = (result.ok || hasResolvedTempoBatch) && result.events?.length && !idempotentReplay;
     let persisted = false;
+    let prepared = false;
     try {
-      persisted = await this.persistOrRestore(before);
+      if (publish) {
+        await this.recordDigestEvents(principal, result.events!, w.cycle, false, staged);
+        if (!local) await this.pushWatchSnapshot().catch(() => {});
+      }
+      this.finalizeCommandState(w, principal, result);
+      if (result.ok && !idempotentReplay && inferActorKind(
+        principal.player_id, w.players[principal.player_id]?.actor_kind, principal.controller_type,
+      ) === "system") {
+        await this.recordOperatorWatch(principal, envl, result, undefined, staged);
+      }
+      prepared = true;
+      persisted = await this.persistOrRestore(before, staged);
     } catch (error) {
       // Receipt commands surface storage faults to the caller; legacy commands
       // report COMMAND_FAILED. Both restore the pre-command world first.
-      if (receipt) throw error;
+      if (receipt || (!local && !prepared)) throw error;
+      if (local) this.world = before;
       persisted = false;
     }
     if (!persisted) {
@@ -3437,6 +3460,7 @@ export class NoemaWorldDO {
         error: { code: "COMMAND_FAILED", message: "The world could not persist that action." },
       };
     }
+    if (local && publish) await this.pushWatchSnapshot().catch(() => {});
     await this.scheduleTempoAlarm(Date.now());
     return result;
   }
@@ -3735,6 +3759,7 @@ export class NoemaWorldDO {
     events: NonNullable<CommandResult["events"]>,
     cycle: number,
     deduplicate = false,
+    staged?: Record<string, unknown>,
   ): Promise<void> {
     const now = Date.now();
     const rows: DigestEvent[] = events.map((ev) => {
@@ -3764,7 +3789,8 @@ export class NoemaWorldDO {
     if (!added.length) return;
     const next = [...prev, ...added];
     if (deduplicate) next.sort((a, b) => a.sequence - b.sequence);
-    await this.state.storage.put("digest_events", next.slice(-2000));
+    if (staged) staged.digest_events = next.slice(-2000);
+    else await this.state.storage.put("digest_events", next.slice(-2000));
     this.invalidateWatchCache();
   }
 
@@ -3773,6 +3799,7 @@ export class NoemaWorldDO {
     envl: CommandEnvelope,
     result: CommandResult,
     settlementId?: string,
+    staged?: Record<string, unknown>,
   ): Promise<void> {
     const player = this.world?.players[principal.player_id];
     const roomId = player?.room_id;
@@ -3796,7 +3823,8 @@ export class NoemaWorldDO {
       glyph: phrased.glyph,
       operator_id: parseOperatorId(principal.operator_id) || parseOperatorId(player?.operator_id),
     });
-    await this.state.storage.put("operator_watch_lines", next);
+    if (staged) staged.operator_watch_lines = next;
+    else await this.state.storage.put("operator_watch_lines", next);
   }
 
   private async tickDigests(now: number): Promise<OperatorDigest[]> {
