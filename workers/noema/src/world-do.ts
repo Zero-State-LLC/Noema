@@ -738,7 +738,20 @@ export class NoemaWorldDO {
           player.last_seen_ms === undefined || !isPresentNow(player, now)) continue;
       presenceUntil = Math.min(presenceUntil, player.last_seen_ms + PRESENCE_IDLE_MS);
     }
+    // A scheduled update can inherit the last waiter's private digest label.
+    // Preserve only meter evidence, outside the participant event stream.
+    const fieldIndustry = field ? digestEvents.slice(-80).flatMap(e => {
+      const p = e.payload;
+      if (e.event_id.startsWith("evt.obs.") || e.event_type !== "ENTITY_UPDATE" ||
+          p?.operation !== "INDUSTRY_WEAR" || p.authorizer !== "schedule" ||
+          e.cycle !== this.world!.cycle || p.cycle !== e.cycle ||
+          p.player_id !== undefined || p.actor_id !== undefined) return [];
+      const { entity_id, field, operation, authorizer, cycle, delivered } = p;
+      return [{event_type:e.event_type, sequence:e.sequence,
+        payload:{entity_id, field, operation, authorizer, cycle, delivered}}];
+    }) : undefined;
     const snap = buildWatchLive({
+      field_industry: fieldIndustry,
       field_repairs: field && this.world!.annex?.phase === "open"
         ? (events.some(e => e.payload?.reason === "REPAIR_ITEM" && e.cycle === this.world!.cycle)
           ? Object.fromEntries(Object.entries(this.world!.seen_idempotency).filter(([, receipt]) =>
