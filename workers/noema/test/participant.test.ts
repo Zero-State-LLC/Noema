@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { previewGenesis } from "../src/genesis";
 import { cycle0ToWorld } from "../src/world-do";
-import { applyWorldCommand, buildObservation, installFoundry, type WorldRuntime } from "../src/world-actions";
+import { applyWorldCommand, buildObservation, installFoundry, installPaths, type WorldRuntime } from "../src/world-actions";
 import type { CommandEnvelope, PlayerPrincipal } from "../src/types";
 
 const guest: PlayerPrincipal = {
@@ -142,12 +142,16 @@ describe("isolated Guest counter", () => {
   const terms = (cycle: number) => ({ phase: "propose", counterparty_id: maker.player_id,
     offered: { energy: 1 }, requested: { storage: 3 }, expires_cycle: cycle + 3 });
 
-  async function counter() {
+  async function counter({ travel = false, atOpening = false } = {}) {
     const t = await trial();
     const { w, run, offers } = t;
     Object.assign(w, { industry_version: "industry/1", foundry_version: "foundry/1",
       grid_version: "grid/1", counter_version: "counter/1" });
     expect(installFoundry(w)).toBe(true);
+    if (travel) {
+      expect(installPaths(w)).toBe(true);
+      w.rambler_version = "rambler/1";
+    }
     const menu = () => offers().filter(a => a.verb === "TRADE");
     for (const p of [maker, guest]) expect((await run(enter, p)).ok).toBe(true);
     const gather = async (name: string, amount: number, p = maker) => {
@@ -161,6 +165,10 @@ describe("isolated Guest counter", () => {
     for (const operation of ["SURVEY_SITE", "EXTEND"]) {
       expect((await run({ request_id: operation, command: "BUILD",
         arguments: { operation, entity_id: "site.entry.up" } }, maker)).ok).toBe(true);
+    }
+    if (travel) {
+      expect(offers().some(a => a.verb === "MOVE")).toBe(false);
+      await t.deny(move("east"));
     }
     await gather("help", 1, guest);
     for (const cmd of [build, move("up"), move("down")]) expect((await run(cmd)).ok).toBe(true);
@@ -178,14 +186,14 @@ describe("isolated Guest counter", () => {
       }
       expect(w.cycle).toBe(cycle + 1);
     };
-    for (let i = 0; i < 13; i++) {
+    for (let i = 0; !atOpening && i < 13; i++) {
       expect(menu()).toEqual([]);
       await wait();
     }
-    expect(gen().unclaimed).toBe(true);
+    if (!atOpening) expect(gen().unclaimed).toBe(true);
     w.seen_idempotency = {}; // Earlier fixture commands are already acknowledged by the host.
     const proposal = trade("offer", terms(w.cycle));
-    expect(menu()).toMatchObject([{ action: "TRADE", verb: "TRADE", target_id: maker.player_id,
+    if (!atOpening) expect(menu()).toMatchObject([{ action: "TRADE", verb: "TRADE", target_id: maker.player_id,
       target_label: "Mica", phase: "propose", available: true, requires: { compute: 1 },
       offered: { energy: 1 }, requested: { storage: 3 }, expires_cycle: w.cycle + 3 }]);
     return { ...t, proposal, wait, menu, gen, gather };
@@ -302,5 +310,131 @@ describe("isolated Guest counter", () => {
     expect(w.players[guest.player_id].material_lots).toEqual(lots);
     await deny(trade("late", { phase: "cancel", trade_id }));
     expect(menu()).toEqual([]);
+  });
+
+  it("walks all 26 directed public links in 11 rooms, without gaining remote extraction", async () => {
+    const { w } = await counter({ travel: true, atOpening: true });
+    const pending = [w];
+    const seen = new Set<string>();
+    let legs = 0;
+    while (pending.length) {
+      const state = pending.shift()!;
+      const actor = state.players[guest.player_id];
+      if (seen.has(actor.room_id)) continue;
+      seen.add(actor.room_id);
+      const obs = buildObservation(state, guest);
+      const offers = obs.affordances!.filter(a => a.verb === "MOVE" && a.available);
+      const exits = state.rooms[actor.room_id].exits;
+      expect(offers.map(a => a.target_id).sort()).toEqual(exits.map(e => e.direction).sort());
+      if (actor.room_id === "room.foundry-corridor") {
+        expect(obs.affordances!.some(a => a.operation === "HARVEST")).toBe(false);
+        const before = structuredClone(state);
+        expect((await applyWorldCommand(state, guest, { request_id: "ore", command: "COMMIT",
+          arguments: { operation: "HARVEST", amount: 1, entity_id: "entity.foundry-ore" } }, async () => true)).ok).toBe(false);
+        expect(state).toEqual(before);
+      }
+      for (const exit of exits) {
+        const next = JSON.parse(JSON.stringify(state)) as WorldRuntime;
+        const cmd = { ...move(exit.direction), request_id: "walk-" + legs++ };
+        const outcome = await applyWorldCommand(next, guest, cmd, async () => true);
+        expect(outcome).toMatchObject({ ok: true, settled: true, events: [{ event_type: "MOVE", payload: {
+          from: actor.room_id, to: exit.to_room_id, direction: exit.direction, cost_paid: { energy: 1 },
+        } }] });
+        expect(next.players[guest.player_id]).toMatchObject({ room_id: exit.to_room_id,
+          budgets: { energy: actor.budgets.energy - 1 } });
+        pending.push(next);
+      }
+    }
+    expect([seen.size, legs]).toEqual([11, 26]);
+  });
+
+  it("obeys a scheduled route closure and refreshes after expiry", async () => {
+    const { run, deny, offers, wait } = await counter({ travel: true });
+    expect((await run(move("north"))).ok).toBe(true);
+    const east = () => offers().find(a => a.verb === "MOVE" && a.target_id === "east");
+    expect(east()).toMatchObject({ available: false, reason: "That route is restricted." });
+    await deny(move("east"));
+    for (let i = 0; i < 4; i++) await wait();
+    expect(east()?.available).toBe(true);
+    expect((await run(move("east"))).ok).toBe(true);
+  });
+
+  it("checks exact scope, receipt binding, action shape, open trade and settlement on personal travel", async () => {
+    const { w, run, deny, settled, offers, proposal } = await counter({ travel: true });
+    const cmd = move("east");
+    for (const d of ["e", "EAST", " east", "room.transit-ring", "ne", "north-east"]) await deny(move(d));
+    await deny({ ...cmd, arguments: { direction: "east", acting_for: "org.works" } });
+    await deny(cmd, guest, {});
+    for (const key of ["paths_version", "counter_version", "industry_version", "foundry_version", "grid_version"] as const) {
+      const copy = { ...w };
+      delete w[key];
+      expect(offers().some(a => a.verb === "MOVE")).toBe(false);
+      await deny(cmd);
+      Object.assign(w, copy);
+    }
+    delete w.rambler_version;
+    expect(offers().filter(a => a.verb === "MOVE").map(a => a.target_id)).toEqual(["up"]);
+    await deny(cmd);
+    w.rambler_version = "rambler/1";
+    expect((await run(proposal)).ok).toBe(true);
+    expect(offers().some(a => a.verb === "MOVE")).toBe(false);
+    await deny(cmd);
+    expect((await run(trade("cancel", { phase: "cancel", trade_id: Object.keys(w.trades)[0] }))).ok).toBe(true);
+    const before = structuredClone(w);
+    expect(await applyWorldCommand(w, guest, cmd, async () => false)).toMatchObject({
+      ok: false, error: { code: "SETTLEMENT_FAILED" },
+    });
+    expect(w).toEqual(before);
+    const done = await run(cmd);
+    expect(done.ok).toBe(true);
+    Object.assign(w, JSON.parse(JSON.stringify(w)));
+    const after = structuredClone({ w, settled });
+    expect((await run(cmd)).events).toEqual(done.events);
+    expect({ w, settled }).toEqual(after);
+    await deny({ ...move("north"), request_id: cmd.request_id });
+    await deny(cmd, { ...guest, scopes: [] });
+    delete w.counter_version;
+    await deny(cmd);
+  });
+
+  it("withholds ambiguous, hidden, restricted and unreciprocated links and enforces the loaded floor", async () => {
+    const { w, run, deny, gather, offers } = await counter({ travel: true });
+    const east = move("east");
+    const offered = () => offers().find(a => a.verb === "MOVE" && a.target_id === "east" && a.available);
+    const ring = "room.transit-ring";
+    const entry = w.entry_room_id;
+    for (const mutate of [
+      () => w.rooms[entry].exits.push({ direction: "EAST", to_room_id: "room.archive" }),
+      () => w.rooms[ring].exits.push({ direction: "west", to_room_id: entry }),
+      () => w.rooms[ring].exits = w.rooms[ring].exits.filter(e => e.direction !== "west"),
+      () => w.rooms[ring].hidden = true,
+      () => w.rooms[ring].exits.find(e => e.direction === "west")!.hidden = true,
+      () => w.rooms[entry + ".annex"].exits = [],
+      () => w.players[guest.player_id].disabled_until_cycle = w.cycle + 1,
+      () => w.access_restrictions = [{ restriction_id: "trial", applies_to: guest.player_id,
+        room_id: entry, scope: "EXIT" as const, mode: "DENY" as const, exit_id: "east", expires_cycle: w.cycle }],
+    ]) {
+      const before = structuredClone(w);
+      mutate();
+      expect(offered()).toBeUndefined();
+      await deny(east);
+      Object.assign(w, before);
+    }
+    const budgets = () => w.players[guest.player_id].budgets;
+    budgets().energy = 12;
+    expect(offered()).toBeUndefined();
+    await deny(east);
+    budgets().energy = 13;
+    expect(offered()?.requires).toEqual({ energy: 1 });
+    await gather("carry", 1, guest);
+    budgets().energy = 13;
+    expect(offered()).toBeUndefined();
+    await deny(east);
+    budgets().energy = 14;
+    expect(offered()?.requires).toEqual({ energy: 2 });
+    expect((await run(east)).ok).toBe(true);
+    expect(budgets().energy).toBe(12);
+    expect(offers().some(a => a.verb === "MOVE")).toBe(false);
+    await deny(move("west"));
   });
 });
