@@ -3096,8 +3096,10 @@ async function applyWorldCommandOnce(
         });
       }
     }
-    settled = ok || settled;
-    return ok;
+    // Receipt credit requires every attempted acknowledgement. Keep sending
+    // subsequent events so the retry queue contains exactly the refused rows.
+    settled = !settlementFailed;
+    return settled;
   };
 
   // ——— ENTER ———
@@ -3273,7 +3275,7 @@ async function applyWorldCommandOnce(
           player_id: principal.player_id, reason: "WAIT_FUEL", cost_paid: { storage: spent },
           energy_gained: pl.budgets.energy - energyBeforeFuel,
         }));
-        fuelSettled = !settlementFailed;
+        fuelSettled = settled;
       }
     }
     const spoilNote = (pl.spoil_lines || []).join(" ");
@@ -4983,7 +4985,7 @@ async function applyWorldCommandOnce(
         principal,
         request_id,
         events,
-        `Trade ${trade.trade_id} settled.`,
+        settled ? `Trade ${trade.trade_id} settled.` : `Trade ${trade.trade_id} settlement pending.`,
         settled,
       );
       w.seen_idempotency[idem] = result;
@@ -7146,7 +7148,7 @@ async function applyWorldCommandOnce(
         request_id,
         events,
         harvestConsequence,
-        settled && (!foundryTrial(w) || !settlementFailed),
+        settled,
         "harvest",
         harvestConsequence,
       );
@@ -7261,11 +7263,7 @@ async function applyWorldCommandOnce(
       const commissioned = completed && target.entity_id === gantry
         ? pushEvent("ROOM_COMMISSIONED", commissionAnnex(w, principal.player_id)) : undefined;
       await settleEv(ev);
-      if (commissioned) {
-        const updated = settled;
-        const opened = await settleEv(commissioned);
-        settled = updated && opened;
-      }
+      if (commissioned) await settleEv(commissioned);
       const line = completed
         ? `Contributed to ${titleCaseLabel(target.label)} and completed construction.`
         : `Contributed to ${titleCaseLabel(target.label)} construction.`;
@@ -9556,7 +9554,7 @@ async function applyReconstructCommand(
       set: { reconstruction_status: "SUPERSEDED", superseded_by: reconstruction_id },
       unset: [],
     });
-    settled = Boolean(await settleEv(upd)) || settled;
+    settled = Boolean(await settleEv(upd));
   }
   const result = success(
     w,
