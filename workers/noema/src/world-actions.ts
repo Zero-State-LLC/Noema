@@ -1,5 +1,5 @@
 import { permitsCommandReceipt } from "./auth";
-import { fieldClaim, fieldCommand, fieldOffer, fieldParticipant } from "./participant";
+import { counterDetails, counterOpen, fieldClaim, fieldCommand, fieldOffer, fieldParticipant } from "./participant";
 import { annexIndustry, isIndustryTrial, commissionAnnex, gantry, nextAnnex, prices, site, type Annex } from "./annex";
 /**
  * Hosted world command application — Tier 1 Player Action Map.
@@ -746,6 +746,7 @@ export type WorldRuntime = {
   industry_version?: "industry/1";
   foundry_version?: "foundry/1";
   grid_version?: "grid/1";
+  counter_version?: "counter/1";
   service_version?: "coop/1";
   participation_version?: "field/1";
   frontier_version?: "annex/1";
@@ -1270,7 +1271,7 @@ export function buildObservation(
   const field = fieldClaim(w, principal);
   const participant = field && fieldParticipant(w, principal);
   const affordances = rawAffordances
-    .filter(a => !field || (participant && fieldOffer(w, a, gantry)))
+    .filter(a => !field || (participant && fieldOffer(w, a, gantry, playerNames[a.target_id || ""])))
     .filter(a => a.target_id !== gantry || step === "BUILD_CONTRIBUTE" && a.operation === step)
     .map(a => a.target_id === gantry ? { ...a, direction: "up", player_id: w.annex?.surveyor_id } : a)
     .filter((a) => !isAdvisoryRuleDecisionAffordance(a))
@@ -1523,6 +1524,7 @@ export function buildObservation(
       material: a.material,
       grade: a.grade,
       phase: a.phase,
+      ...(participant && a.verb === "TRADE" && counterDetails(w, a)),
       stall_id: a.stall_id,
       listing_id: a.listing_id,
       listing_kind: a.listing_kind,
@@ -2587,7 +2589,7 @@ export async function applyWorldCommand(
 ): Promise<CommandResult> {
   if (fieldClaim(w, principal)) {
     const deny = () => fail(typeof envl?.request_id === "string" ? envl.request_id : "", "FORBIDDEN", "Field action denied.");
-    if (opts !== undefined || !fieldParticipant(w, principal) || !fieldCommand(envl, gantry)) return deny();
+    if (opts !== undefined || !fieldParticipant(w, principal) || !fieldCommand(w, envl, gantry)) return deny();
 
     // Test harness serializes actions. Isolate incidental observation, migration and presence writes on failures.
     principal = structuredClone(principal);
@@ -2599,15 +2601,21 @@ export async function applyWorldCommand(
 
     const entered = w.players?.[principal.player_id]?.entered;
     if (envl.command === "ENTER_WORLD" ? entered : !entered) return deny();
+    if (envl.command === "LEAVE_WORLD" && counterOpen(w)) return deny();
     const candidate = structuredClone(w);
     if (envl.command !== "ENTER_WORLD" && envl.command !== "LEAVE_WORLD") {
-      const target = envl.arguments?.direction ?? envl.arguments?.entity_id;
+      const args = envl.arguments;
+      const target = args?.direction ?? args?.entity_id ?? args?.counterparty_id ?? args?.trade_id;
       const offered = buildObservation(candidate, principal).affordances?.some(a =>
         a.available && a.verb === envl.command && a.operation === envl.arguments?.operation &&
-        (a.verb === "WAIT" || a.target_id === target));
+        (a.verb === "WAIT" || a.target_id === target) &&
+        (a.verb !== "TRADE" || (a.phase === args?.phase && a.expires_cycle === args?.expires_cycle)));
       if (!offered) return deny();
     }
     const result = await applyWorldCommandOnce(candidate, principal, envl, settle);
+    if (envl.command === "TRADE" && result.ok && !result.settled) {
+      return fail(envl.request_id, "SETTLEMENT_FAILED", "Field trade was not committed.");
+    }
     if (result.ok) {
       candidate.seen_idempotency[key] = { ...result, receipt_intent_digest: binding.intent_digest };
       Object.assign(w, candidate);
