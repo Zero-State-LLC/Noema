@@ -1,3 +1,4 @@
+import { buildWatchLive } from "../src/watch-live";
 import { describe, expect, it } from "vitest";
 import { previewGenesis } from "../src/genesis";
 import { cycle0ToWorld } from "../src/world-do";
@@ -436,5 +437,117 @@ describe("isolated Guest counter", () => {
     expect(budgets().energy).toBe(12);
     expect(offers().some(a => a.verb === "MOVE")).toBe(false);
     await deny(move("west"));
+  });
+
+  async function commons() {
+    const t = await counter({ travel: true, atOpening: true });
+    const { w, gen, wait, deny, offers } = t;
+    const entity_id = gen().entity_id;
+    const draw = (request_id: string) => ({ request_id, command: "COMMIT",
+      arguments: { operation: "RECHARGE", entity_id } });
+    const quote = () => offers().find(a => a.operation === "RECHARGE");
+    w.commons_version = "commons/1";
+    expect(quote()).toBeUndefined();
+    await deny(draw("premature"));
+    await wait();
+    expect(quote()).toMatchObject({ action: "RECHARGE", verb: "COMMIT", operation: "RECHARGE",
+      target_id: entity_id, target_label: "generator", available: true });
+    return { ...t, entity_id, draw, quote };
+  }
+
+  it("shares the real service with independent cooldowns, no transfer of ownership and only aggregate WATCH", async () => {
+    const { w, draw, gen, run, wait, quote, settled, deny, entity_id } = await commons();
+    const actor = () => w.players[guest.player_id];
+    const initial = { ...actor().budgets };
+    const owner = { owner_id: maker.player_id, creator_id: maker.player_id, steward_id: maker.player_id,
+      last_steward_cycle: gen().last_steward_cycle };
+    const first = await run(draw("first"));
+    expect(first).toMatchObject({ ok: true, settled: true, events: [{ event_type: "ENTITY_UPDATE",
+      payload: { operation: "RECHARGE", actor_id: guest.player_id, entity_id, field: "condition",
+        energy_delta: 4, from: 100, to: 98 } }] });
+    expect(actor().budgets).toEqual({ ...initial, energy: initial.energy + 4 });
+    expect(gen()).toMatchObject(owner);
+    expect(quote()?.available).toBe(false);
+    Object.assign(w, JSON.parse(JSON.stringify(w)));
+    const before = structuredClone({ w, settled });
+    expect((await run(draw("first"))).events).toEqual(first.events);
+    expect({ w, settled }).toEqual(before);
+    await deny(draw("first"), { ...guest, scopes: [] });
+    await deny({ ...draw("first"), arguments: { operation: "RECHARGE", entity_id: "entity.generator.00000000" } });
+    await deny(draw("early"));
+    const other = await run(draw("resident"), maker);
+    expect(other).toMatchObject({ ok: true, settled: true, events: [{ payload: { operation: "RECHARGE",
+      from: 98, to: 96, actor_id: maker.player_id, energy_delta: 4 } }] });
+    const frame = buildWatchLive({
+      world_id: w.world_id, industry_version: w.industry_version, foundry_version: w.foundry_version,
+      grid_version: w.grid_version, sequence: w.sequence, cycle: w.cycle, rooms: w.rooms,
+      players: Object.entries(w.players).map(([player_id, p]) => ({ ...p, player_id })),
+      events: [...first.events!, ...other.events!].map(e => ({ ...e, cycle: w.cycle })),
+    });
+    const machines = (frame.rooms as { entities: { power?: unknown }[] }[]).flatMap(r => r.entities);
+    expect(machines.filter(e => e.power).map(e => e.power)).toEqual([{ draws: 2, cycle: w.cycle, sequence: w.sequence }]);
+    expect(JSON.stringify(frame)).not.toMatch(/Guest|energy_delta|actor_id|RECHARGE|budgets|player_id|entity\.generator\./i);
+    for (let i = 0; i < 2; i++) {
+      await wait();
+      expect(quote()?.available).toBe(false);
+      await deny(draw("early-" + i));
+    }
+    await wait();
+    actor().budgets.energy = 79;
+    gen().condition = 25;
+    expect(quote()?.available).toBe(true);
+    expect((await run(draw("last"))).events![0].payload).toMatchObject({ energy_delta: 1, from: 25, to: 23 });
+    expect(actor().budgets.energy).toBe(80);
+    expect(gen()).toMatchObject({ ...owner, condition: 23 });
+    expect(quote()).toBeUndefined();
+    await deny(draw("exhausted"));
+  });
+
+  it("rejects failed settlement, other profiles, overrides, malformed or inaccessible civic plants", async () => {
+    const { w, draw, gen, quote, deny, run } = await commons();
+    const cmd = draw("retry");
+    const base = structuredClone(w);
+    expect(await applyWorldCommand(w, guest, cmd, async () => false)).toMatchObject({
+      ok: false, error: { code: "SETTLEMENT_FAILED" },
+    });
+    expect(w).toEqual(base);
+    for (const key of ["commons_version", "rambler_version", "paths_version", "counter_version", "grid_version",
+      "foundry_version", "industry_version", "frontier_version", "participation_version"] as const) {
+      delete w[key];
+      expect(quote()).toBeUndefined();
+      await deny(cmd);
+      Object.assign(w, structuredClone(base));
+    }
+    for (const mutate of [
+      () => w.rooms[w.entry_room_id].hidden = true,
+      () => w.rooms[w.entry_room_id].entities.push({ ...gen(), entity_id: "entity.generator.00000001" }),
+      () => w.rooms["room.archive"].entities.push({ ...gen() }),
+      () => w.rooms[w.entry_room_id].entities[0].label = gen().entity_id,
+      () => w.players[guest.player_id].disabled_until_cycle = w.cycle + 1,
+      () => w.players[guest.player_id].budgets.energy = 80,
+      () => gen().condition = 24,
+      () => gen().scar = true,
+      () => gen().hidden = true,
+      () => gen().unclaimed = true,
+      () => gen().owner_id = guest.player_id,
+      () => gen().steward_id = undefined,
+      () => gen().creator_id = "player.SomebodyElse",
+    ]) {
+      mutate();
+      expect(quote()?.available).not.toBe(true);
+      await deny(cmd);
+      Object.assign(w, structuredClone(base));
+    }
+    await deny(cmd, guest, {});
+    await deny({ ...cmd, command: "RECHARGE" });
+    for (const extra of [{ amount: 4 }, { item_id: "cell" }, { entity_id: "generator" }, { acting_for: "org.test" }])
+      await deny({ ...cmd, arguments: { ...cmd.arguments, ...extra } });
+    expect((await run(move("east"))).ok).toBe(true);
+    expect(quote()).toBeUndefined();
+    await deny(cmd);
+    expect((await run(move("west"))).ok).toBe(true);
+    expect(await run(cmd)).toMatchObject({ ok: true, settled: true });
+    delete w.commons_version;
+    await deny(cmd);
   });
 });
