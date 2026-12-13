@@ -522,7 +522,7 @@ import {
   type OpenContest,
   type StakeMap,
 } from "./contest";
-import type { Checkpoint, CommandEnvelope, CommandResult, Observation, PlayerPrincipal } from "./types";
+import type { Checkpoint, CommandEnvelope, CommandResult, Observation, PlayerPrincipal, TradeDelivery } from "./types";
 import { withoutReceiptBinding } from "./types";
 import { laterTraceInputs, projectRoomTraces, publicTraces, safePlateHandle } from "./play-traces";
 import { publicOccupantLabel } from "./watch-live";
@@ -762,6 +762,8 @@ export type WorldRuntime = {
   yard_contact_version?: "yard-contact/1";
   yard_upkeep_version?: "yard-upkeep/1";
   repair_credit_version?: "repair-credit/1";
+  trade_delivery_version?: "trade-delivery/1";
+  trade_deliveries?: Record<string, TradeDelivery[]>;
   handover_version?: "handover/1";
   field_service?: FieldService;
   power_version?: "reserve/1";
@@ -1171,6 +1173,38 @@ function cooperativeService(w: WorldRuntime): boolean {
   return w.world_id === "test.hosted-canonical.ewm-cutover" && w.service_version === "coop/1";
 }
 
+const DELIVERY_LIMIT = 8;
+
+function recordPersonalDelivery(w: WorldRuntime, t: OpenTrade, sequence: number) {
+  if (w.trade_delivery_version !== "trade-delivery/1" || w.unsettled.length ||
+      t.status !== "SETTLED" || t.acting_for || t.office_id || t.proposer_id === t.counterparty_id ||
+      sequence !== w.sequence) return;
+  const history = w.trade_deliveries ??= {};
+  for (const id of [t.proposer_id, t.counterparty_id]) {
+    const prior = history[id] ?? [];
+    history[id] = [...prior.slice(1 - DELIVERY_LIMIT), {
+      trade_id: t.trade_id, proposer_id: t.proposer_id, counterparty_id: t.counterparty_id,
+      offered: { ...t.offered }, requested: { ...t.requested }, sequence, cycle: w.cycle,
+    }];
+  }
+}
+
+function personalDeliveries(w: WorldRuntime, principal: PlayerPrincipal): TradeDelivery[] {
+  const id = principal.player_id;
+  const owner = w.players[id];
+  if (!owner?.entered || owner.lifecycle_status !== "ACTIVE" ||
+      owner.controller_type !== principal.controller_type ||
+      !principal.scopes?.includes("noema.world.observe") ||
+      (principal.world_id !== undefined && principal.world_id !== w.world_id)) return [];
+  const records = w.trade_deliveries?.[id] ?? [];
+  return records.slice(-DELIVERY_LIMIT).filter(r =>
+    (r.proposer_id === id || r.counterparty_id === id) &&
+    r.sequence <= w.sequence && r.cycle <= w.cycle
+  ).map(({trade_id, proposer_id, counterparty_id, offered, requested, sequence, cycle}) => ({
+    trade_id, proposer_id, counterparty_id, offered: { ...offered }, requested: { ...requested }, sequence, cycle,
+  }));
+}
+
 export function buildObservation(
   w: WorldRuntime,
   principal: PlayerPrincipal,
@@ -1440,6 +1474,7 @@ export function buildObservation(
     player_id: principal.player_id,
     budgets: { ...pl.budgets },
     messages: inbox,
+    ...(w.trade_delivery_version === "trade-delivery/1" ? { trade_deliveries: personalDeliveries(w, principal) } : {}),
     trades: openTrades.map((t) => ({
       trade_id: t.trade_id,
       proposer_id: t.proposer_id,
@@ -5131,6 +5166,7 @@ async function applyWorldCommandOnce(
       await settleEv(evT1);
       await settleEv(evT2);
       if (!trade.acting_for && !acceptActingFor) {
+        if (settled && !acceptOfficeId) recordPersonalDelivery(w, trade, evT2.sequence);
         recordTradeCommitmentLegs(w, principal.player_id, trade.proposer_id, evT1.event_id, trade.requested);
         recordTradeCommitmentLegs(w, trade.proposer_id, principal.player_id, evT2.event_id, trade.offered);
       }
