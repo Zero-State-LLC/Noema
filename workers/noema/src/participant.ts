@@ -1,3 +1,5 @@
+import { counterEnabled, ramblerEnabled, commonsEnabled, yardEnabled } from "./field-profile";
+import { openYard, yardRoom, yardGenerator } from "./yard";
 // Local fixture only. The hosted gateway never issues this principal.
 import type { CommandEnvelope, ObservationAffordance, PlayerPrincipal } from "./types";
 import { infraClassOf, isHiddenEntity, isHiddenRoom } from "./construction";
@@ -33,46 +35,32 @@ export function fieldParticipant(w: WorldRuntime, p: PlayerPrincipal) {
       existing.lifecycle_status === "ACTIVE"));
 }
 
-// This is an additional capability on the isolated field principal only.
-// Use retained trades to enforce one lifetime proposal, including cancellations.
-function counterEnabled(w: WorldRuntime) {
-  return w.counter_version === "counter/1" && w.grid_version === "grid/1" &&
-    w.foundry_version === "foundry/1" && w.industry_version === "industry/1";
-}
-
 const travelRooms = new Set<string>([...CHAMBER_MAP_ROOM_IDS, CHAMBER_MAP_ENTRY_ROOM_ID + ".annex"]);
-
-function ramblerEnabled(w: WorldRuntime) {
-  return w.rambler_version === "rambler/1" && w.paths_version === "paths/1" &&
-    counterEnabled(w) && w.entry_room_id === CHAMBER_MAP_ENTRY_ROOM_ID;
-}
 
 // Validate the current personal offer, never a client-supplied destination or price.
 function travelOffer(w: WorldRuntime, a: ObservationAffordance) {
   const actor = w.players[guest.player_id];
   const room = w.rooms[actor.room_id];
   const cost = a.requires?.energy;
+  const allowed = (id: string) => travelRooms.has(id) || (id === yardRoom && openYard(w));
   if (!ramblerEnabled(w) || a.action !== "MOVE" || a.acting_for || a.office_id || !a.available ||
       !isPathDirection(a.target_id) || (actor.disabled_until_cycle ?? 0) > w.cycle ||
       !Number.isSafeInteger(actor.budgets.energy) || (cost !== 1 && cost !== 2) || actor.budgets.energy - cost < 12 ||
-      !room || room.room_id !== actor.room_id || !travelRooms.has(actor.room_id)) return false;
+      !room || room.room_id !== actor.room_id || !allowed(actor.room_id)) return false;
   const origin = w.rooms[w.entry_room_id];
   const up = origin?.exits.find(e => e.direction === "up" && e.to_room_id === w.entry_room_id + ".annex");
   if (!up || origin.room_id !== w.entry_room_id || !usablePath(w, origin, up)) return false;
-  return room.exits.some(e => e.direction === a.target_id && travelRooms.has(e.to_room_id) && usablePath(w, room, e));
-}
-
-function commonsEnabled(w: WorldRuntime) {
-  return w.commons_version === "commons/1" && ramblerEnabled(w);
+  return room.exits.some(e => e.direction === a.target_id && allowed(e.to_room_id) && usablePath(w, room, e));
 }
 
 // The shared action quote controls condition, cap and cooldown. Narrow it to
 // personal grid service, never a carried-cell recharge or an ownership action.
 function commonsOffer(w: WorldRuntime, a: ObservationAffordance) {
   const actor = w.players[guest.player_id];
-  const room = w.rooms[w.entry_room_id];
+  const atYard = actor.room_id === yardRoom && openYard(w);
+  const room = w.rooms[atYard ? yardRoom : w.entry_room_id];
   if (!commonsEnabled(w) || w.annex?.phase !== "open" || w.annex.parent_room_id !== w.entry_room_id ||
-      actor.room_id !== w.entry_room_id || room?.room_id !== actor.room_id || isHiddenRoom(room) ||
+      room?.room_id !== actor.room_id || isHiddenRoom(room) ||
       (actor.disabled_until_cycle ?? 0) > w.cycle || !Number.isSafeInteger(actor.budgets.energy) ||
       actor.budgets.energy < 0 || a.action !== "RECHARGE" || a.item_id || a.acting_for || a.office_id) return false;
   const machines = room.entities.filter(e => infraClassOf(e) === "generator");
@@ -80,7 +68,9 @@ function commonsOffer(w: WorldRuntime, a: ObservationAffordance) {
   if (machines.length !== 1 || g.infra_type !== "generator" || g.label !== "generator" ||
       !g.owner_id || g.owner_id !== g.creator_id || g.steward_id !== g.owner_id ||
       w.players[g.owner_id]?.controller_type !== "agent" || isHiddenEntity(g) ||
-      g.entity_id !== a.target_id || !/^entity\.generator\.[0-9a-f]{8}$/.test(g.entity_id)) return false;
+      g.entity_id !== a.target_id || (atYard
+        ? g.entity_id !== yardGenerator || g.owner_id !== w.yard?.surveyor_id
+        : !/^entity\.generator\.[0-9a-f]{8}$/.test(g.entity_id))) return false;
   // The general executor also supports lookup by label. Reject ambiguous matches.
   const cell = resolveCarriedItem(w.items, guest.player_id, g.entity_id);
   return !(cell.ok && cell.item.archetype === "depleted_cell") &&
@@ -162,7 +152,8 @@ export function fieldCommand(w: WorldRuntime, e: CommandEnvelope, gantry: string
       return exact(a, ["operation", "entity_id"]) && a.operation === "BUILD_CONTRIBUTE" && a.entity_id === gantry;
     case "COMMIT":
       if (a?.operation === "RECHARGE") return commonsEnabled(w) && exact(a, ["operation", "entity_id"]) &&
-        typeof a.entity_id === "string" && /^entity\.generator\.[0-9a-f]{8}$/.test(a.entity_id);
+        typeof a.entity_id === "string" && (/^entity\.generator\.[0-9a-f]{8}$/.test(a.entity_id) ||
+          (yardEnabled(w) && a.entity_id === yardGenerator));
       return exact(a, ["operation", "entity_id", "amount"]) && a.operation === "HARVEST" &&
         a.amount === 1 && typeof a.entity_id === "string" && /^[a-zA-Z0-9._:-]{1,128}$/.test(a.entity_id);
     default:
