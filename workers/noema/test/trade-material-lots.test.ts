@@ -126,3 +126,44 @@ describe("Personal material trade settlement", () => {
     expect(recipient.lot_grades?.storage).toBe("WORN");
   });
 });
+
+describe("Acknowledgement of the full personal exchange", () => {
+  // The sink may reject any subset of the handshake and transfer legs.
+  // Preserve the original receipt and queue only the missing acknowledgements.
+  it.each([0, 1, 2, 3, 4, 5, 6, 7])("reports the original result on replay (denial mask %i)", async mask => {
+    const { w, seller, recipient } = await offer({ energy: 1 }, { storage: 3 });
+    recipient.material_lots = [{ ...cell, amount: 3 }];
+    recipient.budgets.storage = 13;
+    const [trade] = Object.values(w.trades);
+    expect(trade.reserved).toEqual({ energy: 1 });
+    const command = { request_id: "exchange", command: "TRADE", arguments: { phase: "accept", trade_id: trade.trade_id } };
+    const acknowledgements: string[] = [];
+    const apply = (world: WorldRuntime) => applyWorldCommand(world, buyer, command, async e => {
+      const index = acknowledgements.length;
+      acknowledgements.push(e.event_id);
+      return (mask & (1 << index)) === 0;
+    });
+    const result = await apply(w);
+    expect(result).toMatchObject({ ok: true, settled: mask === 0, events: [
+      { event_type: "TRADE_ACCEPTED", payload: { accepted_by: buyer.player_id } },
+      { event_type: "RESOURCE_TRANSFER", payload: { leg: "requested", resources: { storage: 3 } } },
+      { event_type: "RESOURCE_TRANSFER", payload: { leg: "offered", resources: { energy: 1 } } },
+    ] });
+    expect(result.observation?.consequence).toBe(mask === 0
+      ? `Trade ${trade.trade_id} settled.` : `Trade ${trade.trade_id} settlement pending.`);
+    const ids = result.events!.map(e => e.event_id);
+    expect(acknowledgements).toEqual(ids);
+    const missing = result.events!.filter((_, index) => mask & (1 << index));
+    expect(w.unsettled).toMatchObject(missing.map(e => ({ ...e, player_id: buyer.player_id })));
+    expect(recipient.material_lots).toEqual([]);
+    expect(seller.material_lots).toContainEqual({ ...cell, amount: 3 });
+    const restored = JSON.parse(JSON.stringify(w)) as WorldRuntime;
+    const original = structuredClone(restored.seen_idempotency[buyer.player_id + "::exchange"]);
+    const before = structuredClone({ trades: restored.trades, unsettled: restored.unsettled, sequence: restored.sequence });
+    expect(await apply(restored)).toEqual(original);
+    expect(acknowledgements).toEqual(ids);
+    expect(restored).toMatchObject(before);
+    expect(restored.players[buyer.player_id].budgets).toEqual(recipient.budgets);
+    expect(restored.players[proposer.player_id].material_lots).toEqual(seller.material_lots);
+  });
+});
