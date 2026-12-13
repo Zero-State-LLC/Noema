@@ -1,3 +1,4 @@
+import { buildWatchLive, type WatchOrganizationSummary } from "../src/watch-live";
 import { describe, expect, it } from "vitest";
 import { previewGenesis } from "../src/genesis";
 import { cycle0ToWorld } from "../src/world-do";
@@ -19,9 +20,10 @@ const client = resident("Lumen");
 const profile = "OPERATE_RESOURCE_ACCOUNT";
 const world_id = "test.hosted-canonical.ewm-cutover";
 
-async function trial() {
+async function trial(mutual = false) {
   const g = await previewGenesis({ world_id, world_name: "Mesa", world_seed: "foundry-1", profile_id: "EWM_ENHANCED" });
   const w: WorldRuntime = Object.assign(cycle0ToWorld(g.cycle0), { service_version: "coop/1" as const });
+  if (mutual) w.handover_version = "handover/1";
   const events: string[] = [];
   const settle = async (e: { event_id: string }) => { events.push(e.event_id); return true; };
   for (const p of [founder, operator, client]) {
@@ -32,15 +34,17 @@ async function trial() {
   let id = 0;
   const run = (p: PlayerPrincipal, operation: string, args: Record<string, unknown>, request_id = "act-" + ++id) =>
     applyWorldCommand(w, p, { request_id, command: "COMMIT", arguments: { operation, ...args } }, settle);
-  const form = await run(founder, "ORG_CREATE", { name: "Mesa Service", charter: "Supply public projects" });
+  const form = await run(founder, "ORG_CREATE", mutual ? {
+    name: "Maintenance Mutual", charter: "Supply three materials to the founder for maintenance fuel.",
+  } : { name: "Mesa Service", charter: "Supply public projects" });
   expect(form).toMatchObject({ ok: true, settled: true });
   const org_id = form.events!.find(e => e.event_type === "ORG_CREATE")!.payload!.org_id as string;
   const create = { org_id, display_name: "Works", profile };
   return { w, events, obs, offers, run, org_id, create };
 }
 
-async function assigned() {
-  const t = await trial();
+async function assigned(mutual = false) {
+  const t = await trial(mutual);
   const { offers, run, org_id, create } = t;
   const agent_id = operator.player_id;
   expect(offers(founder, "ORG_MEMBER_ADD")).toContainEqual(expect.objectContaining({ agent_id, role: "member", available: true }));
@@ -160,5 +164,87 @@ describe("cooperative service", () => {
       origin_room_id: w.entry_room_id,
     }]);
     expect(pack().lot_origins?.storage?.producer_id).toBe(operator.player_id);
+  });
+});
+
+describe("Maintenance Mutual WATCH", () => {
+  type Input = Parameters<typeof buildWatchLive>[0];
+  const orgs = (input: Input) => buildWatchLive(input).organizations as WatchOrganizationSummary[];
+
+  async function receipt(accept = true) {
+    const { w, run, harvest, supply } = await assigned(true);
+    expect(await run(operator, "HARVEST", { ...harvest, amount: 3 })).toMatchObject({ ok: true, settled: true });
+    const envelope = { request_id: "private-supply", command: "COMMIT", arguments: {
+      ...supply, operation: "SUPPLY", amount: 3, player_id: founder.player_id,
+    } };
+    let settled_supply: Input["settled_supply"];
+    const result = await applyWorldCommand(w, operator, envelope, async event => {
+      if (accept) settled_supply = structuredClone(event);
+      return accept;
+    });
+    expect(result).toMatchObject({ ok: true, settled: accept });
+    const input: Input = {
+      world_id, service_version: w.service_version, handover_version: w.handover_version,
+      cycle: w.cycle, sequence: w.sequence, rooms: w.rooms, players: [],
+      events: result.events!.map(e => ({ ...e, cycle: w.cycle })),
+      handles: { [operator.player_id]: "Cinder" },
+      settlement_pending: !!w.unsettled.length, organizations: Object.values(w.organizations),
+      mutual_delivery: result, settled_supply,
+    };
+    return { input, replay: () => applyWorldCommand(w, operator, envelope,
+      async () => { throw Error("unexpected repeat charge"); }) };
+  }
+
+  it("reports only the exact settled delivery and keeps it stable on replay and window rollover", async () => {
+    const { input, replay } = await receipt();
+    const service = { cycle: input.cycle, sequence: input.sequence, units: 3 };
+    input.organizations!.unshift({ name: "Old Club", org_id: "org.club", status: "ACTIVE" });
+    const summaries = orgs(input);
+    expect(summaries.map(s => s.service)).toEqual([undefined, service]);
+    expect(summaries[1].offices).toEqual(orgs({ ...input, service_version: undefined })[1].offices);
+    expect(JSON.stringify(buildWatchLive(input))).not.toMatch(
+      /private-supply|player\.Quartz|player\.Cinder|holder_player_id|treasury|budgets|transfer_id|cost_paid|material_lots|sender_id/
+    );
+    const replayed = await replay();
+    expect(orgs({ ...input, mutual_delivery: replayed })).toEqual(summaries);
+    const later = JSON.parse(JSON.stringify(input)) as Input;
+    later.cycle += 90;
+    later.sequence += 200;
+    later.events = [];
+    expect(orgs(later)).toEqual(summaries);
+  });
+
+  it("ignores failed settlement and conflicting, malformed or unauthorized evidence", async () => {
+    const { input: failed } = await receipt(false);
+    expect(orgs(failed)[0].service).toBeUndefined();
+    failed.settlement_pending = false;
+    failed.settled_supply = failed.mutual_delivery!.events![1];
+    expect(orgs(failed)[0].service).toBeUndefined();
+    const { input } = await receipt();
+    const changes: ((x: Input) => unknown)[] = [
+      x => delete x.handover_version, x => delete x.service_version,
+      x => x.world_id = "prod", x => x.settlement_pending = true,
+      x => delete x.settled_supply, x => delete x.mutual_delivery,
+      x => x.settled_supply!.payload!.amount = 2,
+      x => x.settled_supply!.payload!.to_id = client.player_id,
+      x => x.mutual_delivery!.request_id = "different",
+      x => x.mutual_delivery!.provenance!.player_id = founder.player_id,
+      x => x.mutual_delivery!.events![0].payload!.cost_paid = { compute: 0 },
+      x => x.mutual_delivery!.events![1].payload!.visibility = "PRIVATE",
+      x => x.mutual_delivery!.observation!.sequence++,
+      x => x.mutual_delivery!.observation!.cycle++,
+      x => x.mutual_delivery!.observation!.organizations![0].treasury!.storage = 3,
+      x => x.organizations![0].creator_id = operator.player_id,
+      x => x.organizations![0].status = "INACTIVE",
+      x => x.organizations![0].charter = "different",
+      x => x.organizations!.push(structuredClone(x.organizations![0])),
+      x => Object.values(x.organizations![0].offices!)[0].holder_player_id = client.player_id,
+      x => x.events.push(x.events[1]), x => x.events.reverse(), x => x.events[1].payload!.amount = 4,
+    ];
+    for (const change of changes) {
+      const altered = JSON.parse(JSON.stringify(input)) as Input;
+      change(altered);
+      expect(orgs(altered).every(s => !s.service), String(change)).toBe(true);
+    }
   });
 });
