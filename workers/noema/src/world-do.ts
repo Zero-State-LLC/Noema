@@ -12,6 +12,7 @@ import type { Cycle0World, GenesisResult } from "./genesis";
 import {
   MAX_WATCH_HISTORY_LIMIT,
   buildWatchLive,
+  privateToolEvent,
   computePublicHistorySpan,
   heldFromSnapshot,
   projectPublicWatchHistory,
@@ -679,7 +680,8 @@ export class NoemaWorldDO {
     // Keep full window (bounded at 400) when filtering so older MAJOR/room/cycle events remain reachable,
     // and include full parent lookup window so cause_summary can resolve explicit public parents.
     const candidateWindow = hasFilters ? digestEvents.slice(-400) : digestEvents.slice(-160);
-    const events = this.toWatchSourceEvents(candidateWindow);
+    const source = this.toWatchSourceEvents(candidateWindow);
+    const events = this.fieldStudy(this.world!) ? source.filter(e => !privateToolEvent(e)) : source;
     return projectPublicWatchHistory({
       world_id: this.world!.world_id,
       cycle: this.world!.cycle,
@@ -704,10 +706,11 @@ export class NoemaWorldDO {
     const players = await this.toWatchPlayers();
     const allDigestSourceEvents = this.toWatchSourceEvents(digestEvents);
     const events = allDigestSourceEvents.slice(-80);
+    const field = this.fieldStudy(this.world!);
     const historySpan = computePublicHistorySpan({
       rooms: this.world!.rooms as Record<string, WatchRoomIn>,
       players,
-      events: allDigestSourceEvents,
+      events: field ? allDigestSourceEvents.filter(e => !privateToolEvent(e)) : allDigestSourceEvents,
       fallbackSequence: this.world!.sequence,
       fallbackCycle: this.world!.cycle,
     });
@@ -736,6 +739,11 @@ export class NoemaWorldDO {
       presenceUntil = Math.min(presenceUntil, player.last_seen_ms + PRESENCE_IDLE_MS);
     }
     const snap = buildWatchLive({
+      field_repairs: field && this.world!.annex?.phase === "open"
+        ? (events.some(e => e.payload?.reason === "REPAIR_ITEM" && e.cycle === this.world!.cycle)
+          ? Object.fromEntries(Object.entries(this.world!.seen_idempotency).filter(([, receipt]) =>
+              receipt.events?.[0]?.payload?.reason === "REPAIR_ITEM")) : {})
+        : undefined,
       industry_version: this.world!.industry_version,
       foundry_version: this.world!.foundry_version,
       grid_version: this.world!.grid_version,
