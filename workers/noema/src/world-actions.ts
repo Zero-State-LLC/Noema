@@ -1,3 +1,5 @@
+import { commissionYard, exactYardBuild, nextYard, noteCivicService, yardProject, yardSite, type YardNeed } from "./yard";
+import { yardEnabled } from "./field-profile";
 import { usablePath } from "./paths";
 export { installPaths, validatePaths } from "./paths";
 import { permitsCommandReceipt } from "./auth";
@@ -751,6 +753,9 @@ export type WorldRuntime = {
   paths_version?: "paths/1";
   rambler_version?: "rambler/1";
   commons_version?: "commons/1";
+  yard_version?: "yard/1";
+  yard_need?: YardNeed;
+  yard?: Omit<Annex, "industry_cycle">;
   counter_version?: "counter/1";
   service_version?: "coop/1";
   participation_version?: "field/1";
@@ -1263,15 +1268,20 @@ export function buildObservation(
     evidenceFragments: w.evidence_fragments,
   });
   const step = nextAnnex(w, principal);
-  if (step === "SURVEY_SITE" || step === "EXTEND") {
+  const yardStep = nextYard(w, principal);
+  const buildStep = yardStep ?? step;
+  if (buildStep === "SURVEY_SITE" || buildStep === "EXTEND") {
+    const step = buildStep;
+    const target = yardStep ? yardSite : site;
     const { energy, compute, storage } = prices[step];
     const available = canPay(pl.budgets, { energy, compute }) && (!storage ||
       canConsumeCargo(pl.budgets.storage ?? 0, storage, reservedCargoFor(w, principal.player_id),
         effectiveStorageCapacity(w.items, principal.player_id), carriedItemBulk(w.items, principal.player_id)));
     rawAffordances.push({
-      verb: "BUILD", action: "BUILD", operation: step, target_id: site, target_label: "Workshop Annex",
-      label: step === "EXTEND" ? "Build annex gantry" : "Survey workshop site",
-      cmd: `BUILD.${step} ${site}`, direction: "up", kind: "utility", available,
+      verb: "BUILD", action: "BUILD", operation: step, target_id: target, target_label: yardStep ? "Solar Yard" : "Workshop Annex",
+      label: yardStep ? (step === "EXTEND" ? "Build solar gantry" : "Survey solar site")
+        : step === "EXTEND" ? "Build annex gantry" : "Survey workshop site",
+      cmd: `BUILD.${step} ${target}`, direction: yardStep ? "south" : "up", kind: "utility", available,
       requires: storage ? { ...prices[step] } : { energy, compute },
     });
   }
@@ -1281,6 +1291,8 @@ export function buildObservation(
     .filter(a => !field || (participant && fieldOffer(w, a, gantry, playerNames[a.target_id || ""])))
     .filter(a => a.target_id !== gantry || step === "BUILD_CONTRIBUTE" && a.operation === step)
     .map(a => a.target_id === gantry ? { ...a, direction: "up", player_id: w.annex?.surveyor_id } : a)
+    .filter(a => !w.yard || a.target_id !== yardProject || yardStep === "BUILD_CONTRIBUTE" && a.operation === yardStep)
+    .map(a => w.yard && a.target_id === yardProject ? { ...a, direction: "south", player_id: w.yard?.surveyor_id } : a)
     .filter((a) => !isAdvisoryRuleDecisionAffordance(a))
     .map((a) => {
       // Keep visible routes discoverable, but use the executor's access decision
@@ -2343,7 +2355,8 @@ export async function runCommittedCycleWorldOps(
         unset: [],
         operation: "ABANDON",
       });
-      await settleEv(ev);
+      const acknowledged = await settleEv(ev);
+      if (acknowledged && yardEnabled(w) && !w.unsettled.length) noteCivicService(w, ent.entity_id, "ABANDON");
     }
   }
   for (const room of Object.values(w.rooms)) {
@@ -2635,6 +2648,26 @@ export async function applyWorldCommand(
     }
     return result;
   }
+  // A site is a single atomic write. The host stages the matching settlement
+  // rows in the same transaction and rolls them back on a refused receipt.
+  if ((w.yard_version || w.yard || w.yard_need) && envl.command === "BUILD" &&
+      (envl.arguments?.entity_id === yardSite || envl.arguments?.entity_id === yardProject ||
+       envl.arguments?.entity_id === "solar gantry")) {
+    if (!yardEnabled(w) || !permitsCommandReceipt(principal, w.world_id, envl) || !envl.request_id || isPlayerTempoPinned(w))
+      return fail(envl.request_id, "FORBIDDEN", "Yard admission denied.");
+    const key = principal.player_id + "::" + (envl.idempotency_key || envl.request_id);
+    const binding = await commandReceiptBinding(w.world_id, principal.player_id, envl);
+    const previous = w.seen_idempotency[key];
+    if (previous) return previous.receipt_intent_digest === binding.intent_digest
+      ? withoutReceiptBinding(previous) : fail(envl.request_id, "FORBIDDEN", "Conflicting yard request.");
+    const candidate = structuredClone(w);
+    const result = await applyWorldCommandOnce(candidate, principal, envl, settle, opts);
+    if (!result.ok) return result;
+    if (!result.settled) return fail(envl.request_id, "SETTLEMENT_FAILED", "Yard work was not committed.");
+    candidate.seen_idempotency[key] = { ...result, receipt_intent_digest: binding.intent_digest };
+    Object.assign(w, candidate);
+    return result;
+  }
   const resolvedEvents: NonNullable<CommandResult["events"]> = [];
   const result = await applyWorldCommandOnce(w, principal, envl, settle, {
     ...opts,
@@ -2701,7 +2734,8 @@ async function applyWorldCommandOnce(
     // Hosted admission is agent-only. Direct historical simulation can also
     // replay its own legacy controller type, never downgrade an Agent receipt.
     const controller = w.players[principal.player_id]?.controller_type ?? "agent";
-    if (principal.controller_type !== controller ||
+    if ((previous.receipt_intent_digest && previous.events?.some(e => e.payload?.site_id === yardSite || e.payload?.entity_id === yardProject)) ||
+        principal.controller_type !== controller ||
         !permitsCommandReceipt(principal, w.world_id, envl, previous)) {
       return fail(request_id, "FORBIDDEN", "Current authority does not permit this receipt.");
     }
@@ -7188,7 +7222,9 @@ async function applyWorldCommandOnce(
 
     if (action.arguments.operation === "SURVEY_SITE" || action.arguments.operation === "EXTEND") {
       const op = action.arguments.operation;
-      if (action.arguments.entity_id !== site || nextAnnex(w, principal) !== op) {
+      const solar = action.arguments.entity_id === yardSite;
+      if (solar ? !exactYardBuild(envl, op, yardSite) || nextYard(w, principal) !== op
+          : action.arguments.entity_id !== site || nextAnnex(w, principal) !== op) {
         return fail(request_id, "NOT_OBSERVABLE", "No eligible site here.");
       }
       const { energy, compute, storage } = prices[op];
@@ -7201,7 +7237,8 @@ async function applyWorldCommandOnce(
       const actor_id = principal.player_id;
       const room_id = room.room_id;
       debit(pl.budgets, { energy, compute });
-      if (storage) {
+      if (solar && storage) consumeMaintenanceCargo(w, actor_id, pl, storage, cap);
+      else if (storage) {
         const occupied = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, actor_id);
         const lots = reconcileMaterialLots(pl.material_lots, occupied, pl.lot_grades?.storage || "SOUND");
         pl.material_lots = consumeGenericCargoLots(lots, storage).lots;
@@ -7210,18 +7247,23 @@ async function applyWorldCommandOnce(
         pl.lot_grades = spendLot(pl.lot_grades, remaining, "storage");
         pl.lot_origins = spendOrigin(pl.lot_origins, remaining, "storage");
       }
-      pushEvent("BUDGET_CONSUMED", { player_id: actor_id, cost_paid: storage ? { ...prices[op] } : { energy, compute }, reason: op });
+      const payment = pushEvent("BUDGET_CONSUMED", { player_id: actor_id, cost_paid: storage ? { ...prices[op] } : { energy, compute }, reason: op });
+      if (solar) await settleEv(payment);
+      const site_id = solar ? yardSite : site;
+      const key = solar ? "yard" : "annex";
       if (op === "SURVEY_SITE") {
-        w.annex = { surveyor_id: actor_id, surveyed_cycle: w.cycle, parent_room_id: room_id, phase: "surveyed" };
-        await settleEv(pushEvent("SITE_SURVEYED", { site_id: site, room_id, direction: "up", actor_id }));
+        w[key] = { surveyor_id: actor_id, surveyed_cycle: w.cycle, parent_room_id: room_id, phase: "surveyed" };
+        await settleEv(pushEvent("SITE_SURVEYED", { site_id, room_id, direction: solar ? "south" : "up", actor_id }));
       } else {
-        w.annex!.phase = "building";
-        room.entities.push({ entity_id: gantry, entity_type: "PROJECT", label: "annex gantry",
+        w[key]!.phase = "building";
+        const entity_id = solar ? yardProject : gantry;
+        const label = solar ? "solar gantry" : "annex gantry";
+        room.entities.push({ entity_id, entity_type: "PROJECT", label,
           in_progress: true, owner_id: actor_id, creator_id: actor_id });
-        await settleEv(pushEvent("ENTITY_CREATE", { entity_id: gantry, room_id, owner_id: actor_id,
-          label: "annex gantry", site_id: site }));
+        await settleEv(pushEvent("ENTITY_CREATE", { entity_id, room_id, owner_id: actor_id, label, site_id }));
       }
-      const line = op === "SURVEY_SITE" ? "Surveyed the Workshop Annex." : "Raised the annex gantry.";
+      const line = solar ? (op === "SURVEY_SITE" ? "Surveyed the Solar Yard." : "Raised the solar gantry.")
+        : op === "SURVEY_SITE" ? "Surveyed the Workshop Annex." : "Raised the annex gantry.";
       const result = success(w, principal, request_id, events, line, settled, "build", line);
       w.seen_idempotency[idem] = result;
       return result;
@@ -7239,6 +7281,11 @@ async function applyWorldCommandOnce(
           nextAnnex(w, principal) !== "BUILD_CONTRIBUTE")) {
         return fail(request_id, "NOT_OBSERVABLE", "Cannot commission this project.");
       }
+      const solar = target.entity_id === yardProject;
+      if ((solar || action.arguments.entity_id === yardProject) && (!solar ||
+          !exactYardBuild(envl, "BUILD_CONTRIBUTE", yardProject) || nextYard(w, principal) !== "BUILD_CONTRIBUTE")) {
+        return fail(request_id, "NOT_OBSERVABLE", "Cannot commission this project.");
+      }
       const cost = COSTS.BUILD_CONTRIBUTE;
       const cargoNeed = cost.storage || 0;
       const fuel = { ...cost, storage: undefined };
@@ -7251,15 +7298,18 @@ async function applyWorldCommandOnce(
         return fail(request_id, "BUDGET_EXCEEDED", "You do not have materials in hold to contribute.");
       }
       debit(pl.budgets, fuel);
-      if (cargoNeed > 0) {
-        const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
-        const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
-        pl.material_lots = consumeGenericCargoLots(reconciled, cargoNeed).lots;
+      if (solar) consumeMaintenanceCargo(w, principal.player_id, pl, cargoNeed, storageCap);
+      else {
+        if (cargoNeed > 0) {
+          const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
+          const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
+          pl.material_lots = consumeGenericCargoLots(reconciled, cargoNeed).lots;
+        }
+        consumeCargo(pl.budgets, cargoNeed, storageCap);
+        const remCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
+        pl.lot_grades = spendLot(pl.lot_grades, remCargo, "storage");
+        pl.lot_origins = spendOrigin(pl.lot_origins, remCargo, "storage");
       }
-      consumeCargo(pl.budgets, cargoNeed, storageCap);
-      const remCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
-      pl.lot_grades = spendLot(pl.lot_grades, remCargo, "storage");
-      pl.lot_origins = spendOrigin(pl.lot_origins, remCargo, "storage");
       const prevReady = target.ready_cycle ?? (w.cycle + 1);
       const nextReady = Math.max(w.cycle, prevReady - 1);
       target.ready_cycle = nextReady;
@@ -7272,7 +7322,8 @@ async function applyWorldCommandOnce(
       }
       const idx = room.entities.findIndex((e) => e.entity_id === target.entity_id);
       if (idx >= 0) room.entities[idx] = target;
-      pushEvent("BUDGET_CONSUMED", { player_id: principal.player_id, cost_paid: cost, reason: "BUILD_CONTRIBUTE" });
+      const payment = pushEvent("BUDGET_CONSUMED", { player_id: principal.player_id, cost_paid: cost, reason: "BUILD_CONTRIBUTE" });
+      if (solar) await settleEv(payment);
       const ev = pushEvent("ENTITY_UPDATE", {
         entity_id: target.entity_id,
         room_id: room.room_id,
@@ -7282,7 +7333,8 @@ async function applyWorldCommandOnce(
         set: completed ? { in_progress: false, last_steward_cycle: w.cycle } : { ready_cycle: nextReady },
       });
       const commissioned = completed && target.entity_id === gantry
-        ? pushEvent("ROOM_COMMISSIONED", commissionAnnex(w, principal.player_id)) : undefined;
+        ? pushEvent("ROOM_COMMISSIONED", commissionAnnex(w, principal.player_id))
+        : completed && solar ? pushEvent("ROOM_COMMISSIONED", commissionYard(w, principal.player_id)) : undefined;
       await settleEv(ev);
       if (commissioned) await settleEv(commissioned);
       const line = completed
@@ -7730,6 +7782,7 @@ async function applyWorldCommandOnce(
         operation: "RESTORE",
       });
       await settleEv(ev);
+      if (settled && yardEnabled(w)) noteCivicService(w, here.entity_id, "RESTORE");
       const posted = success(
         w,
         principal,
