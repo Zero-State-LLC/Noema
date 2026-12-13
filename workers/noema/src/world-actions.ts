@@ -1,3 +1,4 @@
+import { fieldClaim, fieldCommand, fieldOffer, fieldParticipant } from "./participant";
 import { commissionAnnex, gantry, nextAnnex, prices, site, type Annex } from "./annex";
 /**
  * Hosted world command application — Tier 1 Player Action Map.
@@ -117,7 +118,7 @@ import {
   sortAcceptedActions,
   type TempoErrorDetail,
 } from "./player-tempo";
-import { HEAD_READ_RESYNC_MESSAGE } from "./settle";
+import { commandReceiptBinding, HEAD_READ_RESYNC_MESSAGE } from "./settle";
 import {
   ACCESS_CLASS,
   ACCESS_DURATION_CYCLES,
@@ -738,6 +739,7 @@ export type RoomState = {
 };
 
 export type WorldRuntime = {
+  participation_version?: "field/1";
   frontier_version?: "annex/1";
   annex?: Annex;
   world_id: string;
@@ -1197,7 +1199,10 @@ export function buildObservation(
       requires: storage ? { ...prices[step] } : { energy, compute },
     });
   }
+  const field = fieldClaim(w, principal);
+  const participant = field && fieldParticipant(w, principal);
   const affordances = rawAffordances
+    .filter(a => !field || (participant && fieldOffer(w, a, gantry)))
     .filter(a => a.target_id !== gantry || step === "BUILD_CONTRIBUTE" && a.operation === step)
     .map(a => a.target_id === gantry ? { ...a, direction: "up", player_id: w.annex?.surveyor_id } : a)
     .filter((a) => !isAdvisoryRuleDecisionAffordance(a))
@@ -2509,6 +2514,35 @@ export async function applyWorldCommand(
   settle: SettleFn,
   opts?: ApplyWorldCommandOptions,
 ): Promise<CommandResult> {
+  if (fieldClaim(w, principal)) {
+    const deny = () => fail(typeof envl?.request_id === "string" ? envl.request_id : "", "FORBIDDEN", "Field action denied.");
+    if (opts !== undefined || !fieldParticipant(w, principal) || !fieldCommand(envl, gantry)) return deny();
+
+    // Test harness serializes actions. Isolate incidental observation, migration and presence writes on failures.
+    principal = structuredClone(principal);
+    envl = structuredClone(envl);
+    const key = principal.player_id + "::" + envl.request_id;
+    const binding = await commandReceiptBinding(w.world_id, principal.player_id, envl);
+    const cached = w.seen_idempotency?.[key];
+    if (cached) return cached.receipt_intent_digest === binding.intent_digest ? withoutReceiptBinding(cached) : deny();
+
+    const entered = w.players?.[principal.player_id]?.entered;
+    if (envl.command === "ENTER_WORLD" ? entered : !entered) return deny();
+    const candidate = structuredClone(w);
+    if (envl.command !== "ENTER_WORLD" && envl.command !== "LEAVE_WORLD") {
+      const target = envl.arguments?.direction ?? envl.arguments?.entity_id;
+      const offered = buildObservation(candidate, principal).affordances?.some(a =>
+        a.available && a.verb === envl.command && a.operation === envl.arguments?.operation &&
+        (a.verb === "WAIT" || a.target_id === target));
+      if (!offered) return deny();
+    }
+    const result = await applyWorldCommandOnce(candidate, principal, envl, settle);
+    if (result.ok) {
+      candidate.seen_idempotency[key] = { ...result, receipt_intent_digest: binding.intent_digest };
+      Object.assign(w, candidate);
+    }
+    return result;
+  }
   const resolvedEvents: NonNullable<CommandResult["events"]> = [];
   const result = await applyWorldCommandOnce(w, principal, envl, settle, {
     ...opts,
