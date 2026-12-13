@@ -751,6 +751,7 @@ export type RoomState = {
 };
 
 export type WorldRuntime = {
+  relay_version?: "relay/1";
   industry_version?: "industry/1";
   foundry_version?: "foundry/1";
   grid_version?: "grid/1";
