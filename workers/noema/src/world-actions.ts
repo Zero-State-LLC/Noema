@@ -749,6 +749,7 @@ export type WorldRuntime = {
   foundry_version?: "foundry/1";
   grid_version?: "grid/1";
   paths_version?: "paths/1";
+  rambler_version?: "rambler/1";
   counter_version?: "counter/1";
   service_version?: "coop/1";
   participation_version?: "field/1";
@@ -2618,6 +2619,9 @@ export async function applyWorldCommand(
       if (!offered) return deny();
     }
     const result = await applyWorldCommandOnce(candidate, principal, envl, settle);
+    if (envl.command === "MOVE" && w.rambler_version === "rambler/1" && result.ok && !result.settled) {
+      return fail(envl.request_id, "SETTLEMENT_FAILED", "Field travel was not committed.");
+    }
     if (envl.command === "TRADE" && result.ok && !result.settled) {
       return fail(envl.request_id, "SETTLEMENT_FAILED", "Field trade was not committed.");
     }
