@@ -52,11 +52,12 @@ export function applyCargoFuel<T extends { energy?: number; storage?: number }>(
   cap = STORAGE_CAPACITY,
   grant = ENERGY_GRANT,
   itemBulk = 0,
+  reserved = 0,
 ): boolean {
   const energy = Math.max(0, Math.floor(budgets.energy ?? 0));
   const storage = Math.max(0, Math.floor(budgets.storage ?? 0));
   if (energy >= grant) return false;
-  if (!canConsumeCargo(storage, CARGO_FUEL_CARGO, 0, cap, itemBulk)) return false;
+  if (!canConsumeCargo(storage, CARGO_FUEL_CARGO, reserved, cap, itemBulk)) return false;
   consumeCargo(budgets, CARGO_FUEL_CARGO, cap);
   budgets.energy = Math.min(grant, energy + CARGO_FUEL_ENERGY);
   return true;

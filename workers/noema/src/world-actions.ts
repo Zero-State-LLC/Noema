@@ -397,6 +397,8 @@ import {
   creditOrigin,
   harvestGrade,
   lotLines,
+  type LotGrade,
+  mixGrade,
   publicHarvestOrigin,
   reconcileMaterialLots,
   roomMaterialArchetype,
@@ -2005,6 +2007,7 @@ const PROTOCOL_VERBS = new Set([
   "MOVE",
   "INSPECT",
   "WAIT",
+  "WAIT_IF_CURRENT",
   "MESSAGE",
   "TRADE",
   "COMMIT",
@@ -2555,6 +2558,21 @@ async function applyWorldCommandOnce(
     );
   }
 
+  // Resolve exact retries above. A new guarded vote must be checked before
+  // refreshing presence, clearing clarification, or consuming a tempo slot.
+  if (envl.command.toUpperCase() === "WAIT_IF_CURRENT") {
+    const parsed = normalizeStructuredCommand(envl.command, envl.arguments);
+    if (!parsed.ok) return fail(request_id, "INVALID_REQUEST", parsed.error);
+    if (isPlayerTempoPinned(w)) {
+      return fail(request_id, "FORBIDDEN", "Conditional votes require quorum time.");
+    }
+    const voter = w.players[principal.player_id];
+    if (!voter?.entered) return fail(request_id, "NOT_IN_WORLD", "Enter the world first.");
+    if (envl.arguments?.expected_cycle !== w.cycle || (voter.wait_until_cycle ?? -1) > w.cycle) {
+      return fail(request_id, "STALE_HEAD", "Refresh the observation before deciding again.");
+    }
+  }
+
   const rawLine =
     typeof (envl.arguments || {}).line === "string"
       ? String((envl.arguments as { line?: string }).line)
@@ -3094,14 +3112,32 @@ async function applyWorldCommandOnce(
     if (committed) {
       await runCommittedCycleWorldOps(w, pushEvent, settleEv);
     }
-    const locked = applyLockoutRest(pl.budgets);
-    if (!locked) {
-      applyCargoFuel(
-        pl.budgets,
-        effectiveStorageCapacity(w.items, principal.player_id),
-        ENERGY_GRANT,
-        carriedItemBulk(w.items, principal.player_id),
-      );
+    // Account only for storage released by this wait, after cycle spoilage.
+    const cap = effectiveStorageCapacity(w.items, principal.player_id);
+    const bulk = carriedItemBulk(w.items, principal.player_id);
+    const reserved = reservedCargoFor(w, principal.player_id);
+    const free = pl.budgets.storage;
+    if (!applyLockoutRest(pl.budgets, cap, bulk, reserved)) {
+      applyCargoFuel(pl.budgets, cap, ENERGY_GRANT, bulk, reserved);
+    }
+    const spent = pl.budgets.storage - free;
+    if (spent > 0) {
+      const prior = reconcileMaterialLots(pl.material_lots, occupiedHold(free, cap) - bulk, pl.lot_grades?.storage);
+      const { lots } = consumeGenericCargoLots(prior, spent);
+      pl.material_lots = lots;
+      let amount = 0;
+      let grade: LotGrade | undefined;
+      for (const lot of lots) {
+        grade = mixGrade(amount, grade, lot.amount, lot.grade);
+        amount += lot.amount;
+      }
+      pl.lot_grades = { ...pl.lot_grades };
+      if (grade) pl.lot_grades.storage = grade;
+      else delete pl.lot_grades.storage;
+      const origin = pl.lot_origins?.storage;
+      if (origin && (!amount || lots.some(lot => lot.origin_room_id !== origin.room_id))) {
+        delete pl.lot_origins!.storage;
+      }
     }
     const spoilNote = (pl.spoil_lines || []).join(" ");
     const currentSpoilNote = committed ? spoilNote : "";
