@@ -455,3 +455,60 @@ describe("Industry trial", () => {
     }
   });
 });
+
+describe("Industry RESTORE price", () => {
+  it.each([
+    ["SOUND", 3],
+    ["WORN", 4],
+    ["REFINED", 2],
+  ] as const)("quotes and charges the same workshop-adjusted %s cargo", async (grade, units) => {
+    const { w, run, unit, tick } = await industryTrial();
+    for (let i = 0; i < 12; i++) await tick();
+    expect(unit().unclaimed).toBe(true);
+    const player = w.players[partner.player_id];
+    const args = { operation: "RESTORE", entity_id: unit().entity_id };
+    const quote = () => offers(w, partner, "RESTORE").find(a => a.target_id === args.entity_id)!;
+    const stock = (amount: number) => {
+      player.budgets.storage = 16 - amount;
+      player.material_lots = [{ material: "SALVAGE_COMPOSITE", grade, amount }];
+      player.lot_grades = { storage: grade };
+    };
+    stock(units - 1);
+    expect(quote()).toMatchObject({ available: false, requires: { storage: units } });
+    expect((await run(partner, "short", "BUILD", args)).ok).toBe(false);
+    expect(player.material_lots?.[0].amount).toBe(units - 1);
+    expect(unit().unclaimed).toBe(true);
+
+    stock(units);
+    const offer = quote();
+    expect(offer).toMatchObject({ available: true, requires: { storage: units } });
+    const result = await run(partner, "restore", "BUILD", args);
+    expect(result).toMatchObject({ ok: true, settled: true });
+    expect(result.events!.find(e => e.payload?.reason === "RESTORE")!.payload!.cost_paid).toEqual(offer.requires);
+    expect(player.budgets.storage).toBe(16);
+    expect(player.material_lots).toEqual([]);
+    expect(player.lot_grades?.storage).toBeUndefined();
+    expect(unit().unclaimed).toBeFalsy();
+    expect(unit().last_steward_cycle).toBe(w.cycle);
+    expect(quote()).toBeUndefined();
+  });
+
+  it("leaves ordinary RESTORE behavior outside the isolated experiment intact", async () => {
+    for (const patch of [{ industry_version: undefined }, { frontier_version: undefined }, { world_id: "world.other" }]) {
+      const { w, run, unit } = await industryTrial();
+      Object.assign(w, patch);
+      unit().unclaimed = true;
+      const player = w.players[partner.player_id];
+      player.budgets.storage = 11;
+      player.material_lots = [{ material: "SALVAGE_COMPOSITE", grade: "WORN", amount: 5 }];
+      player.lot_grades = { storage: "WORN" };
+      const args = { operation: "RESTORE", entity_id: unit().entity_id };
+      // Legacy display discounts the workshop, but the executor charges the full grade-adjusted cost.
+      expect(offers(w, partner, "RESTORE").find(a => a.target_id === args.entity_id)?.requires?.storage).toBe(3);
+      const result = await run(partner, "legacy", "BUILD", args);
+      expect(result.ok).toBe(true);
+      expect(result.events!.find(e => e.payload?.reason === "RESTORE")!.payload!.cost_paid).toMatchObject({ storage: 5 });
+      expect(player.budgets.storage).toBe(16);
+    }
+  });
+});
