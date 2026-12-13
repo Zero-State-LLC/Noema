@@ -1,3 +1,4 @@
+import { cloneWithReplay } from "./immutable-replay";
 import { commissionYard, exactYardBuild, nextYard, noteCivicService, yardProject, yardSite, type YardNeed } from "./yard";
 import { yardEnabled } from "./field-profile";
 import { usablePath } from "./paths";
@@ -2625,7 +2626,7 @@ export async function applyWorldCommand(
     const entered = w.players?.[principal.player_id]?.entered;
     if (envl.command === "ENTER_WORLD" ? entered : !entered) return deny();
     if (envl.command === "LEAVE_WORLD" && counterOpen(w)) return deny();
-    const candidate = structuredClone(w);
+    const candidate = cloneWithReplay(w);
     if (envl.command !== "ENTER_WORLD" && envl.command !== "LEAVE_WORLD") {
       const args = envl.arguments;
       const target = args?.direction ?? args?.entity_id ?? args?.counterparty_id ?? args?.trade_id;
@@ -2666,7 +2667,7 @@ export async function applyWorldCommand(
     const previous = w.seen_idempotency[key];
     if (previous) return previous.receipt_intent_digest === binding.intent_digest
       ? withoutReceiptBinding(previous) : fail(envl.request_id, "FORBIDDEN", "Conflicting yard request.");
-    const candidate = structuredClone(w);
+    const candidate = cloneWithReplay(w);
     const result = await applyWorldCommandOnce(candidate, principal, envl, settle, opts);
     if (!result.ok) return result;
     if (!result.settled) return fail(envl.request_id, "SETTLEMENT_FAILED", "Yard work was not committed.");
