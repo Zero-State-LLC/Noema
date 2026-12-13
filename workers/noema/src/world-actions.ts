@@ -2,7 +2,7 @@ import { powerDeadline, expirePower, openPower, permitsPower, permitsServiceWork
 import { destinationKind } from "./wayfinding";
 import { serviceOffer, noteGuestCharge, noteFieldLapse, type FieldService } from "./field-service";
 import { cloneWithReplay } from "./immutable-replay";
-import { yardContact, yardGenerator, commissionYard, exactYardBuild, nextYard, noteCivicService, yardProject, yardSite, type YardNeed } from "./yard";
+import { holdYardMaterial, yardContact, yardGenerator, commissionYard, exactYardBuild, nextYard, noteCivicService, yardProject, yardSite, type YardNeed } from "./yard";
 import { yardEnabled } from "./field-profile";
 import { usablePath } from "./paths";
 export { installPaths, validatePaths } from "./paths";
@@ -760,6 +760,7 @@ export type WorldRuntime = {
   commons_version?: "commons/1";
   yard_version?: "yard/1";
   yard_contact_version?: "yard-contact/1";
+  yard_upkeep_version?: "yard-upkeep/1";
   handover_version?: "handover/1";
   field_service?: FieldService;
   power_version?: "reserve/1";
@@ -3405,7 +3406,8 @@ async function applyWorldCommandOnce(
     const reserved = reservedCargoFor(w, principal.player_id);
     const free = pl.budgets.storage;
     const energyBeforeFuel = pl.budgets.energy;
-    if (!applyLockoutRest(pl.budgets, cap, bulk, reserved)) {
+    if (!applyLockoutRest(pl.budgets, cap, bulk, reserved) &&
+        !holdYardMaterial(w, principal.player_id, occupiedHold(free, cap) - bulk, reserved)) {
       applyCargoFuel(pl.budgets, cap, ENERGY_GRANT, bulk, reserved);
     }
     const spent = pl.budgets.storage - free;
