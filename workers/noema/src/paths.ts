@@ -2,7 +2,8 @@ import { chamberMapRooms, CHAMBER_MAP_ENTRY_ROOM_ID } from "./chamber-map-graph"
 import { isHiddenRoom } from "./construction";
 import type { RoomState, WorldRuntime } from "./world-actions";
 
-type Graph = Pick<WorldRuntime, "rooms" | "entry_room_id">;
+type PathRoom = Pick<RoomState, "room_id" | "exits" | "hidden" | "tags">;
+type Graph = { entry_room_id: string; rooms: Record<string, PathRoom> };
 type Exit = RoomState["exits"][number];
 const opposite = new Map([
   ["north", "south"], ["south", "north"], ["east", "west"], ["west", "east"],
@@ -13,14 +14,14 @@ export function isPathDirection(direction: unknown): direction is string {
   return typeof direction === "string" && opposite.has(direction);
 }
 
-function unique(room: RoomState, exit: Exit): boolean {
+function unique(room: PathRoom, exit: Exit): boolean {
   return room.exits.filter(e => e.direction.trim().toLowerCase() === exit.direction).length === 1 &&
     room.exits.filter(e => e.to_room_id === exit.to_room_id).length === 1;
 }
 
 // The isolated map is public and reciprocal. A broken link must not be offered
 // or charged, even when an actor addresses it by destination instead of label.
-export function usablePath(w: Graph, room: RoomState, exit: Exit): boolean {
+export function usablePath(w: Graph, room: PathRoom, exit: Exit): boolean {
   const dest = w.rooms[exit.to_room_id];
   if (!dest || dest.room_id !== exit.to_room_id || dest === room || isHiddenRoom(room) || isHiddenRoom(dest) ||
       exit.hidden || !opposite.has(exit.direction) || !unique(room, exit)) return false;
