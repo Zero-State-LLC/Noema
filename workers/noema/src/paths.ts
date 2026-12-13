@@ -9,6 +9,10 @@ const opposite = new Map([
   ["up", "down"], ["down", "up"], ["northeast", "southwest"], ["southwest", "northeast"],
 ]);
 
+export function isPathDirection(direction: unknown): direction is string {
+  return typeof direction === "string" && opposite.has(direction);
+}
+
 function unique(room: RoomState, exit: Exit): boolean {
   return room.exits.filter(e => e.direction.trim().toLowerCase() === exit.direction).length === 1 &&
     room.exits.filter(e => e.to_room_id === exit.to_room_id).length === 1;
