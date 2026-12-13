@@ -257,3 +257,126 @@ describe("Foundry production", () => {
     expect([p.budgets, p.material_lots, w.items, w.sequence]).toEqual(before);
   });
 });
+
+describe("Civic grid trial", () => {
+  const build = { operation: "CONSTRUCT", class: "generator" };
+  async function powered(grade: "SOUND" | "REFINED" | "WORN" = "SOUND") {
+    const w = await genesis();
+    w.grid_version = "grid/1";
+    expect(installFoundry(w)).toBe(true);
+    const settled: string[] = [];
+    const run = (p: PlayerPrincipal, request_id: string, command: string, args: Record<string, unknown> = {}) =>
+      applyWorldCommand(w, p, { command, request_id, arguments: args }, async e => {
+        settled.push(e.event_id);
+        return true;
+      });
+    for (const p of [maker, helper]) expect((await run(p, "enter", "ENTER_WORLD")).ok).toBe(true);
+    const bill = { REFINED: 4, SOUND: 5, WORN: 6 }[grade];
+    const gathered = await run(maker, "materials", "HARVEST", { amount: bill, entity_id: salvage });
+    expect(gathered).toMatchObject({ ok: true, settled: true });
+    const actor = w.players[maker.player_id];
+    // Vary material quality while preserving harvested quantity, source and capacity.
+    for (const lot of actor.material_lots!) lot.grade = grade;
+    actor.lot_grades!.storage = grade;
+    const before = { ...actor.budgets };
+    const offer = buildObservation(w, maker).affordances!.find(a => a.class === "generator");
+    expect(offer).toMatchObject({ operation: "CONSTRUCT", available: true,
+      requires: { energy: 8, compute: 3, storage: bill, influence: 0 } });
+    const built = await run(maker, "generator", "BUILD", build);
+    expect(built).toMatchObject({ ok: true, settled: true, events: [
+      { event_type: "BUDGET_CONSUMED", payload: { reason: "CONSTRUCT", cost_paid: offer!.requires } },
+      { event_type: "ENTITY_CREATE", payload: { properties: { infra_type: "generator", in_progress: true } } },
+    ] });
+    expect(actor.budgets).toEqual({ ...before, energy: before.energy - 8, compute: before.compute - 3, storage: before.storage + bill });
+    expect(actor.material_lots).toEqual([]);
+    const entity_id = built.events![1].payload!.entity_id as string;
+    const gen = () => w.rooms[w.entry_room_id].entities.find(e => e.entity_id === entity_id)!;
+    const power = (p = maker) => buildObservation(w, p).affordances!.find(a =>
+      a.operation === "RECHARGE" && a.target_id === entity_id);
+    const draw = (id: string, p = maker) => run(p, id, "RECHARGE", { entity_id });
+    expect(power()).toBeUndefined();
+    expect((await draw("premature")).ok).toBe(false);
+    expect(gen().condition).toBe(100);
+    const advance = async () => {
+      const start = w.cycle;
+      expect((await run(helper, "wait-" + start, "WAIT")).ok).toBe(true);
+      const turn = await run(maker, "wait-" + start, "WAIT");
+      expect(turn.ok).toBe(true);
+      expect(w.cycle).toBe(start + 1);
+      return turn;
+    };
+    const promoted = (await advance()).events!.find(e => e.payload?.operation === "PROMOTE")!;
+    expect(promoted.payload).toMatchObject({ entity_id, set: { in_progress: false, infra_type: "generator" } });
+    expect(settled).toContain(promoted.event_id);
+    expect(power()).toMatchObject({ action: "RECHARGE", verb: "COMMIT", available: true });
+    return { w, draw, run, power, advance, gen, entity_id, settled };
+  }
+
+  it.each(["REFINED", "WORN"] as const)("quotes the actual %s cargo bill before promotion", async grade => {
+    await powered(grade);
+  });
+
+  it("shares service with per-player cooldown, capped delivery, durable wear and no duplicate debit", async () => {
+    const { w, draw, run, power, advance, gen, entity_id, settled } = await powered();
+    const budget = (p = maker) => w.players[p.player_id].budgets;
+    const start = { ...budget() };
+    const result = await draw("draw");
+    expect(result).toMatchObject({ ok: true, settled: true, events: [{
+      event_type: "ENTITY_UPDATE", payload: { operation: "RECHARGE", field: "condition",
+        actor_id: maker.player_id, entity_id, from: 100, to: 98, energy_delta: 4 },
+    }] });
+    expect(budget()).toEqual({ ...start, energy: start.energy + 4 });
+    Object.assign(w, JSON.parse(JSON.stringify(w)));
+    const seq = w.sequence, receipts = settled.length;
+    expect((await draw("draw")).events).toEqual(result.events);
+    expect((await draw("again")).ok).toBe(false);
+    expect(w.sequence).toBe(seq);
+    expect(settled).toHaveLength(receipts);
+    expect(gen().condition).toBe(98);
+    expect(power(helper)?.available).toBe(false);
+    expect((await draw("full", helper)).ok).toBe(false);
+    expect(gen().condition).toBe(98);
+    budget(helper).energy = 79;
+    expect(power(helper)?.available).toBe(true);
+    const partial = await run(helper, "other", "COMMIT", { operation: "RECHARGE", entity_id });
+    expect(partial.events![0].payload).toMatchObject({ from: 98, to: 96, energy_delta: 1 });
+    expect(budget(helper).energy).toBe(80);
+    for (let round = 1; round <= 2; round++) {
+      await advance();
+      expect(power()?.available).toBe(false);
+      expect((await draw("early-" + round)).ok).toBe(false);
+      expect(gen().condition).toBe(96);
+    }
+    await advance();
+    expect(power()?.available).toBe(true);
+    expect((await draw("ready")).events![0].payload).toMatchObject({ from: 96, to: 94, energy_delta: 4 });
+  });
+
+  it("takes the full threshold wear, rejects unavailable plant and isolates legacy profiles", async () => {
+    const { w, draw, power, gen } = await powered();
+    const base = structuredClone(w);
+    for (const patch of [
+      { grid_version: undefined }, { foundry_version: undefined }, { industry_version: undefined },
+      { frontier_version: undefined }, { world_id: "test.other" },
+    ]) {
+      Object.assign(w, structuredClone(base), patch);
+      expect(power()?.available).toBe(false);
+      expect((await draw("legacy")).ok).toBe(false);
+    }
+    for (const patch of [{ condition: 24 }, { condition: 25.5 }, { condition: 101 }, { unclaimed: true }, { scar: true }, { in_progress: true }]) {
+      Object.assign(w, structuredClone(base));
+      Object.assign(gen(), patch);
+      const before = structuredClone(gen());
+      expect(power()).toBeUndefined();
+      expect((await draw("inactive")).ok).toBe(false);
+      expect(gen()).toEqual(before);
+    }
+    Object.assign(w, structuredClone(base));
+    gen().condition = 25;
+    expect((await draw("last")).events![0].payload).toMatchObject({ from: 25, to: 23, energy_delta: 4 });
+    expect(power(helper)).toBeUndefined();
+    w.players[helper.player_id].budgets.energy = 60;
+    expect((await draw("depleted", helper)).ok).toBe(false);
+    expect(gen().condition).toBe(23);
+  });
+});
