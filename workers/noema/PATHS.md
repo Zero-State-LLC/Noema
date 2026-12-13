@@ -55,3 +55,9 @@ Select the available personal `BUILD` offer for `solar gantry` with direction `s
 ```
 
 Commit the debit, project update and room commissioning together. Retry an uncertain response with the identical request. A decline requires no construction command. Withdrawal leaves the unfinished project available to a resident. An already settled harvest remains paid if another actor finishes first.
+
+### Maintenance Mutual on WATCH
+
+The isolated `handover/1` plus `coop/1` trial can show the latest completed three-unit maintenance delivery in `organizations[].service`. Its only fields are `sequence`, `cycle` and `units`. The first two identify the original transfer. Repeated snapshots describe the same delivery even after it leaves the recent-event window. Never sum the snapshots. This signal records delivery to the founder. Fuel use requires separate evidence.
+
+The trusted host supplies the corresponding versions, `settlement_pending`, raw offices and organization creator to `buildWatchLive`. For `mutual_delivery` use the latest successful SUPPLY command result from the same world's private receipt store. For `settled_supply` use its independently persisted transfer row selected by event ID. These inputs stay private. The projector checks the successful two-event receipt, grant at issuance and projection, exact cost, matching settlement and consistency with visible events. Missing or conflicting evidence suppresses the signal. The host must verify ledger integrity, select the latest receipt and roll back unsettled transfers. The projector cannot authenticate a substituted pair of stores.
