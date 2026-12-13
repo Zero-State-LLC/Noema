@@ -1,3 +1,4 @@
+import { cloneWithReplay, detachReplay } from "./immutable-replay";
 import { fieldClaim, fieldParticipant, guest as fieldGuest, handoverEnabled } from "./field-profile";
 import { fieldCommand } from "./participant";
 import { loadDigest, saveDigestInTransaction } from "./digest-storage";
@@ -3019,6 +3020,13 @@ export class NoemaWorldDO {
     const replayKey = envl.idempotency_key || envl.request_id;
     const canonical = this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY;
     if (!canonical || !replayKey) {
+      // A cold local OBSERVE can target a prior mutation. Check its scope
+      // before the reducer can persist incidental hydration changes.
+      const cached = replayKey && this.localTestStore()
+        ? this.world!.seen_idempotency?.[principal.player_id + "::" + replayKey] : undefined;
+      if (cached && !permitsCommandReceipt(principal, this.world!.world_id, envl, cached)) {
+        return this.receiptError(envl, "FORBIDDEN");
+      }
       return this.applyCommandOnce(principal, envl);
     }
     const key = JSON.stringify([this.world!.world_id, this.meta!.genesis_id ?? null, principal.player_id, replayKey]);
@@ -3202,7 +3210,7 @@ export class NoemaWorldDO {
     }
     const local = this.localTestStore();
     const w = receipt ? cloneWorldForCandidate(this.world!) : this.world!;
-    const priorLocal = local ? structuredClone(w) : undefined;
+    const priorLocal = local ? cloneWithReplay(w) : undefined;
     this.occupancy(w, principal.player_id);
     const replayKey = envl.idempotency_key || envl.request_id;
     if (!mutating && this.commandReceiptsEnabled() &&
@@ -3547,6 +3555,10 @@ export class NoemaWorldDO {
     const keys = Object.keys(w.seen_idempotency || {});
     if (keys.length > REPLAY_RECEIPT_LIMIT) {
       for (const k of keys.slice(0, keys.length - REPLAY_RECEIPT_LIMIT)) delete w.seen_idempotency[k];
+    }
+    if (this.localTestStore() && this.env.NOEMA_BOUNDED_REPLAY_STORAGE === "1" &&
+        !this.env.SUPABASE_URL && !this.env.SUPABASE_SERVICE_ROLE_KEY && !isPlayerTempoPinned(w)) {
+      detachReplay(w);
     }
   }
 
