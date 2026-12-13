@@ -157,6 +157,9 @@ export function creditsFromEvent(
   ev: PracticeEvent,
   opts: {
     actingPlayerId?: string;
+    // Marked worlds award engineering at the paid repair itself. A generic
+    // event cannot establish the target class, payer or settlement.
+    repairCreditVersion?: "repair-credit/1";
     trades?: Record<string, PracticeTrade>;
   } = {},
 ): PracticeEventCredit[] {
@@ -199,7 +202,7 @@ export function creditsFromEvent(
       payload.set && typeof payload.set === "object" && payload.set !== null && "condition" in payload.set;
     const actor =
       (typeof payload.actor_id === "string" && payload.actor_id) || opts.actingPlayerId || "";
-    if ((hostedRepair || catalogRepair) && actor) {
+    if (opts.repairCreditVersion === undefined && (hostedRepair || catalogRepair) && actor) {
       const entityId = typeof payload.entity_id === "string" ? payload.entity_id : undefined;
       out.push({
         player_id: actor,
