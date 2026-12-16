@@ -235,6 +235,32 @@ async function main() {
   await direct(cacheProbe);
   await evict();
 
+  const watchCaptures = [];
+  async function captureWatch(name) {
+    const before = await head();
+    const beforeCounts = await counts();
+    const response = await runtime.dispatchFetch(new URL('/v1/watch/live', url));
+    assert.equal(response.status, 200);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    assert.ok(bytes.length <= 64 * 1024, 'scenario WATCH capture exceeded evidence budget');
+    const body = bytes.toString('utf8');
+    assert.ok(!/"(?:holder_player_id|authority_profile|ledger_head_digest|controller_id|player_id|treasury)"\s*:/.test(body));
+    for (const actor of [founder, operator, first, second]) {
+      for (const value of [actor.access_token, actor.controller_id, actor.player_id]) {
+        assert.ok(!body.includes(value), 'private authority in institution WATCH capture');
+      }
+    }
+    const frame = JSON.parse(body);
+    assert.equal(frame.world_id, world);
+    assert.equal(frame.projection, 'public');
+    assert.equal(frame.sequence, before.sequence);
+    assert.deepEqual(await head(), before);
+    assert.deepEqual(await counts(), beforeCounts);
+    watchCaptures.push({ capture: name, sequence: frame.sequence, sha256: createHash('sha256').update(bytes).digest('hex'),
+      bytes: bytes.length, body_base64: bytes.toString('base64') });
+    return frame;
+  }
+
   async function settled(actor, operation, key, args) {
     const result = success(await commit(actor, operation, key, args), operation);
     const { rows } = await pool.query(
@@ -259,6 +285,8 @@ async function main() {
   const before = await observe(first, 'observe-before-service');
   assert.equal(before.budgets.energy, 3);
   assert.ok(!before.affordances.some(a => a.operation === 'RECHARGE' && a.available));
+  const beforeOrganization = await captureWatch('before-formation');
+  assert.ok(!beforeOrganization.organizations.some(item => item.name === 'Chargeworks'));
   const formation = await settled(founder, 'ORG_CREATE', 'form', { name: 'Chargeworks',
     charter: 'Provide public energy at the landing.' });
   const org = formation.events.find(e => e.event_type === 'ORG_CREATE').payload.org_id;
@@ -279,6 +307,9 @@ async function main() {
   assert.equal(role.status, 'OCCUPIED');
   assert.equal(role.holder_player_id, operator.player_id);
   assert.equal(role.authority_profile, 'OPERATE_RESOURCE_ACCOUNT');
+  const formed = await captureWatch('office-occupied');
+  assert.deepEqual(formed.organizations.find(item => item.org_id === org).offices,
+    [{ title: 'Quartermaster', status: 'OCCUPIED', holder_label: 'operator' }]);
 
   const harvest = { entity_id: quarry, amount: 5, acting_for: org, office_id: office };
   assert.equal((await commit(first, 'HARVEST', 'unauthorized', harvest)).error?.code, 'FORBIDDEN');
@@ -298,6 +329,9 @@ async function main() {
   assert.equal((await generator()).steward_id, org);
   assert.equal((await generator()).condition, 100);
   assert.equal((await generator()).in_progress, true);
+  const label = (await generator()).label;
+  const developing = await captureWatch('generator-under-construction');
+  assert.equal(developing.rooms.find(room => room.room_id === entry).entities.find(entity => entity.label === label).in_progress, true);
   const args = { entity_id: id };
   assert.equal((await commit(first, 'RECHARGE', 'too-early', args)).error?.code, 'FORBIDDEN');
   assert.equal((await observe(first, 'observe-no-service')).budgets.energy, 3);
@@ -332,16 +366,7 @@ async function main() {
   assert.deepEqual(await head(), latest);
   assert.deepEqual(await counts(), totals);
 
-  const watch = await runtime.dispatchFetch(new URL('/v1/watch/live', url));
-  assert.equal(watch.status, 200);
-  const watchText = await watch.text();
-  assert.ok(!/holder_player_id|authority_profile|ledger_head_digest/.test(watchText));
-  for (const actor of [founder, operator, first, second]) {
-    assert.ok(!watchText.includes(actor.access_token) && !watchText.includes(actor.controller_id));
-  }
-  const frame = JSON.parse(watchText);
-  assert.equal(frame.world_id, world);
-  assert.equal(frame.projection, 'public');
+  const frame = await captureWatch('generator-in-service');
   assert.equal(frame.sequence, latest.sequence);
   assert.deepEqual(frame.organizations.find(item => item.org_id === org).offices,
     [{ title: 'Quartermaster', status: 'OCCUPIED', holder_label: 'operator' }]);
@@ -351,6 +376,7 @@ async function main() {
   assert.equal(provenPublicGenerator?.entity_type, 'INFRASTRUCTURE');
   assert.equal(provenPublicGenerator?.condition_band, 'ok');
   assert.equal(provenPublicGenerator?.in_progress, undefined);
+  for (const capture of watchCaptures) console.log('NOEMA_INSTITUTION_WATCH_FRAME', JSON.stringify(capture));
   const serverVersion = (await pool.query('SHOW server_version')).rows[0].server_version;
   console.log('INSTITUTION_SERVICE_HOSTED_OK', JSON.stringify({ postgres: serverVersion, actors: 4, events: totals.events,
     receipts: totals.receipts, serviceEnergy: [4,4], generatorCondition: [100,98,96], treasuryBuildUnits: 5,
