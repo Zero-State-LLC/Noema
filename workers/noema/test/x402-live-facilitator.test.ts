@@ -34,12 +34,14 @@ function fillerPaymentHeader(): string {
       asset: cfg.asset,
       payTo: cfg.payTo,
       maxTimeoutSeconds: cfg.maxTimeoutSeconds,
+      extra: { assetTransferMethod: "eip3009", ...cfg.eip712 },
     },
     payload: {
       signature: `0x${"cd".repeat(65)}`,
       authorization: {
         from: "0x1111111111111111111111111111111111111111",
-        to: cfg.asset,
+        // EIP-3009 `to` is the recipient: this merchant, not the token contract.
+        to: cfg.payTo,
         value: cfg.amountAtomic,
         validAfter: "1700000000",
         validBefore: "9999999999",

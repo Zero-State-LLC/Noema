@@ -109,9 +109,19 @@ async function humanBearer(env: Env): Promise<string> {
   return minted.access_token;
 }
 
-/** EIP-3009 shaped payment the facilitator stub will accept, priced for config. */
-function paymentHeader(opts: { value?: string; payTo?: string; nonce?: string; signature?: string } = {}): string {
+/**
+ * An EIP-3009 payment the facilitator stub will accept, priced from config.
+ *
+ * `authorization.to` is the RECIPIENT (the merchant), and `accepted.asset` is the
+ * token — that pairing is from the exact-scheme spec's own example. A client that
+ * puts the USDC contract in `authorization.to` signs a transfer to the token
+ * contract, so `recipient` is exposed to let a test draw that distinction.
+ */
+function paymentHeader(
+  opts: { value?: string; payTo?: string; recipient?: string; nonce?: string; signature?: string } = {},
+): string {
   const cfg = x402Config(ENABLED);
+  const payTo = opts.payTo ?? cfg.payTo;
   const payload = {
     x402Version: 2,
     accepted: {
@@ -119,14 +129,15 @@ function paymentHeader(opts: { value?: string; payTo?: string; nonce?: string; s
       network: cfg.caip2Network,
       amount: opts.value ?? cfg.amountAtomic,
       asset: cfg.asset,
-      payTo: opts.payTo ?? cfg.payTo,
+      payTo,
       maxTimeoutSeconds: cfg.maxTimeoutSeconds,
+      extra: { assetTransferMethod: "eip3009", ...cfg.eip712 },
     },
     payload: {
       signature: opts.signature ?? `0x${"cd".repeat(65)}`,
       authorization: {
         from: "0x1111111111111111111111111111111111111111",
-        to: cfg.asset,
+        to: opts.recipient ?? payTo,
         value: opts.value ?? cfg.amountAtomic,
         validAfter: "1700000000",
         validBefore: "9999999999",
@@ -241,7 +252,9 @@ describe("unpaid machine donation", () => {
       payTo: NOEMA_PAY_TO,
     });
     expect(typeof accepts[0].maxTimeoutSeconds).toBe("number");
-    expect(accepts[0].extra).toEqual({ name: "USDC", version: "2" });
+    // `extra` is the token's EIP-712 signing domain, not the ticker: it is what a
+    // client hashes for the EIP-3009 signature. Read off the Base Sepolia contract.
+    expect(accepts[0].extra).toEqual({ assetTransferMethod: "eip3009", name: "USDC", version: "2" });
 
     // v2 removed v1's X-PAYMENT / X-PAYMENT-RESPONSE, so the X-* spellings must be
     // absent: a client that implements the published v2 transport is enough, and a
@@ -279,7 +292,15 @@ describe("unpaid machine donation", () => {
     const token = await agentBearer(env);
     const res = await worker.fetch(donateRequest(env, { token }), env);
     const accepts = (decode64Json(res.headers.get("PAYMENT-REQUIRED") || "")?.accepts as Record<string, unknown>[]);
-    expect(accepts[0]).toMatchObject({ network: "eip155:8453", amount: "5000000", asset: DONATE_ASSET });
+    expect(accepts[0]).toMatchObject({
+      network: "eip155:8453",
+      amount: "5000000",
+      asset: DONATE_ASSET,
+      // Mainnet USDC answers name() == "USD Coin" while the Sepolia deployment
+      // answers "USDC". A client that signed the wrong domain would produce a
+      // signature the token rejects, so the flip has to move `extra` too.
+      extra: { name: "USD Coin", version: "2" },
+    });
   });
 
   it("falls back to the testnet and to $1 rather than to a nonsense network or price", () => {
@@ -406,7 +427,24 @@ describe("paid machine donation", () => {
     expect(stub.calls).toHaveLength(0);
   });
 
-  it("rejects a signed value that is not the advertised price", async () => {
+  it("refuses a payment that put the USDC contract in authorization.to", async () => {
+    // The one EIP-3009 mistake that would move money somewhere wrong: `to` is the
+    // recipient, so a client that fills it with the token contract has signed a
+    // transfer to the contract, not to us. Refused before the facilitator is called.
+    const env = envOf(ENABLED);
+    const token = await agentBearer(env);
+    const stub = facilitator("ok");
+    vi.stubGlobal("fetch", stub.fetch);
+    const res = await worker.fetch(
+      donateRequest(env, { token, payment: paymentHeader({ recipient: BASE_SEPOLIA_USDC }) }),
+      env,
+    );
+    expect(res.status).toBe(402);
+    expect(stub.calls).toHaveLength(0);
+    expect(res.headers.get("PAYMENT-REQUIRED")).toBeTruthy();
+  });
+
+  it("refuses a signed value that is not the advertised price", async () => {
     const env = envOf(ENABLED);
     const token = await agentBearer(env);
     const res = await worker.fetch(donateRequest(env, { token, payment: paymentHeader({ value: "999999" }) }), env);

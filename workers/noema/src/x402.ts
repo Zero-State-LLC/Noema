@@ -64,6 +64,29 @@ export const USDC_BY_NETWORK: Record<string, string> = {
   base: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
 };
 
+/**
+ * `accepts[].extra` for the `exact` EVM scheme. The exact-scheme spec requires
+ * `extra.name` and `extra.version` to be the token contract's **EIP-712 domain**
+ * name and version, because that is what a client hashes when it builds the
+ * EIP-3009 `transferWithAuthorization` signature — the ticker is not it, and a
+ * client that signs the wrong domain produces a signature the token contract
+ * rejects. Read from the contracts rather than assumed (2026-12-16, `name()` over
+ * RPC, scratch `usdc_domain.py`): Base mainnet answers `"USD Coin"`, Base Sepolia
+ * answers `"USDC"`. The two deployments differ, so this is per-network.
+ * `version` is `"2"` on both; Circle's USDC implements EIP-712 without the
+ * ERC-5267 `eip712Domain()` getter (`eth_call` reverts), so that one value is
+ * from Circle's published domain separator rather than read back, and is the only
+ * field here not verified on-chain.
+ */
+export const USDC_EIP712_BY_NETWORK: Record<string, { name: string; version: string }> = {
+  "base-sepolia": { name: "USDC", version: "2" },
+  base: { name: "USD Coin", version: "2" },
+};
+
+/** The exact scheme's only EVM asset-transfer method. Optional in a challenge, and
+ *  the spec says if it is present it MUST be this value. */
+export const EIP3009_TRANSFER_METHOD = "eip3009";
+
 /** Same networks in the CAIP-2 form the v2 `accepts[]` object asks for. */
 export const CAIP2_BY_NETWORK: Record<string, string> = {
   "base-sepolia": "eip155:84532",
@@ -107,6 +130,9 @@ export type X402Config = {
   amountUsd: string;
   facilitatorUrl: string;
   maxTimeoutSeconds: number;
+  /** The token's EIP-712 domain, for `accepts[].extra`. Per-network: see
+   *  `USDC_EIP712_BY_NETWORK` — the two USDC deployments do not agree on `name()`. */
+  eip712: { name: string; version: string };
 };
 
 export type X402Env = {
@@ -163,6 +189,7 @@ export function x402Config(env: X402Env): X402Config {
     amountUsd: atomicToUsd(amountAtomic),
     facilitatorUrl: String(env.X402_FACILITATOR_URL || FACILITATOR_URL).replace(/\/+$/, ""),
     maxTimeoutSeconds: 60,
+    eip712: USDC_EIP712_BY_NETWORK[network],
   };
 }
 
@@ -210,7 +237,7 @@ export function decode64Json(raw: string): Record<string, unknown> | null {
 const RESOURCE_DESCRIPTION = "A donation to NOEMA. It buys nothing.";
 
 /** v2 `PaymentRequirements` (specs/x402-specification-v2.md §5.1.2). */
-export function v2Requirements(cfg: X402Config, resourceUrl: string) {
+export function v2Requirements(cfg: X402Config): Record<string, unknown> {
   return {
     scheme: "exact",
     network: cfg.caip2Network,
@@ -218,8 +245,7 @@ export function v2Requirements(cfg: X402Config, resourceUrl: string) {
     asset: cfg.asset,
     payTo: cfg.payTo,
     maxTimeoutSeconds: cfg.maxTimeoutSeconds,
-    extra: { name: "USDC", version: "2" },
-    ...(resourceUrl ? { resource: resourceUrl } : {}),
+    extra: { assetTransferMethod: EIP3009_TRANSFER_METHOD, ...cfg.eip712 },
   };
 }
 
@@ -236,7 +262,7 @@ export function v1Requirements(cfg: X402Config, resourceUrl: string) {
     mimeType: "application/json",
     outputSchema: null,
     maxTimeoutSeconds: cfg.maxTimeoutSeconds,
-    extra: { name: "USDC", version: "2" },
+    extra: { assetTransferMethod: EIP3009_TRANSFER_METHOD, ...cfg.eip712 },
   };
 }
 
@@ -254,7 +280,7 @@ export function challengeHeaders(cfg: X402Config, resourceUrl: string, error: st
       x402Version: 2,
       error,
       resource: { url: resourceUrl, description: RESOURCE_DESCRIPTION, mimeType: "application/json" },
-      accepts: [v2Requirements(cfg, resourceUrl)],
+      accepts: [v2Requirements(cfg)],
       extensions: {},
     }),
   };
@@ -333,8 +359,15 @@ export function readPayment(request: Request, cfg: X402Config): AcceptedPayment 
   const to = String(authorization.to || "");
   const value = String(authorization.value || "");
   if (!/^0x[0-9a-fA-F]{40}$/.test(from)) return { code: "INVALID_PAYMENT", message: "authorization.from must be an address" };
-  if (to.toLowerCase() !== cfg.asset.toLowerCase()) {
-    return { code: "PAYMENT_MISMATCH", message: "authorization.to is not the configured USDC contract" };
+  if (!/^0x[0-9a-fA-F]{40}$/.test(to)) return { code: "INVALID_PAYMENT", message: "authorization.to must be an address" };
+  // EIP-3009 `transferWithAuthorization(from, to, value, ...)`: `to` is the
+  // **recipient**, so for a payment to us it must be this merchant's payTo — not the
+  // USDC contract (that is `accepted.asset`). The exact-scheme spec's own example
+  // pairs `authorization.to` with `accepted.payTo` and names the token separately.
+  // Checking this before the facilitator call is the one place this route could
+  // otherwise take money that was never addressed to it.
+  if (to.toLowerCase() !== cfg.payTo.toLowerCase()) {
+    return { code: "PAYMENT_MISMATCH", message: "authorization.to is not this merchant's payTo address" };
   }
   if (value !== cfg.amountAtomic) {
     return { code: "PAYMENT_MISMATCH", message: `signed value does not match the advertised price of $${cfg.amountUsd}` };
