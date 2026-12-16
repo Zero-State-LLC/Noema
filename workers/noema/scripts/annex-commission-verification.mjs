@@ -371,6 +371,7 @@ async function stageFixtureCheckpoint(head, state, actorId, action) {
 
 async function bootWorker() {
   const overlay = ['actions.ts', 'index.ts', 'settle.ts', 'types.ts', 'world-actions.ts', 'world-do.ts'];
+  if (workshopOnly) overlay.push('watch-live.ts');
   await mkdir(join(staged, 'src'), { recursive: true });
   await Promise.all(overlay.map(file => cp(join(root, 'src', file), join(staged, 'src', file))));
   await cp(fileURLToPath(new URL('./fixture-annex-commission.ts', import.meta.url)),
@@ -385,6 +386,11 @@ async function bootWorker() {
     ['fixture-annex-warm-renewal-overlay.patch', tmp]]) {
     execFileSync('patch', ['-p1', '--batch', '--forward', '--fuzz=0', '-i', fileURLToPath(new URL('./' + patch, import.meta.url))],
       { cwd, stdio: 'inherit' });
+  }
+  if (workshopOnly) {
+    execFileSync('patch', ['-p1', '--batch', '--forward', '--fuzz=0', '-i',
+      fileURLToPath(new URL('./fixture-workshop-watch-facility-kind.patch', import.meta.url))],
+    { cwd: staged, stdio: 'inherit' });
   }
   const original = 'this.meta = stored || { status: "DEMO_SEED", config_frozen: false };';
   const worldDo = await readFile(join(staged, 'src/world-do.ts'), 'utf8');
@@ -421,7 +427,7 @@ async function bootWorker() {
         ({ path: join(staged, 'src', basename(path) + '.ts') }));
       context.onResolve({ filter: /^\.\/topology-functional-facility-candidate-1\.json$/ }, () =>
         ({ path: join(staged, 'src', 'topology-functional-facility-candidate-1.json') }));
-      context.onLoad({ filter: /(?:actions|world-do|world-actions|types|settle|index|fixture-annex-commission|fixture-fulfillment-head|fixture-pinned-repair|fixture-repair-provenance|fixture-repair-replay|fixture-harvest-provenance)\.ts$/ }, async ({ path }) => {
+      context.onLoad({ filter: /(?:actions|world-do|world-actions|types|settle|index|watch-live|fixture-annex-commission|fixture-fulfillment-head|fixture-pinned-repair|fixture-repair-provenance|fixture-repair-replay|fixture-harvest-provenance)\.ts$/ }, async ({ path }) => {
         const file = basename(path);
         if (dirname(path) === join(staged, 'src') && file.startsWith('fixture-')) {
           return { contents: await readFile(path, 'utf8'), loader: 'ts', resolveDir: join(root, 'src') };
@@ -1070,6 +1076,39 @@ async function main() {
     return body;
   }
   const evict = () => runtime.unsafeEvictDurableObject('annex-fixture', 'NoemaWorldDO', { name: world, webSockets: 'close' });
+  const openWatchStream = async () => {
+    const reply = await runtime.dispatchFetch(new URL('/v1/watch/stream', url), { headers: { Upgrade: 'websocket' } });
+    assert.equal(reply.status, 101);
+    const socket = reply.webSocket;
+    assert.ok(socket);
+    const frames = [];
+    let disconnected = false;
+    socket.addEventListener('message', message => frames.push(String(message.data)));
+    socket.addEventListener('close', () => { disconnected = true; });
+    socket.accept();
+    return {
+      async next() {
+        const deadline = performance.now() + 5000;
+        while (frames.length === 0 && !disconnected && performance.now() < deadline) await delay(10);
+        assert.ok(frames.length > 0, 'WATCH socket did not deliver the committed snapshot');
+        return JSON.parse(frames.shift());
+      },
+      async assertQuiet() {
+        // Observe one complete existing WATCH pacing window for duplicate delivery.
+        await delay(2200);
+        assert.equal(disconnected, false);
+        assert.equal(frames.length, 0, 'exact Writer replay pushed a duplicate WATCH frame');
+      },
+      async waitForDisconnect() {
+        const deadline = performance.now() + 5000;
+        while (!disconnected && performance.now() < deadline) await delay(10);
+        assert.equal(disconnected, true, 'evicted WATCH socket did not close');
+      },
+      close: () => {
+        if (!disconnected) socket.close(1000, 'qualification complete');
+      },
+    };
+  };
   const watchFrames = new Map();
   const watch = async (capture) => {
     const response = await runtime.dispatchFetch(new URL('/v1/watch/live', url));
@@ -1106,7 +1145,7 @@ async function main() {
     };
     await verifyWorkshopCommission({
       world, genesis, retained, owner, helper: visitor, beneficiary, itemId: wornItemId, evidencePlatform: 'WORKERD',
-      post, command, evict, dropLocalWorld, readHead, checkpointPreHead, stageFixtureCheckpoint, counts, pool, watch,
+      post, command, evict, dropLocalWorld, readHead, checkpointPreHead, stageFixtureCheckpoint, counts, pool, watch, openWatchStream,
       stateReads: () => workshopStateReads, writerDiagnostic: () => commissionTrace.at(-1),
     });
     for (const frame of watchFrames.values()) {
@@ -1129,39 +1168,6 @@ async function main() {
   if (recoveryOnly) {
     const namespace = await runtime.getDurableObjectNamespace('WORLD_DO', 'annex-fixture');
     const worldObject = namespace.get(namespace.idFromName(world));
-    const openWatchStream = async () => {
-      const reply = await runtime.dispatchFetch(new URL('/v1/watch/stream', url), { headers: { Upgrade: 'websocket' } });
-      assert.equal(reply.status, 101);
-      const socket = reply.webSocket;
-      assert.ok(socket);
-      const frames = [];
-      let disconnected = false;
-      socket.addEventListener('message', message => frames.push(String(message.data)));
-      socket.addEventListener('close', () => { disconnected = true; });
-      socket.accept();
-      return {
-        async next() {
-          const deadline = performance.now() + 5000;
-          while (frames.length === 0 && !disconnected && performance.now() < deadline) await delay(10);
-          assert.ok(frames.length > 0, 'WATCH socket did not deliver the committed snapshot');
-          return JSON.parse(frames.shift());
-        },
-        async assertQuiet() {
-          // Observe one complete existing WATCH pacing window for duplicate delivery.
-          await delay(2200);
-          assert.equal(disconnected, false);
-          assert.equal(frames.length, 0, 'exact Writer replay pushed a duplicate WATCH frame');
-        },
-        async waitForDisconnect() {
-          const deadline = performance.now() + 5000;
-          while (!disconnected && performance.now() < deadline) await delay(10);
-          assert.equal(disconnected, true, 'evicted WATCH socket did not close');
-        },
-        close: () => {
-          if (!disconnected) socket.close(1000, 'qualification complete');
-        },
-      };
-    };
     const probeInstance = async () => {
       const reply = await worldObject.fetch('https://do/isolated-instance/probe', {
         method: 'POST', headers: { 'x-noema-world-id': world },
