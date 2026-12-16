@@ -2,6 +2,10 @@
 CREATE SCHEMA writer_harness;
 GRANT USAGE ON SCHEMA writer_harness TO service_role;
 
+CREATE FUNCTION writer_harness.world_id() RETURNS text LANGUAGE sql IMMUTABLE AS $$
+  SELECT 'test.hosted-canonical.fixture-receipt-integration'::text
+$$;
+
 CREATE FUNCTION writer_harness.digest(value text) RETURNS text LANGUAGE sql IMMUTABLE STRICT AS $$
   SELECT 'sha256:' || encode(sha256(convert_to(value, 'UTF8')), 'hex')
 $$;
@@ -12,7 +16,7 @@ CREATE FUNCTION writer_harness.apply(
   p_provenance_controller text DEFAULT 'ctrl.fixture.maker'
 ) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
-  world_id constant text := 'test.hosted-canonical.fixture-receipt-integration';
+  world_id constant text := writer_harness.world_id();
   genesis_id constant text := 'genesis.receipt-integration';
   actor_id constant text := 'player.fixture.maker';
   event_id text := 'event.receipt-integration.' || p_key;
@@ -56,6 +60,9 @@ BEGIN
 END
 $$;
 
+-- The hosted migration template already contains other worlds.
+INSERT INTO public.noema_world_heads(world_id) VALUES ('test.hosted-canonical.receipt-integration-background');
+
 DO $test$
 DECLARE
   accepted jsonb;
@@ -75,10 +82,10 @@ BEGIN
   IF accepted->>'revision' IS DISTINCT FROM '2' OR accepted->>'idempotent' IS DISTINCT FROM 'false'
       OR (SELECT outcome->>'request_id' FROM public.noema_command_settlements
           WHERE settlement_id = 'settlement.unscoped') IS DISTINCT FROM 'request.unscoped'
-      OR (SELECT state_json->>'energy' FROM public.noema_world_heads) IS DISTINCT FROM '9'
-      OR (SELECT count(*) FROM public.noema_canonical_settlements) <> 2
-      OR (SELECT count(*) FROM public.noema_command_settlements) <> 1
-      OR (SELECT count(*) FROM public.noema_settled_events) <> 2 THEN
+      OR (SELECT state_json->>'energy' FROM public.noema_world_heads WHERE world_id = writer_harness.world_id()) IS DISTINCT FROM '9'
+      OR (SELECT count(*) FROM public.noema_canonical_settlements WHERE world_id = writer_harness.world_id()) <> 2
+      OR (SELECT count(*) FROM public.noema_command_settlements WHERE world_id = writer_harness.world_id()) <> 1
+      OR (SELECT count(*) FROM public.noema_settled_events WHERE world_id = writer_harness.world_id()) <> 2 THEN
     RAISE EXCEPTION 'Unscoped Writer ACK/head/counts wrong: %', accepted;
   END IF;
 END
@@ -88,19 +95,27 @@ SELECT 'BASELINE: canonical bootstrap and unscoped command passed' AS witness;
 -- BEGIN SCOPED
 CREATE FUNCTION writer_harness.snapshot() RETURNS jsonb LANGUAGE sql STABLE AS $$
   SELECT jsonb_build_object(
-    'head', (SELECT to_jsonb(h) FROM public.noema_world_heads AS h),
-    'events', (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.sequence) FROM public.noema_settled_events AS e),
-    'settlements', (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.revision) FROM public.noema_canonical_settlements AS s),
-    'checkpoints', (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.revision) FROM public.noema_world_checkpoints AS c),
-    'receipts', (SELECT jsonb_agg(to_jsonb(r) ORDER BY r.settlement_id) FROM public.noema_command_settlements AS r),
-    'origins', (SELECT jsonb_agg(to_jsonb(o) ORDER BY o.command_identity) FROM public.receipt_fixture_scope AS o))
+    'head', (SELECT to_jsonb(h) FROM public.noema_world_heads AS h WHERE h.world_id = writer_harness.world_id()),
+    'events', (SELECT jsonb_agg(to_jsonb(e) ORDER BY e.sequence) FROM public.noema_settled_events AS e
+      WHERE e.world_id = writer_harness.world_id()),
+    'settlements', (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.revision) FROM public.noema_canonical_settlements AS s
+      WHERE s.world_id = writer_harness.world_id()),
+    'checkpoints', (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.revision) FROM public.noema_world_checkpoints AS c
+      WHERE c.world_id = writer_harness.world_id()),
+    'receipts', (SELECT jsonb_agg(to_jsonb(r) ORDER BY r.settlement_id) FROM public.noema_command_settlements AS r
+      WHERE r.world_id = writer_harness.world_id()),
+    'origins', (SELECT jsonb_agg(to_jsonb(o) ORDER BY o.command_identity)
+      FROM public.receipt_fixture_scope AS o
+      JOIN public.noema_command_settlements AS r ON r.command_identity = o.command_identity
+      WHERE r.world_id = writer_harness.world_id()))
 $$;
 
 CREATE FUNCTION writer_harness.resolve(p_key text, p_controller text DEFAULT 'ctrl.fixture.maker')
 RETURNS jsonb LANGUAGE sql AS $$
   SELECT public.receipt_fixture_resolve('test.hosted-canonical.fixture-receipt-integration',
     'genesis.receipt-integration', r.actor_id, p_controller, p_key, r.intent_digest)
-  FROM public.noema_command_settlements r WHERE r.idempotency_key = p_key
+  FROM public.noema_command_settlements r
+  WHERE r.world_id = writer_harness.world_id() AND r.actor_id = 'player.fixture.maker' AND r.idempotency_key = p_key
 $$;
 
 CREATE FUNCTION writer_harness.reject_test_origin() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -108,7 +123,8 @@ BEGIN
   IF EXISTS (SELECT 1 FROM public.noema_command_settlements
               WHERE settlement_id = 'settlement.forced-rollback' AND command_identity = NEW.command_identity) THEN
     IF NOT EXISTS (SELECT 1 FROM public.noema_settled_events WHERE event_id = 'event.receipt-integration.forced-rollback')
-        OR (SELECT state_json->>'energy' FROM public.noema_world_heads) IS DISTINCT FROM '7' THEN
+        OR (SELECT state_json->>'energy' FROM public.noema_world_heads
+            WHERE world_id = writer_harness.world_id()) IS DISTINCT FROM '7' THEN
       RAISE EXCEPTION 'WRITER_EFFECT_DID_NOT_PRECEDE_SCOPE_INSERT';
     END IF;
     RAISE EXCEPTION 'FIXTURE_SCOPE_WRITE_FAILURE';
