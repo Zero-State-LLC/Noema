@@ -111,6 +111,7 @@ export async function verifyCollaboratorRecovery({
   const progress = await act(original, 'TASK_PROGRESS');
   assert.equal(task(progress.after).assignee_player_id, original.player_id);
   assert.equal(task(progress.after).state, 'IN_PROGRESS');
+  assert.equal((await watch('original-working')).sequence, progress.after.sequence);
 
   const stillPresent = await view(owner);
   assert.equal(stillPresent.project.recovery, undefined);
@@ -147,6 +148,7 @@ export async function verifyCollaboratorRecovery({
   assert.deepEqual(await tick(owner), { status: 'waiting', reason: 'waiting_for_authorized_work' });
 
   const departure = await changePresence(original, 'LEAVE_WORLD', 'fresh-original-departure');
+  assert.equal((await watch('original-departed')).sequence, departure.sequence);
   const observed = await view(owner);
   assert.equal(observed.project.recovery.event_id, departure.event_id);
   assert.ok(observed.capabilities.includes('TASK_REASSIGN'));
@@ -161,7 +163,7 @@ export async function verifyCollaboratorRecovery({
   assert.equal(recovery.outcome.recovery.original_assignment_event_id, assignment.outcome.event_id);
   await watch();
   await evict();
-  assert.equal((await watch()).sequence, recovery.after.sequence);
+  assert.equal((await watch('standby-assigned-cold')).sequence, recovery.after.sequence);
   await changePresence(original, 'ENTER_WORLD', 'former-assignee-returns');
   const noReclaim = await readHead();
   await refuse(original, packet(noReclaim, 'TASK_ACCEPT', 'former-assignee-cannot-reclaim'));
@@ -179,6 +181,8 @@ export async function verifyCollaboratorRecovery({
   await refuse(standby, packet(completed.after, 'TASK_COMPLETE', 'extra-material-consumption-refused'));
   assert.deepEqual(await readHead(), completed.after);
   await act(owner, 'PROJECT_VALIDATE');
+  const validated = await readHead();
+  assert.equal((await watch('annex-validated')).sequence, validated.sequence);
   const commissioned = await act(owner, 'PROJECT_COMMISSION');
   const finished = commissioned.after;
   assert.equal(project(finished).state, 'COMMISSIONED');
@@ -200,7 +204,7 @@ export async function verifyCollaboratorRecovery({
     assert.deepEqual(repeated.body.outcome, action.outcome);
   }
   await refuse(owner, { ...recovery.packet, expected_revision: finished.revision });
-  const frame = await watch();
+  const frame = await watch('annex-commissioned-cold');
   assert.equal(frame.sequence, finished.sequence);
   assert.ok(frame.rooms.some(room => room.room_id === annexId));
   assert.deepEqual(await readHead(), finished);
@@ -208,6 +212,9 @@ export async function verifyCollaboratorRecovery({
   const move = await command(original, 'MOVE', 'former-collaborator-uses-annex', { exit_id: outward });
   assert.equal(move.ok, true, move.error?.code);
   assert.equal(move.observation?.location?.room_id, annexId);
+  const arrived = await readHead();
+  assert.equal((await watch('former-assignee-visits')).sequence, arrived.sequence);
+  assert.deepEqual(await readHead(), arrived);
   console.log('ORIN_SIGNED_ANNEX_COLLABORATOR_RECOVERY_OK', JSON.stringify({
     signedDeparture: true, declinedAlternateController: true, declinedStaleDepartureAfterReentry: true,
     priorAssigneeCannotReclaim: true, policyOperations: acts.length, consumedRefinedFerrous: 2,

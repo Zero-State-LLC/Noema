@@ -1057,6 +1057,11 @@ async function main() {
       original: visitor, standby: beneficiary, alternate, pool, readHead, stageFixtureCheckpoint,
       tick, command, evict, watch, counts, inspect, post,
     });
+    for (const frame of watchFrames.values()) {
+      assert.ok(!Buffer.from(frame.body_base64, 'base64').includes(alternate.access_token),
+        'alternate credential in recovery WATCH capture');
+      console.log('NOEMA_RECOVERY_WATCH_FRAME', JSON.stringify(frame));
+    }
     return;
   }
   const sighting = await command(owner, 'OBSERVE', 'survey-existing-site', { observation_schema: 'noema.hosted-observation/1' });
