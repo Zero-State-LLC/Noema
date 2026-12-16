@@ -460,5 +460,60 @@ class CommandSettlement(unittest.TestCase):
             print("GENESIS_GUARD_CONTENDED_OK")
 
 
+    def test_guarded_tempo_batch_is_fenced_and_receipts_keep_origin(self):
+        fixtures = Path(__file__).with_name("guarded_purchase")
+        helper = (fixtures / "matrix.sql").read_text() + (fixtures / "batch_matrix.sql").read_text()
+        world = "test.hosted-canonical.fixture-genesis-batch-race"
+        with self.connect() as observer, self.connect() as contender, self.connect() as replacer:
+            with observer.transaction():
+                observer.execute((fixtures / "tempo_batch.sql").read_text())
+                observer.execute(helper)
+                observer.execute((fixtures / "prove_tempo.sql").read_text())
+                observer.execute("SELECT pg_temp.seed_purchase_world(%s)", (world,))
+            contender.execute(helper)
+            contender.execute("SET ROLE service_role")
+            contender.execute("SET statement_timeout = '10s'")
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                with replacer.transaction():
+                    replacer.execute(
+                        "UPDATE public.noema_world_heads SET genesis_id = %s WHERE world_id = %s",
+                        ("fixture.genesis.b", world),
+                    )
+                    future = executor.submit(contender.execute, "SELECT pg_temp.tempo_batch(%s, 'mixed')", (world,))
+                    deadline = time.monotonic() + 5
+                    while replacer.info.backend_pid not in observer.execute(
+                        "SELECT pg_blocking_pids(%s)", (contender.info.backend_pid,),
+                    ).fetchone()[0]:
+                        self.assertFalse(future.done(), "Batch completed before waiting on the actual replacement")
+                        self.assertLess(time.monotonic(), deadline, "Batch never waited on the world-head row lock")
+                        time.sleep(0.02)
+                with self.assertRaisesRegex(psycopg.Error, "^STALE_GENESIS"):
+                    future.result(timeout=5)
+            self.assertEqual(observer.execute(
+                "SELECT genesis_id, revision, sequence, state_json->>'buyer_energy'"
+                " FROM public.noema_world_heads WHERE world_id = %s", (world,),
+            ).fetchone(), ("fixture.genesis.b", 1, 0, "9"))
+            self.assertEqual(observer.execute(
+                "SELECT"
+                " (SELECT count(*) FROM public.noema_settled_events WHERE world_id = %(world)s),"
+                " (SELECT count(*) FROM public.noema_canonical_settlements WHERE world_id = %(world)s),"
+                " (SELECT count(*) FROM public.noema_command_settlements WHERE world_id = %(world)s),"
+                " (SELECT count(*) FROM fixture_tempo.batches WHERE world_id = %(world)s),"
+                " (SELECT count(*) FROM fixture_tempo.refusals WHERE world_id = %(world)s)",
+                {"world": world},
+            ).fetchone(), (1, 1, 0, 0, 0))
+
+        # Another connection recovers the typed refusal from its original origin.
+        with self.connect(service=True) as reopened:
+            refusal = reopened.execute(
+                "SELECT fixture_tempo.lookup_tempo_slot(%s,%s,%s,%s,%s,%s,%s)",
+                ("test.hosted-canonical.fixture-genesis-batch-refused", "fixture.genesis.a",
+                 "player.refused", "ctrl.refused", "request.refused", "refused", "sha256:" + "2" * 64),
+            ).fetchone()[0]
+            self.assertEqual(refusal, {"status": "refused", "reason": "NOT_FOUND", "revision": 2, "sequence": 1})
+        print("TEMPO_BATCH_FENCED_REFUSALS_OK")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
