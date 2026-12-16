@@ -38,6 +38,7 @@ export async function stagePreparedSdk({ directory, checkout, specCompat }) {
 export async function prepareSdkBridge({ dispatch, workerUrl, actor, admin, world, seal, key }) {
   const transcript = [];
   const faults = [];
+  let moveAckDropped = false;
   assert.equal(workerUrl.hostname, '127.0.0.1');
   const server = createServer(async (request, response) => {
     try {
@@ -76,7 +77,19 @@ export async function prepareSdkBridge({ dispatch, workerUrl, actor, admin, worl
         body: bytes,
       });
       const output = Buffer.from(await worker.arrayBuffer());
-      transcript.push({ bytes, envelope, outcome: JSON.parse(output.toString('utf8')) });
+      const outcome = JSON.parse(output.toString('utf8'));
+      const ackDropped = envelope.command === 'MOVE' && !moveAckDropped;
+      if (ackDropped) {
+        assert.equal(worker.status, 200);
+        assert.equal(outcome.ok, true);
+        assert.equal(response.headersSent, false);
+        moveAckDropped = true;
+      }
+      transcript.push({ bytes, envelope, outcome, ackDropped });
+      if (ackDropped) {
+        response.destroy();
+        return;
+      }
       response.writeHead(worker.status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       response.end(output);
     } catch (error) {
@@ -134,5 +147,8 @@ export async function runSdkProbe(packet, sdk) {
   assert.equal(code, 0, 'SDK Python process failed ' + safe);
   const result = JSON.parse(output);
   assert.ok(!output.includes(packet.token) && !output.includes(packet.admin));
-  assert.deepEqual(result, { ok: true, request_id: packet.key });
+  const expected = packet.mode === 'initial'
+    ? { ok: false, request_id: packet.key, failure: 'RETRYABLE_TRANSPORT' }
+    : { ok: true, request_id: packet.key };
+  assert.deepEqual(result, expected);
 }

@@ -65,10 +65,12 @@ def execute(packet):
     else:
         raise ValueError("invalid fixture phase")
     result = client.send_prepared_action(prepared)
-    if not result.ok or result.request_id != packet["key"]:
-        print(json.dumps({"ok": False, "failure": result.failure.value if result.failure else "no_result"}))
-        return
-    print(json.dumps({"ok": True, "request_id": result.request_id}))
+    if result.request_id != packet["key"]:
+        raise ValueError("prepared request identity mismatch")
+    outcome = {"ok": result.ok, "request_id": result.request_id}
+    if not result.ok:
+        outcome["failure"] = result.failure.value if result.failure else "no_result"
+    print(json.dumps(outcome))
 
 
 if __name__ == "__main__":

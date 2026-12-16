@@ -892,6 +892,8 @@ async function main() {
     assert.deepEqual(bridge.faults, []);
     assert.deepEqual(bridge.transcript.map(row => row.envelope.command), ['OBSERVE', 'MOVE']);
     const [observed, move] = bridge.transcript;
+    assert.equal(observed.ackDropped, false);
+    assert.equal(move.ackDropped, true);
     assert.equal(observed.envelope.client_action_sequence, 1);
     assert.equal(observed.outcome.observation.location.room_id, parentId);
     assert.ok(observed.outcome.observation.location.exits.some(route => route.exit_id === outward));
@@ -925,6 +927,7 @@ async function main() {
     assert.deepEqual(bridge.faults, []);
     assert.deepEqual(bridge.transcript.map(row => row.envelope.command), ['OBSERVE', 'MOVE', 'MOVE']);
     const replay = bridge.transcript[2];
+    assert.equal(replay.ackDropped, false);
     assert.deepEqual(replay.bytes, move.bytes);
     assert.deepEqual(replay.outcome, rows[0].outcome);
     assert.equal(sdkMoveCommitAttempts, 1);
@@ -932,7 +935,7 @@ async function main() {
     assert.deepEqual(await counts(), beforeColdReplay);
     console.log('SDK_PREPARED_HTTP_EXACT_MOVE_RECEIPT_OK', JSON.stringify({
       originalRevision: enteredHead.revision, laterRevision: final.revision,
-      actionSequence: 2, sameWire: true, sameCanonicalReceipt: true, writerCommits: sdkMoveCommitAttempts,
+      actionSequence: 2, ackDropped: true, sameWire: true, sameCanonicalReceipt: true, writerCommits: sdkMoveCommitAttempts,
     }));
   } finally {
     await bridge.close();
