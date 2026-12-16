@@ -1,0 +1,566 @@
+--- a/workers/noema/src/types.ts
++++ b/workers/noema/src/types.ts
+@@ -17,6 +17,7 @@
+   /** Shared with Python IdentityService for controller access tokens. */
+   TOKEN_SIGNING_SECRET?: string;
+   FIXTURE_FULFILLMENT_HEAD_WORLD?: string;
++  FIXTURE_PINNED_REPAIR_WORLD?: string;
+   /** Legacy Supabase JWT secret (HS256). Optional when the project signs with ES256 JWKS. */
+   SUPABASE_JWT_SECRET?: string;
+   /** Project URL — used for ES256 JWKS at /auth/v1/.well-known/jwks.json */
+--- a/workers/noema/src/world-do.ts
++++ b/workers/noema/src/world-do.ts
+@@ -1,3 +1,5 @@
++import { REPAIR_MATERIAL_EVENT } from "./fixture-repair-provenance";
++import { fixtureRepairActivated, fixtureRepairCommand } from "./fixture-pinned-repair";
+ import { parseFulfillmentHead, type FulfillmentHead } from "./fixture-fulfillment-head";
+ import { canonicalWorldView } from "./canonical-state";
+ import { stableStringify } from "./genesis";
+@@ -2809,10 +2811,22 @@
+     }
+   }
+ 
++  private fixtureRepairWorld(): boolean {
++    return (this.env.NOEMA_ENV === "local" || this.env.NOEMA_ENV === "test") &&
++      this.world?.world_id === this.env.FIXTURE_PINNED_REPAIR_WORLD &&
++      /^test[.]hosted-canonical[.]fixture-commission-[0-9a-f]{10}$/.test(this.world?.world_id ?? "");
++  }
++
+   private async replayCommandReceipt(
+     principal: PlayerPrincipal, envelope: CommandEnvelope, receipt: CommandReceiptBinding,
+     durable: { revision: number; outcome: CommandResult },
+   ): Promise<CommandResult> {
++    if (this.fixtureRepairWorld() && fixtureRepairActivated(this.world!) && fixtureRepairCommand(envelope) &&
++        (durable.outcome.request_id !== envelope.request_id ||
++          durable.outcome.provenance?.player_id !== principal.player_id ||
++          durable.outcome.provenance?.controller_id !== principal.controller_id)) {
++      return this.receiptError(envelope, "FIXTURE_REPAIR_NOT_AVAILABLE");
++    }
+     if (envelope.arguments?.fixture_expected_head !== undefined) {
+       if (durable.outcome.request_id !== envelope.request_id ||
+           durable.outcome.provenance?.player_id !== principal.player_id ||
+@@ -2968,7 +2982,8 @@
+     await this.load();
+     const replayKey = envl.idempotency_key || envl.request_id;
+     const canonical = this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY;
+-    if (!canonical || !replayKey || envl.arguments?.fixture_expected_head !== undefined) {
++    if (!canonical || !replayKey || envl.arguments?.fixture_expected_head !== undefined ||
++        this.fixtureRepairWorld() && fixtureRepairCommand(envl)) {
+       return this.applyCommandOnce(principal, envl);
+     }
+     const key = JSON.stringify([this.world!.world_id, this.meta!.genesis_id ?? null, principal.player_id, replayKey]);
+@@ -3063,6 +3078,7 @@
+   private async applyCommandOnce(principal: PlayerPrincipal, envl: CommandEnvelope): Promise<CommandResult> {
+     await this.load();
+     const mutating = isMutatingCommand(commandForOps(envl.command, envl.arguments));
++    const fixtureRepairScoped = this.fixtureRepairWorld() && fixtureRepairCommand(envl);
+     const expectedHeadSupplied = envl.arguments?.fixture_expected_head !== undefined;
+     const fulfillmentHead = expectedHeadSupplied && mutating && this.fixtureFulfillmentEnabled()
+       ? parseFulfillmentHead(envl, principal, this.world!.world_id, this.meta!.genesis_id)
+@@ -3091,7 +3107,7 @@
+         this.commandCacheVerified &&
+         !this.commandCacheNeedsRepair &&
+         this.localLedgerHeadDigest !== undefined;
+-      if (warmVerified && !fulfillmentHead) {
++      if (warmVerified && !fulfillmentHead && !fixtureRepairScoped) {
+         const headRead = await getCommandHead(this.env, worldId);
+         if (!headRead.ok) return this.receiptError(envl, headRead.code);
+         const h = headRead.head;
+@@ -3151,7 +3167,8 @@
+           this.localLedgerHeadDigest = null;
+           this.meta!.ledger_head_digest = null;
+         }
+-        if (fulfillmentHead && !this.fixtureCanonicalHeadMatches(firstHead)) {
++        if ((fulfillmentHead || fixtureRepairScoped && fixtureRepairActivated(this.world!)) &&
++            !this.fixtureCanonicalHeadMatches(firstHead)) {
+           this.commandCacheNeedsRepair = true;
+           return this.receiptError(envl, "SETTLEMENT_UNCERTAIN");
+         }
+@@ -3171,7 +3188,7 @@
+         if (bound.intent_digest !== receipt.intent_digest) return this.receiptError(envl, "IDEMPOTENCY_CONFLICT");
+       }
+       const cached = this.world!.seen_idempotency?.[`${principal.player_id}::${receipt.idempotency_key}`];
+-      if (fulfillmentHead && cached) {
++      if ((fulfillmentHead || fixtureRepairScoped && fixtureRepairActivated(this.world!)) && cached) {
+         return this.receiptError(envl, "COMMAND_RECEIPT_MISSING");
+       }
+       if (cached && !pending) {
+@@ -3227,6 +3244,10 @@
+         }
+       }
+     }
++    const fixturePinnedRepair = fixtureRepairScoped && fixtureRepairActivated(this.world!);
++    if (fixturePinnedRepair && (!receipt || this.world!.player_tempo)) {
++      return this.receiptError(envl, "FIXTURE_REPAIR_NOT_AVAILABLE");
++    }
+     const w = receipt ? cloneWorldForCandidate(this.world!) : this.world!;
+     evictLeftoverHumanOccupancy(w, principal.player_id);
+     const replayKey = envl.idempotency_key || envl.request_id;
+@@ -3238,7 +3259,7 @@
+       ? JSON.stringify([w.world_id, this.meta!.genesis_id ?? null, principal.player_id, replayKey])
+       : null;
+     const committedOutcome = actionReplayId ? this.committedActionOutcomes.get(actionReplayId) : undefined;
+-    if (fulfillmentHead && committedOutcome) return this.receiptError(envl, "COMMAND_RECEIPT_MISSING");
++    if ((fulfillmentHead || fixturePinnedRepair) && committedOutcome) return this.receiptError(envl, "COMMAND_RECEIPT_MISSING");
+     if (receipt && committedOutcome) {
+       // A co-resolved tempo slot settled inside another actor's receipt commit. Its
+       // outcome is already canonical: replay it, never re-commit its events.
+@@ -3255,7 +3276,7 @@
+     }
+     if (receipt && actionReplayId && envl.idempotency_key) {
+       const obsCached = this.readObserveCache.get(actionReplayId);
+-      if (obsCached && fulfillmentHead) return this.receiptError(envl, "IDEMPOTENCY_CONFLICT");
++      if (obsCached && (fulfillmentHead || fixturePinnedRepair)) return this.receiptError(envl, "IDEMPOTENCY_CONFLICT");
+       if (obsCached) {
+         return obsCached.intent_digest === receipt.intent_digest
+           ? withoutReceiptBinding(structuredClone(obsCached.result))
+@@ -3324,6 +3345,7 @@
+         holdTempoAdmission: !mutating && this.meta!.status === "INCIDENT",
+         admission: "hosted",
+         receiptIntentDigest: receipt?.intent_digest,
++        fixturePinnedRepair,
+         onTempoResolved: (outcomes) => resolvedTempoOutcomes.push(...outcomes),
+       });
+     } catch (e) {
+@@ -3853,7 +3875,7 @@
+     deduplicate = false,
+   ): Promise<void> {
+     const now = Date.now();
+-    const rows: DigestEvent[] = events.map((ev) => {
++    const rows: DigestEvent[] = events.filter(event => event.event_type !== REPAIR_MATERIAL_EVENT).map((ev) => {
+       const effectivePlayerId = this.resolveDigestEventPlayerId(ev, principal.player_id);
+       const actorRec = effectivePlayerId ? this.world?.players[effectivePlayerId] : undefined;
+       const actorHandle = actorRec?.handle;
+--- a/workers/noema/src/world-actions.ts
++++ b/workers/noema/src/world-actions.ts
+@@ -1,3 +1,6 @@
++import { fixtureRepairFacilityId, hasPinnedFixtureRepairSite, repairCandidate } from "./fixture-pinned-repair";
++import { REPAIR_MATERIAL_EVENT, REPAIR_MATERIAL_SCHEMA, repairProvenancePins, repairStateDigest,
++  spendSoundRepairOre, type RepairMaterialEvidence } from "./fixture-repair-provenance";
+ /**
+  * Hosted world command application — Tier 1 Player Action Map.
+  * Same semantics for human text, GUI, and agent structured commands.
+@@ -2101,6 +2104,7 @@
+   now?: number;
+   worldPaused?: boolean;
+   receiptIntentDigest?: string;
++  fixturePinnedRepair?: boolean;
+   /**
+    * Admission mode (see GLOSSARY.md). Absent means "hosted": hosted structured
+    * dispatch never reinterprets a command as text. Developer text tooling
+@@ -6527,28 +6531,49 @@
+           if (item.condition >= item.max_condition) {
+             return fail(request_id, "FORBIDDEN", `${item.label} is already at full condition.`);
+           }
+-          if (!roomForCheck || isHiddenRoom(roomForCheck) || !readyClassInRoom(roomEntities(roomForCheck), "workshop")) {
++          const pinnedRepair = opts?.fixturePinnedRepair === true;
++          if (pinnedRepair) {
++            if (item.archetype !== "arc_welder" || item.owner_id !== principal.player_id || ref !== item.item_id ||
++                !roomForCheck || !hasPinnedFixtureRepairSite(w, principal, roomForCheck) ||
++                isAccessDenied(w, principal.player_id, roomForCheck.room_id)) {
++              return fail(request_id, "FIXTURE_REPAIR_NOT_AVAILABLE", "The pinned repair service is unavailable.");
++            }
++          } else if (!roomForCheck || isHiddenRoom(roomForCheck) || !readyClassInRoom(roomEntities(roomForCheck), "workshop")) {
+             return fail(request_id, "FORBIDDEN", "Repairing portable items requires an operational workshop here.");
+           }
+-          const repairFuel = ITEM_REPAIR_WORKSHOP.budget_cost;
++          const repairFuel = pinnedRepair
++            ? { energy: repairCandidate.cost.energy, compute: repairCandidate.cost.compute }
++            : ITEM_REPAIR_WORKSHOP.budget_cost;
++          const lotCost = pinnedRepair ? repairCandidate.cost.amount : ITEM_REPAIR_WORKSHOP.lot_cost;
+           if (!canPay(pl.budgets, repairFuel)) {
+             return fail(request_id, "BUDGET_EXCEEDED", "You need energy 2 and compute 1 to repair an item.");
+           }
+           const storageCap = effectiveStorageCapacity(w.items, principal.player_id);
+           const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
+-          if (occCargo - reservedCargoFor(w, principal.player_id) < ITEM_REPAIR_WORKSHOP.lot_cost) {
++          const reservedLots = reservedCargoFor(w, principal.player_id);
++          if (occCargo - reservedLots < lotCost) {
+             return fail(request_id, "BUDGET_EXCEEDED", "You need 1 cargo lot in hold to repair an item.");
+           }
+-          const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
+-          const spent = consumeGenericCargoLots(reconciled, ITEM_REPAIR_WORKSHOP.lot_cost);
++          const typedSpent = pinnedRepair ? spendSoundRepairOre(pl.material_lots) : null;
++          const facilityId = pinnedRepair ? fixtureRepairFacilityId(w) : undefined;
++          if (pinnedRepair && (!typedSpent || !facilityId || reservedLots > 0 ||
++              totalMaterialLots(pl.material_lots) !== occCargo)) {
++            return fail(request_id, "FIXTURE_REPAIR_MATCHING_LOT_REQUIRED", "The pinned service needs a matching lot with a known source.");
++          }
++          const stateBefore = typedSpent
++            ? await repairStateDigest(principal.player_id, pl.material_lots!, pl.budgets, item) : undefined;
++          const lotsAfterRepair = typedSpent?.lots ?? consumeGenericCargoLots(
++            reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND"), lotCost,
++          ).lots;
+           debit(pl.budgets, repairFuel);
+-          pl.material_lots = spent.lots;
+-          pl.budgets.storage = Math.min(storageCap, Math.max(0, Math.floor(pl.budgets.storage ?? 0)) + ITEM_REPAIR_WORKSHOP.lot_cost);
++          pl.material_lots = lotsAfterRepair;
++          pl.budgets.storage = Math.min(storageCap, Math.max(0, Math.floor(pl.budgets.storage ?? 0)) + lotCost);
+           const before = item.condition;
+-          item.condition = Math.min(item.max_condition, before + ITEM_REPAIR_WORKSHOP.condition_delta);
++          const restoration = pinnedRepair ? repairCandidate.effect.condition_delta : ITEM_REPAIR_WORKSHOP.condition_delta;
++          item.condition = Math.min(item.max_condition, before + restoration);
+           pushEvent("BUDGET_CONSUMED", {
+             player_id: principal.player_id,
+-            cost_paid: { ...repairFuel, storage: ITEM_REPAIR_WORKSHOP.lot_cost },
++            cost_paid: { ...repairFuel, storage: lotCost },
+             reason: "REPAIR_ITEM",
+           });
+           const ev = pushEvent(
+@@ -6556,6 +6581,16 @@
+             itemEntityUpdatePayload(item.item_id, { condition: item.condition }),
+           );
+           await settleEv(ev);
++          if (typedSpent && stateBefore && facilityId) {
++            const evidence: RepairMaterialEvidence = {
++              ...repairProvenancePins, schema_version: REPAIR_MATERIAL_SCHEMA,
++              player_id: principal.player_id, controller_id: principal.controller_id, facility_id: facilityId,
++              item_id: item.item_id, lot: typedSpent.source,
++              repair_state_before_digest: stateBefore,
++              repair_state_after_digest: await repairStateDigest(principal.player_id, pl.material_lots, pl.budgets, item),
++            };
++            await settleEv(pushEvent(REPAIR_MATERIAL_EVENT, evidence));
++          }
+           const line = `Repaired ${item.label} (${before}% → ${item.condition}%).`;
+           const result = success(w, principal, request_id, events, line, settled, "repair", line);
+           w.seen_idempotency[idem] = result;
+--- /dev/null
++++ b/workers/noema/src/fixture-pinned-repair.ts
+@@ -0,0 +1,77 @@
++import proposal from "./topology-functional-facility-candidate-1.json";
++import { infraClassOf, isHiddenRoom } from "./construction";
++import type { CommandEnvelope, PlayerPrincipal } from "./types";
++import type { RoomState, WorldRuntime } from "./world-actions";
++
++export const repairCandidate = proposal.service.definition;
++
++type CommissionedRepairSite = {
++  fixture_repair_qualification?: "private-repair-provenance/1";
++  topology?: {
++    areas: Record<string, { area_id: string; world_id: string; state: string; access_policy_id: string }>;
++    area_room_mappings: Record<string, {
++      area_id: string; room_id: string; world_id: string; topology_revision: number;
++    }>;
++    facilities: Record<string, {
++      facility_id: string; area_id: string; state: string; capability_mode: string;
++      template_id: string; template_version: string; template_digest: string;
++      service_contract_id?: string; service_contract_digest?: string;
++    }>;
++  };
++  fixture_repair_grant?: {
++    world_id: string; player_id: string; controller_id: string; facility_id: string; expires_cycle: number;
++  };
++};
++
++export function fixtureRepairCommand(envelope: CommandEnvelope): boolean {
++  const command = typeof envelope.command === "string" ? envelope.command.trim().toUpperCase() : "";
++  const operation = envelope.arguments?.operation;
++  return command === "REPAIR" ||
++    (command === "COMMIT" && typeof operation === "string" && operation.trim().toUpperCase() === "REPAIR");
++}
++
++export function fixtureRepairActivated(world: WorldRuntime & CommissionedRepairSite): boolean {
++  return world.fixture_repair_qualification === "private-repair-provenance/1";
++}
++
++export function fixtureRepairFacilityId(world: WorldRuntime & CommissionedRepairSite): string | undefined {
++  return world.fixture_repair_grant?.facility_id;
++}
++
++/** Prototype input uses the fixture world's retained topology, never client claims or room labels. */
++export function hasPinnedFixtureRepairSite(
++  world: WorldRuntime & CommissionedRepairSite,
++  principal: Pick<PlayerPrincipal, "player_id" | "controller_id">, room: RoomState,
++): boolean {
++  const grant = world.fixture_repair_grant;
++  const topology = world.topology;
++  if (repairCandidate.cost.material !== "FERROUS_ORE" || repairCandidate.cost.grade !== "SOUND" ||
++      !fixtureRepairActivated(world) || !grant || !topology || !topology.area_room_mappings || !topology.areas ||
++      world.player_tempo || isHiddenRoom(room) ||
++      grant.world_id !== world.world_id || grant.player_id !== principal.player_id ||
++      grant.controller_id !== principal.controller_id ||
++      !Number.isSafeInteger(grant.expires_cycle) || world.cycle >= grant.expires_cycle) {
++    return false;
++  }
++  const facility = topology.facilities?.[grant.facility_id];
++  if (!facility || facility.facility_id !== grant.facility_id || facility.state !== "COMMISSIONED" ||
++      facility.capability_mode !== "FUNCTIONAL" ||
++      facility.template_id !== proposal.template.profile.template_id ||
++      facility.template_version !== proposal.template.profile.template_version ||
++      facility.template_digest !== proposal.template.digest ||
++      facility.service_contract_id !== repairCandidate.service_contract_id ||
++      facility.service_contract_digest !== proposal.service.digest) {
++    return false;
++  }
++  const placements = Object.values(topology.area_room_mappings).filter(mapping =>
++    mapping.area_id === facility.area_id || mapping.room_id === room.room_id);
++  const areas = Object.values(topology.areas).filter(area => area.area_id === facility.area_id);
++  return placements.length === 1 && placements[0].area_id === facility.area_id &&
++    placements[0].room_id === room.room_id && placements[0].world_id === world.world_id &&
++    placements[0].topology_revision === world.topology_revision && areas.length === 1 &&
++    areas[0].world_id === world.world_id && areas[0].state === "COMMISSIONED" &&
++    areas[0].access_policy_id === "access.public" &&
++    room.entities.filter(entity => entity.entity_id === facility.facility_id).length === 1 &&
++    room.entities.some(entity => entity.entity_id === facility.facility_id &&
++      infraClassOf(entity) === "workshop" && !entity.in_progress && !entity.scar && (entity.condition ?? 0) > 0);
++}
+--- /dev/null
++++ b/workers/noema/src/fixture-repair-provenance.ts
+@@ -0,0 +1,71 @@
++import { sha256Hex, stableStringify } from "./genesis";
++import type { PortableItem } from "./items";
++import { MATERIAL_ARCHETYPES, type MaterialLot } from "./lots";
++import proposal from "./topology-functional-facility-candidate-1.json";
++
++export const REPAIR_MATERIAL_EVENT = "FIXTURE_REPAIR_MATERIAL_CONSUMED";
++export const REPAIR_MATERIAL_SCHEMA = "fixture-repair-material-consumption/1";
++export const repairProvenancePins = {
++  service_contract_id: proposal.service.definition.service_contract_id,
++  service_contract_digest: proposal.service.digest,
++  template_id: proposal.template.profile.template_id,
++  template_version: proposal.template.profile.template_version,
++  template_digest: proposal.template.digest,
++};
++export const repairProvenanceCost = proposal.service.definition.cost;
++
++type KnownSoundOre = MaterialLot & {
++  material: "FERROUS_ORE"; grade: "SOUND"; amount: 1; origin_room_id: string;
++};
++export type RepairCargo = {
++  material_lots: MaterialLot[];
++  budgets: { energy: number; compute: number; storage: number };
++  item: Pick<PortableItem, "item_id" | "owner_id" | "condition" | "max_condition">;
++};
++export type RepairMaterialEvidence = typeof repairProvenancePins & {
++  schema_version: typeof REPAIR_MATERIAL_SCHEMA;
++  player_id: string;
++  controller_id: string;
++  facility_id: string;
++  item_id: string;
++  lot: KnownSoundOre;
++  repair_state_before_digest: string;
++  repair_state_after_digest: string;
++};
++
++const originId = /^[A-Za-z0-9_.:-]{1,128}$/u;
++
++/** Scoped candidate debit. Never coalesces different sources or backfills missing origins. */
++export function spendSoundRepairOre(lots: MaterialLot[] | undefined): {
++  lots: MaterialLot[]; source: KnownSoundOre;
++} | null {
++  if (!lots?.length || lots.some(lot =>
++    !MATERIAL_ARCHETYPES.includes(lot.material) ||
++    !["WORN", "SOUND", "REFINED"].includes(lot.grade) ||
++    !Number.isSafeInteger(lot.amount) || lot.amount < 1 ||
++    (lot.origin_room_id !== undefined && !originId.test(lot.origin_room_id)))) {
++    return null;
++  }
++  const eligible = lots.filter(lot => lot.material === "FERROUS_ORE" && lot.grade === "SOUND");
++  if (!eligible.length || eligible.some(lot => !lot.origin_room_id)) return null;
++  const origin = eligible.map(lot => lot.origin_room_id!).sort()[0];
++  const index = lots.findIndex(lot => lot.material === "FERROUS_ORE" &&
++    lot.grade === "SOUND" && lot.origin_room_id === origin);
++  const remainder = lots.map(lot => ({ ...lot }));
++  if (remainder[index].amount === 1) remainder.splice(index, 1);
++  else remainder[index].amount -= 1;
++  return {
++    lots: remainder,
++    source: { material: "FERROUS_ORE", grade: "SOUND", amount: 1, origin_room_id: origin },
++  };
++}
++
++export async function repairStateDigest(
++  playerId: string, lots: MaterialLot[], budgets: RepairCargo["budgets"], item: RepairCargo["item"],
++): Promise<string> {
++  return `sha256:${await sha256Hex(stableStringify({
++    schema_version: "fixture-repair-state/1", player_id: playerId, material_lots: lots,
++    budgets: { energy: budgets.energy, compute: budgets.compute, storage: budgets.storage },
++    item: { item_id: item.item_id, owner_id: item.owner_id, condition: item.condition, max_condition: item.max_condition },
++  }))}`;
++}
+--- /dev/null
++++ b/workers/noema/src/fixture-repair-replay.ts
+@@ -0,0 +1,105 @@
++/** Offline reducer for the three-row fixture repair settlement. No live negotiation. */
++import { canonicalEventDigest, canonicalStateDigestView } from "./canonical-state";
++import { fixtureRepairFacilityId, hasPinnedFixtureRepairSite } from "./fixture-pinned-repair";
++import {
++  REPAIR_MATERIAL_EVENT, REPAIR_MATERIAL_SCHEMA, repairProvenanceCost, repairProvenancePins,
++  repairStateDigest, spendSoundRepairOre,
++} from "./fixture-repair-provenance";
++import { stableStringify } from "./genesis";
++import { effectiveStorageCapacity, itemEntityUpdatePayload, type PortableItem } from "./items";
++import type { WorldRuntime } from "./world-actions";
++import type { Budgets } from "./actions";
++import type { MaterialLot } from "./lots";
++
++export type RetainedRepairEvent = {
++  event_id: string;
++  event_type: string;
++  sequence: number;
++  cycle: number;
++  world_id: string;
++  player_id: string;
++  controller_id: string;
++  payload: Record<string, unknown>;
++  previous_digest: string | null;
++  digest: string;
++};
++
++type RepairReplayResult = {
++  sequence: number;
++  player_id: string;
++  material_lots: MaterialLot[];
++  budgets: Budgets;
++  item: PortableItem;
++};
++
++function equal(actual: unknown, expected: unknown): boolean {
++  return stableStringify(actual) === stableStringify(expected);
++}
++
++export async function replayFixtureRepair(
++  prior: WorldRuntime, predecessor: { ledger_head_digest: string; state_digest: string }, rows: RetainedRepairEvent[],
++): Promise<RepairReplayResult> {
++  if ((await canonicalStateDigestView(prior)).state_digest !== predecessor.state_digest) {
++    throw new Error("REPAIR_PROVENANCE_PREDECESSOR_DRIFT");
++  }
++  if (!equal(rows.map(row => row.event_type), ["BUDGET_CONSUMED", "ENTITY_UPDATE", REPAIR_MATERIAL_EVENT])) {
++    throw new Error("REPAIR_PROVENANCE_MISSING_OR_OUT_OF_ORDER");
++  }
++  const [debit, update, material] = rows;
++  let previous = predecessor.ledger_head_digest;
++  for (const [index, row] of rows.entries()) {
++    if (row.world_id !== prior.world_id || row.cycle !== prior.cycle || row.sequence !== prior.sequence + index + 1 ||
++        row.previous_digest !== previous || row.player_id !== material.player_id ||
++        row.controller_id !== material.controller_id) {
++      throw new Error("REPAIR_PROVENANCE_CHAIN_MISMATCH");
++    }
++    const digest = await canonicalEventDigest({
++      world_id: row.world_id, sequence: row.sequence, cycle: row.cycle, event_id: row.event_id,
++      event_type: row.event_type, payload: row.payload, previous_digest: row.previous_digest,
++    });
++    if (digest !== row.digest) throw new Error("REPAIR_PROVENANCE_EVENT_DIGEST_MISMATCH");
++    previous = row.digest;
++  }
++
++  const next = structuredClone(prior);
++  const { player_id: playerId, controller_id: controllerId, payload } = material;
++  const actor = next.players[playerId];
++  const itemId = payload.item_id;
++  const item = typeof itemId === "string" ? next.items?.[itemId] : undefined;
++  const room = actor && next.rooms[actor.room_id];
++  const facilityId = fixtureRepairFacilityId(next);
++  if (!actor?.entered || !room || !item || item.owner_id !== playerId || item.archetype !== "arc_welder" ||
++      item.location.kind !== "CONTAINER" || item.location.container_entity_id !== playerId ||
++      item.condition >= item.max_condition || !facilityId ||
++      !hasPinnedFixtureRepairSite(next, { player_id: playerId, controller_id: controllerId }, room)) {
++    throw new Error("REPAIR_PROVENANCE_PREDECESSOR_SCOPE");
++  }
++  const { energy, compute, amount } = repairProvenanceCost;
++  const sourceDebit = spendSoundRepairOre(actor.material_lots);
++  if (!sourceDebit || !actor.material_lots || !equal(payload.lot, sourceDebit.source)) {
++    throw new Error("REPAIR_PROVENANCE_SOURCE_MISMATCH");
++  }
++  if (!equal(debit.payload, { player_id: playerId, cost_paid: { energy, compute, storage: amount }, reason: "REPAIR_ITEM" }) ||
++      actor.budgets.energy < energy || actor.budgets.compute < compute) {
++    throw new Error("REPAIR_PROVENANCE_BUDGET_MISMATCH");
++  }
++  const before = await repairStateDigest(playerId, actor.material_lots, actor.budgets, item);
++  if (before !== payload.repair_state_before_digest) throw new Error("REPAIR_PROVENANCE_STATE_DRIFT");
++  actor.material_lots = sourceDebit.lots;
++  actor.budgets.energy -= energy;
++  actor.budgets.compute -= compute;
++  actor.budgets.storage = Math.min(effectiveStorageCapacity(next.items, playerId), Math.max(0, Math.floor(actor.budgets.storage)) + amount);
++  item.condition = Math.min(item.max_condition, item.condition + 35);
++  if (!equal(update.payload, itemEntityUpdatePayload(item.item_id, { condition: item.condition }))) {
++    throw new Error("REPAIR_PROVENANCE_EFFECT_MISMATCH");
++  }
++  const after = await repairStateDigest(playerId, actor.material_lots, actor.budgets, item);
++  if (!equal(payload, {
++    ...repairProvenancePins, schema_version: REPAIR_MATERIAL_SCHEMA, player_id: playerId, controller_id: controllerId,
++    facility_id: facilityId, item_id: item.item_id, lot: sourceDebit.source,
++    repair_state_before_digest: before, repair_state_after_digest: after,
++  })) {
++    throw new Error("REPAIR_PROVENANCE_BINDING_MISMATCH");
++  }
++  return { sequence: material.sequence, player_id: playerId, material_lots: actor.material_lots, budgets: actor.budgets, item };
++}
+--- /dev/null
++++ b/workers/noema/src/topology-functional-facility-candidate-1.json
+@@ -0,0 +1,75 @@
++{
++  "schema_version": "topology-functional-facility-candidate/1",
++  "status": "DRAFT_UNACCEPTED",
++  "digest_profile": "noema-cjson-jcs-digest/v1",
++  "evidence": {
++    "accepted_rfc": {
++      "repository": "Zero-State-LLC/Noema-Specs",
++      "commit": "8b41b77951f1bc42206811fa743153ebf6dcba62",
++      "path": "rfcs/RFC-0139-regional-lots-and-portable-items.md",
++      "blob": "fc7c1020ce90329f91079676cda5fab8631df25d"
++    },
++    "legacy_descriptor": {
++      "path": "specs/facility-services/portable-item-repair-1.0.json",
++      "raw_file_sha256": "61c0f6a3e479b4b1ebab2df9d698bc867d9a281088b630e1959cc55b08367faa"
++    },
++    "legacy_workshop_trial": {
++      "repository": "Zero-State-LLC/Noema",
++      "commit": "08e67ffc8e2c0617d544f9ec88d0588d5db04da6",
++      "workflow_run_id": "49787319394",
++      "job_id": "153385621715",
++      "scope": "LEGACY_WORKSHOP_GENERIC_CARGO"
++    }
++  },
++  "service": {
++    "definition": {
++      "schema_version": "noema.facility-service-definition/1",
++      "service_contract_id": "service.portable-item-repair:2",
++      "operation": "COMMIT.REPAIR",
++      "principal_type": "AgentPlayer",
++      "authority": "WorldEngine",
++      "access": "PUBLIC_NONHIDDEN_COMMISSIONED_OPERATIONAL_WORKSHOP",
++      "target": "ACTOR_CARRIED_DAMAGED_ARC_WELDER",
++      "cost": {
++        "energy": 2,
++        "compute": 1,
++        "material": "FERROUS_ORE",
++        "grade": "SOUND",
++        "amount": 1
++      },
++      "effect": {
++        "condition_delta": 35,
++        "condition_cap": "TARGET_MAX_CONDITION"
++      },
++      "receipt_scope": "EXACT_WORLD_PLAYER_COMMAND_IDENTITY"
++    },
++    "digest": "sha256:3e3c27c522e89aa5951f03d0c498cf4f7760369b4199e0324613352a8d66c3a3"
++  },
++  "template": {
++    "profile": {
++      "schema_version": "topology-functional-template-candidate/1",
++      "template_id": "template.candidate.public-workshop-annex",
++      "template_version": "1.0.0",
++      "world_contract": "resident-built-topology/1",
++      "facility_class": "workshop",
++      "authorization_profile": "CURRENT_PUBLIC_SITE_AND_FACILITY_PERMISSION",
++      "footprint": {
++        "max_width": 2,
++        "max_depth": 2
++      },
++      "limits": {
++        "areas": 1,
++        "ports": 2,
++        "edges": 2,
++        "facilities": 1,
++        "capacity": 4
++      },
++      "port_degree_limit": 1,
++      "service": {
++        "service_contract_id": "service.portable-item-repair:2",
++        "digest": "sha256:3e3c27c522e89aa5951f03d0c498cf4f7760369b4199e0324613352a8d66c3a3"
++      }
++    },
++    "digest": "sha256:4c0cb7c9e4563a7c659ec1bda01082af233b654c4d617a371096ab30f81084b9"
++  }
++}

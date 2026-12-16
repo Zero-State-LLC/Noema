@@ -6,7 +6,7 @@ import { cp, mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } from 'miniflare';
@@ -32,6 +32,7 @@ const pool = Pool ? new Pool(options) : null;
 const rpcPool = Pool ? new Pool({ ...options, options: '-c role=service_role' }) : null;
 const tmp = await mkdtemp(join(tmpdir(), 'noema-annex-'));
 const bundle = join(tmp, 'guarded.mjs');
+const repairReplayBundle = join(tmp, 'gate-c-repair-replay.mjs');
 const staged = join(tmp, 'workers/noema');
 const projectId = 'project.test.1';
 const parentId = 'room.origin';
@@ -332,7 +333,8 @@ async function bootWorker() {
   await mkdir(join(staged, 'src'), { recursive: true });
   await Promise.all(overlay.map(file => cp(join(root, 'src', file), join(staged, 'src', file))));
   for (const [patch, cwd] of [['fixture-fulfillment-worker-overlay.patch', tmp],
-    ['fixture-annex-navigation.patch', tmp], ['fixture-annex-route.patch', staged]]) {
+    ['fixture-annex-navigation.patch', tmp], ['fixture-annex-route.patch', staged],
+    ['fixture-gate-c-repair-worker-overlay.patch', tmp]]) {
     execFileSync('patch', ['-p1', '--batch', '--forward', '--fuzz=0', '-i', fileURLToPath(new URL('./' + patch, import.meta.url))],
       { cwd, stdio: 'inherit' });
   }
@@ -353,27 +355,48 @@ async function bootWorker() {
       + '        && head.genesis_id === "fixture.genesis.annex") {\n'
       + '      this.meta.status = "ACTIVE";\n'
       + '    }');
-  await build({
-    entryPoints: [join(root, 'src/index.ts')], outfile: bundle, format: 'esm', platform: 'node',
-    target: 'es2022', bundle: true, external: ['cloudflare:*'],
-    plugins: [{ name: 'isolated-annex-overlay', setup(context) {
+  const overlays = [{ name: 'isolated-annex-overlay', setup(context) {
       context.onResolve({ filter: /^\.\/fixture-annex-commission$/ }, () =>
         ({ path: fileURLToPath(new URL('./fixture-annex-commission.ts', import.meta.url)) }));
-      context.onResolve({ filter: /^\.\/fixture-fulfillment-head$/ }, () =>
-        ({ path: join(staged, 'src', 'fixture-fulfillment-head.ts') }));
-      context.onLoad({ filter: /(?:actions|world-do|world-actions|types|settle|index|fixture-annex-commission|fixture-fulfillment-head)\.ts$/ }, async ({ path }) => {
+      context.onResolve({ filter: /^\.\/fixture-(?:fulfillment-head|pinned-repair|repair-provenance|repair-replay)$/ }, ({ path }) =>
+        ({ path: join(staged, 'src', basename(path) + '.ts') }));
+      context.onResolve({ filter: /^\.\/topology-functional-facility-candidate-1\.json$/ }, () =>
+        ({ path: join(staged, 'src', 'topology-functional-facility-candidate-1.json') }));
+      context.onLoad({ filter: /(?:actions|world-do|world-actions|types|settle|index|fixture-annex-commission|fixture-fulfillment-head|fixture-pinned-repair|fixture-repair-provenance|fixture-repair-replay)\.ts$/ }, async ({ path }) => {
         const file = basename(path);
-        if (file === 'fixture-annex-commission.ts' || file === 'fixture-fulfillment-head.ts') {
+        if (file === 'fixture-annex-commission.ts'
+            || (dirname(path) === join(staged, 'src') && file.startsWith('fixture-'))) {
           return { contents: await readFile(path, 'utf8'), loader: 'ts', resolveDir: join(root, 'src') };
         }
         if (dirname(path) !== join(root, 'src') || !overlay.includes(file)) return undefined;
         return { contents: file === 'world-do.ts' ? worldDoFixture : await readFile(join(staged, 'src', file), 'utf8'),
           loader: 'ts', resolveDir: dirname(path) };
       });
-    } }],
+  } }];
+  const buildOptions = {
+    format: 'esm', platform: 'node', target: 'es2022', bundle: true, external: ['cloudflare:*'],
+    plugins: overlays,
+  };
+  await build({ ...buildOptions, entryPoints: [join(root, 'src/index.ts')], outfile: bundle });
+  await build({
+    ...buildOptions,
+    outfile: repairReplayBundle,
+    stdin: {
+      resolveDir: join(root, 'src'),
+      contents: `export { applyWorldCommand } from './world-actions';
+        export { effectiveStorageCapacity, carriedItemBulk } from './items';
+        export { canonicalEventDigest } from './canonical-state';
+        export { replayFixtureRepair } from './fixture-repair-replay';
+        export { REPAIR_MATERIAL_EVENT } from './fixture-repair-provenance';
+        export { default as candidate } from './topology-functional-facility-candidate-1.json';`,
+    },
   });
   if (bundleOnly) {
+    const replay = await import(pathToFileURL(repairReplayBundle).href);
+    assert.equal(typeof replay.replayFixtureRepair, 'function');
+    assert.equal(replay.REPAIR_MATERIAL_EVENT, 'FIXTURE_REPAIR_MATERIAL_CONSUMED');
     console.log('ANNEX_FULFILLMENT_FENCE_WORKER_BUNDLE_OK');
+    console.log('ANNEX_GATE_C_REPAIR_REPLAY_MODULE_OK');
     return null;
   }
   runtime = new Miniflare(convertV4MiniflareOptions({
@@ -382,7 +405,7 @@ async function bootWorker() {
     compatibilityFlags: ['nodejs_compat'], durableObjects: { WORLD_DO: { className: 'NoemaWorldDO', useSQLite: true } },
     bindings: {
       DEFAULT_WORLD_ID: world, NOEMA_ENV: 'local', NOEMA_PROTOCOL_VERSION: '1', NOEMA_COMMAND_RECEIPTS: '1',
-      NOEMA_CHECKPOINT_INTERVAL: '1', FIXTURE_FULFILLMENT_HEAD_WORLD: world,
+      NOEMA_CHECKPOINT_INTERVAL: '1', FIXTURE_FULFILLMENT_HEAD_WORLD: world, FIXTURE_PINNED_REPAIR_WORLD: world,
       TOKEN_SIGNING_SECRET: randomBytes(32).toString('hex'), FIXTURE_ANNEX_COMMISSION: '1',
       ADMIN_OPERATOR_TOKEN: fixtureOperator,
       SUPABASE_URL: 'https://' + adapterTarget, SUPABASE_SERVICE_ROLE_KEY: 'local-adapter', NOEMA_ALLOW_PROD_BOOTSTRAP: '1',
@@ -399,6 +422,157 @@ async function counts() {
     + ' (SELECT count(*)::integer FROM fixture_commission.commission_proof WHERE world_id=$1) commissions', [world],
   );
   return rows[0];
+}
+
+async function verifyPinnedRepairProvenance({ actor, builder, act, command, evict, watch, before }) {
+  assert.deepEqual(await readHead(), before);
+  const library = await import(pathToFileURL(repairReplayBundle).href);
+  const {
+    applyWorldCommand, effectiveStorageCapacity, carriedItemBulk, canonicalEventDigest,
+    replayFixtureRepair, REPAIR_MATERIAL_EVENT, candidate,
+  } = library;
+  const entered = await act(actor, 'MOVE', 'gate-c-visitor-enters-annex', { exit_id: outward });
+  assert.equal(entered.observation?.location?.room_id, annexId);
+  const head = await readHead();
+  const scoped = structuredClone(head.state_json);
+  const topology = scoped.topology;
+  const placements = Object.values(topology.area_room_mappings).filter(mapping => mapping.room_id === annexId);
+  assert.equal(placements.length, 1);
+  const placement = placements[0];
+  assert.equal(placement.world_id, world);
+  assert.equal(placement.topology_revision, scoped.topology_revision);
+  assert.equal(topology.areas[placement.area_id].state, 'COMMISSIONED');
+  assert.equal(topology.areas[placement.area_id].access_policy_id, 'access.public');
+  const facilities = Object.values(topology.facilities).filter(facility => facility.area_id === placement.area_id);
+  assert.equal(facilities.length, 1);
+  const facility = facilities[0];
+  assert.equal(facility.state, 'COMMISSIONED');
+  assert.equal(facility.capability_mode, 'NONFUNCTIONAL');
+  const workshop = scoped.rooms[annexId].entities.find(entity => entity.infra_type === 'workshop' && !entity.in_progress);
+  assert.ok(workshop, 'expected the preserved legacy Workshop');
+  assert.notEqual(workshop.entity_id, facility.facility_id);
+
+  const itemId = 'item.fixture.pinned-annex-arc-welder';
+  const key = 'annex-repair-provenance';
+  const source = { material: 'FERROUS_ORE', grade: 'SOUND', amount: 1, origin_room_id: foundryId };
+  const otherSource = { ...source, origin_room_id: parentId };
+  const salvage = { material: 'SALVAGE_COMPOSITE', grade: 'SOUND', amount: 1, origin_room_id: parentId };
+  assert.notEqual(source.origin_room_id, otherSource.origin_room_id);
+  assert.ok(source.origin_room_id < otherSource.origin_room_id);
+  Object.assign(facility, {
+    capability_mode: 'FUNCTIONAL', template_id: candidate.template.profile.template_id,
+    template_version: candidate.template.profile.template_version, template_digest: candidate.template.digest,
+    service_contract_id: candidate.service.definition.service_contract_id, service_contract_digest: candidate.service.digest,
+  });
+  scoped.rooms[annexId].entities.push({
+    entity_id: facility.facility_id, entity_type: 'INFRASTRUCTURE', infra_type: 'workshop',
+    label: 'Pinned Repair Workshop', condition: 100,
+  });
+  assert.equal(scoped.items?.[itemId], undefined);
+  scoped.items = { ...scoped.items, [itemId]: {
+    item_id: itemId, label: 'Arc Welder', archetype: 'arc_welder', category: 'TOOL', equip_slot: 'TOOL_SLOT',
+    quality: 'STANDARD', condition: 60, max_condition: 100, bulk: 2, equipped_bulk: 1,
+    location: { kind: 'CONTAINER', container_entity_id: actor.player_id }, owner_id: actor.player_id,
+    creator_id: builder.player_id, forged_cycle: scoped.cycle,
+  } };
+  const resident = scoped.players[actor.player_id];
+  // Controlled checkpoint inputs. Earlier procurement and legacy repair have already finished.
+  resident.material_lots = [otherSource, source, salvage];
+  resident.budgets.energy = Math.max(resident.budgets.energy, 8);
+  resident.budgets.compute = Math.max(resident.budgets.compute, 8);
+  resident.budgets.storage = effectiveStorageCapacity(scoped.items, actor.player_id)
+    - carriedItemBulk(scoped.items, actor.player_id) - resident.material_lots.length;
+  assert.ok(resident.budgets.storage >= 0);
+  scoped.fixture_repair_qualification = 'private-repair-provenance/1';
+  scoped.fixture_repair_grant = {
+    world_id: world, player_id: actor.player_id, controller_id: actor.controller_id,
+    facility_id: facility.facility_id, expires_cycle: scoped.cycle + 1,
+  };
+  const stagedHead = await stageFixtureCheckpoint(head, scoped, actor.player_id, 'private-repair-qualification');
+  const stagedCounts = await counts();
+  await evict();
+
+  const args = { operation: 'REPAIR', entity_id: itemId };
+  const repaired = await act(actor, 'COMMIT', key, args);
+  assert.deepEqual(repaired.events.map(event => event.event_type),
+    ['BUDGET_CONSUMED', 'ENTITY_UPDATE', REPAIR_MATERIAL_EVENT]);
+  const after = await readHead();
+  assert.equal(after.revision, stagedHead.revision + 1);
+  assert.equal(after.sequence, stagedHead.sequence + 3);
+  assert.equal(after.state_json.cycle, stagedHead.state_json.cycle);
+  assert.deepEqual(await counts(), {
+    events: stagedCounts.events + 3, receipts: stagedCounts.receipts + 1, commissions: stagedCounts.commissions,
+  });
+  assert.equal(after.state_json.items[itemId].condition, 95);
+  assert.equal(after.state_json.items[itemId].owner_id, actor.player_id);
+  const fundedActor = after.state_json.players[actor.player_id];
+  assert.deepEqual(fundedActor.material_lots, [otherSource, salvage]);
+  assert.equal(fundedActor.budgets.energy, resident.budgets.energy - 2);
+  assert.equal(fundedActor.budgets.compute, resident.budgets.compute - 1);
+  assert.equal(fundedActor.budgets.storage, resident.budgets.storage + 1);
+
+  const { rows } = await pool.query(
+    'SELECT e.event_id,e.event_type,e.sequence,e.cycle,e.world_id,e.player_id,e.controller_id,e.payload,'
+    + ' e.previous_digest,e.canonical_digest AS digest'
+    + ' FROM public.noema_command_settlements c JOIN public.noema_settled_events e USING (settlement_id)'
+    + ' WHERE c.world_id=$1 AND c.actor_id=$2 AND c.idempotency_key=$3 ORDER BY e.sequence',
+    [world, actor.player_id, key],
+  );
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows[2].payload.lot, source);
+  assert.equal(rows[2].payload.service_contract_digest, candidate.service.digest);
+  assert.equal(rows[2].payload.template_digest, candidate.template.digest);
+
+  // Read only the same authenticated receipt's role coordinates for the isolated legacy comparator.
+  const principal = {
+    ...repaired.provenance, controller_type: 'agent', kind: 'agent_player',
+    protocol_version: '1', authentication_context: 'fixture_retained_signed_scope',
+    scopes: ['noema.action.submit', 'noema.world.observe'],
+  };
+  const legacyState = structuredClone(stagedHead.state_json);
+  const legacy = await applyWorldCommand(legacyState, principal, {
+    world_id: world, protocol_version: '1', request_id: key, idempotency_key: key, command: 'COMMIT', arguments: args,
+  }, async () => true, { admission: 'hosted' });
+  assert.equal(legacy.ok, true, legacy.error?.code);
+  assert.equal(legacy.events.length, 2);
+  assert.notDeepEqual(legacyState.players[actor.player_id].material_lots, fundedActor.material_lots);
+  for (const [index, event] of legacy.events.entries()) {
+    const { player_id, controller_id, digest: recordedDigest, ...oldEnvelope } = rows[index];
+    const candidateEnvelope = {
+      world_id: world, cycle: stagedHead.state_json.cycle, sequence: event.sequence,
+      event_id: event.event_id, event_type: event.event_type, payload: event.payload,
+      previous_digest: index === 0 ? stagedHead.ledger_head_digest : rows[index - 1].digest,
+    };
+    assert.equal(stableJson(candidateEnvelope), stableJson(oldEnvelope));
+    assert.equal(await canonicalEventDigest(candidateEnvelope), recordedDigest);
+  }
+  await assert.rejects(replayFixtureRepair(stagedHead.state_json, stagedHead, rows.slice(0, 2)),
+    /REPAIR_PROVENANCE_MISSING_OR_OUT_OF_ORDER/);
+  const replay = await replayFixtureRepair(stagedHead.state_json, stagedHead, rows);
+  assert.deepEqual(replay, {
+    sequence: after.sequence, player_id: actor.player_id, material_lots: fundedActor.material_lots,
+    budgets: fundedActor.budgets, item: after.state_json.items[itemId],
+  });
+  const drifted = structuredClone(stagedHead.state_json);
+  drifted.players[actor.player_id].material_lots[0].origin_room_id = 'room.synthetic-drift';
+  await assert.rejects(replayFixtureRepair(drifted, stagedHead, rows), /REPAIR_PROVENANCE_PREDECESSOR_DRIFT/);
+
+  const publicFrame = await watch();
+  assert.equal(publicFrame.sequence, after.sequence);
+  const publicBytes = stableJson(publicFrame);
+  for (const privateValue of [REPAIR_MATERIAL_EVENT, rows[2].event_id,
+    rows[2].payload.repair_state_before_digest, rows[2].payload.repair_state_after_digest]) {
+    assert.ok(!publicBytes.includes(privateValue), 'private provenance entered WATCH');
+  }
+  const committedCounts = await counts();
+  await evict();
+  assert.deepEqual(await command(actor, 'COMMIT', key, args), repaired);
+  assert.deepEqual(await readHead(), after);
+  assert.deepEqual(await counts(), committedCounts);
+  console.log('SIGNED_ANNEX_PINNED_REPAIR_PROVENANCE_OK', JSON.stringify({
+    revision: after.revision, conditionBefore: 60, conditionAfter: 95, soundFerrousConsumed: 1,
+    oldLegBytesMatch: true, privateWatchExcluded: true, exactTypedReplay: true, coldReceipt: true,
+  }));
 }
 
 async function main() {
@@ -1404,6 +1578,7 @@ async function main() {
     laterActions: laterActions.length, distinctItems: true, firstReceiptReplayed: true,
   }));
 
+  await verifyPinnedRepairProvenance({ actor: beneficiary, builder: owner, act, command, evict, watch, before: laterDelivery });
 }
 
 try {
