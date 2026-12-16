@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 export async function verifyCollaboratorRecovery({
   world, genesis, projectId, annexId, outward, fundingLot, retained, unplanned, owner,
   original, standby, alternate, pool, readHead, stageFixtureCheckpoint,
-  tick, command, evict, watch, counts, inspect, post,
+  tick, command, evict, watch, counts, inspect, post, probeInstance,
 }) {
   assert.equal(alternate.player_id, original.player_id);
   assert.notEqual(alternate.controller_id, original.controller_id);
@@ -21,6 +21,8 @@ export async function verifyCollaboratorRecovery({
   const capture = async (label, head, annexVisible, originalRoom) => {
     const before = await counts();
     const frame = await watch(label);
+    assert.equal(frame.world_id, world);
+    assert.equal(frame.projection, 'public');
     assert.equal(frame.sequence, head.sequence);
     assert.equal(frame.rooms.some(room => room.room_id === annexId), annexVisible);
     if (originalRoom !== undefined) {
@@ -181,6 +183,7 @@ export async function verifyCollaboratorRecovery({
   const observed = await view(owner);
   assert.equal(observed.project.recovery.event_id, departure.event_id);
   assert.ok(observed.capabilities.includes('TASK_REASSIGN'));
+  const warmReassignInstance = await probeInstance();
   const recovery = await act(owner, 'TASK_REASSIGN');
   assert.equal(project(recovery.after).state, 'IN_PROGRESS');
   assert.equal(task(recovery.after).state, 'ASSIGNED');
@@ -190,7 +193,8 @@ export async function verifyCollaboratorRecovery({
   assert.equal(recovery.outcome.recovery.event_id, departure.event_id);
   assert.equal(recovery.outcome.recovery.progress_event_id, progress.outcome.event_id);
   assert.equal(recovery.outcome.recovery.original_assignment_event_id, assignment.outcome.event_id);
-  await watch();
+  await capture(null, recovery.after, false, null);
+  assert.equal(await probeInstance(), warmReassignInstance);
   await evict();
   await capture('standby-assigned-cold', recovery.after, false, null);
   await changePresence(original, 'ENTER_WORLD', 'former-assignee-returns');
@@ -209,16 +213,15 @@ export async function verifyCollaboratorRecovery({
   assert.deepEqual(reservation(completed.after), { ...escrow, consumed: 2, remaining: 0, escrow_lots: [] });
   await refuse(standby, packet(completed.after, 'TASK_COMPLETE', 'extra-material-consumption-refused'));
   assert.deepEqual(await readHead(), completed.after);
-  await act(owner, 'PROJECT_VALIDATE');
-  const validated = await readHead();
-  const validatedCounts = await counts();
-  const warmValidation = await watch();
-  assert.ok(warmValidation.sequence <= validated.sequence);
-  assert.ok(!warmValidation.rooms.some(room => room.room_id === annexId));
-  assert.deepEqual(await readHead(), validated);
-  assert.deepEqual(await counts(), validatedCounts);
+  await capture(null, completed.after, false);
+  const warmValidationInstance = await probeInstance();
+  const validation = await act(owner, 'PROJECT_VALIDATE');
+  const validated = validation.after;
+  await capture(null, validated, false);
+  assert.equal(await probeInstance(), warmValidationInstance);
   await evict();
   await capture('annex-validated-cold', validated, false);
+  const warmCommissionInstance = await probeInstance();
   const commissioned = await act(owner, 'PROJECT_COMMISSION');
   const finished = commissioned.after;
   assert.equal(project(finished).state, 'COMMISSIONED');
@@ -231,7 +234,14 @@ export async function verifyCollaboratorRecovery({
 
   const committedCounts = await counts();
   assert.equal(committedCounts.commissions, 1);
-  await watch();
+  await capture(null, finished, true);
+  assert.equal(await probeInstance(), warmCommissionInstance);
+  console.log('NOEMA_RECOVERY_WARM_WATCH_OK', JSON.stringify({
+    reassignmentSequence: recovery.after.sequence,
+    validationSequence: validated.sequence,
+    commissionSequence: finished.sequence,
+    warmSameInstance: true, noSignedInterveningCommand: true, readOnly: true,
+  }));
   await evict();
   for (const [actor, action] of [[owner, recovery], [standby, completed]]) {
     const repeated = await write(actor, action.packet);

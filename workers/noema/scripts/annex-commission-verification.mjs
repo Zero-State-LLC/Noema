@@ -336,11 +336,14 @@ async function bootWorker() {
   const overlay = ['actions.ts', 'index.ts', 'settle.ts', 'types.ts', 'world-actions.ts', 'world-do.ts'];
   await mkdir(join(staged, 'src'), { recursive: true });
   await Promise.all(overlay.map(file => cp(join(root, 'src', file), join(staged, 'src', file))));
+  await cp(fileURLToPath(new URL('./fixture-annex-commission.ts', import.meta.url)),
+    join(staged, 'src', 'fixture-annex-commission.ts'));
   for (const [patch, cwd] of [['fixture-fulfillment-worker-overlay.patch', tmp],
     ['fixture-annex-navigation.patch', tmp], ['fixture-annex-route.patch', staged],
     ['fixture-gate-c-repair-worker-overlay.patch', tmp],
     ['fixture-signed-harvest-provenance-worker-overlay.patch', tmp],
-    ['fixture-autonomous-maintenance-worker-overlay.patch', tmp]]) {
+    ['fixture-autonomous-maintenance-worker-overlay.patch', tmp],
+    ['fixture-annex-warm-publication-overlay.patch', tmp]]) {
     execFileSync('patch', ['-p1', '--batch', '--forward', '--fuzz=0', '-i', fileURLToPath(new URL('./' + patch, import.meta.url))],
       { cwd, stdio: 'inherit' });
   }
@@ -363,15 +366,14 @@ async function bootWorker() {
       + '    }');
   const overlays = [{ name: 'isolated-annex-overlay', setup(context) {
       context.onResolve({ filter: /^\.\/fixture-annex-commission$/ }, () =>
-        ({ path: fileURLToPath(new URL('./fixture-annex-commission.ts', import.meta.url)) }));
+        ({ path: join(staged, 'src', 'fixture-annex-commission.ts') }));
       context.onResolve({ filter: /^\.\/fixture-(?:fulfillment-head|pinned-repair|repair-provenance|repair-replay|harvest-provenance)$/ }, ({ path }) =>
         ({ path: join(staged, 'src', basename(path) + '.ts') }));
       context.onResolve({ filter: /^\.\/topology-functional-facility-candidate-1\.json$/ }, () =>
         ({ path: join(staged, 'src', 'topology-functional-facility-candidate-1.json') }));
       context.onLoad({ filter: /(?:actions|world-do|world-actions|types|settle|index|fixture-annex-commission|fixture-fulfillment-head|fixture-pinned-repair|fixture-repair-provenance|fixture-repair-replay|fixture-harvest-provenance)\.ts$/ }, async ({ path }) => {
         const file = basename(path);
-        if (file === 'fixture-annex-commission.ts'
-            || (dirname(path) === join(staged, 'src') && file.startsWith('fixture-'))) {
+        if (dirname(path) === join(staged, 'src') && file.startsWith('fixture-')) {
           return { contents: await readFile(path, 'utf8'), loader: 'ts', resolveDir: join(root, 'src') };
         }
         if (dirname(path) !== join(root, 'src') || !overlay.includes(file)) return undefined;
@@ -1042,6 +1044,18 @@ async function main() {
     + ' VALUES ($1,$2,$3,$4,$5)', [world, owner.player_id, owner.controller_id, visitor.player_id, visitor.controller_id]);
   await evict();
   if (recoveryOnly) {
+    const namespace = await runtime.getDurableObjectNamespace('WORLD_DO', 'annex-fixture');
+    const worldObject = namespace.get(namespace.idFromName(world));
+    const probeInstance = async () => {
+      const reply = await worldObject.fetch('https://do/isolated-instance/probe', {
+        method: 'POST', headers: { 'x-noema-world-id': world },
+      });
+      assert.equal(reply.status, 200);
+      const identity = await reply.json();
+      assert.equal(identity.world_id, world);
+      assert.match(identity.instance_id, /^[a-f0-9-]{36}$/);
+      return identity.instance_id;
+    };
     const { mintControllerToken } = await import(pathToFileURL(repairReplayBundle).href);
     const alternate = await mintControllerToken({ NOEMA_ENV: 'local', TOKEN_SIGNING_SECRET: fixtureSigning }, {
       handle: 'annex-visitor', controllerType: 'agent', playerId: visitor.player_id, controllerId: 'ctrl.agent.annex-alternate',
@@ -1055,7 +1069,7 @@ async function main() {
     await verifyCollaboratorRecovery({
       world, genesis, projectId, annexId, outward, fundingLot, retained, unplanned, owner,
       original: visitor, standby: beneficiary, alternate, pool, readHead, stageFixtureCheckpoint,
-      tick, command, evict, watch, counts, inspect, post,
+      tick, command, evict, watch, counts, inspect, post, probeInstance,
     });
     for (const frame of watchFrames.values()) {
       assert.ok(!Buffer.from(frame.body_base64, 'base64').includes(alternate.access_token),
