@@ -423,6 +423,7 @@ async function main() {
   await awaitSignal('ordinary mode checkpoint', async () => (await head()).revision === closedExpiry.revision + 1);
   const beforeAlarmBatch = await head();
   assert.equal(beforeAlarmBatch.state_json.player_tempo.mode, 'OBSERVED_LIVE');
+  await delay(Math.max(0, beforeAlarmBatch.state_json.player_tempo.presentation_not_before_ms - Date.now()) + 20);
   const alarmPurchase = await queuedQuote(buyer, two, 'tempo-alarm-fill');
   const pending = await queue(buyer, alarmPurchase);
   assert.equal(pending.settled, false, JSON.stringify(pending.error));
@@ -443,6 +444,7 @@ async function main() {
   assert.equal(fingerprint(await head()), fingerprint(alarmHead));
   assert.equal(batchCommitAttempts, 1);
 
+  await delay(Math.max(0, alarmHead.state_json.player_tempo.presentation_not_before_ms - Date.now()) + 20);
   const stale = await queuedQuote(buyer, three, 'tempo-race');
   assert.equal((await queue(buyer, stale)).settled, false);
   const beforeBatchRace = await head();
