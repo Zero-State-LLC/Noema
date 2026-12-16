@@ -25,7 +25,7 @@ const SCOPED_RECEIPT_ROUTE = "/__verify/scoped-receipt";
 const SCOPED_RECEIPT_ADAPTER_ORIGIN = "https://noema-institution-writer.invalid";
 const SCOPED_RECEIPT_WORLD_RE = /^test\.hosted-canonical\.receipt-[0-9a-f]{10}$/;
 const SCOPED_RECEIPT_BODY_LIMIT = 16 * 1024;
-const SCOPED_RECEIPT_NO_STORE = "private, no-store, max-age=0";
+const SCOPED_RECEIPT_NO_STORE = "private, no-store";
 
 function scopedReceiptResponse(response: Response): Response {
   const headers = new Headers(response.headers);
@@ -70,7 +70,7 @@ function scopedReceiptValidEnvelope(value: unknown, worldId: string): value is S
       && Object.keys(args).length === 3;
   }
   return args.operation === "CONTRACT_FULFILL" && typeof args.contract_id === "string"
-    && /^contract\.trial\.order\.[1-3]$/.test(args.contract_id) && Object.keys(args).length === 2;
+    && /^contract\.[0-9a-f]{8}$/.test(args.contract_id) && Object.keys(args).length === 2;
 }
 
 function scopedReceiptValidReply(value: unknown, actorId: string, controllerId: string, requestId: string, genesisId: string): boolean {
@@ -139,7 +139,9 @@ export async function scopedReceiptGateway(
     return scopedReceiptJson({ error: "INVALID_REQUEST" }, 400);
   }
   const input = body as Record<string, unknown>;
-  if (input.world_id !== fixtureWorld || typeof input.genesis_id !== "string"
+  if (typeof input.world_id !== "string") return scopedReceiptJson({ error: "INVALID_REQUEST" }, 400);
+  if (input.world_id !== fixtureWorld) return scopedReceiptJson({ error: "WORLD_FORBIDDEN" }, 403);
+  if (typeof input.genesis_id !== "string"
       || !/^fixture\.genesis\.[a-z0-9][a-z0-9.-]{0,100}$/.test(input.genesis_id)
       || !scopedReceiptValidEnvelope(input.envelope, fixtureWorld)) {
     return scopedReceiptJson({ error: "INVALID_REQUEST" }, 400);
@@ -157,7 +159,9 @@ export async function scopedReceiptGateway(
     if (scopeDenied) return scopedReceiptResponse(scopeDenied);
     const worldDenied = scopedReceiptEnforceWorld(agent, fixtureWorld, String(input.world_id));
     if (worldDenied) return scopedReceiptResponse(worldDenied);
-    if (agent.world_id !== fixtureWorld) return scopedReceiptJson({ error: "WORLD_FORBIDDEN" }, 403);
+    if (agent.world_id !== fixtureWorld || agent.provenance !== "internal_test_world") {
+      return scopedReceiptJson({ error: "WORLD_FORBIDDEN" }, 403);
+    }
   } catch {
     return scopedReceiptJson({ error: "NOT_AUTHORIZED" }, 401);
   }
@@ -166,7 +170,7 @@ export async function scopedReceiptGateway(
   try {
     binding = await scopedReceiptBinding(fixtureWorld, agent.player_id, input.envelope);
   } catch {
-    return scopedReceiptJson({ error: "UNRESOLVED" }, 200);
+    return scopedReceiptJson({ status: "UNRESOLVED" }, 200);
   }
   const rpcBody = {
     p_world_id: fixtureWorld,
