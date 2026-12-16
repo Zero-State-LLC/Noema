@@ -67,6 +67,7 @@ async function campaign(buildFacility: boolean) {
       projection: string;
       sequence: number;
       recent_events: WatchEvent[];
+      rooms?: unknown[];
     };
   };
   const stock = async () => {
@@ -158,6 +159,16 @@ async function campaign(buildFacility: boolean) {
   expect(await stock()).toBe(0);
   const beforeWait = await state();
   const beforeProjection = await watch();
+  h.restart();
+  const resumed = await watch();
+  expect(resumed.sequence).toBe(beforeProjection.sequence);
+  expect(resumed.recent_events).toEqual(beforeProjection.recent_events);
+  expect(resumed.rooms).toEqual(beforeProjection.rooms);
+  expect(await stock()).toBe(0);
+  if (buildFacility) {
+    const pending = (await state()).rooms["room.b"].entities.find(entity => entity.entity_id === facilityId);
+    expect(pending).toMatchObject({ in_progress: true, owner_id: buyerId });
+  }
   await ok(buyer, "WAIT");
   expect((await state()).cycle).toBe(beforeWait.cycle);
   const tick = await ok(seller, "WAIT");
