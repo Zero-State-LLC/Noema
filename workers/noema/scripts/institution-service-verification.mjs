@@ -292,13 +292,47 @@ async function main() {
   const org = formation.events.find(e => e.event_type === 'ORG_CREATE').payload.org_id;
   const organization = async () => (await head()).state_json.organizations[org];
   assert.equal((await organization()).treasury.storage, 0);
-  await settled(founder, 'ORG_MEMBER_ADD', 'admit', { org_id: org, agent_id: operator.player_id, role: 'member' });
   const designation = await settled(founder, 'ORG_OFFICE_CREATE', 'office', {
     org_id: org, display_name: 'Quartermaster', authority_profile: 'OPERATE_RESOURCE_ACCOUNT',
   });
   const office = designation.events.find(e => e.event_type === 'ENTITY_CREATE').payload.entity_id;
+  const join = { org_id: org };
+  const canJoin = observation => observation.affordances.some(row =>
+    row.operation === 'ORG_JOIN' && row.org_id === org && row.available === true);
+  assert.equal(canJoin(await observe(operator, 'observe-charter-unpublished')), false);
+  assert.equal((await commit(operator, 'ORG_JOIN', 'join-before-charter', join)).error?.code, 'FORBIDDEN');
+  const publication = {
+    org_id: org,
+    governance_rule: {
+      decision: { offices: [office], quorum: 1 },
+      appointment: { mechanism: 'DESIGNATED' },
+      jurisdiction: { rooms: [entry] },
+      enforcement: { operation: 'ORG_JOIN' },
+      failure: { on_vacancy: 'REFUSE', on_deadlock: 'REFUSE' },
+      evidence: { record: 'PUBLIC_NOTICE' },
+      admission_mode: 'OPEN_CHARTER',
+    },
+  };
+  assert.equal((await commit(first, 'ORG_OFFICE_ACT', 'outsider-publish', publication)).error?.code, 'FORBIDDEN');
+  const charter = await settled(founder, 'ORG_OFFICE_ACT', 'publish-charter', publication);
+  assert.equal((await organization()).governance_rule.admission_mode, 'OPEN_CHARTER');
+  assert.deepEqual((await organization()).members, [{ agent_id: founder.player_id, role: 'founder' }]);
+  const offer = await observe(operator, 'observe-join-offer');
+  assert.equal(canJoin(offer), true);
+  const joined = await settled(operator, 'ORG_JOIN', 'voluntary-join', join);
+  const joining = joined.events.find(event => event.event_type === 'ORG_MEMBER_ADD');
+  assert.equal(joining.payload.agent_id, operator.player_id);
+  assert.equal(joining.payload.authorized_by, founder.player_id);
   const assigned = { org_id: org, office_id: office, agent_id: operator.player_id };
   const grant = await settled(founder, 'ORG_OFFICE_ASSIGN', 'grant', assigned);
+  await settled(founder, 'ORG_OFFICE_ACT', 'close-charter', {
+    ...publication, governance_rule: { ...publication.governance_rule, admission_mode: 'INVITE_ONLY' },
+  });
+  for (const actor of [first, second]) {
+    assert.equal(canJoin(await observe(actor, 'observe-charter-closed.' + actor.player_id)), false);
+  }
+  assert.equal((await commit(first, 'ORG_JOIN', 'join-after-closure', join)).error?.code, 'FORBIDDEN');
+  assert.equal((await organization()).governance_rule.admission_mode, 'INVITE_ONLY');
   await evict();
   assert.deepEqual((await organization()).members, [
     { agent_id: founder.player_id, role: 'founder' }, { agent_id: operator.player_id, role: 'member' },
@@ -363,6 +397,9 @@ async function main() {
   await evict();
   assert.deepEqual(await commit(first, 'RECHARGE', 'first-service', args), firstService);
   assert.deepEqual(await commit(founder, 'ORG_OFFICE_ASSIGN', 'grant', assigned), grant);
+  assert.deepEqual(await commit(founder, 'ORG_OFFICE_ACT', 'publish-charter', publication), charter);
+  assert.deepEqual(await commit(operator, 'ORG_JOIN', 'voluntary-join', join), joined);
+  assert.equal((await organization()).governance_rule.admission_mode, 'INVITE_ONLY');
   assert.deepEqual(await head(), latest);
   assert.deepEqual(await counts(), totals);
 
@@ -377,6 +414,11 @@ async function main() {
   assert.equal(provenPublicGenerator?.condition_band, 'ok');
   assert.equal(provenPublicGenerator?.in_progress, undefined);
   for (const capture of watchCaptures) console.log('NOEMA_INSTITUTION_WATCH_FRAME', JSON.stringify(capture));
+  console.log('INSTITUTION_CHARTER_HOSTED_OK', JSON.stringify({
+    signedSelfJoin: true, openCharterRequired: true, publicationAuthorityChecked: true,
+    closedToLaterJoiners: true, priorPublicationReplayDidNotReopen: true,
+    retainedOfficeHolder: true, rechargedNonmembers: 2,
+  }));
   const serverVersion = (await pool.query('SHOW server_version')).rows[0].server_version;
   console.log('INSTITUTION_SERVICE_HOSTED_OK', JSON.stringify({ postgres: serverVersion, actors: 4, events: totals.events,
     receipts: totals.receipts, serviceEnergy: [4,4], generatorCondition: [100,98,96], treasuryBuildUnits: 5,
