@@ -398,21 +398,34 @@ async function main() {
   const orinDb = join(tmp, 'orin-refused.sqlite');
   const orinReceipt = operation => new Promise((resolve, reject) => {
     // Keep the Node event loop serving the Writer adapter during Python HTTP.
-    const process = spawn('python3', [fileURLToPath(new URL('./orin-refusal/tempo-orin-refusal.py', import.meta.url)), operation],
+    const child = spawn('python3', [fileURLToPath(new URL('./orin-refusal/tempo-orin-refusal.py', import.meta.url)), operation],
       { stdio: ['pipe', 'pipe', 'pipe'] });
     const output = [];
-    process.stdout.on('data', part => output.push(part));
-    process.stderr.resume();
-    const timer = setTimeout(() => process.kill(), 12_000);
-    process.on('error', error => { clearTimeout(timer); reject(error); });
-    process.on('close', code => {
+    let outputBytes = 0;
+    child.stdout.on('data', part => {
+      outputBytes += part.length;
+      if (outputBytes > 4096) {
+        child.kill();
+        reject(new Error('Python terminal receipt exceeded its output limit'));
+        return;
+      }
+      output.push(part);
+    });
+    child.stderr.resume();
+    const timer = setTimeout(() => child.kill(), 12_000);
+    child.on('error', error => { clearTimeout(timer); reject(error); });
+    child.on('close', code => {
       clearTimeout(timer);
       if (code !== 0) return reject(new Error(`Python terminal receipt step ${operation} exited ${code}`));
-      try { resolve(JSON.parse(Buffer.concat(output).toString())); }
+      const raw = Buffer.concat(output).toString();
+      if ([seal, ...tokens, ...guardedTokens].some(secret => secret && raw.includes(secret))) {
+        return reject(new Error('Python terminal receipt output contains private transport material'));
+      }
+      try { resolve(JSON.parse(raw)); }
       catch { reject(new Error('Python terminal receipt returned invalid JSON')); }
     });
-    process.stdin.on('error', error => { clearTimeout(timer); reject(error); });
-    process.stdin.end(JSON.stringify({
+    child.stdin.on('error', error => { clearTimeout(timer); reject(error); });
+    child.stdin.end(JSON.stringify({
       db: orinDb, url: url.toString(), access_token: tokens[2], seal,
       original: readyTwo, sequence: batchBefore.sequence,
     }) + '\n');
@@ -436,13 +449,13 @@ async function main() {
   const terminal = { state: 'refused', reason: 'NOT_FOUND', revision: batchAfter.revision, sequence: batchAfter.sequence };
   assert.deepEqual(await orinReceipt('recover'), terminal);
   assert.deepEqual(await orinReceipt('cold'), { ...terminal, purchase_key: readyTwo.idempotency_key });
-  console.log('ORIN_HOSTED_TERMINAL_REFUSAL_OK', JSON.stringify({
-    revision: terminal.revision, sequence: terminal.sequence,
-  }));
   assert.equal((await pool.query(
     'SELECT 1 FROM public.noema_command_settlements WHERE world_id=$1 AND idempotency_key=$2', [world, 'tempo-refused'],
   )).rowCount, 0);
   assert.equal(fingerprint(await head()), fingerprint(batchAfter));
+  console.log('ORIN_HOSTED_TERMINAL_REFUSAL_OK', JSON.stringify({
+    revision: terminal.revision, sequence: terminal.sequence,
+  }));
 
   const expiring = await queuedQuote(buyer, two, 'tempo-expiring');
   assert.equal((await queue(buyer, expiring)).settled, false);
