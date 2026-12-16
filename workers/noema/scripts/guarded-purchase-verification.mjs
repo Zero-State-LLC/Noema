@@ -33,9 +33,10 @@ const guardedRpc = 'fixture_commit_guarded_purchase';
 const batchRpc = 'fixture_commit_tempo_batch';
 const lookupRpc = 'fixture_lookup_tempo_slot';
 const ackRpc = 'fixture_lookup_tempo_batch_ack';
+const recoveryRpc = 'fixture_lookup_tempo_batch_recovery';
 const jsonParams = new Set(['p_events', 'p_state_json', 'p_outcome', 'p_delta_patch', 'p_peer_receipts', 'p_primary', 'p_peers', 'p_refusals']);
 const rpcNames = new Set(['noema_commit_canonical_settlement', 'noema_commit_command_settlement',
-  'noema_get_command_settlement', guardedRpc, batchRpc, lookupRpc, ackRpc]);
+  'noema_get_command_settlement', guardedRpc, batchRpc, lookupRpc, ackRpc, recoveryRpc]);
 const guardedKeys = new Set(['p_settlement_id', 'p_world_id', 'p_expected_revision', 'p_expected_sequence',
   'p_writer_generation', 'p_genesis_id', 'p_state_json', 'p_canonical_state_json', 'p_state_digest', 'p_events',
   'p_actor_id', 'p_idempotency_key', 'p_intent_digest', 'p_outcome']);
@@ -51,6 +52,10 @@ let lostLookup = false;
 let droppedBatchFingerprint;
 let batchCommitAttempts = 0;
 let batchAckProbes = 0;
+let outageBatchAttempts = 0;
+let outageRecoveryReads = 0;
+let outagePayloadHash;
+let allowRecovery = false;
 
 function reply(value, status = 200) {
   return new AdapterResponse(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
@@ -105,6 +110,14 @@ async function route(request) {
   const raw = await request.text();
   const body = JSON.parse(raw);
   const alarmBatch = body.p_primary?.idempotency_key === 'tempo-alarm-fill';
+  const outageBatch = body.p_primary?.idempotency_key === 'tempo-proof-outage';
+  if (outageBatch && rpc === batchRpc) outageBatchAttempts += 1;
+  if (outageBatch && rpc === ackRpc) return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
+  if (outageBatch && rpc === recoveryRpc) {
+    outageRecoveryReads += 1;
+    assert.equal(fingerprint(raw), outagePayloadHash, 'recovery changed original batch input');
+    if (!allowRecovery) return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
+  }
   if (alarmBatch && rpc === batchRpc) batchCommitAttempts += 1;
   if (alarmBatch && rpc === ackRpc) {
     batchAckProbes += 1;
@@ -131,7 +144,8 @@ async function route(request) {
   const target = guarded ? 'fixture_purchase.commit_guarded'
     : rpc === batchRpc ? 'fixture_tempo.commit_tempo_batch'
       : rpc === lookupRpc ? 'fixture_tempo.lookup_tempo_slot'
-        : rpc === ackRpc ? 'fixture_tempo.lookup_tempo_batch_ack' : 'public.' + rpc;
+        : rpc === ackRpc ? 'fixture_tempo.lookup_tempo_batch_ack'
+          : rpc === recoveryRpc ? 'fixture_tempo.lookup_tempo_batch_recovery' : 'public.' + rpc;
   const sql = `SELECT ${target}(${named}) AS reply`;
   let result;
   try {
@@ -144,6 +158,11 @@ async function route(request) {
     return reply({ code: error.code, message: error.message }, 409);
   }
   const outcome = result.rows[0].reply;
+  if (outageBatch && rpc === batchRpc && outcome.ok && !outcome.idempotent) {
+    assert.equal(outageBatchAttempts, 1);
+    outagePayloadHash = fingerprint(raw);
+    return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
+  }
   if (alarmBatch && rpc === batchRpc && outcome.ok && !outcome.idempotent) {
     assert.equal(batchCommitAttempts, 1);
     droppedBatchFingerprint = fingerprint(raw);
@@ -192,7 +211,7 @@ async function main() {
         const source = await readFile(path, 'utf8');
         const stock = 'stock_amount: 2,';
         assert.equal(source.split(stock).length, 2);
-        return { contents: source.replace(stock, 'stock_amount: 9,'), loader: 'ts', resolveDir: dirname(path) };
+        return { contents: source.replace(stock, 'stock_amount: 10,'), loader: 'ts', resolveDir: dirname(path) };
       });
     } }],
   });
@@ -318,8 +337,8 @@ async function main() {
   }));
   // Prepare two distinct fills before pinning. The ordinary signed MOVE
   // below checkpoints the pin through normal settlement.
-  await accept(seller, 'HARVEST', 'tempo-stock-source', { entity_id: 'entity.acceptance-source', amount: 3 });
-  await accept(seller, 'TRADE', 'tempo-stock', { phase: 'stock', stall_id: stall, asset: { ...asset, amount: 3 } });
+  await accept(seller, 'HARVEST', 'tempo-stock-source', { entity_id: 'entity.acceptance-source', amount: 4 });
+  await accept(seller, 'TRADE', 'tempo-stock', { phase: 'stock', stall_id: stall, asset: { ...asset, amount: 4 } });
   const tempoListing = async key => (await accept(seller, 'TRADE', key, {
     phase: 'list', stall_id: stall, offer_asset: asset, ask_asset: price, max_fills: 1,
   })).observation.shop_listings;
@@ -329,6 +348,9 @@ async function main() {
   const three = (await tempoListing('tempo-list-three')).find(listing =>
     listing.listing_id !== one.listing_id && listing.listing_id !== two.listing_id);
   assert.ok(three);
+  const four = (await tempoListing('tempo-list-four')).find(listing =>
+    ![one, two, three].some(previous => listing.listing_id === previous.listing_id));
+  assert.ok(four);
   const namespace = await runtime.getDurableObjectNamespace('WORLD_DO', 'guarded-purchase');
   const operator = async (args) => {
     const response = await namespace.get(namespace.idFromName(world)).fetch('https://do/admin-tempo', {
@@ -445,7 +467,68 @@ async function main() {
   assert.equal(batchCommitAttempts, 1);
 
   await delay(Math.max(0, alarmHead.state_json.player_tempo.presentation_not_before_ms - Date.now()) + 20);
-  const stale = await queuedQuote(buyer, three, 'tempo-race');
+  const outagePurchase = await queuedQuote(buyer, three, 'tempo-proof-outage');
+  assert.equal((await queue(buyer, outagePurchase)).settled, false);
+  await awaitSignal('lost batch ACK and first unavailable recovery probe', () => outageRecoveryReads >= 1);
+  const outageHead = await head();
+  assert.equal(outageHead.revision, alarmHead.revision + 1);
+  assert.equal(outageBatchAttempts, 1);
+  const recoveryState = async () => (await namespace.get(namespace.idFromName(world))
+    .fetch('https://do/__fixture/recovery-state')).json();
+  assert.equal((await recoveryState()).pending, true);
+  const priorReads = outageRecoveryReads;
+  await evictGuardedWorld();
+  await awaitSignal('recovered journal after eviction while proof is unavailable', () => outageRecoveryReads > priorReads);
+  assert.equal((await recoveryState()).pending, true);
+  assert.equal(fingerprint(await head()), fingerprint(outageHead));
+
+  // Commit a harmless world-name edit as a separate Writer transaction while
+  // the Durable Object is held. Its event is linked to the purchased batch.
+  const parent = (await pool.query(
+    'SELECT writer_generation, state_digest, ledger_head_digest FROM public.noema_world_heads WHERE world_id=$1', [world],
+  )).rows[0];
+  const newWorldName = 'Fixture head after proof outage';
+  const advancedState = { ...outageHead.state_json, sequence: outageHead.sequence + 1, world_name: newWorldName };
+  const canonicalJson = value => {
+    if (value === null || typeof value !== 'object') return JSON.stringify(value);
+    if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';
+    return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonicalJson(value[key])).join(',') + '}';
+  };
+  const digest = value => 'sha256:' + createHash('sha256').update(canonicalJson(value)).digest('hex');
+  const externalEvent = {
+    world_id: world, cycle: advancedState.cycle, sequence: advancedState.sequence,
+    event_id: world + '.newer-fixture-head', event_type: 'FIXTURE_WORLD_NAME', payload: { world_name: newWorldName },
+    previous_digest: parent.ledger_head_digest,
+  };
+  const advancedDigest = digest(advancedState);
+  const advancedLedger = digest(externalEvent);
+  const newer = await rpcPool.query(
+    'SELECT public.noema_commit_canonical_settlement($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) AS reply', [
+      world + '.newer-fixture-head', world, outageHead.revision, parent.writer_generation, genesis, 'ACTIVE', 'HEALTHY',
+      JSON.stringify(advancedState), null, advancedDigest,
+      JSON.stringify([{ ...externalEvent, player_id: 'system.fixture', digest: advancedLedger }]), false,
+    ],
+  );
+  assert.equal(newer.rows[0].reply.ok, true);
+  allowRecovery = true;
+  // Inspect DO storage directly. No command can repair or advance it first.
+  await awaitSignal('read-only adoption of a proven newer head', async () => {
+    const recovered = await recoveryState();
+    return !recovered.pending && recovered.revision === outageHead.revision + 1;
+  });
+  const recovered = await recoveryState();
+  assert.equal(recovered.ledger_head_digest, advancedLedger);
+  assert.equal(recovered.state_digest, advancedDigest);
+  assert.equal(recovered.world_name, newWorldName);
+  assert.equal(recovered.sequence, advancedState.sequence);
+  assert.equal(outageBatchAttempts, 1);
+  assert.equal((await slot(buyer, outagePurchase)).status, 'found');
+  console.log('DURABLE_TEMPO_PROOF_RECOVERY_OK', JSON.stringify({
+    purchaseRevision: outageHead.revision, adoptedRevision: recovered.revision,
+    purchaseAttempts: outageBatchAttempts, recoveryReads: outageRecoveryReads,
+  }));
+
+  const stale = await queuedQuote(buyer, four, 'tempo-race');
   assert.equal((await queue(buyer, stale)).settled, false);
   const beforeBatchRace = await head();
   actualBlock = false;

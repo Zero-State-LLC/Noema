@@ -222,3 +222,53 @@ REVOKE ALL ON FUNCTION fixture_tempo.lookup_tempo_batch_ack(text,text,text,bigin
   FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION fixture_tempo.lookup_tempo_batch_ack(text,text,text,bigint,integer,text,jsonb,text,jsonb,jsonb,jsonb,jsonb)
   TO service_role;
+
+-- Read-only proof of the installed batch and the exact currently readable head.
+CREATE FUNCTION fixture_tempo.lookup_tempo_batch_recovery(
+  p_settlement_id text, p_world_id text, p_genesis_id text, p_expected_revision bigint,
+  p_expected_sequence integer, p_writer_generation text, p_state_json jsonb, p_state_digest text,
+  p_events jsonb, p_primary jsonb, p_peers jsonb, p_refusals jsonb
+) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+  SELECT COALESCE((
+    SELECT jsonb_build_object('revision', h.revision, 'sequence', h.sequence,
+        'state_digest', h.state_digest, 'ledger_head_digest', h.ledger_head_digest)
+    FROM fixture_tempo.batches AS b
+    JOIN public.noema_canonical_settlements AS s USING (settlement_id)
+    JOIN public.noema_world_heads AS h ON h.world_id = b.world_id
+    WHERE b.settlement_id = p_settlement_id AND b.world_id = p_world_id AND b.genesis_id = p_genesis_id
+      AND b.fingerprint = fixture_tempo.batch_fingerprint(
+        p_world_id,p_genesis_id,p_expected_revision,p_expected_sequence,p_writer_generation,
+        p_state_json,p_state_digest,p_events,p_primary,p_peers,p_refusals
+      )
+      AND h.genesis_id = b.genesis_id AND h.writer_generation = p_writer_generation
+      AND h.revision >= s.revision AND h.sequence >= s.sequence
+      AND (
+        (h.revision = s.revision AND h.sequence = s.sequence
+          AND h.state_digest = s.state_digest AND h.ledger_head_digest = s.ledger_head_digest)
+        OR
+        (h.revision > s.revision AND h.sequence > s.sequence AND EXISTS (
+          SELECT 1 FROM (
+            SELECT count(*) AS entries,
+              bool_and(sequence = s.sequence + ordinal AND canonical_digest IS NOT NULL
+                AND previous_digest IS NOT DISTINCT FROM anchor) AS connected,
+              max(canonical_digest) FILTER (WHERE sequence = h.sequence) AS final_digest
+            FROM (
+              SELECT sequence, canonical_digest, previous_digest,
+                row_number() OVER (ORDER BY sequence) AS ordinal,
+                lag(canonical_digest, 1, s.ledger_head_digest) OVER (ORDER BY sequence) AS anchor
+              FROM public.noema_settled_events
+              WHERE world_id = b.world_id AND sequence > s.sequence AND sequence <= h.sequence
+            ) AS chain
+          ) AS validation
+          WHERE entries = h.sequence - s.sequence AND connected AND final_digest = h.ledger_head_digest
+        ))
+      )
+  ), 'null'::jsonb)
+$$;
+REVOKE ALL ON FUNCTION fixture_tempo.lookup_tempo_batch_recovery(text,text,text,bigint,integer,text,jsonb,text,jsonb,jsonb,jsonb,jsonb)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION fixture_tempo.lookup_tempo_batch_recovery(text,text,text,bigint,integer,text,jsonb,text,jsonb,jsonb,jsonb,jsonb)
+  TO service_role;

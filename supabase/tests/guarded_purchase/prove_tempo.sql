@@ -139,3 +139,39 @@ END;
 $$;
 DROP TRIGGER fixture_abort_refusal ON fixture_tempo.refusals;
 SELECT 'TEMPO_BATCH_MATRIX_OK' AS result;
+DO $$
+DECLARE
+  world constant text := 'test.hosted-canonical.fixture-genesis-proof-descendant';
+  v_head public.noema_world_heads%ROWTYPE;
+  recovered jsonb;
+BEGIN
+  PERFORM pg_temp.seed_purchase_world(world);
+  PERFORM pg_temp.tempo_batch(world, 'mixed');
+  recovered := pg_temp.tempo_batch(world,'mixed','fixture.genesis.a',1,0,'fixture.writer','NOT_FOUND','batch','request.refused',false,true);
+  IF recovered->>'revision' IS DISTINCT FROM '2' OR recovered->>'sequence' IS DISTINCT FROM '4' THEN
+    RAISE EXCEPTION 'Exact recovery head mismatch';
+  END IF;
+  SELECT * INTO STRICT v_head FROM public.noema_world_heads WHERE world_id=world;
+  PERFORM public.noema_commit_canonical_settlement(
+    world || '.later',world,2,'fixture.writer','fixture.genesis.a','ACTIVE','HEALTHY',
+    jsonb_set(jsonb_set(v_head.state_json,'{sequence}','5'::jsonb),'{cycle}','2'::jsonb),NULL,
+    'sha256:' || repeat('9',64),
+    jsonb_build_array(jsonb_build_object('event_id',world || '.later.event','event_type','FIXTURE_TEMPO_BATCH_ADVANCED',
+      'sequence',5,'cycle',2,'player_id','system.fixture','previous_digest',v_head.ledger_head_digest,
+      'digest','sha256:' || repeat('8',64))),false
+  );
+  recovered := pg_temp.tempo_batch(world,'mixed','fixture.genesis.a',1,0,'fixture.writer','NOT_FOUND','batch','request.refused',false,true);
+  IF recovered IS DISTINCT FROM jsonb_build_object('revision',3,'sequence',5,'state_digest','sha256:' || repeat('9',64),
+    'ledger_head_digest','sha256:' || repeat('8',64)) THEN
+    RAISE EXCEPTION 'Linked descendant was not proven: %', recovered;
+  END IF;
+  UPDATE public.noema_settled_events SET previous_digest='sha256:' || repeat('7',64) WHERE world_id=world AND sequence=5;
+  IF pg_temp.tempo_batch(world,'mixed','fixture.genesis.a',1,0,'fixture.writer','NOT_FOUND','batch','request.refused',false,true)
+    IS DISTINCT FROM 'null'::jsonb THEN RAISE EXCEPTION 'Broken ancestry leaked a proof'; END IF;
+  UPDATE public.noema_settled_events SET previous_digest=v_head.ledger_head_digest WHERE world_id=world AND sequence=5;
+  UPDATE public.noema_world_heads SET genesis_id='fixture.genesis.b' WHERE world_id=world;
+  IF pg_temp.tempo_batch(world,'mixed','fixture.genesis.a',1,0,'fixture.writer','NOT_FOUND','batch','request.refused',false,true)
+    IS DISTINCT FROM 'null'::jsonb THEN RAISE EXCEPTION 'Foreign genesis leaked an adoption proof'; END IF;
+END;
+$$;
+SELECT 'TEMPO_BATCH_DESCENDANT_PROOF_OK' AS result;
