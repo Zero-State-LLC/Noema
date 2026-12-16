@@ -296,11 +296,11 @@ async function main() {
     org_id: org, display_name: 'Quartermaster', authority_profile: 'OPERATE_RESOURCE_ACCOUNT',
   });
   const office = designation.events.find(e => e.event_type === 'ENTITY_CREATE').payload.entity_id;
-  const join = { org_id: org };
+  const joinArgs = { org_id: org };
   const canJoin = observation => observation.affordances.some(row =>
     row.operation === 'ORG_JOIN' && row.org_id === org && row.available === true);
   assert.equal(canJoin(await observe(operator, 'observe-charter-unpublished')), false);
-  assert.equal((await commit(operator, 'ORG_JOIN', 'join-before-charter', join)).error?.code, 'FORBIDDEN');
+  assert.equal((await commit(operator, 'ORG_JOIN', 'join-before-charter', joinArgs)).error?.code, 'FORBIDDEN');
   const publication = {
     org_id: org,
     governance_rule: {
@@ -319,7 +319,7 @@ async function main() {
   assert.deepEqual((await organization()).members, [{ agent_id: founder.player_id, role: 'founder' }]);
   const offer = await observe(operator, 'observe-join-offer');
   assert.equal(canJoin(offer), true);
-  const joined = await settled(operator, 'ORG_JOIN', 'voluntary-join', join);
+  const joined = await settled(operator, 'ORG_JOIN', 'voluntary-join', joinArgs);
   const joining = joined.events.find(event => event.event_type === 'ORG_MEMBER_ADD');
   assert.equal(joining.payload.agent_id, operator.player_id);
   assert.equal(joining.payload.authorized_by, founder.player_id);
@@ -331,7 +331,7 @@ async function main() {
   for (const actor of [first, second]) {
     assert.equal(canJoin(await observe(actor, 'observe-charter-closed.' + actor.player_id)), false);
   }
-  assert.equal((await commit(first, 'ORG_JOIN', 'join-after-closure', join)).error?.code, 'FORBIDDEN');
+  assert.equal((await commit(first, 'ORG_JOIN', 'join-after-closure', joinArgs)).error?.code, 'FORBIDDEN');
   assert.equal((await organization()).governance_rule.admission_mode, 'INVITE_ONLY');
   await evict();
   assert.deepEqual((await organization()).members, [
@@ -398,7 +398,7 @@ async function main() {
   assert.deepEqual(await commit(first, 'RECHARGE', 'first-service', args), firstService);
   assert.deepEqual(await commit(founder, 'ORG_OFFICE_ASSIGN', 'grant', assigned), grant);
   assert.deepEqual(await commit(founder, 'ORG_OFFICE_ACT', 'publish-charter', publication), charter);
-  assert.deepEqual(await commit(operator, 'ORG_JOIN', 'voluntary-join', join), joined);
+  assert.deepEqual(await commit(operator, 'ORG_JOIN', 'voluntary-join', joinArgs), joined);
   assert.equal((await organization()).governance_rule.admission_mode, 'INVITE_ONLY');
   assert.deepEqual(await head(), latest);
   assert.deepEqual(await counts(), totals);
