@@ -100,7 +100,7 @@ export async function fixtureAnnexCommission(request: Request, env: FixtureEnv):
     }
     try {
       const writer = await fetch(new URL("/rest/v1/rpc/fixture_commit_annex_commission", url).href, {
-        method: "POST", redirect: "error",
+        method: "POST",
         headers: {
           apikey: serviceKey, Authorization: `Bearer ${serviceKey}`,
           "Content-Type": "application/json", Accept: "application/json",
@@ -120,7 +120,14 @@ export async function fixtureAnnexCommission(request: Request, env: FixtureEnv):
         return refusal(503, "FIXTURE_ANNEX_SETTLEMENT_UNCERTAIN");
       }
       return Response.json(body, { headers });
-    } catch {
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      console.warn("ANNEX_FIXTURE_WRITER_TRANSPORT", JSON.stringify({
+        redirect: /redirect/i.test(message),
+        network: /network|fetch|connect|DNS|resolve/i.test(message),
+        internal: /internal|unexpected/i.test(message),
+        request: /request|stream|body/i.test(message),
+      }));
       return refusal(503, "FIXTURE_ANNEX_SETTLEMENT_UNCERTAIN");
     }
   });

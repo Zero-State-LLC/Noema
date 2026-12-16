@@ -87,6 +87,9 @@ async function commission(body) {
 
 async function route(request) {
   const url = new URL(request.url);
+  if (url.pathname.endsWith('/fixture_commit_annex_commission')) {
+    commissionTrace.push('request');
+  }
   assert.equal(url.hostname, adapterTarget);
   if (request.method === 'GET' && url.pathname === '/rest/v1/noema_world_heads') {
     assert.equal(url.searchParams.get('world_id'), 'eq.' + world);
@@ -99,8 +102,16 @@ async function route(request) {
   }
   if (request.method !== 'POST' || !url.pathname.startsWith('/rest/v1/rpc/')) return reply({ code: 'UNSUPPORTED_ROUTE' }, 404);
   const rpc = url.pathname.slice('/rest/v1/rpc/'.length);
+  if (rpc === 'fixture_commit_annex_commission') {
+    try {
+      const body = JSON.parse(await request.text());
+      return await commission(body);
+    } catch (error) {
+      commissionTrace.push(error instanceof SyntaxError ? 'parse-rejected' : 'adapter-rejected');
+      return reply({ code: 'FIXTURE_ADAPTER_REJECTED' }, 409);
+    }
+  }
   const body = JSON.parse(await request.text());
-  if (rpc === 'fixture_commit_annex_commission') return commission(body);
   assert.ok(legacy.has(rpc), 'Unexpected fixture Writer RPC: ' + rpc);
   assert.equal(body.p_world_id, world);
   const keys = Object.keys(body);
