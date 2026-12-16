@@ -274,20 +274,42 @@ export async function verifyCollaboratorRecovery({
     commissionSequence: finished.sequence,
     warmSameInstance: true, noSignedInterveningCommand: true, readOnly: true,
   }));
-  await evict();
-  for (const [actor, action] of [[owner, recovery], [standby, completed]]) {
-    const repeated = await write(actor, action.packet);
-    assert.equal(repeated.status, 200);
-    assert.equal(repeated.body.idempotent, true);
-    assert.deepEqual(repeated.body.outcome, action.outcome);
+  const priorConnection = await openWatchStream();
+  try {
+    assert.deepEqual(await priorConnection.next(), await capture(null, finished, true));
+    await evict();
+    await priorConnection.waitForDisconnect();
+  } finally {
+    priorConnection.close();
   }
-  await refuse(owner, { ...recovery.packet, expected_revision: finished.revision });
-  await capture('annex-commissioned-cold', finished, true);
-  assert.deepEqual(await counts(), committedCounts);
-  const move = await command(original, 'MOVE', 'former-collaborator-uses-annex', { exit_id: outward });
-  assert.equal(move.ok, true, move.error?.code);
-  assert.equal(move.observation?.location?.room_id, annexId);
-  await capture('former-assignee-visits', await readHead(), true, annexId);
+  const reconnected = await openWatchStream();
+  try {
+    const resumeFrame = await reconnected.next();
+    assert.deepEqual(resumeFrame, await capture(null, finished, true));
+    assert.notEqual(await probeInstance(), warmCommissionInstance);
+    assert.deepEqual(await counts(), committedCounts);
+    for (const [actor, action] of [[owner, recovery], [standby, completed]]) {
+      const repeated = await write(actor, action.packet);
+      assert.equal(repeated.status, 200);
+      assert.equal(repeated.body.idempotent, true);
+      assert.deepEqual(repeated.body.outcome, action.outcome);
+    }
+    await refuse(owner, { ...recovery.packet, expected_revision: finished.revision });
+    await capture('annex-commissioned-cold', finished, true);
+    assert.deepEqual(await counts(), committedCounts);
+    const move = await command(original, 'MOVE', 'former-collaborator-uses-annex', { exit_id: outward });
+    assert.equal(move.ok, true, move.error?.code);
+    assert.equal(move.observation?.location?.room_id, annexId);
+    const arrival = await readHead();
+    const pushed = await reconnected.next();
+    assert.deepEqual(pushed, await capture('former-assignee-visits', arrival, true, annexId));
+    console.log('NOEMA_RECOVERY_WATCH_RECONNECT_OK', JSON.stringify({
+      evictedSocketClosed: true, recreatedInstance: true, initialSequence: resumeFrame.sequence,
+      passiveMoveSequence: pushed.sequence, sameCanonicalWorld: true, replayReadOnly: true,
+    }));
+  } finally {
+    reconnected.close();
+  }
   console.log('ORIN_SIGNED_ANNEX_COLLABORATOR_RECOVERY_OK', JSON.stringify({
     signedDeparture: true, declinedAlternateController: true, declinedStaleDepartureAfterReentry: true,
     priorAssigneeCannotReclaim: true, policyOperations: acts.length, consumedRefinedFerrous: 2,

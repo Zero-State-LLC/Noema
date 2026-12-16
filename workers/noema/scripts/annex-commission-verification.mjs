@@ -1101,7 +1101,14 @@ async function main() {
           assert.equal(disconnected, false);
           assert.equal(frames.length, 0, 'exact Writer replay pushed a duplicate WATCH frame');
         },
-        close: () => socket.close(1000, 'qualification complete'),
+        async waitForDisconnect() {
+          const deadline = performance.now() + 5000;
+          while (!disconnected && performance.now() < deadline) await delay(10);
+          assert.equal(disconnected, true, 'evicted WATCH socket did not close');
+        },
+        close: () => {
+          if (!disconnected) socket.close(1000, 'qualification complete');
+        },
       };
     };
     const probeInstance = async () => {
