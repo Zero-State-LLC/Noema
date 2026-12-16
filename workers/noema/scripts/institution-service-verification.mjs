@@ -11,7 +11,8 @@ import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } fro
 
 const [portText, database, mode] = process.argv.slice(2);
 const successionEnabled = mode === '--succession';
-const orinCompletionEnabled = mode === '--orin-completion';
+const orinRechargeEnabled = mode === '--orin-recharge';
+const orinCompletionEnabled = mode === '--orin-completion' || orinRechargeEnabled;
 const orinServiceEnabled = mode === '--orin-service' || orinCompletionEnabled;
 const orinDemandEnabled = mode === '--orin-demand' || orinServiceEnabled;
 assert.ok(mode === undefined || successionEnabled || orinDemandEnabled, 'unknown institution qualification mode');
@@ -637,6 +638,37 @@ async function main() {
   const developing = await captureWatch('generator-under-construction');
   assert.equal(developing.rooms.find(room => room.room_id === entry).entities.find(entity => entity.label === label).in_progress, true);
   const args = { entity_id: id };
+  const rechargeEnvelopes = new Map();
+  async function plannedRecharge(actor, key, execute) {
+    const publicFrame = await captureWatch(null);
+    const before = await head();
+    const beforeCounts = await counts();
+    const choice = await runOrinChoice({
+      url: url.origin, token: actor.access_token, seal, public_frame: publicFrame, execute,
+      scope: { world_id: world, genesis_id: genesis, profile: 'hosted', protocol: 'agent-protocol/v1',
+        controller_id: actor.controller_id, player_id: actor.player_id },
+      beneficiary: { entity_id: id, request_id: key },
+    });
+    if (!execute) {
+      assert.deepEqual(choice, { decision: 'abstain', wire: ['DISCOVERY', 'OBSERVE'] });
+      assert.deepEqual(await head(), before);
+      assert.deepEqual(await counts(), beforeCounts);
+      return;
+    }
+    const { recharge_envelope: envelope, ...decision } = choice;
+    assert.deepEqual(decision, {
+      decision: 'executed', action: 'RECHARGE', request_id: key, wire: ['DISCOVERY', 'OBSERVE', 'RECHARGE'],
+    });
+    assert.equal(envelope.command, 'RECHARGE');
+    assert.equal(envelope.request_id, key);
+    assert.equal(envelope.idempotency_key, key);
+    assert.equal(envelope.world_id, world);
+    assert.deepEqual(envelope.arguments, args);
+    assert.ok(Number.isSafeInteger(envelope.client_action_sequence) && envelope.client_action_sequence > 0);
+    rechargeEnvelopes.set(key, envelope);
+    return verifySettlement(actor, key);
+  }
+  if (orinRechargeEnabled) await plannedRecharge(first, 'first-service', false);
   assert.equal((await commit(first, 'RECHARGE', 'too-early', args)).error?.code, 'FORBIDDEN');
   assert.equal((await observe(first, 'observe-no-service')).budgets.energy, 3);
   const scaffoldHead = await head();
@@ -675,7 +707,8 @@ async function main() {
     assert.equal(observation.budgets.energy, energy);
     const offer = observation.affordances.find(row => row.operation === 'RECHARGE' && row.available && row.target_id === id);
     assert.ok(offer, 'the resident did not receive the authorized current RECHARGE affordance');
-    const result = await settled(actor, offer.operation, label, { entity_id: offer.target_id });
+    const result = orinRechargeEnabled ? await plannedRecharge(actor, label, true)
+      : await settled(actor, offer.operation, label, { entity_id: offer.target_id });
     const paid = result.events.find(e => e.event_type === 'ENTITY_UPDATE').payload;
     assert.deepEqual(paid, { entity_id: id, field: 'condition', from: condition, to: condition - 2,
       actor_id: actor.player_id, operation: 'RECHARGE', energy_delta: 4 });
@@ -685,6 +718,7 @@ async function main() {
     return result;
   }
   const firstService = await recharge(first, 'first-service', 3, 100);
+  if (orinRechargeEnabled) await plannedRecharge(first, 'first-service', false);
   const coldRestart = async () => {
     await direct(cacheProbe);
     await evict();
@@ -699,14 +733,19 @@ async function main() {
   }
   const reads = stateReads;
   await coldRestart();
-  await recharge(second, 'second-service', 5, 98);
+  const secondService = await recharge(second, 'second-service', 5, 98);
   assert.ok(stateReads > reads, 'the second service required canonical Writer recovery');
   assert.equal(rechargeRequest(await observe(first, 'request-after-benefit'), founder.player_id), null);
   assert.equal(await planned('served-after-recovery'), null);
   const latest = await head();
   const totals = await counts();
   await evict();
-  assert.deepEqual(await commit(first, 'RECHARGE', 'first-service', args), firstService);
+  if (orinRechargeEnabled) {
+    assert.deepEqual(await post('/v1/command', rechargeEnvelopes.get('first-service'), first.access_token), firstService);
+    assert.deepEqual(await post('/v1/command', rechargeEnvelopes.get('second-service'), second.access_token), secondService);
+  } else {
+    assert.deepEqual(await commit(first, 'RECHARGE', 'first-service', args), firstService);
+  }
   if (orinCompletionEnabled) {
     assert.deepEqual(await post('/v1/command', completionEnvelope, operator.access_token), activated);
   }
@@ -771,6 +810,13 @@ async function main() {
       coldWriterRecovery: true, completedByExactSdkAffordance: true,
       contributionReplayLeftHeadUnchanged: true, serviceEnergyDelivered: [4, 4],
       contributedMaterialViaSignedFixture: true,
+    }));
+  }
+  if (orinRechargeEnabled) {
+    console.log('ORIN_INSTITUTION_RECHARGE_HOSTED_OK', JSON.stringify({
+      exactAvailableOfferSelected: true, beforeCommissionAbstained: true, repeatAfterBenefitAbstained: true,
+      beneficiaries: rechargeEnvelopes.size, energyBefore: [3, 5], energyAfter: [7, 9],
+      generatorCondition: [100, 98, 96], exactWriterReplayLeftHeadUnchanged: true,
     }));
   }
   if (succession) {

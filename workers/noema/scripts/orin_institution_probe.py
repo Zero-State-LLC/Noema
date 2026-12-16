@@ -34,15 +34,19 @@ def read_packet():
         raise ValueError("fixture packet exceeds byte limit")
     packet = json.loads(raw)
     required = {"url", "scope", "token", "seal", "public_frame", "execute"}
-    if not isinstance(packet, dict) or not required <= set(packet) <= required | {"service"}:
+    if not isinstance(packet, dict) or not required <= set(packet) <= required | {"service", "beneficiary"}:
         raise ValueError("unexpected fixture packet fields")
     return packet
 
 
-def fixture_action_key(verb, args, service):
+def fixture_action_key(verb, args, service, beneficiary=None):
     if not isinstance(args, dict):
         raise ValueError("fixture command arguments must be an object")
     operation = args.get("operation")
+    if beneficiary is not None:
+        if verb == "RECHARGE" and args == {"entity_id": beneficiary["entity_id"]}:
+            return beneficiary["request_id"]
+        raise ValueError("fixture recharge is bound to the commissioned generator")
     if service is None:
         if (verb == "COMMIT" and operation == "ORG_CREATE" and args.get("name") == "Chargeworks"
                 and set(args) == {"operation", "name", "charter"}):
@@ -68,7 +72,7 @@ def fixture_action_key(verb, args, service):
     raise ValueError("fixture cannot dispatch this service action")
 
 
-def fixture_transport(origin, scope, signed_token, seal, execute, transcript, service=None, completion_wire=None):
+def fixture_transport(origin, scope, signed_token, seal, execute, transcript, service=None, replay_wire=None, beneficiary=None):
     def request(method, url, body=None, token=None, headers=None):
         target = urlsplit(url)
         if (target.scheme != "http" or target.netloc != origin.netloc
@@ -92,15 +96,16 @@ def fixture_transport(origin, scope, signed_token, seal, execute, transcript, se
                     raise ValueError("fixture requires one negotiated observation")
                 transcript.append(verb)
             elif execute and transcript[-1:] == ["OBSERVE"]:
-                key = fixture_action_key(verb, args, service)
+                key = fixture_action_key(verb, args, service, beneficiary)
                 if body.get("idempotency_key") != key or body.get("request_id") != key:
                     raise ValueError("fixture request identity does not match")
-                if args["operation"] == "BUILD_CONTRIBUTE":
+                operation = "RECHARGE" if beneficiary is not None else args["operation"]
+                if operation in {"BUILD_CONTRIBUTE", "RECHARGE"}:
                     sequence = body.get("client_action_sequence")
-                    if completion_wire is None or type(sequence) is not int or sequence < 1:
+                    if replay_wire is None or type(sequence) is not int or sequence < 1:
                         raise ValueError("fixture requires the SDK completion sequence")
-                    completion_wire.update(body)
-                transcript.append(args["operation"])
+                    replay_wire.update(body)
+                transcript.append(operation)
             else:
                 raise ValueError("fixture command denied")
             path = "/v1/command"
@@ -158,6 +163,15 @@ def run(packet):
                for key in ("org_id", "office_id"))
     ):
         raise ValueError("invalid service fixture scope")
+    beneficiary = packet.get("beneficiary")
+    if beneficiary is not None and (
+        service is not None or not isinstance(beneficiary, dict)
+        or set(beneficiary) != {"entity_id", "request_id"}
+        or not isinstance(beneficiary["entity_id"], str)
+        or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", beneficiary["entity_id"])
+        or beneficiary["request_id"] not in ("first-service", "second-service")
+    ):
+        raise ValueError("invalid beneficiary fixture scope")
     construction = service.get("construction_event") if service else None
     if construction is not None:
         payload = construction.get("payload") if isinstance(construction, dict) else None
@@ -166,7 +180,11 @@ def run(packet):
                 or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", payload["entity_id"])):
             raise ValueError("invalid construction fixture receipt")
     witness_args = {}
-    if service is None:
+    if beneficiary is not None:
+        from noema_orin.institution_demand import propose_public_generator_recharge
+        propose = propose_public_generator_recharge
+        actions = ["RECHARGE"]
+    elif service is None:
         propose = propose_chargeworks
         actions = ["ORG_CREATE"]
     elif construction is None:
@@ -182,7 +200,7 @@ def run(packet):
         os.environ.pop(key, None)
 
     transcript = []
-    completion_wire = {}
+    replay_wire = {}
     with TemporaryDirectory(prefix="noema-typed-institution-") as directory:
         config = Path(directory)
         save_credential(StoredCredential(
@@ -192,7 +210,7 @@ def run(packet):
         client = NoemaClient(
             server=packet["url"], config_home=config, transport="http", world_id=scope.world_id,
             admin_token=FIXTURE_ADMIN, policy=ClientPolicy(allowed_actions=actions),
-            http=fixture_transport(origin, scope, token, seal, execute, transcript, service, completion_wire),
+            http=fixture_transport(origin, scope, token, seal, execute, transcript, service, replay_wire, beneficiary),
         )
         proposal = propose(client, scope, packet["public_frame"], fixture_opt_in=True, **witness_args)
         if proposal is None:
@@ -201,18 +219,22 @@ def run(packet):
             return {"decision": "abstain", "wire": transcript}
         if proposal.action not in actions or not execute:
             raise ValueError("unexpected proposed action or phase")
-        verb = "BUILD" if proposal.action in {"CONSTRUCT", "BUILD_CONTRIBUTE"} else "COMMIT"
-        key = fixture_action_key(verb, {**(proposal.arguments or {}), "operation": proposal.action}, service)
+        if beneficiary is not None:
+            key = fixture_action_key("RECHARGE", proposal.arguments, None, beneficiary)
+        else:
+            verb = "BUILD" if proposal.action in {"CONSTRUCT", "BUILD_CONTRIBUTE"} else "COMMIT"
+            key = fixture_action_key(verb, {**(proposal.arguments or {}), "operation": proposal.action}, service)
         outcome = client.act(proposal, idempotency_key=key, request_id=key)
         if not outcome.ok or not outcome.settled or outcome.request_id != key:
             raw_code = (outcome.error or {}).get("code", "UNSETTLED")
             code = raw_code if isinstance(raw_code, str) and re.fullmatch(r"[A-Z_]{1,50}", raw_code) else "UNSETTLED"
             return {"decision": "refused", "code": code, "wire": transcript}
-        if service is None:
+        if service is None and beneficiary is None:
             return {"decision": "formed", "request_id": key, "wire": transcript}
         result = {"decision": "executed", "action": proposal.action, "request_id": key, "wire": transcript}
-        if completion_wire:
-            result["completion_envelope"] = completion_wire
+        if replay_wire:
+            name = "recharge_envelope" if beneficiary is not None else "completion_envelope"
+            result[name] = replay_wire
         return result
 
 
