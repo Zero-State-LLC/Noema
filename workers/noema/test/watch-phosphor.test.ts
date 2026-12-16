@@ -180,6 +180,23 @@ describe("slice 1 — deterministic public topology", () => {
     expect(layoutPublicTopology(rooms)).toEqual(layoutPublicTopology(rooms.slice().reverse()));
   });
 
+  it("uses locale-independent Unicode codepoint ordering for public topology", () => {
+    const rooms: PhosphorRoom[] = ["🙂", "😀", "é", "a", "A"].map((room_id) => ({
+      room_id,
+      name: room_id,
+      exits: [],
+    }));
+    const layout = layoutPublicTopology(rooms);
+    expect(layout.nodes.map((node) => node.room_id)).toEqual(["A", "a", "é", "😀", "🙂"]);
+    expect(layout.nodes.map((node) => [node.gx, node.gy])).toEqual([
+      [0, 0],
+      [0, 2],
+      [2, 2],
+      [4, 2],
+      [6, 2],
+    ]);
+  });
+
   it("hits the nearest public PIXEL node and misses empty space", () => {
     const layout = layoutPublicTopology([
       { room_id: "room.a", name: "Alpha", description: "A", exits: [{ direction: "east", to_room_id: "room.b" }] },
