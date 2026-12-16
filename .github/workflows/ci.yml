@@ -222,6 +222,7 @@ jobs:
           node scripts/command-receipt-postgres-fixture.cjs 5432
         # Clone just the migrated fixture before any scenario installs its own schemas.
         createdb --template=noema_receipt_test noema_receipt_test_workshop
+        createdb --template=noema_receipt_test noema_receipt_test_succession
         NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
           node scripts/command-receipt-verification.mjs 5432 noema_receipt_test
         # Production flag combination: receipts on, bounded replay storage unset.
@@ -239,3 +240,11 @@ jobs:
           | tee "$RUNNER_TEMP/noema-workshop-qualification.log"
         grep -F 'SIGNED_ANNEX_FUNCTIONAL_WORKSHOP_COLD_REPAIR_OK ' "$RUNNER_TEMP/noema-workshop-qualification.log" \
           | grep -F '"evidencePlatform":"WORKERD"'
+    - name: Transfer the Chargeworks office and verify continued service
+      working-directory: workers/noema
+      run: |
+        set -o pipefail
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_succession --succession \
+          | tee "$RUNNER_TEMP/noema-institution-succession.log"
+        grep -F 'INSTITUTION_SUCCESSION_HOSTED_OK ' "$RUNNER_TEMP/noema-institution-succession.log"

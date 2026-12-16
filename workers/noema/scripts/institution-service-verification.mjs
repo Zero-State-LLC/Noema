@@ -8,7 +8,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } from 'miniflare';
 
-const [portText, database] = process.argv.slice(2);
+const [portText, database, mode] = process.argv.slice(2);
+const successionEnabled = mode === '--succession';
+assert.ok(mode === undefined || successionEnabled, 'unknown institution qualification mode');
 const bundleOnly = portText === '--bundle-only';
 const port = Number(portText);
 const pgModule = process.env.NOEMA_VERIFY_PG_MODULE ?? '';
@@ -190,6 +192,108 @@ function success(result, label) {
   return result;
 }
 
+async function transferQuartermaster({
+  founder, operator, actors, enroll, command, settled, commit, observe, org, office,
+  organization, generator, stock, head, counts, coldRestart, writerStateReads, captureWatch,
+}) {
+  const successor = await enroll('successor');
+  assert.ok(actors.every(actor => actor.player_id !== successor.player_id
+    && actor.controller_id !== successor.controller_id), 'succession requires a distinct signed identity');
+  actors.push(successor);
+  success(await command(successor, 'ENTER_WORLD', 'enter.successor'), 'successor enters');
+  const designation = { office_id: office, successors: [successor.player_id] };
+  const vacancy = { office_id: office };
+
+  async function refuses(actor, operation, key, args) {
+    const before = await head();
+    const beforeCounts = await counts();
+    const refusal = await commit(actor, operation, key, args);
+    assert.equal(refusal.ok, false);
+    assert.equal(refusal.error?.code, 'FORBIDDEN');
+    assert.deepEqual(refusal.events ?? [], []);
+    assert.deepEqual(await head(), before);
+    assert.deepEqual(await counts(), beforeCounts);
+  }
+  await refuses(founder, 'ORG_SUCCESSION_DESIGNATE', 'nonmember-cannot-succeed', designation);
+  assert.equal((await organization()).governance_rule.admission_mode, 'INVITE_ONLY');
+  const joined = await settled(founder, 'ORG_MEMBER_ADD', 'admit-successor', {
+    org_id: org, agent_id: successor.player_id, role: 'member',
+  });
+  const membership = joined.events.find(event => event.event_type === 'ORG_MEMBER_ADD');
+  assert.equal(membership.payload.agent_id, successor.player_id);
+  assert.equal(membership.payload.role, 'member');
+  await refuses(operator, 'ORG_SUCCESSION_DESIGNATE', 'incumbent-cannot-designate', designation);
+  await refuses(successor, 'ORG_OFFICE_VACATE', 'candidate-cannot-vacate', vacancy);
+  const designated = await settled(founder, 'ORG_SUCCESSION_DESIGNATE', 'designate-successor', designation);
+  const decision = designated.events.find(event => event.event_type === 'ENTITY_UPDATE');
+  assert.equal(decision.payload.entity_id, office);
+  assert.deepEqual(decision.payload.set.successors, [successor.player_id]);
+  assert.equal(decision.payload.set.designated_by, founder.player_id);
+
+  const priorOrganization = await organization();
+  const priorGenerator = await generator();
+  const priorStock = await stock();
+  assert.equal(priorOrganization.offices[office].holder_player_id, operator.player_id);
+  const designationReads = writerStateReads();
+  await coldRestart();
+  const incumbentView = await observe(operator, 'observe-retained-designation');
+  const ownsHarvest = observation => observation.affordances.find(action => action.operation === 'HARVEST'
+    && action.acting_for === org && action.office_id === office && action.target_id === quarry && action.available);
+  assert.ok(ownsHarvest(incumbentView), 'the original quartermaster could not exercise the retained treasury grant');
+  assert.ok(writerStateReads() > designationReads, 'designation recovery did not read the Writer');
+  assert.deepEqual((await organization()).offices[office].succession.successors, [successor.player_id]);
+  const retired = await settled(operator, 'ORG_OFFICE_VACATE', 'vacate-quartermaster', vacancy);
+  assert.deepEqual(retired.events.map(event => event.event_type), ['BUDGET_CONSUMED', 'ENTITY_UPDATE', 'ENTITY_UPDATE']);
+  assert.equal(retired.events[1].payload.entity_id, office);
+  assert.equal(retired.events[1].payload.set.office_status, 'VACANT');
+  assert.deepEqual(retired.events[1].payload.unset, ['holder_player_id']);
+  assert.equal(retired.events[2].payload.entity_id, office);
+  assert.equal(retired.events[2].payload.set.office_status, 'OCCUPIED');
+  assert.equal(retired.events[2].payload.set.succession_from, operator.player_id);
+  assert.equal(retired.events[2].payload.set.succession_to, successor.player_id);
+  const inherited = await organization();
+  const role = inherited.offices[office];
+  assert.deepEqual(Object.keys(inherited.offices), [office]);
+  assert.equal(role.status, 'OCCUPIED');
+  assert.equal(role.holder_player_id, successor.player_id);
+  assert.equal(role.authority_profile, 'OPERATE_RESOURCE_ACCOUNT');
+  assert.deepEqual(role.history.map(row => [row.kind, row.holder_player_id]), [
+    ['ASSIGNED', operator.player_id], ['VACATED', operator.player_id], ['ASSIGNED', successor.player_id],
+  ]);
+  assert.deepEqual(inherited.members, priorOrganization.members);
+  assert.deepEqual(inherited.governance_rule, priorOrganization.governance_rule);
+  assert.deepEqual(inherited.treasury, priorOrganization.treasury);
+  assert.deepEqual(await generator(), priorGenerator);
+  assert.ok(inherited.members.some(member => member.agent_id === operator.player_id && member.role === 'member'));
+
+  const successionReads = writerStateReads();
+  await coldRestart();
+  const successorOffer = ownsHarvest(await observe(successor, 'observe-successor-cold'));
+  assert.ok(successorOffer, 'cold successor had no scoped treasury affordance');
+  assert.ok(writerStateReads() > successionReads, 'successor recovery did not read the Writer');
+  const formerOffer = ownsHarvest(await observe(operator, 'observe-former-cold'));
+  assert.equal(formerOffer, undefined);
+  const harvest = { entity_id: successorOffer.target_id, amount: 1, acting_for: successorOffer.acting_for,
+    office_id: successorOffer.office_id };
+  await refuses(operator, 'HARVEST', 'former-quartermaster-no-debit', harvest);
+  assert.equal(await stock(), priorStock);
+  const successorHold = (await head()).state_json.players[successor.player_id].budgets.storage;
+  const paid = await settled(successor, 'HARVEST', 'successor-treasury-harvest', harvest);
+  assert.deepEqual(paid.events.find(event => event.event_type === 'RESOURCE_TRANSFER').payload,
+    { kind: 'harvest', from_id: quarry, to_id: org, resource: 'storage', amount: 1 });
+  assert.equal(await stock(), priorStock - 1);
+  assert.equal((await organization()).treasury.storage, priorOrganization.treasury.storage + 1);
+  assert.equal((await head()).state_json.players[successor.player_id].budgets.storage, successorHold);
+  assert.deepEqual(await generator(), priorGenerator);
+
+  const publicAfter = await captureWatch(null);
+  assert.deepEqual(publicAfter.organizations.find(row => row.org_id === org).offices,
+    [{ title: 'Quartermaster', status: 'OCCUPIED', holder_label: 'successor' }]);
+  assert.ok(JSON.stringify(publicAfter).includes('A designated successor has taken an institution office.'));
+  return { vacancy, retired, successor, vacancySequence: retired.events.at(-1).sequence,
+    treasuryDutySequence: paid.events.at(-1).sequence };
+}
+
 async function main() {
   const provenancePaths = ['index.ts','world-do.ts','world-actions.ts','actions.ts','offices.ts','settle.ts','mini-chamber.ts'];
   const provenance = Object.fromEntries(await Promise.all(provenancePaths.map(async name => [name,
@@ -236,7 +340,8 @@ async function main() {
   }
   await direct(metaProbe);
   const [founder, operator, first, second] = await Promise.all(['founder','operator','first','second'].map(enroll));
-  assert.equal(new Set([founder, operator, first, second].map(actor => actor.controller_id)).size, 4);
+  const actors = [founder, operator, first, second];
+  assert.equal(new Set(actors.map(actor => actor.controller_id)).size, 4);
   const command = (actor, verb, key, args = {}) => post('/v1/command', { request_id: key,
     idempotency_key: key, world_id: world, protocol_version: '1', command: verb, arguments: args }, actor.access_token);
   const commit = (actor, operation, key, args) => command(actor,
@@ -250,7 +355,7 @@ async function main() {
     })) assert.equal(result.observation[field], value, field);
     return result.observation;
   };
-  for (const actor of [founder, operator, first, second]) {
+  for (const actor of actors) {
     success(await command(actor, 'ENTER_WORLD', 'enter.' + actor.player_id), 'enter');
   }
   await stageFixtureStartingConditions(library, founder, first, second);
@@ -266,9 +371,9 @@ async function main() {
     const bytes = Buffer.from(await response.arrayBuffer());
     assert.ok(bytes.length <= 64 * 1024, 'scenario WATCH capture exceeded evidence budget');
     const body = bytes.toString('utf8');
-    assert.ok(!/"(?:holder_player_id|authority_profile|ledger_head_digest|controller_id|player_id|treasury)"\s*:/.test(body));
+    assert.ok(!/"(?:holder_player_id|authority_profile|ledger_head_digest|controller_id|player_id|treasury|succession_from|succession_to|successors|designated_by)"\s*:/.test(body));
     assert.ok(!body.includes(demandText), 'private service request entered public WATCH');
-    for (const actor of [founder, operator, first, second]) {
+    for (const actor of actors) {
       for (const value of [actor.access_token, actor.controller_id, actor.player_id]) {
         assert.ok(!body.includes(value), 'private authority in institution WATCH capture');
       }
@@ -432,9 +537,20 @@ async function main() {
     return result;
   }
   const firstService = await recharge(first, 'first-service', 3, 100);
+  const coldRestart = async () => {
+    await direct(cacheProbe);
+    await evict();
+  };
+  let succession;
+  if (successionEnabled) {
+    await captureWatch('generator-in-service');
+    succession = await transferQuartermaster({
+      founder, operator, actors, enroll, command, settled, commit, observe, org, office, organization,
+      generator, stock, head, counts, coldRestart, writerStateReads: () => stateReads, captureWatch,
+    });
+  }
   const reads = stateReads;
-  await direct(cacheProbe);
-  await evict();
+  await coldRestart();
   await recharge(second, 'second-service', 5, 98);
   assert.ok(stateReads > reads, 'the second service required canonical Writer recovery');
   assert.equal(rechargeRequest(await observe(first, 'request-after-benefit'), founder.player_id), null);
@@ -446,14 +562,23 @@ async function main() {
   assert.deepEqual(await commit(founder, 'ORG_OFFICE_ASSIGN', 'grant', assigned), grant);
   assert.deepEqual(await commit(founder, 'ORG_OFFICE_ACT', 'publish-charter', publication), charter);
   assert.deepEqual(await commit(operator, 'ORG_JOIN', 'voluntary-join', joinArgs), joined);
+  if (succession) {
+    const replay = await commit(operator, 'ORG_OFFICE_VACATE', 'vacate-quartermaster', succession.vacancy);
+    assert.deepEqual(replay, succession.retired);
+    assert.equal((await organization()).offices[office].holder_player_id, succession.successor.player_id);
+    assert.equal((await organization()).offices[office].history.length, 3);
+    for (const visitor of [first, second]) {
+      assert.ok(!(await organization()).members.some(member => member.agent_id === visitor.player_id));
+    }
+  }
   assert.equal((await organization()).governance_rule.admission_mode, 'INVITE_ONLY');
   assert.deepEqual(await head(), latest);
   assert.deepEqual(await counts(), totals);
 
-  const frame = await captureWatch('generator-in-service');
+  const frame = await captureWatch(succession ? 'office-succession-in-service' : 'generator-in-service');
   assert.equal(frame.sequence, latest.sequence);
   assert.deepEqual(frame.organizations.find(item => item.org_id === org).offices,
-    [{ title: 'Quartermaster', status: 'OCCUPIED', holder_label: 'operator' }]);
+    [{ title: 'Quartermaster', status: 'OCCUPIED', holder_label: succession ? 'successor' : 'operator' }]);
   const retainedGenerator = await generator();
   const provenPublicGenerator = frame.rooms.find(room => room.room_id === entry).entities
     .find(entity => entity.label === retainedGenerator.label);
@@ -472,9 +597,18 @@ async function main() {
     retainedOfficeHolder: true, rechargedNonmembers: 2,
   }));
   const serverVersion = (await pool.query('SHOW server_version')).rows[0].server_version;
-  console.log('INSTITUTION_SERVICE_HOSTED_OK', JSON.stringify({ postgres: serverVersion, actors: 4, events: totals.events,
+  console.log('INSTITUTION_SERVICE_HOSTED_OK', JSON.stringify({ postgres: serverVersion, actors: actors.length, events: totals.events,
     receipts: totals.receipts, serviceEnergy: [4,4], generatorCondition: [100,98,96], treasuryBuildUnits: 5,
     coldWriterRecovery: true, exactReplayUnchanged: true, publicProjection: true, provenance }));
+  if (succession) {
+    console.log('INSTITUTION_SUCCESSION_HOSTED_OK', JSON.stringify({
+      designatedEligibleMember: true, vacancySequence: succession.vacancySequence,
+      treasuryDutySequence: succession.treasuryDutySequence, officeAndGeneratorPreserved: true,
+      formerGrantRefused: true, independentColdSuccessor: true, creditedTreasuryUnits: 1,
+      nonmemberRechargeBeforeAndAfter: [4, 4], historicalVacancyReplayUnchanged: true,
+      publicAuthorityIdentifiersExcluded: true,
+    }));
+  }
 }
 
 try {
