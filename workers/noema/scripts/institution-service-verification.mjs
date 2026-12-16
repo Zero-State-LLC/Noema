@@ -173,7 +173,7 @@ async function buildRuntime() {
 
 async function head() {
   const { rows } = await pool.query(
-    'SELECT world_id,revision::integer,sequence,state_json,state_digest,genesis_id,writer_generation,'
+    'SELECT world_id,revision::integer,sequence,state_json,state_digest,genesis_id,writer_generation,status,settlement_health,'
       + 'ledger_head_digest FROM public.noema_world_heads WHERE world_id=$1', [world]);
   assert.equal(rows.length, 1);
   return rows[0];
