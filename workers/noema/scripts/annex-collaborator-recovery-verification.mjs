@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 export async function verifyCollaboratorRecovery({
   world, genesis, projectId, annexId, outward, fundingLot, retained, unplanned, owner,
   original, standby, alternate, pool, readHead, stageFixtureCheckpoint,
-  tick, command, evict, watch, counts, inspect, post, probeInstance,
+  tick, command, evict, watch, counts, inspect, post, probeInstance, openWatchStream,
 }) {
   assert.equal(alternate.player_id, original.player_id);
   assert.notEqual(alternate.controller_id, original.controller_id);
@@ -222,8 +222,38 @@ export async function verifyCollaboratorRecovery({
   await evict();
   await capture('annex-validated-cold', validated, false);
   const warmCommissionInstance = await probeInstance();
-  const commissioned = await act(owner, 'PROJECT_COMMISSION');
-  const finished = commissioned.after;
+  const stream = await openWatchStream();
+  let finished;
+  try {
+    const initialCounts = await counts();
+    const initialFrame = await stream.next();
+    assert.equal(initialFrame.sequence, validated.sequence);
+    assert.deepEqual(initialFrame, await watch());
+    assert.deepEqual(await readHead(), validated);
+    assert.deepEqual(await counts(), initialCounts);
+
+    const commissioned = await act(owner, 'PROJECT_COMMISSION');
+    finished = commissioned.after;
+    const pushed = await stream.next();
+    assert.equal(pushed.sequence, finished.sequence);
+    assert.ok(pushed.rooms.some(room => room.room_id === annexId));
+    assert.deepEqual(pushed, await watch());
+
+    const afterPush = await counts();
+    const replay = await write(owner, commissioned.packet);
+    assert.equal(replay.status, 200);
+    assert.equal(replay.body.idempotent, true);
+    assert.deepEqual(replay.body.outcome, commissioned.outcome);
+    await stream.assertQuiet();
+    assert.deepEqual(await readHead(), finished);
+    assert.deepEqual(await counts(), afterPush);
+    console.log('NOEMA_RECOVERY_WATCH_STREAM_OK', JSON.stringify({
+      initialSequence: validated.sequence, pushedSequence: finished.sequence,
+      publicGetMatched: true, passiveSocket: true, exactReplayQuiet: true,
+    }));
+  } finally {
+    stream.close();
+  }
   assert.equal(project(finished).state, 'COMMISSIONED');
   assert.equal(finished.state_json.rooms[annexId]?.room_id, annexId);
   assert.equal(finished.state_json.players[owner.player_id].budgets.storage, 16);

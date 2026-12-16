@@ -343,7 +343,8 @@ async function bootWorker() {
     ['fixture-gate-c-repair-worker-overlay.patch', tmp],
     ['fixture-signed-harvest-provenance-worker-overlay.patch', tmp],
     ['fixture-autonomous-maintenance-worker-overlay.patch', tmp],
-    ['fixture-annex-warm-publication-overlay.patch', tmp]]) {
+    ['fixture-annex-warm-publication-overlay.patch', tmp],
+    ['fixture-annex-watch-stream-overlay.patch', tmp]]) {
     execFileSync('patch', ['-p1', '--batch', '--forward', '--fuzz=0', '-i', fileURLToPath(new URL('./' + patch, import.meta.url))],
       { cwd, stdio: 'inherit' });
   }
@@ -1046,6 +1047,32 @@ async function main() {
   if (recoveryOnly) {
     const namespace = await runtime.getDurableObjectNamespace('WORLD_DO', 'annex-fixture');
     const worldObject = namespace.get(namespace.idFromName(world));
+    const openWatchStream = async () => {
+      const reply = await runtime.dispatchFetch(new URL('/v1/watch/stream', url), { headers: { Upgrade: 'websocket' } });
+      assert.equal(reply.status, 101);
+      const socket = reply.webSocket;
+      assert.ok(socket);
+      const frames = [];
+      let disconnected = false;
+      socket.addEventListener('message', message => frames.push(String(message.data)));
+      socket.addEventListener('close', () => { disconnected = true; });
+      socket.accept();
+      return {
+        async next() {
+          const deadline = performance.now() + 5000;
+          while (frames.length === 0 && !disconnected && performance.now() < deadline) await delay(10);
+          assert.ok(frames.length > 0, 'WATCH socket did not deliver the committed snapshot');
+          return JSON.parse(frames.shift());
+        },
+        async assertQuiet() {
+          // Observe one complete existing WATCH pacing window for duplicate delivery.
+          await delay(2200);
+          assert.equal(disconnected, false);
+          assert.equal(frames.length, 0, 'exact Writer replay pushed a duplicate WATCH frame');
+        },
+        close: () => socket.close(1000, 'qualification complete'),
+      };
+    };
     const probeInstance = async () => {
       const reply = await worldObject.fetch('https://do/isolated-instance/probe', {
         method: 'POST', headers: { 'x-noema-world-id': world },
@@ -1069,7 +1096,7 @@ async function main() {
     await verifyCollaboratorRecovery({
       world, genesis, projectId, annexId, outward, fundingLot, retained, unplanned, owner,
       original: visitor, standby: beneficiary, alternate, pool, readHead, stageFixtureCheckpoint,
-      tick, command, evict, watch, counts, inspect, post, probeInstance,
+      tick, command, evict, watch, counts, inspect, post, probeInstance, openWatchStream,
     });
     for (const frame of watchFrames.values()) {
       assert.ok(!Buffer.from(frame.body_base64, 'base64').includes(alternate.access_token),
