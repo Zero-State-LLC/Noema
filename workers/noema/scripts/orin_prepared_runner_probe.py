@@ -126,7 +126,14 @@ class OrderAdapter(OrinAdapter):
         super().__init__(base_url="http://127.0.0.1:1", model="fixture", brief="A workshop artisan")
         self.fixture = fixture
 
+    def decide(self, context):
+        self.fixture_proposal = self._select_signed_order_action(context)
+        return super().decide(context)
+
     def _plan(self, context, options):
+        return self.fixture_proposal
+
+    def _select_signed_order_action(self, context):
         current = context["canonical"]
         contract = self.fixture.contract
         orders = [row for row in current.get("open_contracts", []) if row.get("contract_id") == contract]
@@ -167,6 +174,8 @@ def run(packet):
                       "ORIGINAL_ATTEMPT_NOT_RESOLVED")
                 return {"trace": fixture.trace, "receipt": hooks.journal.recovered_receipts[0]}
             report = client.play(enter=False, adapter=paced, max_actions=1, cooldown=0, prepared_journal=hooks)
+            if not report.succeeded and isinstance(report.detail, str) and re.fullmatch(r"[A-Z_]{1,40}", report.detail):
+                raise FixtureRejected("RUNNER_" + report.detail)
             if fixture.mode == "interrupt_craft":
                 raise FixtureRejected("EXPECTED_PROCESS_EXIT")
             check(report.succeeded == 1 and report.attempted == 1 and len(hooks.journal.rows) == 1
