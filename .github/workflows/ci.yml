@@ -232,6 +232,7 @@ jobs:
         createdb --template=noema_receipt_test noema_receipt_test_orinapplication
         createdb --template=noema_receipt_test noema_receipt_test_artificer
         createdb --template=noema_receipt_test noema_receipt_test_artificerorders
+        createdb --template=noema_receipt_test noema_receipt_test_scope
         NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
           node scripts/command-receipt-verification.mjs 5432 noema_receipt_test
         # Production flag combination: receipts on, bounded replay storage unset.
@@ -240,6 +241,22 @@ jobs:
         # A lost settlement race stays out of INCIDENT on the legacy and tempo alarm paths.
         NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
           node scripts/settlement-lost-race-verification.mjs 5432 noema_receipt_test
+    - name: Verify scoped receipt atomicity and concurrent visibility
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        db=noema_receipt_test_scope
+        fixture=scripts/scoped-receipt-qualification.sql
+        awk '/^-- BEGIN BASELINE$/{printing=1; next} /^-- BEGIN SCOPED$/{printing=0} printing' "$fixture" \
+          | psql -X -v ON_ERROR_STOP=1 -d "$db"
+        psql -X -v ON_ERROR_STOP=1 -d "$db" -f scripts/scoped-receipt-writer.sql
+        awk '/^-- BEGIN SCOPED$/{printing=1; next} /^-- BEGIN REOPEN$/{printing=0} printing' "$fixture" \
+          | psql -X -v ON_ERROR_STOP=1 -d "$db"
+        awk '/^-- BEGIN REOPEN$/{printing=1; next} printing' "$fixture" \
+          | psql -X -v ON_ERROR_STOP=1 -d "$db"
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" node scripts/scoped-receipt-concurrency.mjs \
+          | tee "$RUNNER_TEMP/noema-scoped-receipt-concurrency.log"
+        grep -F 'SCOPED_PRIMARY_VISIBILITY_HOSTED_OK ' "$RUNNER_TEMP/noema-scoped-receipt-concurrency.log"
     - name: Commission a functional Workshop and repair after cold recovery
       working-directory: workers/noema
       run: |
