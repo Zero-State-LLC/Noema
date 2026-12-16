@@ -1,7 +1,7 @@
 // Disposable Workerd + PostgreSQL qualification. Invoked by the existing native CI pass.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { cp, mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -41,6 +41,8 @@ const guardedKeys = new Set(['p_settlement_id', 'p_world_id', 'p_expected_revisi
 const headMeta = 'world_id,sequence,cycle,genesis_id,status,settlement_health,updated_at,revision,ledger_head_event_id,state_digest,writer_generation,ledger_head_digest';
 const projections = new Set([headMeta, headMeta + ',state_json', 'revision,writer_generation,sequence,ledger_head_digest']);
 const phases = [];
+const guardedTokens = new Set();
+const fingerprint = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 let runtime;
 let actualBlock = false;
 let lostReply = false;
@@ -98,6 +100,10 @@ async function route(request) {
   assert.ok(rpcNames.has(rpc));
   const body = await request.json();
   assert.equal(body.p_world_id, world);
+  if (rpc === batchRpc) {
+    const payload = JSON.stringify(body);
+    assert.ok([...guardedTokens].every(token => !payload.includes(token)), 'batch escaped private quote storage');
+  }
   if (rpc === 'noema_get_command_settlement' && lostLookup && body.p_idempotency_key === 'guarded-buy') {
     return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
   }
@@ -109,7 +115,7 @@ async function route(request) {
     assert.equal(body.p_allow_bootstrap, false);
   }
   assert.ok(keys.every(key => /^[a-z][a-z0-9_]+$/.test(key)));
-  const args = keys.map(key => jsonParams.has(key) ? JSON.stringify(body[key]) : body[key]);
+  const args = keys.map(key => jsonParams.has(key) && body[key] !== null ? JSON.stringify(body[key]) : body[key]);
   const named = keys.map((key, index) => `${key} => $${index + 1}`).join(',');
   const target = guarded ? 'fixture_purchase.commit_guarded'
     : rpc === batchRpc ? 'fixture_tempo.commit_tempo_batch'
@@ -323,6 +329,7 @@ async function main() {
       },
     });
     assert.equal(typeof reported.fixture_purchase_quote, 'string');
+    guardedTokens.add(reported.fixture_purchase_quote);
     return {
       world_id: world, protocol_version: '1', command: 'TRADE', request_id: key, idempotency_key: key,
       arguments: {
@@ -343,7 +350,7 @@ async function main() {
   const batchAfter = await head();
   assert.equal(batchAfter.revision, batchBefore.revision + 1);
   assert.equal(batchAfter.state_json.stalls[stall].listings.find(listing => listing.listing_id === one.listing_id).fills_remaining, 0);
-  assert.ok(!JSON.stringify(batchAfter.state_json).includes(readyTwo.arguments.fixture_purchase_guard));
+  assert.ok([...guardedTokens].every(token => !JSON.stringify(batchAfter.state_json).includes(token)), 'persisted state includes a quote');
   await evictGuardedWorld();
   const acceptedSlot = await slot(buyer, readyOne);
   assert.equal(acceptedSlot.status, 'found');
@@ -356,8 +363,25 @@ async function main() {
   assert.equal((await pool.query(
     'SELECT 1 FROM public.noema_command_settlements WHERE world_id=$1 AND idempotency_key=$2', [world, 'tempo-refused'],
   )).rowCount, 0);
-  assert.deepEqual(await head(), batchAfter);
+  assert.equal(fingerprint(await head()), fingerprint(batchAfter));
 
+  const expiring = await queuedQuote(buyer, two, 'tempo-expiring');
+  assert.equal((await queue(buyer, expiring)).settled, false);
+  const afterQuoteDeadline = Date.now() + 16_000;
+  const expiredBatch = await operator({ action: 'step', now: afterQuoteDeadline });
+  assert.equal(expiredBatch.ok, true, JSON.stringify({ expiredBatch, phases }));
+  const closedExpiry = await head();
+  assert.equal(closedExpiry.revision, batchAfter.revision + 1);
+  assert.equal(closedExpiry.sequence, batchAfter.sequence + 1);
+  assert.equal(closedExpiry.state_json.players[buyerId].budgets.energy, batchAfter.state_json.players[buyerId].budgets.energy);
+  assert.deepEqual(await slot(buyer, expiring), {
+    status: 'refused', reason: 'FIXTURE_PURCHASE_RESOLVE_REFUSED', revision: closedExpiry.revision, sequence: closedExpiry.sequence,
+  });
+  assert.equal((await pool.query(
+    'SELECT 1 FROM public.noema_command_settlements WHERE world_id=$1 AND idempotency_key=$2', [world, 'tempo-expiring'],
+  )).rowCount, 0);
+  await delay(Math.max(0, afterQuoteDeadline - Date.now()) + 20);
+  await evictGuardedWorld();
   const stale = await queuedQuote(buyer, two, 'tempo-race');
   assert.equal((await queue(buyer, stale)).settled, false);
   const beforeBatchRace = await head();
@@ -365,12 +389,12 @@ async function main() {
   await operator({ action: 'step' });
   assert.equal(actualBlock, true);
   assert.ok(phases.some(phase => phase.rpc === batchRpc && phase.key === 'tempo-race' && phase.error === 'STALE_GENESIS'));
-  assert.deepEqual(await head(), { ...beforeBatchRace, genesis_id: alternate });
+  assert.equal(fingerprint(await head()), fingerprint({ ...beforeBatchRace, genesis_id: alternate }));
   assert.deepEqual(await slot(2, readyTwo), refusedSlot);
   assert.deepEqual(await slot(buyer, stale), { status: 'unresolved' });
   console.log('SIGNED_TEMPO_BATCH_POSTGRES_OK', JSON.stringify({
     pinnedRevision: batchBefore.revision, purchaseRevision: batchAfter.revision, purchaseSequence: batchAfter.sequence,
-    refusedStatus: refusedSlot.status, staleGenesisBlocked: actualBlock,
+    refusedStatus: refusedSlot.status, allRefusalRevision: closedExpiry.revision, staleGenesisBlocked: actualBlock,
   }));
 }
 
