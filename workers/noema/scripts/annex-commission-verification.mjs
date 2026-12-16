@@ -256,9 +256,20 @@ async function bootWorker() {
   const original = 'this.meta = stored || { status: "DEMO_SEED", config_frozen: false };';
   const worldDo = await readFile(join(staged, 'src/world-do.ts'), 'utf8');
   assert.equal(worldDo.split(original).length, 2);
+  const acceptedHead = 'if (head.revision! < current) return;';
+  assert.equal(worldDo.split(acceptedHead).length, 2);
   const worldDoFixture = worldDo.replace(original, 'this.meta = stored || { status: "DEMO_SEED", config_frozen: false,'
     + ' ...(this.env.NOEMA_ENV === "local" && this.env.DEFAULT_WORLD_ID?.startsWith("test.hosted-canonical.fixture-commission-")'
-    + ' ? { genesis_id: "fixture.genesis.annex" } : {}) };');
+    + ' ? { genesis_id: "fixture.genesis.annex" } : {}) };')
+    .replace(acceptedHead, acceptedHead + '\n'
+      + '    if (this.env.NOEMA_ENV === "local"\n'
+      + '        && (this.env as Env & { FIXTURE_ANNEX_COMMISSION?: string }).FIXTURE_ANNEX_COMMISSION === "1"\n'
+      + '        && /^test[.]hosted-canonical[.]fixture-commission-[0-9a-f]{10}$/.test(head.world_id)\n'
+      + '        && head.world_id === this.env.DEFAULT_WORLD_ID && this.meta?.status === "DEMO_SEED"\n'
+      + '        && head.status === "ACTIVE" && head.settlement_health === "HEALTHY"\n'
+      + '        && head.genesis_id === "fixture.genesis.annex") {\n'
+      + '      this.meta.status = "ACTIVE";\n'
+      + '    }');
   await build({
     entryPoints: [join(root, 'src/index.ts')], outfile: bundle, format: 'esm', platform: 'node',
     target: 'es2022', bundle: true, external: ['cloudflare:*'],
@@ -477,11 +488,12 @@ async function main() {
   assert.equal(opportunity.revision, opportunity.checkpoint_revision);
   assert.deepEqual(ownerLots(opportunity), [fundingLot]);
   const { rows: [readiness] } = await pool.query(
-    "SELECT fixture_commission.ferrous_lots_available(state_json, $2) AS eligible,"
+    "SELECT status, fixture_commission.ferrous_lots_available(state_json, $2) AS eligible,"
       + " fixture_commission.digest(state_json) = state_digest AS digest_matches"
       + " FROM public.noema_world_heads WHERE world_id=$1",
     [world, owner.player_id],
   );
+  assert.equal(readiness.status, 'ACTIVE', 'Signed procurement must preserve ACTIVE fixture authority');
   assert.equal(readiness.digest_matches, true, 'Worker and fixture Writer disagree on acquired checkpoint digest');
   assert.equal(readiness.eligible, 2, JSON.stringify({
     storage: ownerAt(opportunity).budgets.storage, lots: ownerLots(opportunity),
