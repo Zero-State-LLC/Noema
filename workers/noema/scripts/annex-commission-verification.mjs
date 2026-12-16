@@ -37,6 +37,7 @@ const inward = 'edge.annex.origin';
 const sourceId = 'entity.acceptance-source';
 const foundryId = 'room.foundry-corridor';
 const oreSourceId = 'entity.fixture.annex-ferrous-source';
+const rigOreSourceId = 'entity.fixture.annex-rig-ore-source';
 const refineryId = 'entity.fixture.annex-refinery';
 const refinedResource = 'resource.ferrous_ore.refined';
 const refinedCostDigest = 'sha256:672f114e75ba1f6b10ca96decea718af92b3f7942afe4baa9330702873aeef52';
@@ -217,7 +218,7 @@ async function checkpointPreHead(owner, beneficiary) {
   }
   const source = state.rooms[parentId].entities.find(entity => entity.entity_id === sourceId);
   assert.ok(source);
-  Object.assign(source, { stock_amount: 6, max_stock: 6, regen_rate: 0 });
+  Object.assign(source, { stock_amount: 8, max_stock: 8, regen_rate: 0 });
   assert.equal(state.rooms[foundryId], undefined);
   assert.ok(!state.rooms[parentId].exits.some(exit => exit.direction === 'north'));
   state.rooms[parentId].exits.push({ direction: 'north', to_room_id: foundryId });
@@ -227,6 +228,8 @@ async function checkpointPreHead(owner, beneficiary) {
     entities: [
       { entity_id: oreSourceId, label: 'Ferrous cache', entity_type: 'RESOURCE',
         stock_resource: 'materials', stock_amount: 4, max_stock: 4, regen_rate: 0, condition: 100 },
+      { entity_id: rigOreSourceId, label: 'Ferrous seam', entity_type: 'RESOURCE',
+        stock_resource: 'materials', stock_amount: 2, max_stock: 2, regen_rate: 0, condition: 100 },
       { entity_id: refineryId, label: 'Foundry Workshop', entity_type: 'INFRASTRUCTURE',
         infra_type: 'workshop', condition: 100 },
     ],
@@ -925,6 +928,83 @@ async function main() {
   console.log('SIGNED_ANNEX_LEGACY_WORKSHOP_REPAIR_OK', JSON.stringify({
     workshopCycle: ready.state_json.cycle, repairRevision: afterRepair.revision,
     conditionBefore: 60, conditionAfter: 95, energySpent: 2, computeSpent: 1, cargoSpent: 1, repairAckDropped,
+  }));
+
+  const craft = { recipe_id: 'cargo_rig' };
+  const deliver = { contract_id: secondDemand.id };
+  const maker = visitor;
+  const makerAt = head => head.state_json.players[maker.player_id];
+  const assertRefusal = async (verb, key, args, expectedCode) => {
+    const predecessor = await readHead();
+    const oldCounts = await counts();
+    const result = await command(maker, verb, key, args);
+    assert.equal(result.error?.code, expectedCode, JSON.stringify({ verb, key, actual: result.error?.code }));
+    assert.deepEqual(await readHead(), predecessor);
+    assert.deepEqual(await counts(), oldCounts);
+  };
+  assert.equal(makerAt(afterRepair).room_id, parentId);
+  const demand = afterRepair.state_json.contracts[secondDemand.id];
+  assert.equal(demand.poster_id, beneficiary.player_id);
+  assert.equal(demand.status, 'OPEN');
+  await act(maker, 'HARVEST', 'annex-rig-salvage', { entity_id: sourceId, amount: 2 });
+  await act(maker, 'MOVE', 'annex-rig-enter-foundry', { direction: 'north' });
+  await act(maker, 'HARVEST', 'annex-rig-ore', { entity_id: rigOreSourceId, amount: 2 });
+  await act(maker, 'MOVE', 'annex-rig-return-from-foundry', { direction: 'south' });
+  await assertRefusal('CRAFT', 'annex-rig-craft-without-shop', craft, 'FORBIDDEN');
+  await act(maker, 'MOVE', 'annex-rig-enter-workshop', { exit_id: outward });
+  const beforeCraft = await readHead();
+  assert.equal(makerAt(beforeCraft).room_id, annexId);
+  assert.deepEqual(heldLots(makerAt(beforeCraft)).map(({ material, grade, amount }) => [material, grade, amount]).sort(),
+    [['FERROUS_ORE', 'SOUND', 2], ['SALVAGE_COMPOSITE', 'SOUND', 2]]);
+  const crafted = await act(maker, 'CRAFT', 'annex-rig-craft', craft);
+  assert.deepEqual(crafted.events.map(event => event.event_type), ['BUDGET_CONSUMED', 'ENTITY_CREATE']);
+  assert.deepEqual(crafted.events[0].payload.cost_paid, { energy: 4, compute: 2 });
+  const created = crafted.events[1].payload;
+  assert.equal(created.properties.origin_room_id, annexId);
+  assert.equal(created.properties.creator_id, maker.player_id);
+  assert.equal(created.properties.archetype, craft.recipe_id);
+  const itemId = created.entity_id;
+  const produced = await readHead();
+  assert.deepEqual(heldLots(makerAt(produced)), []);
+  assert.equal(produced.state_json.items[itemId].equipped_slot, 'RIG_SLOT');
+  assert.equal(produced.state_json.items[itemId].condition, 100);
+  await assertRefusal('CONTRACT_FULFILL', 'annex-rig-deliver-at-wrong-room', deliver, 'NOT_COLOCATED');
+  await act(maker, 'MOVE', 'annex-rig-return-to-patron', { exit_id: inward });
+  await assertRefusal('CONTRACT_FULFILL', 'annex-rig-deliver-while-equipped', deliver, 'BUDGET_EXCEEDED');
+  await act(maker, 'UNEQUIP', 'annex-rig-unequip', { item_id: itemId });
+  const beforeDelivery = await readHead();
+  const beforeDeliveryCounts = await counts();
+  const delivered = await act(maker, 'CONTRACT_FULFILL', 'annex-rig-delivered', deliver);
+  const delivery = await readHead();
+  assert.deepEqual(delivered.events.map(event => event.event_type), ['ENTITY_UPDATE', 'RESOURCE_TRANSFER']);
+  assert.deepEqual(delivered.events[0].payload, {
+    entity_id: itemId,
+    set: { owner_id: demand.org_id, steward_id: demand.org_id, location: { kind: 'ROOM', room_id: parentId } },
+    unset: [],
+  });
+  assert.deepEqual(delivered.events[1].payload, {
+    transfer_id: 'contract.' + secondDemand.id, from_id: demand.org_id, to_id: maker.player_id,
+    resource: 'influence', amount: 1,
+  });
+  const fulfillment = delivery.state_json.contracts[secondDemand.id];
+  assert.equal(fulfillment.status, 'FULFILLED');
+  assert.equal(fulfillment.fulfilled_by, maker.player_id);
+  assert.equal(delivery.state_json.contracts[firstDemand.id].status, 'OPEN');
+  assert.equal(delivery.state_json.items[itemId].owner_id, demand.org_id);
+  assert.equal(delivery.state_json.items[itemId].origin_room_id, annexId);
+  assert.equal(makerAt(delivery).budgets.storage, makerAt(beforeDelivery).budgets.storage + 2);
+  assert.equal(makerAt(delivery).budgets.influence, makerAt(beforeDelivery).budgets.influence + 1);
+  assert.deepEqual(delivery.state_json.projects[projectId].demand_evidence, pre.state_json.projects[projectId].demand_evidence);
+  assert.deepEqual(await counts(), {
+    events: beforeDeliveryCounts.events + 2, receipts: beforeDeliveryCounts.receipts + 1, commissions: 1,
+  });
+  await evict();
+  assert.deepEqual(await act(maker, 'CONTRACT_FULFILL', 'annex-rig-delivered', deliver), delivered);
+  assert.deepEqual(await readHead(), delivery);
+  await assertRefusal('CONTRACT_FULFILL', 'annex-rig-delivered-fresh-key', deliver, 'NOT_FOUND');
+  console.log('SIGNED_ANNEX_CRAFT_ORDER_FULFILLED_OK', JSON.stringify({
+    forgeRevision: produced.revision, deliveryRevision: delivery.revision, craftOrigin: annexId,
+    deliveredAt: parentId, influencePaid: 1, rawFerrousUsed: 2, salvageUsed: 2, coldReplay: true,
   }));
 }
 
