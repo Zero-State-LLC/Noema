@@ -76,8 +76,10 @@ def begin(body):
     scope_id = observation["world_id"]
     envelope = {
         **proposal, "arguments": dict(proposal["arguments"]), "world_id": scope_id,
-        "client_action_sequence": 1, "protocol_version": "1", "request_id": key, "idempotency_key": key,
+        "protocol_version": "1", "request_id": key, "idempotency_key": key,
     }
+    if body.get("planner_scope") is None:
+        envelope["client_action_sequence"] = 1
     quote_request = {
         "command": "OBSERVE", "world_id": scope_id, "protocol_version": "1",
         "request_id": quote_key, "idempotency_key": quote_key,

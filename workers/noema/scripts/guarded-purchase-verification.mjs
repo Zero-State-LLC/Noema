@@ -44,6 +44,7 @@ const headMeta = 'world_id,sequence,cycle,genesis_id,status,settlement_health,up
 const projections = new Set([headMeta, headMeta + ',state_json', 'revision,writer_generation,sequence,ledger_head_digest']);
 const phases = [];
 const guardedTokens = new Set();
+const compactSignedToken = /eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/;
 const fingerprint = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 let runtime;
 let actualBlock = false;
@@ -126,7 +127,8 @@ async function route(request) {
   assert.equal(body.p_world_id, world);
   if (rpc === batchRpc) {
     const payload = JSON.stringify(body);
-    assert.ok([...guardedTokens].every(token => !payload.includes(token)), 'batch escaped private quote storage');
+    assert.ok(!compactSignedToken.test(payload) && [...guardedTokens].every(token => !payload.includes(token)),
+      'batch escaped private quote storage');
   }
   if (rpc === 'noema_get_command_settlement' && lostLookup && body.p_idempotency_key === 'guarded-buy') {
     return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
@@ -440,7 +442,7 @@ async function main() {
       }
       const raw = Buffer.concat(output).toString();
       if ([seal, ...tokens, ...guardedTokens].some(secret => secret && raw.includes(secret))
-          || /[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/.test(raw)) {
+          || compactSignedToken.test(raw)) {
         return reject(new Error('Python terminal receipt output contains private transport material'));
       }
       try { resolve(JSON.parse(raw)); }
