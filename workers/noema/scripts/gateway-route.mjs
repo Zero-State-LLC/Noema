@@ -19,6 +19,7 @@ type ScopedReceiptFixtureEnv = ScopedReceiptEnv & {
   DEFAULT_WORLD_ID?: string;
   SUPABASE_URL?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
+  SCOPED_RECEIPT_WRITER?: { fetch(request: Request): Promise<Response> };
 };
 
 const SCOPED_RECEIPT_ROUTE = "/__verify/scoped-receipt";
@@ -103,7 +104,8 @@ export async function scopedReceiptGateway(
       || !SCOPED_RECEIPT_WORLD_RE.test(fixtureWorld)
       || env.DEFAULT_WORLD_ID !== fixtureWorld
       || env.SUPABASE_URL !== SCOPED_RECEIPT_ADAPTER_ORIGIN
-      || typeof env.SUPABASE_SERVICE_ROLE_KEY !== "string" || !env.SUPABASE_SERVICE_ROLE_KEY) {
+      || typeof env.SUPABASE_SERVICE_ROLE_KEY !== "string" || !env.SUPABASE_SERVICE_ROLE_KEY
+      || typeof env.SCOPED_RECEIPT_WRITER?.fetch !== "function") {
     return scopedReceiptJson({ error: "NOT_FOUND" }, 404);
   }
   const length = Number(request.headers.get("content-length") || "0");
@@ -182,8 +184,10 @@ export async function scopedReceiptGateway(
     p_idempotency_key: binding.idempotency_key,
     p_intent_digest: binding.intent_digest,
   };
+  let stage = "dispatch";
   try {
-    const upstream = await fetch(SCOPED_RECEIPT_ADAPTER_ORIGIN + "/rest/v1/rpc/receipt_fixture_resolve", {
+    const upstream = await env.SCOPED_RECEIPT_WRITER.fetch(new Request(
+      SCOPED_RECEIPT_ADAPTER_ORIGIN + "/rest/v1/rpc/receipt_fixture_resolve", {
       method: "POST",
       headers: {
         apikey: env.SUPABASE_SERVICE_ROLE_KEY,
@@ -192,8 +196,8 @@ export async function scopedReceiptGateway(
         accept: "application/json",
       },
       body: JSON.stringify(rpcBody),
-      redirect: "error",
-    });
+    }));
+    stage = "read";
     if (!upstream.ok) {
       console.warn("Scoped fixture receipt Writer HTTP status " + upstream.status);
       return scopedReceiptJson({ status: "UNRESOLVED" }, 200);
@@ -228,7 +232,7 @@ export async function scopedReceiptGateway(
     }
     return scopedReceiptJson(reply, 200);
   } catch (error) {
-    console.warn("Scoped fixture receipt Writer transport failed " + (error instanceof Error ? error.name : "Unknown"));
+    console.warn("Scoped fixture receipt Writer " + stage + " failed " + (error instanceof Error ? error.name : "Unknown"));
     return scopedReceiptJson({ status: "UNRESOLVED" }, 200);
   }
 }

@@ -445,6 +445,11 @@ async function main() {
       TOKEN_SIGNING_SECRET: signingSecret, NOEMA_COMMAND_RECEIPTS: '1', NOEMA_CHECKPOINT_INTERVAL: '1',
       SUPABASE_URL: 'https://' + adapterTarget, SUPABASE_SERVICE_ROLE_KEY: 'local-adapter', NOEMA_ALLOW_PROD_BOOTSTRAP: '1' },
     outboundService: outbound,
+    ...(scopedReceiptQualification ? { serviceBindings: { SCOPED_RECEIPT_WRITER: request => {
+      assert.equal(request.method, 'POST');
+      assert.equal(new URL(request.url).pathname, '/rest/v1/rpc/receipt_fixture_resolve');
+      return outbound(request);
+    } } } : {}),
   }));
   const url = await runtime.ready;
   assert.equal(url.hostname, '127.0.0.1');
