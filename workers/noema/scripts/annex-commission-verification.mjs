@@ -460,8 +460,9 @@ async function main() {
   assert.equal(pre.state_json.projects[projectId].state, 'VALIDATING');
   assert.equal(pre.state_json.projects[projectId].validation.result, 'PASSED');
   assert.equal(pre.state_json.projects[projectId].revision, 9);
-  // Load the validated checkpoint in the DO before the out-of-process Writer
-  // commits. The later eviction must discard a running predecessor.
+  // Lifecycle writes bypass the DO, which still holds the pre-project view.
+  // Recreate it from the validated checkpoint before the commission trial.
+  await evict();
   const waiting = await watch();
   assert.equal(waiting.sequence, pre.sequence);
   assert.equal(waiting.rooms.some(room => room.room_id === annexId), false);
