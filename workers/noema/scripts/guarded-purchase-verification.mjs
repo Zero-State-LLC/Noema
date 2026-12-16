@@ -1,0 +1,272 @@
+// Disposable Workerd + PostgreSQL qualification. Invoked by the existing native CI pass.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { cp, mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { basename, dirname, isAbsolute, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import { build } from 'esbuild';
+import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } from 'miniflare';
+
+const [portText, database] = process.argv.slice(2);
+const port = Number(portText);
+const pgModule = process.env.NOEMA_VERIFY_PG_MODULE ?? '';
+assert.ok(Number.isInteger(port) && port >= 1024 && port <= 65535);
+assert.match(database ?? '', /^noema_receipt_test(?:_[a-z0-9]+)?$/);
+assert.ok(isAbsolute(pgModule));
+const { Pool } = createRequire(import.meta.url)(pgModule);
+const root = fileURLToPath(new URL('../', import.meta.url));
+const world = 'test.hosted-canonical.fixture-genesis-' + randomBytes(5).toString('hex');
+const genesis = 'fixture.genesis.a';
+const alternate = 'fixture.genesis.b';
+const adapterTarget = 'guarded-purchase-fixture.invalid';
+const seal = 'sha256:9b9c211c156a9b49e700fa39e409733099a38df9d95c7f6fb90ca3e9e740a395';
+const options = { host: '127.0.0.1', port, database, user: 'postgres', statement_timeout: 10000 };
+const pool = new Pool(options);
+const rpcPool = new Pool({ ...options, options: '-c role=service_role' });
+const tmp = await mkdtemp(join(tmpdir(), 'noema-guarded-purchase-'));
+const bundle = join(tmp, 'guarded.mjs');
+const guardedRpc = 'fixture_commit_guarded_purchase';
+const jsonParams = new Set(['p_events', 'p_state_json', 'p_outcome', 'p_delta_patch', 'p_peer_receipts']);
+const rpcNames = new Set(['noema_commit_canonical_settlement', 'noema_commit_command_settlement',
+  'noema_get_command_settlement', guardedRpc]);
+const guardedKeys = new Set(['p_settlement_id', 'p_world_id', 'p_expected_revision', 'p_expected_sequence',
+  'p_writer_generation', 'p_genesis_id', 'p_state_json', 'p_canonical_state_json', 'p_state_digest', 'p_events',
+  'p_actor_id', 'p_idempotency_key', 'p_intent_digest', 'p_outcome']);
+const headMeta = 'world_id,sequence,cycle,genesis_id,status,settlement_health,updated_at,revision,ledger_head_event_id,state_digest,writer_generation,ledger_head_digest';
+const projections = new Set([headMeta, headMeta + ',state_json', 'revision,writer_generation,sequence,ledger_head_digest']);
+const phases = [];
+let runtime;
+let actualBlock = false;
+let lostReply = false;
+let lostLookup = false;
+
+function reply(value, status = 200) {
+  return new AdapterResponse(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
+}
+
+async function race(query, params) {
+  const replacing = await pool.connect();
+  const buyer = await rpcPool.connect();
+  let pending;
+  try {
+    await replacing.query('BEGIN');
+    const updated = await replacing.query('UPDATE public.noema_world_heads SET genesis_id=$2 WHERE world_id=$1',
+      [world, alternate]);
+    assert.equal(updated.rowCount, 1);
+    pending = buyer.query(query, params).then(result => ({ result }), error => ({ error }));
+    for (let i = 0; i < 100; i++) {
+      const check = await pool.query('SELECT pg_blocking_pids($1) AS blockers', [buyer.processID]);
+      if (check.rows[0].blockers.includes(replacing.processID)) {
+        actualBlock = true;
+        break;
+      }
+      await delay(20);
+    }
+    assert.equal(actualBlock, true, 'the purchase must wait on the replacing PostgreSQL session');
+    await replacing.query('COMMIT');
+    const { result, error } = await pending;
+    if (error) throw error;
+    return result;
+  } finally {
+    await replacing.query('ROLLBACK');
+    await pending;
+    buyer.release();
+    replacing.release();
+  }
+}
+
+async function route(request) {
+  const url = new URL(request.url);
+  assert.equal(url.hostname, adapterTarget);
+  if (request.method === 'GET' && url.pathname === '/rest/v1/noema_world_heads') {
+    assert.equal(url.searchParams.get('world_id'), 'eq.' + world);
+    const projection = url.searchParams.get('select');
+    assert.ok(projections.has(projection));
+    const heads = await pool.query(
+      `SELECT row_to_json(h) AS head FROM (SELECT ${projection} FROM public.noema_world_heads WHERE world_id=$1) h`, [world],
+    );
+    return reply(heads.rows.map(row => row.head));
+  }
+  if (request.method !== 'POST' || !url.pathname.startsWith('/rest/v1/rpc/')) return reply({ code: 'UNSUPPORTED_ROUTE' }, 404);
+  const rpc = url.pathname.slice('/rest/v1/rpc/'.length);
+  assert.ok(rpcNames.has(rpc));
+  const body = await request.json();
+  assert.equal(body.p_world_id, world);
+  if (rpc === 'noema_get_command_settlement' && lostLookup && body.p_idempotency_key === 'guarded-buy') {
+    return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
+  }
+  const guarded = rpc === guardedRpc;
+  const keys = Object.keys(body).filter(key => !guarded || guardedKeys.has(key));
+  if (guarded) {
+    assert.deepEqual(new Set(keys), guardedKeys);
+    assert.equal(body.p_force_checkpoint, true);
+    assert.equal(body.p_allow_bootstrap, false);
+  }
+  assert.ok(keys.every(key => /^[a-z][a-z0-9_]+$/.test(key)));
+  const args = keys.map(key => jsonParams.has(key) ? JSON.stringify(body[key]) : body[key]);
+  const named = keys.map((key, index) => `${key} => $${index + 1}`).join(',');
+  const target = guarded ? 'fixture_purchase.commit_guarded' : 'public.' + rpc;
+  const sql = `SELECT ${target}(${named}) AS reply`;
+  let result;
+  try {
+    result = guarded && body.p_idempotency_key === 'guarded-race'
+      ? await race(sql, args)
+      : await rpcPool.query(sql, args);
+  } catch (error) {
+    phases.push({ rpc, key: body.p_idempotency_key, error: error.message });
+    return reply({ code: error.code, message: error.message }, 409);
+  }
+  const outcome = result.rows[0].reply;
+  if (guarded && body.p_idempotency_key === 'guarded-buy' && outcome.ok && !outcome.idempotent) {
+    lostReply = true;
+    lostLookup = true;
+    return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
+  }
+  return reply(outcome);
+}
+
+async function main() {
+  await pool.query(await readFile(new URL('../../../supabase/tests/guarded_purchase/guarded_purchase.sql', import.meta.url), 'utf8'));
+  const overlay = ['world-do.ts', 'world-actions.ts', 'settle.ts'];
+  await mkdir(join(tmp, 'src'));
+  await Promise.all(overlay.map(file => cp(join(root, 'src', file), join(tmp, 'src', file))));
+  execFileSync('patch', ['-p1', '--batch', '--forward', '--fuzz=0', '-i', fileURLToPath(new URL('./guarded-purchase-overlay.patch', import.meta.url))],
+    { cwd: tmp, stdio: 'pipe' });
+  await build({
+    entryPoints: [join(root, 'src/index.ts')], outfile: bundle, format: 'esm', platform: 'node',
+    target: 'es2022', bundle: true, external: ['cloudflare:*'],
+    plugins: [{ name: 'isolated-guard-overlay', setup(context) {
+      context.onLoad({ filter: /(?:world-do|world-actions|settle|mini-chamber)\.ts$/ }, async ({ path }) => {
+        const file = basename(path);
+        if (overlay.includes(file)) {
+          return { contents: await readFile(join(tmp, 'src', file), 'utf8'), loader: 'ts', resolveDir: dirname(path) };
+        }
+        const source = await readFile(path, 'utf8');
+        const stock = 'stock_amount: 2,';
+        assert.equal(source.split(stock).length, 2);
+        return { contents: source.replace(stock, 'stock_amount: 6,'), loader: 'ts', resolveDir: dirname(path) };
+      });
+    } }],
+  });
+  runtime = new Miniflare(convertV4MiniflareOptions({
+    name: 'guarded-purchase', modules: true, rootPath: tmp, scriptPath: bundle, host: '127.0.0.1', port: 0, cf: false,
+    compatibilityDate: '2026-08-01', compatibilityFlags: ['nodejs_compat'],
+    durableObjects: { WORLD_DO: { className: 'NoemaWorldDO', useSQLite: true } },
+    bindings: {
+      DEFAULT_WORLD_ID: world, NOEMA_ENV: 'local', NOEMA_PROTOCOL_VERSION: '1',
+      TOKEN_SIGNING_SECRET: randomBytes(32).toString('hex'), NOEMA_COMMAND_RECEIPTS: '1',
+      SUPABASE_URL: 'https://' + adapterTarget, SUPABASE_SERVICE_ROLE_KEY: 'local-adapter',
+      NOEMA_ALLOW_PROD_BOOTSTRAP: '1',
+    },
+    outboundService: route,
+  }));
+  const url = await runtime.ready;
+  async function post(path, body, token) {
+    const response = await runtime.dispatchFetch(new URL(path, url), {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-noema-seal': seal,
+        ...(token ? { authorization: 'Bearer ' + token } : {}) },
+      body: JSON.stringify(body),
+    });
+    return response.json();
+  }
+  const tokens = await Promise.all(Array.from({ length: 6 }, async (_, i) => {
+    const token = await post('/v1/auth/dev-token', { handle: 'receipt-' + i, controller_type: 'agent' });
+    assert.equal(typeof token.access_token, 'string');
+    return token.access_token;
+  }));
+  const send = (i, command, key, args = {}) => post('/v1/command',
+    { request_id: key, idempotency_key: key, command, arguments: args }, tokens[i]);
+  const accept = async (...params) => {
+    const result = await send(...params);
+    assert.equal(result.ok, true, `${params[2]}: ${JSON.stringify(result.error)}`);
+    return result;
+  };
+  const head = async () => (await pool.query(
+    'SELECT genesis_id, revision::integer, sequence, state_json FROM public.noema_world_heads WHERE world_id=$1', [world],
+  )).rows[0];
+
+  for (let i = 0; i < tokens.length; i++) await accept(i, 'ENTER_WORLD', 'enter');
+  const seller = 0;
+  const buyer = 1;
+  const sellerId = 'player.receipt-0';
+  const buyerId = 'player.receipt-1';
+  await accept(seller, 'HARVEST', 'harvest', { entity_id: 'entity.acceptance-source', amount: 6 });
+  const construction = await accept(seller, 'BUILD', 'build', { operation: 'CONSTRUCT', class: 'barter_stall' });
+  const stall = construction.events.find(event => event.event_type === 'ENTITY_CREATE' && event.payload.owner_id === sellerId)?.payload.entity_id;
+  assert.equal(typeof stall, 'string');
+  for (let i = 0; i < tokens.length; i++) await accept(i, 'WAIT', 'commission');
+  const asset = { kind: 'LOT', material: 'SALVAGE_COMPOSITE', grade: 'SOUND', amount: 1 };
+  const price = { kind: 'RESOURCE', resource: 'energy', amount: 1 };
+  await accept(seller, 'TRADE', 'stock', { phase: 'stock', stall_id: stall, asset });
+  const listing = (await accept(seller, 'TRADE', 'list', {
+    phase: 'list', stall_id: stall, offer_asset: asset, ask_asset: price, max_fills: 1,
+  })).observation.shop_listings.find(row => row.stall_id === stall);
+  assert.ok(listing);
+  const observed = (await accept(buyer, 'OBSERVE', 'quote')).observation;
+  const before = await head();
+  assert.equal(before.genesis_id, genesis);
+  assert.equal(observed.sequence, before.sequence);
+  const intent = {
+    phase: 'fulfill', listing_id: listing.listing_id,
+    fixture_purchase_guard: {
+      world_id: world, genesis_id: genesis, revision: before.revision, sequence: before.sequence,
+      room_id: observed.location.room_id, stall_id: stall, seller_id: sellerId, material: asset.material,
+      grade: asset.grade, quantity: asset.amount, price: 1, energy_floor: observed.budgets.energy - 1, compute_floor: 0,
+    },
+  };
+
+  const counts = async () => (await pool.query(
+    'SELECT (SELECT count(*)::integer FROM public.noema_settled_events WHERE world_id=$1) AS events,'
+    + ' (SELECT count(*)::integer FROM public.noema_command_settlements WHERE world_id=$1) AS receipts,'
+    + ' (SELECT count(*)::integer FROM fixture_purchase.origins WHERE settlement_id IN'
+    + ' (SELECT settlement_id FROM public.noema_command_settlements WHERE world_id=$1)) AS origins', [world],
+  )).rows[0];
+  const beforeRace = await counts();
+  const raced = await send(buyer, 'TRADE', 'guarded-race', intent);
+  assert.equal(raced.error?.code, 'STALE_GENESIS', JSON.stringify({ raced, phases }));
+  assert.equal(actualBlock, true);
+  assert.deepEqual(await head(), { ...before, genesis_id: alternate });
+  const afterRace = await counts();
+  assert.deepEqual(afterRace, beforeRace);
+  assert.equal(afterRace.origins, 0);
+  assert.equal((await pool.query('SELECT 1 FROM public.noema_command_settlements WHERE world_id=$1 AND idempotency_key=$2',
+    [world, 'guarded-race'])).rowCount, 0);
+  await pool.query('UPDATE public.noema_world_heads SET genesis_id=$2 WHERE world_id=$1', [world, genesis]);
+
+  const first = await send(buyer, 'TRADE', 'guarded-buy', intent);
+  assert.equal(first.error?.code, 'SETTLEMENT_UNCERTAIN', JSON.stringify({ first, phases }));
+  assert.equal(lostReply, true);
+  const afterBuy = await counts();
+  assert.equal(afterBuy.receipts, afterRace.receipts + 1);
+  assert.ok(afterBuy.events > afterRace.events);
+  assert.equal(afterBuy.origins, 1);
+  const committed = (await pool.query('SELECT outcome FROM public.noema_command_settlements WHERE world_id=$1 AND idempotency_key=$2',
+    [world, 'guarded-buy'])).rows[0].outcome;
+  assert.deepEqual(committed.events.filter(event => event.event_type === 'RESOURCE_TRANSFER')
+    .map(({ payload }) => [payload.from_id, payload.to_id, payload.resource, payload.amount]),
+  [[buyerId, stall, 'energy', 1], [stall, buyerId, 'storage', 1]]);
+  await accept(seller, 'TRADE', 'withdraw', { phase: 'withdraw', stall_id: stall, asset: price });
+  const afterWithdrawal = await head();
+  const countsAfterWithdrawal = await counts();
+  await runtime.unsafeEvictDurableObject('guarded-purchase', 'NoemaWorldDO', { name: world, webSockets: 'close' });
+  assert.equal((await send(buyer, 'TRADE', 'guarded-buy', intent)).error?.code, 'SETTLEMENT_UNCERTAIN');
+  lostLookup = false;
+  assert.deepEqual(await accept(buyer, 'TRADE', 'guarded-buy', intent), committed);
+  assert.deepEqual(await head(), afterWithdrawal);
+  assert.deepEqual(await counts(), countsAfterWithdrawal);
+  console.log('SIGNED_GUARDED_PURCHASE_POSTGRES_OK', JSON.stringify({
+    beforeRevision: before.revision, afterWithdrawalRevision: afterWithdrawal.revision, afterRace, afterBuy, countsAfterWithdrawal,
+  }));
+}
+
+try {
+  await main();
+} finally {
+  await runtime?.dispose();
+  await Promise.all([pool.end(), rpcPool.end()]);
+  await rm(tmp, { recursive: true, force: true });
+}

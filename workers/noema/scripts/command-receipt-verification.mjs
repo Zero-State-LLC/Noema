@@ -382,3 +382,6 @@ finally {
   await Promise.all([pool.end(),rpcPool.end()]);
   await rm(tmp,{recursive:true,force:true});
 }
+
+// Run the guarded fixture once on the same disposable CI database.
+if (storageMode === 'native') await import('./guarded-purchase-verification.mjs');
