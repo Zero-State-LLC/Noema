@@ -18,8 +18,7 @@ DECLARE
   rooms_without_workshop integer := 0;
   site_workshops integer := 0;
   pending_orders integer := 0;
-  steel_available integer := 0;
-  steel_text text;
+  refined_ferrous_available integer;
   project jsonb;
   task jsonb;
   reservation jsonb;
@@ -126,11 +125,9 @@ BEGIN
     ) AS pending;
   END IF;
 
-  steel_text := head.state_json #>> ARRAY['annex_materials', p_actor, 'resource.steel'];
-  IF jsonb_typeof(head.state_json #> ARRAY['annex_materials', p_actor, 'resource.steel']) = 'number'
-      AND steel_text ~ '^[0-9]{1,6}$' THEN
-    steel_available := steel_text::integer;
-  END IF;
+  -- Reuse the funding guard against this same canonical snapshot. Inventory
+  -- that fails the guard supplies no provably spendable units to the planner.
+  refined_ferrous_available := coalesce(fixture_commission.ferrous_lots_available(head.state_json, p_actor), 0);
 
   project := head.state_json #> '{projects,project.test.1}';
   IF project IS NOT NULL THEN
@@ -151,13 +148,15 @@ BEGIN
         'state', task->>'state',
         'assigned_to_self', coalesce(task->>'assignee_player_id' = p_actor, false));
     END IF;
-    reservation := project #> '{reservations,reservation.annex.steel}';
-    IF reservation->>'resource_id' = 'resource.steel'
+    reservation := project #> '{reservations,reservation.annex.ferrous}';
+    IF reservation->>'resource_id' = 'resource.ferrous_ore.refined'
+        AND reservation->>'material' = 'FERROUS_ORE' AND reservation->>'grade' = 'REFINED'
         AND reservation->'reserved' = '2'::jsonb AND reservation->'released' = '0'::jsonb
         AND ((reservation->'consumed' = '0'::jsonb AND reservation->'remaining' = '2'::jsonb)
           OR (reservation->'consumed' = '2'::jsonb AND reservation->'remaining' = '0'::jsonb)) THEN
       own_reservation := jsonb_build_object(
-        'resource_id', 'resource.steel', 'reserved', reservation->'reserved',
+        'resource_id', 'resource.ferrous_ore.refined', 'material', 'FERROUS_ORE', 'grade', 'REFINED',
+        'reserved', reservation->'reserved',
         'consumed', reservation->'consumed', 'released', reservation->'released',
         'remaining', reservation->'remaining');
     END IF;
@@ -174,7 +173,8 @@ BEGIN
     'player_id', p_actor, 'controller_id', p_controller,
     'revision', head.revision, 'sequence', head.sequence, 'topology_revision', topology_revision,
     'role', caller_role, 'capabilities', capabilities, 'project', own_project,
-    'materials', jsonb_build_object('steel_available', steel_available, 'steel_required', 2),
+    'materials', jsonb_build_object('material', 'FERROUS_ORE', 'grade', 'REFINED',
+      'available', refined_ferrous_available, 'required', 2),
     'site', jsonb_build_object(
       'room_id', CASE WHEN site_visible THEN 'room.origin' ELSE NULL END,
       'visible', site_visible, 'co_located', site_visible,

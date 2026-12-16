@@ -16,8 +16,10 @@ GENESIS = "fixture.genesis.annex"
 PROJECT = "project.test.1"
 SITE = "room.origin"
 TASK = "task.annex.assemble"
-STEEL = "resource.steel"
-STEEL_COST = 2
+MATERIAL = "FERROUS_ORE"
+GRADE = "REFINED"
+RESOURCE = "resource.ferrous_ore.refined"
+MATERIAL_COST = 2
 MIN_WORK_ORDERS = 2
 MIN_UNSERVED_ROOMS = 2
 LIFECYCLE = "/v1/fixture/annex-lifecycle"
@@ -69,7 +71,8 @@ def _project_valid(project):
     return (
         (task is None or isinstance(task, dict) and task.get("task_id") == TASK
          and task.get("state") in TASK_STATES and type(task.get("assigned_to_self")) is bool)
-        and (reservation is None or isinstance(reservation, dict) and reservation.get("resource_id") == STEEL
+        and (reservation is None or isinstance(reservation, dict) and reservation.get("resource_id") == RESOURCE
+             and reservation.get("material") == MATERIAL and reservation.get("grade") == GRADE
              and all(_counter(reservation.get(field)) for field in ("reserved", "consumed", "released", "remaining")))
     )
 
@@ -92,8 +95,10 @@ def _checkpoint_valid(checkpoint, role_ops):
     if (not isinstance(site, dict) or site.get("room_id") not in (SITE, None)
             or not all(type(site.get(field)) is bool for field in ("visible", "co_located"))
             or ((site["visible"] or site["co_located"]) and site.get("room_id") != SITE)
-            or not isinstance(materials, dict) or not _counter(materials.get("steel_available"))
-            or materials.get("steel_required") != STEEL_COST):
+            or not isinstance(materials, dict) or set(materials) != {"material", "grade", "available", "required"}
+            or not _counter(materials.get("available")) or not _counter(materials.get("required"))
+            or materials.get("material") != MATERIAL or materials.get("grade") != GRADE
+            or materials.get("required") != MATERIAL_COST):
         return False
     capacity, demand = site.get("capacity"), site.get("demand")
     return (
@@ -114,8 +119,8 @@ def _opportunity(checkpoint):
         return "insufficient_productive_coverage", None
     if demand["pending_work_orders"] < MIN_WORK_ORDERS:
         return "insufficient_observed_demand", None
-    if checkpoint["materials"]["steel_available"] != STEEL_COST:
-        return "unaffordable_steel_quote", None
+    if checkpoint["materials"]["available"] < MATERIAL_COST:
+        return "unaffordable_refined_ferrous_quote", None
     return "observed_workshop_need", {
         "kind": "commission_workshop_annex",
         "room_id": SITE,
@@ -123,14 +128,14 @@ def _opportunity(checkpoint):
         "observed_sequence": checkpoint["sequence"],
         "unserved_public_rooms": demand["public_rooms_without_ready_workshop"],
         "pending_work_orders": demand["pending_work_orders"],
-        "quoted_steel": STEEL_COST,
+        "quoted_material": {"material": MATERIAL, "grade": GRADE, "amount": MATERIAL_COST},
     }
 
 
 def _held(reservation, *, consumed):
     return reservation == {
-        "resource_id": STEEL, "reserved": STEEL_COST, "consumed": consumed,
-        "released": 0, "remaining": STEEL_COST - consumed,
+        "resource_id": RESOURCE, "material": MATERIAL, "grade": GRADE,
+        "reserved": MATERIAL_COST, "consumed": consumed, "released": 0, "remaining": MATERIAL_COST - consumed,
     }
 
 
@@ -138,12 +143,12 @@ def _owner_phase(project, materials):
     state, task, reservation = project["state"], project["task"], project["reservation"]
     if state == "PROPOSED" and task is None and reservation is None:
         return "PROJECT_AUTHORIZE"
-    if state == "AUTHORIZED" and task is None and reservation is None and materials["steel_available"] == STEEL_COST:
+    if state == "AUTHORIZED" and task is None and reservation is None and materials["available"] >= MATERIAL_COST:
         return "PROJECT_FUND"
     if state == "FUNDED" and project["collaborator_joined"] and task is None and _held(reservation, consumed=0):
         return "TASK_ASSIGN"
     complete = (project["collaborator_joined"] and task is not None and task["state"] == "COMPLETED"
-                and not task["assigned_to_self"] and _held(reservation, consumed=STEEL_COST))
+                and not task["assigned_to_self"] and _held(reservation, consumed=MATERIAL_COST))
     if state == "IN_PROGRESS" and complete:
         return "PROJECT_VALIDATE"
     if state == "VALIDATING" and complete and project["validation_passed"]:

@@ -19,8 +19,10 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   project_id constant text := 'project.test.1';
   task_id constant text := 'task.annex.assemble';
-  reservation_id constant text := 'reservation.annex.steel';
-  resource_id constant text := 'resource.steel';
+  reservation_id constant text := 'reservation.annex.ferrous';
+  resource_id constant text := 'resource.ferrous_ore.refined';
+  cost_profile_id constant text := 'cost.test.annex.refined-ferrous-ore';
+  cost_profile_digest constant text := 'sha256:672f114e75ba1f6b10ca96decea718af92b3f7942afe4baa9330702873aeef52';
   owner_operation boolean;
   scoped fixture_commission.lifecycle_scope%ROWTYPE;
   bundle jsonb;
@@ -30,7 +32,10 @@ DECLARE
   projects jsonb;
   project jsonb;
   next_project jsonb;
-  materials jsonb;
+  available integer;
+  remaining_lots jsonb;
+  source_lots jsonb;
+  funded_player jsonb;
   reservation jsonb;
   task jsonb;
   task_state text;
@@ -40,6 +45,7 @@ DECLARE
   event jsonb;
   event_id text;
   v_intent text;
+  v_scope_pin text;
   settlement text;
   receipt jsonb;
   outcome jsonb;
@@ -63,13 +69,15 @@ BEGIN
           OR p_controller IS DISTINCT FROM scoped.collaborator_controller_id)) THEN
     RAISE EXCEPTION 'INVALID_ANNEX_LIFECYCLE_SCOPE';
   END IF;
-  IF fixture_commission.intent(p_world, p_genesis, p_revision, p_sequence, p_project_revision,
-      p_topology_revision, scoped.owner_actor_id, scoped.owner_controller_id, p_key) IS NULL THEN
+  v_scope_pin := fixture_commission.intent(p_world, p_genesis, p_revision, p_sequence, p_project_revision,
+    p_topology_revision, scoped.owner_actor_id, scoped.owner_controller_id, p_key);
+  IF v_scope_pin IS NULL THEN
     RAISE EXCEPTION 'INVALID_ANNEX_LIFECYCLE_SCOPE';
   END IF;
 
   v_intent := fixture_commission.digest(jsonb_build_array(
-    'fixture-annex-lifecycle/v1', p_world, p_genesis, p_revision, p_sequence,
+    'fixture-annex-lifecycle/ferrous-refined/v1', p_world, p_genesis, p_revision, p_sequence,
+    cost_profile_id, cost_profile_digest, v_scope_pin,
     p_project_revision, p_topology_revision, p_actor, p_controller, p_key, p_operation,
     scoped.owner_actor_id, scoped.owner_controller_id,
     scoped.collaborator_actor_id, scoped.collaborator_controller_id));
@@ -123,13 +131,16 @@ BEGIN
   END IF;
 
   projects := coalesce(head.state_json->'projects', '{}'::jsonb);
-  materials := head.state_json->'annex_materials';
   IF jsonb_typeof(projects) IS DISTINCT FROM 'object' THEN RAISE EXCEPTION 'INVALID_ANNEX_PROJECT_STATE'; END IF;
   project := projects->project_id;
 
   IF p_operation = 'PROJECT_PROPOSE' THEN
     IF project IS NOT NULL OR p_project_revision IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'STALE_PROJECT'; END IF;
     SELECT body INTO STRICT bundle FROM fixture_commission.spec_bundle WHERE world_id = p_world;
+    IF bundle #>> '{project,cost_profile_id}' IS DISTINCT FROM cost_profile_id
+        OR bundle #>> '{project,cost_profile_digest}' IS DISTINCT FROM cost_profile_digest THEN
+      RAISE EXCEPTION 'UNADMITTED_FERROUS_FIXTURE_PROFILE';
+    END IF;
     next_project := (bundle->'project') || jsonb_build_object(
       'world_id', p_world, 'owner_player_id', p_actor, 'state', 'PROPOSED',
       'created_cycle', head.cycle, 'expected_topology_revision', p_topology_revision,
@@ -138,6 +149,8 @@ BEGIN
     IF project->>'project_id' IS DISTINCT FROM project_id OR project->>'world_id' IS DISTINCT FROM p_world
         OR project->>'owner_player_id' IS DISTINCT FROM scoped.owner_actor_id
         OR project->>'revision' IS DISTINCT FROM p_project_revision::text
+        OR project->>'cost_profile_id' IS DISTINCT FROM cost_profile_id
+        OR project->>'cost_profile_digest' IS DISTINCT FROM cost_profile_digest
         OR project->>'parent_area_id' IS DISTINCT FROM 'area.origin'
         OR project->>'expected_topology_revision' IS DISTINCT FROM p_topology_revision::text THEN
       RAISE EXCEPTION 'STALE_PROJECT';
@@ -159,12 +172,32 @@ BEGIN
     IF prior_state IS DISTINCT FROM 'AUTHORIZED' OR reservation IS NOT NULL THEN
       RAISE EXCEPTION 'INVALID_ANNEX_TRANSITION';
     END IF;
-    IF materials #> ARRAY[p_actor, resource_id] IS DISTINCT FROM '2'::jsonb THEN
-      RAISE EXCEPTION 'INSUFFICIENT_ANNEX_STEEL';
+    available := fixture_commission.ferrous_lots_available(head.state_json, p_actor);
+    IF available IS NULL THEN RAISE EXCEPTION 'UNSUPPORTED_ANNEX_MATERIAL_HOLD'; END IF;
+    IF available < 2 THEN RAISE EXCEPTION 'INSUFFICIENT_ANNEX_REFINED_FERROUS'; END IF;
+
+    SELECT jsonb_build_array(value || jsonb_build_object('amount', 2)) INTO STRICT source_lots
+    FROM jsonb_array_elements(player->'material_lots')
+    WHERE value->>'material' = 'FERROUS_ORE' AND value->>'grade' = 'REFINED';
+    SELECT coalesce(jsonb_agg(
+      CASE WHEN bucket.value->>'material' = 'FERROUS_ORE' AND bucket.value->>'grade' = 'REFINED'
+        THEN bucket.value || jsonb_build_object('amount', available - 2) ELSE bucket.value END
+      ORDER BY bucket.ord), '[]'::jsonb)
+    INTO remaining_lots
+    FROM jsonb_array_elements(player->'material_lots') WITH ORDINALITY AS bucket(value, ord)
+    WHERE available > 2 OR NOT (bucket.value->>'material' = 'FERROUS_ORE' AND bucket.value->>'grade' = 'REFINED');
+
+    funded_player := jsonb_set(player, '{material_lots}', remaining_lots, false);
+    funded_player := jsonb_set(funded_player, '{budgets,storage}',
+      to_jsonb((player #>> '{budgets,storage}')::integer + 2), false);
+    IF remaining_lots = '[]'::jsonb THEN
+      funded_player := funded_player #- '{lot_grades,storage}' #- '{lot_origins,storage}';
     END IF;
-    materials := jsonb_set(materials, ARRAY[p_actor, resource_id], '0'::jsonb, false);
-    reservation := jsonb_build_object('resource_id', resource_id, 'reserved', 2,
-      'consumed', 0, 'released', 0, 'remaining', 2);
+    reservation := jsonb_build_object(
+      'resource_id', resource_id, 'material', 'FERROUS_ORE', 'grade', 'REFINED',
+      'cost_profile_digest', cost_profile_digest, 'source_owner_player_id', p_actor,
+      'source_lots', source_lots, 'escrow_lots', source_lots,
+      'reserved', 2, 'consumed', 0, 'released', 0, 'remaining', 2);
     next_project := jsonb_set(project || jsonb_build_object('state', 'FUNDED',
       'reservation_ids', jsonb_build_array(reservation_id)), ARRAY['reservations', reservation_id], reservation);
   WHEN 'COLLABORATOR_JOIN' THEN
@@ -200,12 +233,12 @@ BEGIN
     IF p_operation = 'TASK_PROGRESS' THEN
       next_project := next_project || jsonb_build_object('state', 'IN_PROGRESS');
     ELSIF p_operation = 'TASK_COMPLETE' THEN
-      IF reservation IS DISTINCT FROM jsonb_build_object(
-          'resource_id', resource_id, 'reserved', 2, 'consumed', 0, 'released', 0, 'remaining', 2) THEN
+      IF NOT fixture_commission.ferrous_reservation_valid(
+          reservation, scoped.owner_actor_id, cost_profile_digest, false) THEN
         RAISE EXCEPTION 'INVALID_ANNEX_RESERVATION';
       END IF;
       next_project := jsonb_set(next_project, ARRAY['reservations', reservation_id],
-        reservation || jsonb_build_object('consumed', 2, 'remaining', 0));
+        reservation || jsonb_build_object('consumed', 2, 'remaining', 0, 'escrow_lots', jsonb_build_array()));
     END IF;
   WHEN 'PROJECT_VALIDATE' THEN
     IF prior_state IS DISTINCT FROM 'IN_PROGRESS' OR task->>'state' IS DISTINCT FROM 'COMPLETED'
@@ -218,8 +251,8 @@ BEGIN
         ) THEN
       RAISE EXCEPTION 'INCOMPLETE_ANNEX_WORK';
     END IF;
-    IF reservation IS DISTINCT FROM jsonb_build_object(
-        'resource_id', resource_id, 'reserved', 2, 'consumed', 2, 'released', 0, 'remaining', 0) THEN
+    IF NOT fixture_commission.ferrous_reservation_valid(
+        reservation, scoped.owner_actor_id, cost_profile_digest, true) THEN
       RAISE EXCEPTION 'INVALID_ANNEX_RESERVATION';
     END IF;
     next_project := project || jsonb_build_object('state', 'VALIDATING', 'validation', jsonb_build_object(
@@ -231,7 +264,12 @@ BEGIN
   next_state := head.state_json || jsonb_build_object('sequence', p_sequence + 1,
     'projects', jsonb_set(projects, ARRAY[project_id], next_project));
   IF p_operation = 'PROJECT_FUND' THEN
-    next_state := jsonb_set(next_state, '{annex_materials}', materials, false);
+    next_state := jsonb_set(next_state, ARRAY['players', p_actor], funded_player, false);
+    IF fixture_commission.ferrous_lots_available(next_state, p_actor) IS DISTINCT FROM available - 2
+        OR NOT fixture_commission.ferrous_reservation_valid(
+          reservation, p_actor, cost_profile_digest, false) THEN
+      RAISE EXCEPTION 'INVALID_ANNEX_RESERVATION';
+    END IF;
   END IF;
 
   event := jsonb_build_object('world_id', p_world, 'event_id', event_id, 'event_type', 'FIXTURE_ANNEX_LIFECYCLE',

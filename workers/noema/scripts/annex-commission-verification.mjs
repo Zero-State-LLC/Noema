@@ -35,6 +35,13 @@ const annexId = 'room.annex.1';
 const outward = 'edge.origin.annex';
 const inward = 'edge.annex.origin';
 const sourceId = 'entity.acceptance-source';
+const foundryId = 'room.foundry-corridor';
+const oreSourceId = 'entity.fixture.annex-ferrous-source';
+const refineryId = 'entity.fixture.annex-refinery';
+const refinedResource = 'resource.ferrous_ore.refined';
+const refinedCostDigest = 'sha256:672f114e75ba1f6b10ca96decea718af92b3f7942afe4baa9330702873aeef52';
+const ferrousLot = (grade, amount) => ({ material: 'FERROUS_ORE', grade, amount, origin_room_id: foundryId });
+const fundingLot = ferrousLot('REFINED', 2);
 const wornItemId = 'item.fixture.annex-service-welder';
 const repairKey = 'annex.service-repair-once';
 const jsonParams = new Set(['p_events', 'p_state_json', 'p_outcome', 'p_delta_patch', 'p_peer_receipts']);
@@ -52,6 +59,8 @@ let rollbackObserved = false;
 const commissionTrace = [];
 let loseTaskAck = false;
 let taskAckDropped = false;
+let loseFundAck = false;
+let fundAckDropped = false;
 let repairAckDropped = false;
 let repairLookupUnavailable = false;
 let repairCommitAttempts = 0;
@@ -81,6 +90,11 @@ async function fixtureWrite(body, lifecycle = false) {
       names.map(name => body[name]));
     await client.query('COMMIT');
     const result = rows[0].result;
+    if (lifecycle && loseFundAck && body.p_operation === 'PROJECT_FUND' && result.ok && !result.idempotent) {
+      loseFundAck = false;
+      fundAckDropped = true;
+      return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
+    }
     if (lifecycle && loseTaskAck && body.p_operation === 'TASK_COMPLETE' && result.ok && !result.idempotent) {
       loseTaskAck = false;
       taskAckDropped = true;
@@ -185,6 +199,19 @@ async function checkpointPreHead(owner, beneficiary) {
   const source = state.rooms[parentId].entities.find(entity => entity.entity_id === sourceId);
   assert.ok(source);
   Object.assign(source, { stock_amount: 6, max_stock: 6, regen_rate: 0 });
+  assert.equal(state.rooms[foundryId], undefined);
+  assert.ok(!state.rooms[parentId].exits.some(exit => exit.direction === 'north'));
+  state.rooms[parentId].exits.push({ direction: 'north', to_room_id: foundryId });
+  state.rooms[foundryId] = {
+    room_id: foundryId, name: 'Foundry Corridor', description: 'An isolated source and refinery.',
+    exits: [{ direction: 'south', to_room_id: parentId }],
+    entities: [
+      { entity_id: oreSourceId, label: 'Ferrous cache', entity_type: 'RESOURCE',
+        stock_resource: 'materials', stock_amount: 4, max_stock: 4, regen_rate: 0, condition: 100 },
+      { entity_id: refineryId, label: 'Foundry Workshop', entity_type: 'INFRASTRUCTURE',
+        infra_type: 'workshop', condition: 100 },
+    ],
+  };
   state.items = { ...state.items, [wornItemId]: {
     item_id: wornItemId, archetype: 'arc_welder', label: 'Arc Welder', category: 'TOOL', equip_slot: 'TOOL_SLOT',
     quality: 'STANDARD', condition: 60, max_condition: 100, bulk: 2, equipped_bulk: 1,
@@ -194,7 +221,6 @@ async function checkpointPreHead(owner, beneficiary) {
   assert.ok(state.players[beneficiary].budgets.storage >= 2);
   state.players[beneficiary].budgets.storage -= 2;
   state.topology_revision = 4;
-  state.annex_materials = { ...state.annex_materials, [owner]: { 'resource.steel': 2 } };
   return stageFixtureCheckpoint(head, state, owner, 'prehead');
 }
 
@@ -256,6 +282,7 @@ async function bootWorker() {
     compatibilityFlags: ['nodejs_compat'], durableObjects: { WORLD_DO: { className: 'NoemaWorldDO', useSQLite: true } },
     bindings: {
       DEFAULT_WORLD_ID: world, NOEMA_ENV: 'local', NOEMA_PROTOCOL_VERSION: '1', NOEMA_COMMAND_RECEIPTS: '1',
+      NOEMA_CHECKPOINT_INTERVAL: '1',
       TOKEN_SIGNING_SECRET: randomBytes(32).toString('hex'), FIXTURE_ANNEX_COMMISSION: '1',
       SUPABASE_URL: 'https://' + adapterTarget, SUPABASE_SERVICE_ROLE_KEY: 'local-adapter', NOEMA_ALLOW_PROD_BOOTSTRAP: '1',
     },
@@ -294,8 +321,8 @@ async function main() {
     CREATE TRIGGER fixture_commission_injected_failure BEFORE INSERT ON fixture_commission.commission_proof
       FOR EACH ROW EXECUTE FUNCTION fixture_commission.fail_after_writer();
   `);
-  const source = await readFile(new URL('./valid-commissioned-topology.json', import.meta.url));
-  assert.equal(createHash('sha256').update(source).digest('hex'), '2c6bb633a66c96e7b5728634558c16585bced7f8bf67d2c52d98636b22f0113d');
+  const source = await readFile(new URL('./annex-refined-ferrous-fixture.json', import.meta.url));
+  assert.equal(createHash('sha256').update(source).digest('hex'), 'f5c86f905055dd9e42fe8cfd163da47ea7aecea605882c7a75ebc5629b5e4931');
   const retained = JSON.parse(source.toString('utf8'));
   const url = await bootWorker();
   async function tick(actor, interrupt = false) {
@@ -373,9 +400,11 @@ async function main() {
   assert.equal(enterBeneficiary.ok, true, enterBeneficiary.error?.code);
 
   const unplanned = await checkpointPreHead(owner.player_id, beneficiary.player_id);
+  const ownerAt = head => head.state_json.players[owner.player_id];
+  const ownerLots = head => ownerAt(head).material_lots ?? [];
   assert.equal(unplanned.revision, unplanned.checkpoint_revision);
   assert.equal(unplanned.state_json.projects?.[projectId], undefined);
-  assert.equal(unplanned.state_json.annex_materials[owner.player_id]['resource.steel'], 2);
+  assert.deepEqual(ownerLots(unplanned), []);
   await pool.query('INSERT INTO fixture_commission.spec_bundle(world_id,genesis_id,actor_id,controller_id,body)'
     + ' VALUES ($1,$2,$3,$4,$5::jsonb)', [world, genesis, owner.player_id, owner.controller_id, JSON.stringify(retained)]);
   await pool.query('INSERT INTO fixture_commission.lifecycle_scope('
@@ -403,10 +432,54 @@ async function main() {
   demanded.annex_work_orders = Object.fromEntries([1, 2].map(id => [
     'work.order.annex.' + id, { room_id: parentId, service: 'workshop', state: 'PENDING' },
   ]));
-  const opportunity = await stageFixtureCheckpoint(unplanned, demanded, owner.player_id, 'workshop-demand');
-  const reservation = head => head.state_json.projects[projectId].reservations['reservation.annex.steel'];
+  const emptyOpportunity = await stageFixtureCheckpoint(unplanned, demanded, owner.player_id, 'workshop-demand');
+  const beforeEmptyTick = await counts();
+  const emptyTick = await tick(owner);
+  assert.deepEqual(emptyTick, { status: 'waiting', reason: 'unaffordable_refined_ferrous_quote' });
+  assert.deepEqual(await readHead(), emptyOpportunity);
+  assert.deepEqual(await counts(), beforeEmptyTick);
+
+  // Acquire the materials exclusively through signed commands on the Worker.
+  await evict();
+  const procure = async (verb, key, args) => {
+    const result = await command(owner, verb, key, args);
+    assert.equal(result.ok, true, JSON.stringify({ verb, key, code: result.error?.code }));
+    return result;
+  };
+  const atSource = await procure('MOVE', 'annex-ferrous-enter', { direction: 'north' });
+  assert.equal(atSource.observation.location.room_id, foundryId);
+  const beforeHarvest = await readHead();
+  const harvested = await procure('COMMIT', 'annex-ferrous-harvest', {
+    operation: 'HARVEST', entity_id: oreSourceId, amount: 4,
+  });
+  assert.deepEqual(harvested.events.map(event => event.event_type), ['BUDGET_CONSUMED', 'RESOURCE_TRANSFER', 'ENTITY_UPDATE']);
+  const afterHarvest = await readHead();
+  assert.equal(afterHarvest.state_json.rooms[foundryId].entities.find(entity => entity.entity_id === oreSourceId).stock_amount, 0);
+  assert.deepEqual(ownerLots(afterHarvest), [ferrousLot('SOUND', 4)]);
+  assert.equal(ownerAt(afterHarvest).budgets.storage, ownerAt(beforeHarvest).budgets.storage - 4);
+  const refine = { operation: 'REFINE', material: 'FERROUS_ORE' };
+  for (const [index, expected] of [[1, [ferrousLot('REFINED', 1), ferrousLot('SOUND', 2)]], [2, [fundingLot]]]) {
+    const before = await readHead();
+    const key = 'annex-ferrous-refine-' + index;
+    const result = await procure('COMMIT', key, refine);
+    assert.deepEqual(result.events.map(event => event.event_type), ['BUDGET_CONSUMED', 'ENTITY_UPDATE']);
+    assert.equal(result.events[1].payload.entity_id, refineryId);
+    const after = await readHead();
+    assert.deepEqual(ownerLots(after), expected);
+    assert.equal(ownerAt(after).budgets.storage, ownerAt(before).budgets.storage + 1);
+    await evict();
+    assert.deepEqual(await procure('COMMIT', key, refine), result);
+    assert.deepEqual(await readHead(), after);
+  }
+  const returnToSite = await procure('MOVE', 'annex-ferrous-return', { direction: 'south' });
+  assert.equal(returnToSite.observation.location.room_id, parentId);
+  const opportunity = await readHead();
+  assert.equal(opportunity.revision, opportunity.checkpoint_revision);
+  assert.deepEqual(ownerLots(opportunity), [fundingLot]);
+  const reservation = head => head.state_json.projects[projectId].reservations['reservation.annex.ferrous'];
   let progress = opportunity;
   const operations = [];
+  loseFundAck = true;
   loseTaskAck = true;
   for (let turn = 0; turn < 24 && progress.state_json.projects?.[projectId]?.state !== 'VALIDATING'; turn++) {
     const actor = turn % 2 === 0 ? visitor : owner;
@@ -418,13 +491,14 @@ async function main() {
       continue;
     }
     if (result.status === 'interrupted') {
-      assert.equal(taskAckDropped, true, JSON.stringify(commissionTrace));
+      const replayOperation = operations.includes('PROJECT_FUND') ? 'TASK_COMPLETE' : 'PROJECT_FUND';
+      assert.equal(replayOperation === 'PROJECT_FUND' ? fundAckDropped : taskAckDropped, true, JSON.stringify(commissionTrace));
       const afterLoss = await readHead();
       assert.equal(afterLoss.revision, progress.revision + 1);
       const readsBeforeRetry = initiativeReads;
       result = await tick(actor);
-      assert.equal(initiativeReads, readsBeforeRetry, 'pending task replay must precede any fresh observation');
-      assert.equal(result.operation, 'TASK_COMPLETE');
+      assert.equal(initiativeReads, readsBeforeRetry, 'pending write replay must precede any fresh observation');
+      assert.equal(result.operation, replayOperation);
       assert.equal(result.idempotent, true);
       assert.deepEqual(await readHead(), afterLoss);
     } else {
@@ -446,16 +520,30 @@ async function main() {
     assert.equal(rows.length, 1);
     assert.equal(rows[0].outcome.operation, result.operation);
     if (result.operation === 'PROJECT_FUND') {
-      assert.equal(after.state_json.annex_materials[owner.player_id]['resource.steel'], 0);
-      assert.deepEqual(reservation(after), { resource_id: 'resource.steel', reserved: 2, consumed: 0, released: 0, remaining: 2 });
+      assert.deepEqual(ownerLots(progress), [fundingLot]);
+      assert.deepEqual(ownerLots(after), []);
+      assert.equal(ownerAt(after).budgets.storage, ownerAt(progress).budgets.storage + 2);
+      assert.deepEqual(reservation(after), {
+        resource_id: refinedResource, material: 'FERROUS_ORE', grade: 'REFINED',
+        cost_profile_digest: refinedCostDigest,
+        source_owner_player_id: owner.player_id, source_lots: [fundingLot], escrow_lots: [fundingLot],
+        reserved: 2, consumed: 0, released: 0, remaining: 2,
+      });
     }
     operations.push(result.operation);
     progress = after;
   }
   assert.deepEqual(operations, ['PROJECT_PROPOSE', 'PROJECT_AUTHORIZE', 'PROJECT_FUND', 'COLLABORATOR_JOIN',
     'TASK_ASSIGN', 'TASK_ACCEPT', 'TASK_PROGRESS', 'TASK_COMPLETE', 'PROJECT_VALIDATE']);
+  assert.equal(fundAckDropped, true);
+  assert.equal(taskAckDropped, true);
   const pre = progress;
-  assert.deepEqual(reservation(pre), { resource_id: 'resource.steel', reserved: 2, consumed: 2, released: 0, remaining: 0 });
+  assert.deepEqual(reservation(pre), {
+    resource_id: refinedResource, material: 'FERROUS_ORE', grade: 'REFINED',
+    cost_profile_digest: refinedCostDigest,
+    source_owner_player_id: owner.player_id, source_lots: [fundingLot], escrow_lots: [],
+    reserved: 2, consumed: 2, released: 0, remaining: 0,
+  });
   assert.equal(pre.state_json.projects[projectId].tasks['task.annex.assemble'].assignee_player_id, visitor.player_id);
   assert.equal(pre.state_json.projects[projectId].state, 'VALIDATING');
   assert.equal(pre.state_json.projects[projectId].validation.result, 'PASSED');
@@ -469,7 +557,9 @@ async function main() {
   const projectRevision = pre.state_json.projects[projectId].revision;
   console.log('ORIN_HOSTED_ANNEX_INITIATIVE_LIFECYCLE_OK', JSON.stringify({
     noDemandRevision: unplanned.revision, proposalRevision: opportunity.revision + 1, validatedRevision: pre.revision,
-    projectRevision, operations: operations.length, steelReserved: 2, steelConsumed: 2, taskAckDropped,
+    emptyDemandRevision: emptyOpportunity.revision, emptyFundingReason: emptyTick.reason,
+    projectRevision, operations: operations.length, rawFerrousHarvested: 4, refinedFerrousReserved: 2,
+    refinedFerrousConsumed: 2, fundAckDropped, taskAckDropped,
   }));
   const before = await counts();
   const packet = boundPacket(pre, 'fixture-commission-annex');
@@ -501,7 +591,8 @@ async function main() {
   assert.equal(installed.state_json.projects[projectId].state, 'COMMISSIONED');
   assert.equal(installed.state_json.projects[projectId].revision, projectRevision + 1);
   assert.deepEqual(reservation(installed), reservation(pre));
-  assert.deepEqual(installed.state_json.annex_materials, pre.state_json.annex_materials);
+  assert.deepEqual(ownerLots(installed), ownerLots(pre));
+  assert.deepEqual(ownerAt(installed).budgets, ownerAt(pre).budgets);
   assert.deepEqual(await counts(), { events: before.events + 1, receipts: before.receipts + 1, commissions: 1 });
   await evict();
   const replay = await tick(owner);

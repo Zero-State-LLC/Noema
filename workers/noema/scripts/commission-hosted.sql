@@ -49,6 +49,117 @@ LANGUAGE sql IMMUTABLE STRICT SET search_path = pg_catalog AS $$
   SELECT 'sha256:' || encode(sha256(convert_to(fixture_commission.canonical(p_value), 'UTF8')), 'hex')
 $$;
 
+-- This fixture accepts a plain 16-slot hold. Carried equipment or open
+-- personal offers require accounting beyond this isolated reducer.
+CREATE FUNCTION fixture_commission.ferrous_lots_available(p_state jsonb, p_actor text) RETURNS integer
+LANGUAGE plpgsql IMMUTABLE STRICT SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  player jsonb := p_state->'players'->p_actor;
+  lots jsonb := coalesce(player->'material_lots', '[]'::jsonb);
+  items jsonb := coalesce(p_state->'items', '{}'::jsonb);
+  trades jsonb := coalesce(p_state->'trades', '{}'::jsonb);
+  hold_capacity constant integer := 16;
+  storage_text text := player #>> '{budgets,storage}';
+  total integer := 0;
+  available integer := 0;
+  lot jsonb;
+  quantity integer;
+  bucket text;
+  seen text[] := ARRAY[]::text[];
+  origin text;
+BEGIN
+  IF jsonb_typeof(player) IS DISTINCT FROM 'object'
+      OR jsonb_typeof(player #> '{budgets,storage}') IS DISTINCT FROM 'number'
+      OR NOT coalesce(storage_text ~ '^(0|[1-9]|1[0-6])$', false)
+      OR jsonb_typeof(lots) IS DISTINCT FROM 'array'
+      OR jsonb_typeof(items) IS DISTINCT FROM 'object'
+      OR jsonb_typeof(trades) IS DISTINCT FROM 'object'
+      OR jsonb_typeof(p_state->'rooms') IS DISTINCT FROM 'object' THEN
+    RETURN NULL;
+  END IF;
+  IF jsonb_array_length(lots) > 9
+      OR EXISTS (
+        SELECT 1 FROM jsonb_each(items) AS item(id, body)
+        WHERE body #>> '{location,container_entity_id}' = p_actor
+      )
+      OR EXISTS (
+        SELECT 1 FROM jsonb_each(trades) AS trade(id, body)
+        WHERE body->>'status' = 'OPEN' AND body->>'proposer_id' = p_actor
+          AND nullif(body->>'acting_for', '') IS NULL
+      ) THEN
+    RETURN NULL;
+  END IF;
+
+  FOR lot IN SELECT value FROM jsonb_array_elements(lots) LOOP
+    IF jsonb_typeof(lot) IS DISTINCT FROM 'object'
+        OR NOT coalesce(lot->>'material' IN ('FERROUS_ORE', 'SILICA_CELL', 'SALVAGE_COMPOSITE'), false)
+        OR NOT coalesce(lot->>'grade' IN ('WORN', 'SOUND', 'REFINED'), false)
+        OR jsonb_typeof(lot->'amount') IS DISTINCT FROM 'number'
+        OR NOT coalesce(lot->>'amount' ~ '^([1-9]|1[0-6])$', false)
+        OR lot - ARRAY['material', 'grade', 'amount', 'origin_room_id'] <> '{}'::jsonb THEN
+      RETURN NULL;
+    END IF;
+    origin := lot->>'origin_room_id';
+    IF lot ? 'origin_room_id' AND (
+        jsonb_typeof(lot->'origin_room_id') IS DISTINCT FROM 'string'
+        OR NOT coalesce(origin ~ '^[A-Za-z0-9_.:-]{1,128}$', false)) THEN
+      RETURN NULL;
+    END IF;
+    quantity := (lot->>'amount')::integer;
+    bucket := (lot->>'material') || ':' || (lot->>'grade');
+    IF bucket = ANY(seen) THEN RETURN NULL; END IF;
+    seen := array_append(seen, bucket);
+    total := total + quantity;
+    IF bucket = 'FERROUS_ORE:REFINED' THEN
+      IF origin IS NULL OR p_state->'rooms'->origin->>'room_id' IS DISTINCT FROM origin THEN
+        RETURN NULL;
+      END IF;
+      available := quantity;
+    END IF;
+  END LOOP;
+
+  -- A WAIT can leave raw material counts stale. No borrowing or retyping.
+  IF total IS DISTINCT FROM hold_capacity - storage_text::integer THEN RETURN NULL; END IF;
+  RETURN available;
+END;
+$$;
+
+CREATE FUNCTION fixture_commission.ferrous_reservation_valid(
+  p_reservation jsonb, p_owner text, p_cost_digest text, p_consumed boolean
+) RETURNS boolean
+LANGUAGE plpgsql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  v_source jsonb;
+  v_lot jsonb;
+  v_origin text;
+BEGIN
+  IF jsonb_typeof(p_reservation) IS DISTINCT FROM 'object' OR nullif(p_owner, '') IS NULL
+      OR NOT coalesce(p_cost_digest ~ '^sha256:[a-f0-9]{64}$', false) OR p_consumed IS NULL THEN
+    RETURN false;
+  END IF;
+  v_source := p_reservation->'source_lots';
+  IF jsonb_typeof(v_source) IS DISTINCT FROM 'array' THEN RETURN false; END IF;
+  IF jsonb_array_length(v_source) <> 1 THEN RETURN false; END IF;
+  v_lot := v_source->0;
+  v_origin := v_lot->>'origin_room_id';
+  IF NOT coalesce(v_origin ~ '^[A-Za-z0-9_.:-]{1,128}$', false)
+      OR v_lot IS DISTINCT FROM jsonb_build_object(
+        'material', 'FERROUS_ORE', 'grade', 'REFINED', 'amount', 2, 'origin_room_id', v_origin) THEN
+    RETURN false;
+  END IF;
+  RETURN p_reservation IS NOT DISTINCT FROM jsonb_build_object(
+    'resource_id', 'resource.ferrous_ore.refined', 'material', 'FERROUS_ORE', 'grade', 'REFINED',
+    'cost_profile_digest', p_cost_digest, 'source_owner_player_id', p_owner, 'source_lots', v_source,
+    'escrow_lots', CASE WHEN p_consumed THEN '[]'::jsonb ELSE v_source END,
+    'reserved', 2, 'consumed', CASE WHEN p_consumed THEN 2 ELSE 0 END,
+    'released', 0, 'remaining', CASE WHEN p_consumed THEN 0 ELSE 2 END);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION fixture_commission.ferrous_lots_available(jsonb,text),
+  fixture_commission.ferrous_reservation_valid(jsonb,text,text,boolean)
+  FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE FUNCTION fixture_commission.intent(
   p_world text, p_genesis text, p_revision bigint, p_sequence integer,
   p_project_revision integer, p_topology_revision integer,
@@ -56,7 +167,7 @@ CREATE FUNCTION fixture_commission.intent(
 ) RETURNS text
 LANGUAGE sql STABLE STRICT SET search_path = pg_catalog AS $$
   SELECT fixture_commission.digest(jsonb_build_array(
-    'fixture_commission/hosted/v1', p_world, p_genesis, p_revision, p_sequence,
+    'fixture_commission/hosted-ferrous-refined/v1', p_world, p_genesis, p_revision, p_sequence,
     p_project_revision, p_topology_revision, p_actor, p_controller, p_key,
     fixture_commission.digest(scoped.body)))
   FROM fixture_commission.spec_bundle scoped
@@ -64,7 +175,7 @@ LANGUAGE sql STABLE STRICT SET search_path = pg_catalog AS $$
     AND scoped.actor_id = p_actor AND scoped.controller_id = p_controller
     AND length(p_key) BETWEEN 1 AND 200
     AND fixture_commission.digest(scoped.body) =
-      'sha256:7144f27bb34a0790d439c0af7c2bda2d424954bc2fcf5b93d87f2c5f2d5b9ced'
+      'sha256:ad809256b8af560dd5ad5075182150ca4102057f3ba7f0d4f4dbf5fd3667cb19'
 $$;
 
 CREATE FUNCTION fixture_commission.read_one(
@@ -168,11 +279,13 @@ BEGIN
     RAISE EXCEPTION 'RESIDENT_NOT_ACTIVE';
   END IF;
   v_project := v_head.state_json->'projects'->v_project_id;
-  v_fixture_reservation := v_project #> '{reservations,reservation.annex.steel}';
+  v_fixture_reservation := v_project #> '{reservations,reservation.annex.ferrous}';
   IF v_project->>'project_id' IS DISTINCT FROM v_project_id
       OR v_project->>'world_id' IS DISTINCT FROM p_world
       OR v_project->>'owner_player_id' IS DISTINCT FROM p_actor
       OR v_project->>'parent_area_id' IS DISTINCT FROM 'area.origin'
+      OR v_project->>'cost_profile_id' IS DISTINCT FROM v_bundle #>> '{project,cost_profile_id}'
+      OR v_project->>'cost_profile_digest' IS DISTINCT FROM v_bundle #>> '{project,cost_profile_digest}'
       OR v_project->>'state' IS DISTINCT FROM 'VALIDATING'
       OR v_project->>'revision' IS DISTINCT FROM p_project_revision::text
       OR v_project #>> '{tasks,task.annex.assemble,state}' IS DISTINCT FROM 'COMPLETED'
@@ -189,11 +302,8 @@ BEGIN
           AND payload->>'project_revision' = p_project_revision::text
           AND payload->>'topology_revision' = p_topology_revision::text
       )
-      OR v_fixture_reservation->>'resource_id' IS DISTINCT FROM 'resource.steel'
-      OR v_fixture_reservation->'reserved' IS DISTINCT FROM '2'::jsonb
-      OR v_fixture_reservation->'consumed' IS DISTINCT FROM '2'::jsonb
-      OR v_fixture_reservation->'released' IS DISTINCT FROM '0'::jsonb
-      OR v_fixture_reservation->'remaining' IS DISTINCT FROM '0'::jsonb THEN
+      OR NOT fixture_commission.ferrous_reservation_valid(
+        v_fixture_reservation, p_actor, v_project->>'cost_profile_digest', true) THEN
     RAISE EXCEPTION 'STALE_PROJECT';
   END IF;
   IF v_head.state_json->>'topology_revision' IS DISTINCT FROM p_topology_revision::text
