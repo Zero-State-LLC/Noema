@@ -766,7 +766,7 @@ async function verifySignedHarvestProvenance({ actor, act, command, evict, watch
   }));
 }
 
-async function verifyAutonomousMaintenance({ actor, tick, evict, watch }) {
+async function verifyAutonomousMaintenance({ actor, tick, evict, watch, workloadCondition }) {
   const library = await import(pathToFileURL(repairReplayBundle).href);
   const { effectiveStorageCapacity, carriedItemBulk, HARVEST_PROVENANCE_EVENT, REPAIR_MATERIAL_EVENT } = library;
   const initial = await readHead();
@@ -774,16 +774,23 @@ async function verifyAutonomousMaintenance({ actor, tick, evict, watch }) {
   const itemId = 'item.fixture.harvest-provenance-welder';
   const player = stage.players[actor.player_id];
   assert.equal(player.room_id, annexId);
-  assert.equal(stage.items[itemId].condition, 95);
-  stage.items[itemId].condition = 55;
-  player.material_lots = [];
-  player.budgets.energy = Math.max(player.budgets.energy, 42);
-  player.budgets.compute = Math.max(player.budgets.compute, 16);
-  player.budgets.storage = effectiveStorageCapacity(stage.items, actor.player_id) -
-    carriedItemBulk(stage.items, actor.player_id);
-  assert.ok(player.budgets.storage >= 1);
-  const start = await stageFixtureCheckpoint(initial, stage, actor.player_id, 'autonomous-maintenance-start');
-  await evict();
+  let start = initial;
+  if (workloadCondition === undefined) {
+    assert.equal(stage.items[itemId].condition, 95);
+    stage.items[itemId].condition = 55;
+    player.material_lots = [];
+    player.budgets.energy = Math.max(player.budgets.energy, 42);
+    player.budgets.compute = Math.max(player.budgets.compute, 16);
+    player.budgets.storage = effectiveStorageCapacity(stage.items, actor.player_id) -
+      carriedItemBulk(stage.items, actor.player_id);
+    assert.ok(player.budgets.storage >= 1);
+    start = await stageFixtureCheckpoint(initial, stage, actor.player_id, 'autonomous-maintenance-start');
+    await evict();
+  } else {
+    // Start from the last ordinary wear receipt with no intervening fixture write.
+    assert.equal(stage.items[itemId].condition, workloadCondition);
+    assert.deepEqual(player.material_lots, []);
+  }
 
   const operations = [];
   const receipts = [];
@@ -799,7 +806,9 @@ async function verifyAutonomousMaintenance({ actor, tick, evict, watch }) {
   assert.ok(operations.indexOf('harvest') >= 2 && operations.length - operations.indexOf('harvest') >= 4);
   assert.equal(new Set(receipts).size, receipts.length);
   const end = await readHead();
-  assert.equal(end.state_json.items[itemId].condition, 90);
+  const conditionBefore = workloadCondition ?? 55;
+  const conditionAfter = conditionBefore + 35;
+  assert.equal(end.state_json.items[itemId].condition, conditionAfter);
   assert.equal(end.state_json.players[actor.player_id].room_id, annexId);
   assert.deepEqual(end.state_json.players[actor.player_id].material_lots, []);
   assert.equal(end.revision, start.revision + operations.length);
@@ -830,9 +839,60 @@ async function verifyAutonomousMaintenance({ actor, tick, evict, watch }) {
   assert.deepEqual(await tick(actor), { status: 'completed' });
   assert.deepEqual(await readHead(), end);
   assert.deepEqual(await counts(), settled);
-  console.log('AUTONOMOUS_ANNEX_MAINTENANCE_OK', JSON.stringify({
+  console.log(workloadCondition === undefined ? 'AUTONOMOUS_ANNEX_MAINTENANCE_OK' : 'SIGNED_ANNEX_WORKLOAD_WEAR_REPAIRED_OK', JSON.stringify({
     operations, improvement: 35, provenSourceUnitsConsumed: 1, noRepeatAfterRestart: true,
+    ...(workloadCondition === undefined ? {} : { conditionBefore, conditionAfter }),
   }));
+}
+
+async function verifyOrdinaryMaintenanceWear({ actor, act, tick, evict, watch }) {
+  const itemId = 'item.fixture.harvest-provenance-welder';
+  const initial = await readHead();
+  const stage = structuredClone(initial.state_json);
+  const player = stage.players[actor.player_id];
+  assert.equal(player.room_id, annexId);
+  assert.equal(stage.items[itemId].condition, 90);
+  assert.deepEqual(player.material_lots, []);
+  // Provision worn infrastructure and operating budgets. Leave tool wear and
+  // source stock to the existing ordinary world actions.
+  const targets = Array.from({ length: 7 }, (_, index) => 'entity.fixture.workload-relay-' + index);
+  stage.rooms[annexId].entities.push(...targets.map(entityId => ({
+    entity_id: entityId, entity_type: 'INFRASTRUCTURE', infra_type: 'relay', label: 'Workload relay',
+    owner_id: actor.player_id, condition: 40,
+  })));
+  player.budgets.energy = Math.max(player.budgets.energy, 42);
+  player.budgets.compute = Math.max(player.budgets.compute, 24);
+  await stageFixtureCheckpoint(initial, stage, actor.player_id, 'workload-maintenance-targets');
+  await evict();
+
+  await act(actor, 'COMMIT', 'workload-equip-welder', { operation: 'EQUIP', entity_id: itemId });
+  let head = await readHead();
+  assert.equal(head.state_json.items[itemId].equipped_slot, 'TOOL_SLOT');
+  assert.equal(head.state_json.items[itemId].condition, 90);
+  for (const entityId of targets) {
+    const conditionBefore = head.state_json.items[itemId].condition;
+    const repaired = await act(actor, 'COMMIT', 'workload-repair-' + entityId, { operation: 'REPAIR', entity_id: entityId });
+    const next = await readHead();
+    const toolUpdate = repaired.events.find(event => event.event_type === 'ENTITY_UPDATE' &&
+      event.payload?.entity_id === itemId);
+    const targetUpdate = repaired.events.find(event => event.event_type === 'ENTITY_UPDATE' &&
+      event.payload?.entity_id === entityId);
+    assert.equal(toolUpdate?.payload?.set?.condition, conditionBefore - 4);
+    assert.equal(next.state_json.items[itemId].condition, conditionBefore - 4);
+    const target = next.state_json.rooms[annexId].entities.find(entity => entity.entity_id === entityId);
+    assert.equal(targetUpdate?.payload?.from, 40);
+    assert.equal(targetUpdate?.payload?.to, target.condition);
+    assert.ok(target.condition > 40);
+    assert.equal(next.revision, head.revision + 1);
+    assert.deepEqual(next.state_json.players[actor.player_id].material_lots, []);
+    head = next;
+  }
+  assert.equal(head.state_json.items[itemId].condition, 62);
+  console.log('SIGNED_ANNEX_ARC_WELDER_WORKLOAD_WEAR_OK', JSON.stringify({
+    initialCondition: 90, wornCondition: 62, infrastructureRepairs: targets.length, wearPerUse: 4,
+  }));
+  await evict();
+  await verifyAutonomousMaintenance({ actor, tick, evict, watch, workloadCondition: 62 });
 }
 
 async function main() {
@@ -862,7 +922,7 @@ async function main() {
   assert.equal(createHash('sha256').update(source).digest('hex'), 'f5c86f905055dd9e42fe8cfd163da47ea7aecea605882c7a75ebc5629b5e4931');
   const retained = JSON.parse(source.toString('utf8'));
   const url = await bootWorker();
-  async function runResidentTick(script, actor, interrupt) {
+  async function runResidentTick(script, actor, interrupt, dbNamespace = script) {
     const child = spawn('python3', [fileURLToPath(new URL('./orin_' + script + '_tick.py', import.meta.url))],
       { stdio: ['pipe', 'pipe', 'pipe'] });
     let output = '';
@@ -884,7 +944,7 @@ async function main() {
     });
     const timer = setTimeout(() => child.kill(), 12000);
     child.stdin.end(JSON.stringify({
-      db: join(tmp, 'orin-' + script + '-' + actor.player_id + '.sqlite'), url: url.toString(),
+      db: join(tmp, 'orin-' + dbNamespace + '-' + actor.player_id + '.sqlite'), url: url.toString(),
       access_token: actor.access_token, seal, interrupt,
       expected_scope: { world_id: world, genesis_id: genesis, player_id: actor.player_id, controller_id: actor.controller_id },
     }));
@@ -905,6 +965,7 @@ async function main() {
   const procure = (actor, interrupt = false) => runResidentTick('procurement', actor, interrupt);
   const fulfill = (actor, interrupt = false) => runResidentTick('fulfillment', actor, interrupt);
   const maintain = actor => runResidentTick('maintenance', actor, false);
+  const maintainAfterWear = actor => runResidentTick('maintenance', actor, false, 'maintenance-workload');
   async function post(path, body, token, requestSeal = seal) {
     const response = await runtime.dispatchFetch(new URL(path, url), {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-noema-seal': requestSeal,
@@ -1842,6 +1903,7 @@ async function main() {
   await verifyPinnedRepairProvenance({ actor: beneficiary, builder: owner, act, command, evict, watch, before: laterDelivery });
   await verifySignedHarvestProvenance({ actor: beneficiary, act, command, evict, watch });
   await verifyAutonomousMaintenance({ actor: beneficiary, tick: maintain, evict, watch });
+  await verifyOrdinaryMaintenanceWear({ actor: beneficiary, act, tick: maintainAfterWear, evict, watch });
 }
 
 try {
