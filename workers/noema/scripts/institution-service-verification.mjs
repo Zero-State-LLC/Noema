@@ -23,6 +23,28 @@ const genesis = 'fixture.genesis.institution-e';
 const adapterTarget = 'noema-institution-writer.invalid';
 const seal = 'sha256:9b9c211c156a9b49e700fa39e409733099a38df9d95c7f6fb90ca3e9e740a395';
 const entry = 'room.anchor';
+const institution = 'Chargeworks';
+const demandText = 'Please establish a public charging point here.';
+
+function rechargeRequest(observation, recipient) {
+  if (!observation.in_world || observation.budgets.energy >= 7
+      || observation.affordances.some(row => row.operation === 'RECHARGE')) return null;
+  const localMessage = observation.affordances.some(row =>
+    row.verb === 'MESSAGE' && row.target_id === recipient && row.available === true);
+  return localMessage ? { recipient_id: recipient, text: demandText } : null;
+}
+
+function formationIntent(observation, frame) {
+  if (!observation.in_world || frame.world_id !== observation.world_id || frame.sequence !== observation.sequence
+      || frame.organizations.some(row => row.name === institution)
+      || observation.affordances.some(row => row.operation === 'RECHARGE')
+      || !observation.affordances.some(row => row.operation === 'ORG_CREATE' && row.available === true)) return null;
+  const nearby = new Set(observation.affordances.filter(row => row.verb === 'MESSAGE').map(row => row.target_id));
+  const requesters = new Set(observation.messages.filter(message =>
+    nearby.has(message.sender_id) && message.delivered_cycle === observation.cycle && message.text === demandText)
+    .map(message => message.sender_id));
+  return requesters.size >= 2 ? { name: institution, charter: 'Provide public energy at the landing.' } : null;
+}
 const quarry = 'entity.acceptance-source';
 const fixtureName = 'institution-service';
 const objectClass = 'InstitutionFixtureWorld';
@@ -245,6 +267,7 @@ async function main() {
     assert.ok(bytes.length <= 64 * 1024, 'scenario WATCH capture exceeded evidence budget');
     const body = bytes.toString('utf8');
     assert.ok(!/"(?:holder_player_id|authority_profile|ledger_head_digest|controller_id|player_id|treasury)"\s*:/.test(body));
+    assert.ok(!body.includes(demandText), 'private service request entered public WATCH');
     for (const actor of [founder, operator, first, second]) {
       for (const value of [actor.access_token, actor.controller_id, actor.player_id]) {
         assert.ok(!body.includes(value), 'private authority in institution WATCH capture');
@@ -256,13 +279,14 @@ async function main() {
     assert.equal(frame.sequence, before.sequence);
     assert.deepEqual(await head(), before);
     assert.deepEqual(await counts(), beforeCounts);
-    watchCaptures.push({ capture: name, sequence: frame.sequence, sha256: createHash('sha256').update(bytes).digest('hex'),
-      bytes: bytes.length, body_base64: bytes.toString('base64') });
+    if (name) watchCaptures.push({ capture: name, sequence: frame.sequence,
+      sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length, body_base64: bytes.toString('base64') });
     return frame;
   }
 
   async function settled(actor, operation, key, args) {
-    const result = success(await commit(actor, operation, key, args), operation);
+    const result = success(await (operation === 'MESSAGE' ? command(actor, operation, key, args)
+      : commit(actor, operation, key, args)), operation);
     const { rows } = await pool.query(
       'SELECT e.event_id,e.event_type,e.sequence::integer,e.payload,e.player_id,e.controller_id,r.outcome '
         + 'FROM public.noema_settled_events e JOIN public.noema_command_settlements r USING (settlement_id) '
@@ -286,9 +310,27 @@ async function main() {
   assert.equal(before.budgets.energy, 3);
   assert.ok(!before.affordances.some(a => a.operation === 'RECHARGE' && a.available));
   const beforeOrganization = await captureWatch('before-formation');
-  assert.ok(!beforeOrganization.organizations.some(item => item.name === 'Chargeworks'));
-  const formation = await settled(founder, 'ORG_CREATE', 'form', { name: 'Chargeworks',
-    charter: 'Provide public energy at the landing.' });
+  assert.ok(!beforeOrganization.organizations.some(item => item.name === institution));
+  const planned = async phase => formationIntent(await observe(founder, `observe-demand.${phase}`), await captureWatch(null));
+  assert.equal(await planned('none'), null);
+  const request = async (actor, key) => {
+    const args = rechargeRequest(await observe(actor, 'observe-request.' + key), founder.player_id);
+    assert.ok(args, 'requester lacks a current signed local message offer or does not need recharge');
+    const sent = await settled(actor, 'MESSAGE', key, args);
+    const message = sent.events.find(event => event.event_type === 'MESSAGE');
+    const delivered = sent.events.find(event => event.event_type === 'MESSAGE_DELIVERED');
+    assert.equal(message.payload.sender_id, actor.player_id);
+    assert.equal(delivered.payload.recipient_id, founder.player_id);
+    assert.equal(delivered.payload.message_id, message.payload.message_id);
+  };
+  await request(first, 'request-first');
+  assert.equal(await planned('one'), null);
+  await request(first, 'duplicate-request-sender');
+  assert.equal(await planned('duplicate'), null);
+  await request(second, 'request-second');
+  const plan = await planned('two');
+  assert.ok(plan, 'two distinct signed requests did not establish an eligible formation intent');
+  const formation = await settled(founder, 'ORG_CREATE', 'form', plan);
   const org = formation.events.find(e => e.event_type === 'ORG_CREATE').payload.org_id;
   const organization = async () => (await head()).state_json.organizations[org];
   assert.equal((await organization()).treasury.storage, 0);
@@ -376,8 +418,11 @@ async function main() {
   assert.equal(await stock(), 6);
 
   async function recharge(actor, label, energy, condition) {
-    assert.equal((await observe(actor, 'observe.' + label)).budgets.energy, energy);
-    const result = await settled(actor, 'RECHARGE', label, args);
+    const observation = await observe(actor, 'observe.' + label);
+    assert.equal(observation.budgets.energy, energy);
+    const offer = observation.affordances.find(row => row.operation === 'RECHARGE' && row.available && row.target_id === id);
+    assert.ok(offer, 'the resident did not receive the authorized current RECHARGE affordance');
+    const result = await settled(actor, offer.operation, label, { entity_id: offer.target_id });
     const paid = result.events.find(e => e.event_type === 'ENTITY_UPDATE').payload;
     assert.deepEqual(paid, { entity_id: id, field: 'condition', from: condition, to: condition - 2,
       actor_id: actor.player_id, operation: 'RECHARGE', energy_delta: 4 });
@@ -392,6 +437,8 @@ async function main() {
   await evict();
   await recharge(second, 'second-service', 5, 98);
   assert.ok(stateReads > reads, 'the second service required canonical Writer recovery');
+  assert.equal(rechargeRequest(await observe(first, 'request-after-benefit'), founder.player_id), null);
+  assert.equal(await planned('served-after-recovery'), null);
   const latest = await head();
   const totals = await counts();
   await evict();
@@ -414,6 +461,11 @@ async function main() {
   assert.equal(provenPublicGenerator?.condition_band, 'ok');
   assert.equal(provenPublicGenerator?.in_progress, undefined);
   for (const capture of watchCaptures) console.log('NOEMA_INSTITUTION_WATCH_FRAME', JSON.stringify(capture));
+  console.log('INSTITUTION_DEMAND_FORMATION_HOSTED_OK', JSON.stringify({
+    waitedWithoutDemand: true, waitedWithOneReporter: true, duplicateSenderIgnored: true,
+    distinctSignedReporters: 2, formationSelectedFromCurrentObservation: true,
+    demandTextExcludedFromWatch: true, servedResidentsDidNotRequestAgain: true,
+  }));
   console.log('INSTITUTION_CHARTER_HOSTED_OK', JSON.stringify({
     signedSelfJoin: true, openCharterRequired: true, publicationAuthorityChecked: true,
     closedToLaterJoiners: true, priorPublicationReplayDidNotReopen: true,
