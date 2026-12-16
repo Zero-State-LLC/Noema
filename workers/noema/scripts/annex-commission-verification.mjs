@@ -1231,8 +1231,9 @@ async function main() {
 
   // The same maker process resumes from the completed duty in its existing
   // outbox. Post a new order through the patron's normal signed command.
-  assert.equal(deliveryHead.state_json.players[beneficiary.player_id].room_id, annexId);
-  await act(beneficiary, 'MOVE', 'annex-repeat-patron-to-origin', { exit_id: inward });
+  assert.equal(deliveryHead.state_json.players[beneficiary.player_id].room_id, foundryId);
+  const patronReturn = await act(beneficiary, 'MOVE', 'annex-repeat-patron-to-origin', { direction: 'south' });
+  assert.equal(patronReturn.observation.location.room_id, parentId);
   const firstReceiptRows = await pool.query(
     'SELECT outcome FROM public.noema_command_settlements WHERE world_id=$1 AND actor_id=$2 AND idempotency_key=$3',
     [world, maker.player_id, fulfillmentAckKey],
