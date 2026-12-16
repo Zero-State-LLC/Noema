@@ -232,7 +232,10 @@ def run_scoped(packet, stack):
                 persist_before_send(body)
             reply = transport(method, url, body, token, headers)
             if reply.get("ok") is not True or reply.get("settled") is not True or reply.get("request_id") != key:
-                raise OrderProbeFailure("COMMAND_NOT_COMMITTED_BEFORE_EXIT")
+                failure = reply.get("error")
+                code = failure.get("code") if isinstance(failure, dict) else None
+                detail = "_" + code if isinstance(code, str) and re.fullmatch(r"[A-Z_]{1,50}", code) else ""
+                raise OrderProbeFailure("COMMAND_NOT_COMMITTED_BEFORE_EXIT" + detail)
             os._exit(INTERRUPTED_AFTER_CRAFT if mode == "interrupt_craft" else INTERRUPTED_AFTER_DELIVERY)
         try:
             reply = transport(method, url, body, token, headers)

@@ -137,6 +137,10 @@ async function outbound(request) {
     assert.equal(body.p_outcome.provenance.player_id, scopedMaker.player_id);
     assert.equal(body.p_outcome.provenance.controller_id, scopedMaker.controller_id);
     assert.equal((body.p_peer_receipts ?? []).length, 0);
+    body.p_force_checkpoint ??= false;
+    body.p_is_checkpoint ??= null;
+    body.p_delta_patch ??= null;
+    body.p_peer_receipts ??= [];
     body.p_scope_controller_id = scopedMaker.controller_id;
     rpc = 'receipt_fixture_commit_primary';
     scopedWrites++;
@@ -149,7 +153,11 @@ async function outbound(request) {
     const { rows } = await writer.query('SELECT public.' + rpc + '(' + named + ') AS reply', args);
     return reply(rows[0].reply);
   } catch (error) {
-    return reply({ code: /^[A-Z_]+$/.test(error.message) ? error.message : error.code }, 409);
+    const code = /^[A-Z_]+$/.test(error.message) ? error.message : error.code;
+    if (rpc === 'receipt_fixture_commit_primary' || rpc === 'receipt_fixture_resolve') {
+      console.error('Scoped fixture Writer rejected ' + rpc + ' (' + code + ')');
+    }
+    return reply({ code }, 409);
   }
 }
 
