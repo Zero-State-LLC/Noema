@@ -406,5 +406,59 @@ class CommandSettlement(unittest.TestCase):
             self.assertEqual(conn.execute("SHOW statement_timeout").fetchone(), ("0",))
 
 
+
+    def test_guarded_purchase_keeps_genesis_fence_under_row_lock(self):
+        fixtures = Path(__file__).with_name("guarded_purchase")
+        helper = (fixtures / "matrix.sql").read_text()
+        world = "test.hosted-canonical.fixture-genesis-contended"
+        call = "SELECT pg_temp.purchase(%s, %s, %s)"
+        args = (world, "racing-purchase", "fixture.genesis.a")
+        with self.connect() as observer, self.connect() as contender, self.connect() as replacer:
+            with observer.transaction():
+                observer.execute((fixtures / "guarded_purchase.sql").read_text())
+                observer.execute(helper)
+                observer.execute((fixtures / "prove.sql").read_text())
+                observer.execute("SELECT pg_temp.seed_purchase_world(%s)", (world,))
+            contender.execute(helper)
+            contender.execute("SET ROLE service_role")
+            contender.execute("SET statement_timeout = '10s'")
+            contender_pid = contender.info.backend_pid
+            replacer_pid = replacer.info.backend_pid
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                with replacer.transaction():
+                    replacer.execute(
+                        "UPDATE public.noema_world_heads SET genesis_id = %s WHERE world_id = %s",
+                        ("fixture.genesis.b", world),
+                    )
+                    pending = executor.submit(contender.execute, call, args)
+                    deadline = time.monotonic() + 5
+                    while True:
+                        blocked_by = observer.execute("SELECT pg_blocking_pids(%s)", (contender_pid,)).fetchone()[0]
+                        if replacer_pid in blocked_by:
+                            break
+                        self.assertFalse(pending.done(), "Guard finished without waiting for the locked head")
+                        self.assertLess(time.monotonic(), deadline, "Guard never blocked on the head row")
+                        time.sleep(0.02)
+                with self.assertRaisesRegex(psycopg.Error, "^STALE_GENESIS"):
+                    pending.result(timeout=5)
+
+            head = observer.execute(
+                "SELECT genesis_id, revision, sequence, state_json->>'buyer_energy'"
+                " FROM public.noema_world_heads WHERE world_id = %s",
+                (world,),
+            ).fetchone()
+            counts = observer.execute(
+                "SELECT"
+                " (SELECT count(*) FROM public.noema_command_settlements WHERE world_id = %s),"
+                " (SELECT count(*) FROM public.noema_canonical_settlements WHERE world_id = %s),"
+                " (SELECT count(*) FROM public.noema_settled_events WHERE world_id = %s)",
+                (world, world, world),
+            ).fetchone()
+            self.assertEqual(head, ("fixture.genesis.b", 1, 0, "9"))
+            self.assertEqual(counts, (0, 1, 1))
+            print("GENESIS_GUARD_CONTENDED_OK")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
