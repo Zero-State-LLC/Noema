@@ -849,6 +849,7 @@ async function verifyAutonomousMaintenance({ actor, tick, evict, watch, workload
     operations, improvement: 35, provenSourceUnitsConsumed: 1, noRepeatAfterRestart: true,
     ...(workloadCondition === undefined ? {} : { conditionBefore, conditionAfter }),
   }));
+  return receipts.at(-1);
 }
 
 async function verifyOrdinaryMaintenanceWear({ actor, act, tick, evict, watch }) {
@@ -936,7 +937,7 @@ async function main() {
   assert.equal(createHash('sha256').update(source).digest('hex'), 'f5c86f905055dd9e42fe8cfd163da47ea7aecea605882c7a75ebc5629b5e4931');
   const retained = JSON.parse(source.toString('utf8'));
   const url = await bootWorker();
-  async function runResidentTick(script, actor, interrupt, dbNamespace = script) {
+  async function runResidentTick(script, actor, interrupt) {
     const child = spawn('python3', [fileURLToPath(new URL('./orin_' + script + '_tick.py', import.meta.url))],
       { stdio: ['pipe', 'pipe', 'pipe'] });
     let output = '';
@@ -958,7 +959,7 @@ async function main() {
     });
     const timer = setTimeout(() => child.kill(), 12000);
     child.stdin.end(JSON.stringify({
-      db: join(tmp, 'orin-' + dbNamespace + '-' + actor.player_id + '.sqlite'), url: url.toString(),
+      db: join(tmp, 'orin-' + script + '-' + actor.player_id + '.sqlite'), url: url.toString(),
       access_token: actor.access_token, seal, interrupt,
       expected_scope: { world_id: world, genesis_id: genesis, player_id: actor.player_id, controller_id: actor.controller_id },
     }));
@@ -979,7 +980,6 @@ async function main() {
   const procure = (actor, interrupt = false) => runResidentTick('procurement', actor, interrupt);
   const fulfill = (actor, interrupt = false) => runResidentTick('fulfillment', actor, interrupt);
   const maintain = actor => runResidentTick('maintenance', actor, false);
-  const maintainAfterWear = actor => runResidentTick('maintenance', actor, false, 'maintenance-workload');
   async function post(path, body, token, requestSeal = seal) {
     const response = await runtime.dispatchFetch(new URL(path, url), {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-noema-seal': requestSeal,
@@ -1934,8 +1934,26 @@ async function main() {
 
   await verifyPinnedRepairProvenance({ actor: beneficiary, builder: owner, act, command, evict, watch, before: laterDelivery });
   await verifySignedHarvestProvenance({ actor: beneficiary, act, command, evict, watch });
-  await verifyAutonomousMaintenance({ actor: beneficiary, tick: maintain, evict, watch });
-  await verifyOrdinaryMaintenanceWear({ actor: beneficiary, act, tick: maintainAfterWear, evict, watch });
+  const firstRepair = await verifyAutonomousMaintenance({ actor: beneficiary, tick: maintain, evict, watch });
+  await verifyOrdinaryMaintenanceWear({ actor: beneficiary, act, tick: maintain, evict, watch });
+  const completed = await readHead();
+  const beforeReplayCounts = await counts();
+  const oldRepair = (await pool.query(
+    'SELECT outcome FROM public.noema_command_settlements WHERE world_id=$1 AND actor_id=$2 AND idempotency_key=$3',
+    [world, beneficiary.player_id, firstRepair],
+  )).rows;
+  assert.equal(oldRepair.length, 1);
+  assert.equal(oldRepair[0].outcome.events[1].payload.set.condition, 90);
+  assert.equal((await watch()).sequence, completed.sequence);
+  await evict();
+  assert.deepEqual(await act(beneficiary, 'COMMIT', firstRepair, {
+    operation: 'REPAIR', entity_id: 'item.fixture.harvest-provenance-welder',
+  }), oldRepair[0].outcome);
+  assert.deepEqual(await readHead(), completed);
+  assert.deepEqual(await counts(), beforeReplayCounts);
+  console.log('ORIN_ANNEX_MAINTENANCE_DUTY_RENEWED_OK', JSON.stringify({
+    sameController: true, sameOutbox: true, priorReceiptReplayed: true, completedCondition: 97,
+  }));
 }
 
 try {

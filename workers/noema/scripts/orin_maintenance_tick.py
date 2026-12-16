@@ -74,20 +74,31 @@ def available_exits(observation):
     return sorted(choices, key=lambda row: (row["to"], row["direction"]))
 
 
+def repair_offer(service):
+    if (isinstance(service, dict) and service.get("material") == "FERROUS_ORE"
+            and service.get("grade") == "SOUND" and service.get("amount") == 1
+            and (service.get("ready") is True or service.get("can_seek_material") is True)
+            and type(service.get("restoration")) is int and 0 < service["restoration"] <= 100
+            and isinstance(service.get("item_ids"), list)):
+        return service
+    return None
+
+
+def eligible_tool(item, service):
+    return (isinstance(item, dict) and item.get("archetype_id") == "arc_welder"
+            and item.get("item_id") in service["item_ids"] and _counter(item.get("condition"))
+            and _counter(item.get("max_condition"))
+            and item["max_condition"] - item["condition"] >= service["restoration"])
+
+
 def decide(observation, local, state):
     """Choose one offered action and expose only the evidence needed to prove its outcome."""
     room, service = local["room_id"], local.get("repair")
     inventory = {item.get("item_id"): item for item in observation.get("inventory") or []}
     if not state:
-        if (not isinstance(service, dict) or service.get("material") != "FERROUS_ORE"
-                or service.get("grade") != "SOUND" or service.get("amount") != 1
-                or (service.get("ready") is not True and service.get("can_seek_material") is not True)
-                or type(service.get("restoration")) is not int or not 0 < service["restoration"] <= 100):
+        if not repair_offer(service):
             return "idle", None, None
-        eligible = [inventory[item_id] for item_id in service.get("item_ids", []) if item_id in inventory
-                    and inventory[item_id].get("archetype_id") == "arc_welder"
-                    and _counter(inventory[item_id].get("condition")) and _counter(inventory[item_id].get("max_condition"))
-                    and inventory[item_id]["max_condition"] - inventory[item_id]["condition"] >= service["restoration"]]
+        eligible = [item for item in inventory.values() if eligible_tool(item, service)]
         if not eligible:
             return "idle", None, None
         item = min(eligible, key=lambda row: (row["condition"], row["item_id"]))
@@ -121,6 +132,20 @@ def decide(observation, local, state):
         return "move", state, {"command": "MOVE", "args": route["args"], "route": route}
     reason = "repair_not_ready" if state["acquired"] else "exhausted"
     return reason, {**state, "terminal": reason}, None
+
+
+def renew_completed_duty(state, sequence, observation, local):
+    """Reopen the same tool only on a later observation of new restorative work."""
+    room = state["service_room"]
+    if not _counter(observation.get("sequence")) or observation["sequence"] <= sequence or local["room_id"] != room:
+        return None
+    service = repair_offer(local.get("repair"))
+    if service is None:
+        return None
+    items = [item for item in observation.get("inventory") or [] if item.get("item_id") == state["item"]]
+    if len(items) != 1 or not eligible_tool(items[0], service) or items[0]["condition"] >= state["completed_condition"]:
+        return None
+    return {"item": state["item"], "service_room": room, "graph": {}, "acquired": False}
 
 
 def confirmed(reply, packet, witness, scope):
@@ -172,18 +197,24 @@ def tick(path, scope, request):
         return {"status": "scope_refused"}
     with closing(_database(path)) as db:
         db.execute("BEGIN IMMEDIATE")
-        row = db.execute("SELECT scope,memory,wire FROM fulfillment_outbox WHERE singleton=1").fetchone()
+        row = db.execute("SELECT scope,memory,wire,settled_sequence FROM fulfillment_outbox WHERE singleton=1").fetchone()
         if row and row[0] != _json(scope):
             return {"status": "scope_refused"}
         if row and row[2]:
             return {"status": "pending"}
         state = json.loads(row[1]) if row and row[1] else None
-        if state and state.get("terminal"):
+        completed = state and state.get("terminal") == "completed"
+        can_renew = completed and _counter(state.get("completed_condition")) and _counter(row[3])
+        if state and state.get("terminal") and not can_renew:
             return {"status": state["terminal"]}
         projection = observe(scope, request)
         if not projection:
             return {"status": "observation_unavailable"}
         observation, local = projection
+        if can_renew:
+            state = renew_completed_duty(state, row[3], observation, local)
+            if state is None:
+                return {"status": "completed"}
         operation, state, intent = decide(observation, local, state)
         if intent is None:
             if state:
@@ -219,6 +250,7 @@ def tick(path, scope, request):
             state["acquired"] = True
         elif operation == "repair":
             state["terminal"] = "completed"
+            state["completed_condition"] = intent["after"]
         db.execute("UPDATE fulfillment_outbox SET memory=?,wire=NULL,witness=NULL,settled_sequence=? WHERE singleton=1 AND wire=?",
                    (_json(state), sequence, wire))
         db.commit()
