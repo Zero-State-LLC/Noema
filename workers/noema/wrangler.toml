@@ -41,6 +41,17 @@ NOEMA_PROTOCOL_VERSION = "1"
 NOEMA_COMMAND_RECEIPTS = "1"
 # Command receipts are enabled by default to match deploy-stage0.sh. Split replay storage (NOEMA_BOUNDED_REPLAY_STORAGE) stays off.
 DEFAULT_WORLD_ID = "world.perihelion-reach-3"
+# x402 machine donation route (plans/x402-machine-action-monetization.md, step 0).
+# X402_ENABLED stays off in production: unset/off leaves POST /v1/donate answering
+# 404 exactly as it does today. payTo is public — receiving needs no secret, and
+# the facilitator never holds our keys. One CDP smart account (x402-noema,
+# ERC-4337 v1) covers both networks, so there is deliberately no per-network payTo.
+X402_ENABLED = "false"
+X402_PAY_TO = "0xA7E95738bCC917A65F14cBC6e7638E686FBAab05"
+# Phase 0 is base-sepolia. Flip to "base" (and re-check the asset) with the plan.
+X402_NETWORK = "base-sepolia"
+# $1.00 in atomic USDC units (6 decimals). Config-derived, never client input.
+X402_DONATE_AMOUNT_ATOMIC = "1000000"
 # STUDY_ADMIN_UI_ENABLED: unset by default (fail-closed; set to "true" to enable StudyAdminDO).
 # NOEMA_ALLOW_PROD_BOOTSTRAP: unset by default (fail-closed). Set to "1" only
 # for a genesis activation window where the canonical head is legitimately

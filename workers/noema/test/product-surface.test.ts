@@ -4,7 +4,14 @@ import worker from "../src/index";
 import { landingHtml } from "../src/landing";
 import { manifestoHtml } from "../src/manifesto";
 import { playCallbackHtml } from "../src/play-login-html";
-import { PUBLIC_DOC_PATHS, PUBLIC_SITEMAP_PATHS, publicCanonicalUrl, robotsTxt, sitemapXml } from "../src/seo";
+import {
+  PUBLIC_DOC_PATHS,
+  PUBLIC_SITEMAP_PATHS,
+  PUBLIC_SUPPORT_PATHS,
+  publicCanonicalUrl,
+  robotsTxt,
+  sitemapXml,
+} from "../src/seo";
 import { productShell } from "../src/shell";
 import { studyHtml } from "../src/study";
 import type { Env } from "../src/types";
@@ -399,7 +406,13 @@ describe("public SEO surfaces", () => {
     expect(xml).toContain("<loc>https://noema.guru/privacy</loc>");
     expect(xml).toContain("<loc>https://noema.guru/whitepaper</loc>");
     expect(xml).toContain("<loc>https://noema.guru/whitepaper/economy</loc>");
-    expect(xml.match(/<loc>/g)).toHaveLength(PUBLIC_SITEMAP_PATHS.length + 1 + PUBLIC_DOC_PATHS.length);
+    // The sitemap is exactly: product doors + the privacy notice + reference docs
+    // + support doors. Adding a public page means naming its list here, so the
+    // count cannot drift silently (the /donate insert, plan step 0).
+    expect(xml.match(/<loc>/g)).toHaveLength(
+      PUBLIC_SITEMAP_PATHS.length + 1 + PUBLIC_DOC_PATHS.length + PUBLIC_SUPPORT_PATHS.length,
+    );
+    expect(xml).toContain("<loc>https://noema.guru/donate</loc>");
   });
 
   it("robots allows crawlers, points at the apex sitemap, and hides operator/auth paths", () => {
