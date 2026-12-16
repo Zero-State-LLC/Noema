@@ -206,8 +206,7 @@ async function route(request) {
     if (fulfillmentStaleKey === null) {
       fulfillmentStaleKey = body.p_idempotency_key;
       await stageFixtureCheckpoint(head, structuredClone(head.state_json), body.p_actor_id, 'delivery-head-race');
-    } else {
-      assert.equal(fulfillmentHeadSeen, null, 'More than one guarded delivery reached the Writer after stale refusal');
+    } else if (fulfillmentHeadSeen === null) {
       fulfillmentHeadSeen = { revision: body.p_expected_revision, sequence: body.p_expected_sequence };
     }
   }
@@ -274,7 +273,7 @@ async function checkpointPreHead(owner, beneficiary) {
   }
   const source = state.rooms[parentId].entities.find(entity => entity.entity_id === sourceId);
   assert.ok(source);
-  Object.assign(source, { stock_amount: 8, max_stock: 8, regen_rate: 0 });
+  Object.assign(source, { stock_amount: 10, max_stock: 10, regen_rate: 0 });
   assert.equal(state.rooms[foundryId], undefined);
   assert.ok(!state.rooms[parentId].exits.some(exit => exit.direction === 'north'));
   state.rooms[parentId].exits.push({ direction: 'north', to_room_id: foundryId });
@@ -285,7 +284,7 @@ async function checkpointPreHead(owner, beneficiary) {
       { entity_id: oreSourceId, label: 'Ferrous cache', entity_type: 'RESOURCE',
         stock_resource: 'materials', stock_amount: 4, max_stock: 4, regen_rate: 0, condition: 100 },
       { entity_id: rigOreSourceId, label: 'Ferrous seam', entity_type: 'RESOURCE',
-        stock_resource: 'materials', stock_amount: 2, max_stock: 2, regen_rate: 0, condition: 100 },
+        stock_resource: 'materials', stock_amount: 2, max_stock: 4, regen_rate: 4, condition: 100 },
       { entity_id: refineryId, label: 'Foundry Workshop', entity_type: 'INFRASTRUCTURE',
         infra_type: 'workshop', condition: 100 },
     ],
@@ -1228,6 +1227,112 @@ async function main() {
     forgeRevision: made.revision, deliveryRevision: delivery.revision,
     craftOrigin: annexId, deliveredAt: parentId, influencePaid: 1,
     actions: selected.length, writerSubmissions: fulfillmentCommitAttempts.size, coldReplay, staleDelivery,
+  }));
+
+  // The same maker process resumes from the completed duty in its existing
+  // outbox. Post a new order through the patron's normal signed command.
+  assert.equal(deliveryHead.state_json.players[beneficiary.player_id].room_id, annexId);
+  await act(beneficiary, 'MOVE', 'annex-repeat-patron-to-origin', { exit_id: inward });
+  const firstReceiptRows = await pool.query(
+    'SELECT outcome FROM public.noema_command_settlements WHERE world_id=$1 AND actor_id=$2 AND idempotency_key=$3',
+    [world, maker.player_id, fulfillmentAckKey],
+  );
+  assert.equal(firstReceiptRows.rowCount, 1);
+  const beforeLaterPost = await readHead();
+  assert.equal(beforeLaterPost.state_json.rooms[foundryId].entities
+    .find(entity => entity.entity_id === rigOreSourceId).stock_amount, 2);
+  assert.equal(beforeLaterPost.state_json.rooms[parentId].entities
+    .find(entity => entity.entity_id === sourceId).stock_amount, 2);
+  const postedAgain = await act(beneficiary, 'CONTRACT_POST', 'annex-repeat-post-rig', {
+    org_id: demand.org_id, contract_kind: 'CRAFT_ITEM', target_item_archetype: 'cargo_rig',
+    reward_resource: 'influence', reward_amount: 1,
+  });
+  const postEvent = postedAgain.events.find(event => event.payload.operation === 'CONTRACT_POST');
+  const secondOrderId = postEvent?.payload.entity_id;
+  assert.ok(secondOrderId);
+  assert.notEqual(secondOrderId, secondDemand.id);
+  const nextHead = await readHead();
+  assert.equal(nextHead.state_json.contracts[secondOrderId].status, 'OPEN');
+  assert.equal(nextHead.state_json.contracts[secondDemand.id].status, 'FULFILLED');
+  assert.equal(nextHead.state_json.players[beneficiary.player_id].budgets.influence,
+    beforeLaterPost.state_json.players[beneficiary.player_id].budgets.influence - 1);
+  let laterRig = null;
+  const laterKeys = new Set();
+  const laterActions = [];
+  let laterDelivery = null;
+  for (let turn = 0; turn < 12; turn++) {
+    const before = await readHead();
+    const oldCounts = await counts();
+    const result = await fulfill(maker);
+    if (result.status === 'waiting') {
+      assert.ok(laterDelivery, 'second order stopped before delivery: ' + result.reason);
+      assert.equal(result.reason, 'fulfilled_contract');
+      assert.deepEqual(await readHead(), laterDelivery);
+      assert.deepEqual(await counts(), oldCounts);
+      break;
+    }
+    assert.equal(result.status, 'settled', JSON.stringify(result));
+    assert.ok(!laterKeys.has(result.idempotency_key));
+    assert.equal(fulfillmentCommitAttempts.get(result.idempotency_key), 1);
+    laterKeys.add(result.idempotency_key);
+    const after = await readHead();
+    assert.equal(after.revision, before.revision + 1);
+    assert.equal(after.sequence, result.sequence);
+    const { rows: [receipt] } = await pool.query(
+      'SELECT outcome FROM public.noema_command_settlements WHERE world_id=$1 AND actor_id=$2 AND idempotency_key=$3',
+      [world, maker.player_id, result.idempotency_key],
+    );
+    assert.equal(receipt.outcome.request_id, result.idempotency_key);
+    const events = receipt.outcome.events;
+    assert.deepEqual(await counts(), {
+      events: oldCounts.events + events.length, receipts: oldCounts.receipts + 1, commissions: 1,
+    });
+    if (result.operation === 'CRAFT') {
+      const creation = events.find(event => event.event_type === 'ENTITY_CREATE').payload;
+      assert.equal(creation.properties.origin_room_id, annexId);
+      assert.equal(creation.properties.creator_id, maker.player_id);
+      assert.equal(creation.properties.archetype, 'cargo_rig');
+      assert.notEqual(creation.entity_id, made.id);
+      assert.equal(laterRig, null);
+      laterRig = creation.entity_id;
+    }
+    if (result.operation === 'CONTRACT_FULFILL') {
+      assert.ok(laterRig);
+      assert.deepEqual(events.map(event => event.event_type), ['ENTITY_UPDATE', 'RESOURCE_TRANSFER']);
+      assert.equal(events[0].payload.entity_id, laterRig);
+      assert.equal(events[1].payload.transfer_id, 'contract.' + secondOrderId);
+      assert.equal(events[1].payload.to_id, maker.player_id);
+      assert.equal(events[1].payload.amount, 1);
+      assert.equal(after.state_json.contracts[secondOrderId].status, 'FULFILLED');
+      assert.equal(after.state_json.contracts[secondOrderId].fulfilled_by, maker.player_id);
+      assert.equal(after.state_json.items[laterRig].owner_id, demand.org_id);
+      assert.equal(after.state_json.items[laterRig].steward_id, demand.org_id);
+      assert.deepEqual(after.state_json.items[laterRig].location, { kind: 'ROOM', room_id: parentId });
+      assert.equal(after.state_json.items[laterRig].origin_room_id, annexId);
+      assert.equal(makerAt(after).budgets.influence, makerAt(before).budgets.influence + 1);
+      assert.equal(makerAt(after).budgets.storage, makerAt(before).budgets.storage + 2);
+      assert.deepEqual(after.state_json.items[made.id], deliveryHead.state_json.items[made.id]);
+      assert.deepEqual(after.state_json.contracts[secondDemand.id], deliveryHead.state_json.contracts[secondDemand.id]);
+      laterDelivery = after;
+    }
+    laterActions.push(result.operation);
+  }
+  assert.ok(laterDelivery);
+  assert.deepEqual(laterActions,
+    ['HARVEST', 'MOVE', 'HARVEST', 'MOVE', 'MOVE', 'CRAFT', 'UNEQUIP', 'MOVE', 'CONTRACT_FULFILL']);
+  const beforeOldReplay = await counts();
+  await evict();
+  const oldReplay = await act(maker, 'COMMIT', fulfillmentAckKey, {
+    operation: 'CONTRACT_FULFILL', contract_id: secondDemand.id,
+    fixture_expected_head: { world_id: world, genesis_id: genesis, ...fulfillmentFixtureScope, ...fulfillmentHeadSeen },
+  });
+  assert.deepEqual(oldReplay, firstReceiptRows.rows[0].outcome);
+  assert.deepEqual(await readHead(), laterDelivery);
+  assert.deepEqual(await counts(), beforeOldReplay);
+  console.log('ORIN_HOSTED_ANNEX_REPEAT_DUTY_OK', JSON.stringify({
+    controllerId: maker.controller_id, firstDeliveryRevision: delivery.revision,
+    laterOrderRevision: nextHead.revision, laterDeliveryRevision: laterDelivery.revision,
+    laterActions: laterActions.length, distinctItems: true, firstReceiptReplayed: true,
   }));
 
 }

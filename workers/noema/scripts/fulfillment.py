@@ -169,6 +169,7 @@ def decide(observation, expected_scope, prior=None):
         seq, cycle = observation.get("sequence"), observation.get("cycle")
         if not _count(seq) or not _count(cycle):
             return _result("invalid_observation", prior)
+        completed_order_id = None
         if prior is not None:
             if prior.get("scope") != expected_scope:
                 return _result("memory_scope_mismatch", prior)
@@ -176,8 +177,12 @@ def decide(observation, expected_scope, prior=None):
                     or not _count(prior.get("settled_sequence")) or seq < prior["settled_sequence"] or cycle < prior["cycle"]):
                 return _result("stale_observation", prior)
             if prior.get("fulfilled") is True:
-                return _result("fulfilled_contract", prior)
-            if seq <= prior["sequence"]:
+                if not _order_valid(prior.get("order")) or not _id(prior.get("item_id")):
+                    return _result("invalid_order_memory", prior)
+                if seq == prior["settled_sequence"]:
+                    return _result("fulfilled_contract", prior)
+                completed_order_id = prior["order"]["contract_id"]
+            elif seq <= prior["sequence"]:
                 return _result("stale_observation", prior)
         room = observation["location"]["room_id"]
         if room not in (ORIGIN, FOUNDRY, ANNEX) or observation["trades"] != []:
@@ -185,17 +190,19 @@ def decide(observation, expected_scope, prior=None):
         budgets = observation["budgets"]
         if not all(_count(budgets.get(field)) for field in ("energy", "compute", "storage", "influence")):
             return _result("invalid_observation", prior)
-        order = prior.get("order") if prior is not None else None
-        item_id = prior.get("item_id") if prior is not None else None
-        started = prior.get("started_sequence") if prior is not None else None
+        active = prior if completed_order_id is None and prior is not None else {}
+        order = active.get("order")
+        item_id = active.get("item_id")
+        started = active.get("started_sequence")
         if order is not None and (not _order_valid(order) or not _count(started) or started > seq):
             return _result("invalid_order_memory", prior)
         if item_id is not None and (not _id(item_id) or order is None):
             return _result("invalid_order_memory", prior)
         if order is None:
             orders = _orders(observation) if room == ORIGIN else []
+            orders = [offer for offer in orders if offer["contract_id"] != completed_order_id]
             if not orders or budgets["influence"] >= 100:
-                return _result("no_eligible_local_rig_order", prior)
+                return _result("fulfilled_contract" if completed_order_id else "no_eligible_local_rig_order", prior)
             order = min(orders, key=lambda row: (row["expires_cycle"], row["contract_id"]))
             started = seq
         memory = {"scope": dict(expected_scope), "sequence": seq, "cycle": cycle, "order": order,
