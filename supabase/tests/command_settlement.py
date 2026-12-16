@@ -129,6 +129,105 @@ class CommandSettlement(unittest.TestCase):
         with self.connect() as conn:
             self.assertEqual(conn.execute("SELECT revision FROM noema_world_heads WHERE world_id='receipt'").fetchone(), (2,))
 
+    def test_supply_fill_receipt_survives_later_head_and_reconnect(self):
+        world = "test.hosted-canonical.receipt-supply"
+        genesis = "genesis.fixture.supply"
+        buyer = "player.fixture-buyer"
+        stall = "entity.fixture-stall"
+        key = "fixture.supply.fill"
+        trade = "fill.listing.fixture.1"
+        intent = '{"command":"TRADE","arguments":{"phase":"fulfill","listing_id":"listing.fixture"}}'
+
+        bootstrap = list(commit_args(world, 0, 0, "supply fixture"))
+        bootstrap[4] = genesis
+        purchase_state = {
+            "world_id": world,
+            "sequence": 3,
+            "cycle": 0,
+            "players": {
+                buyer: {
+                    "budgets": {"energy": 9},
+                    "material_lots": [{"material": "SILICA_CELL", "grade": "SOUND", "amount": 1}],
+                },
+            },
+            "stalls": {stall: {"resources": {"energy": 1}}},
+        }
+        purchase_events = []
+        previous = bootstrap[9]
+        for sequence, (event_type, payload) in enumerate((
+            ("RESOURCE_TRANSFER", {"from_id": buyer, "to_id": stall, "resource": "energy", "amount": 1}),
+            ("RESOURCE_TRANSFER", {"from_id": stall, "to_id": buyer, "resource": "storage", "amount": 1}),
+            ("TRADE_ACCEPTED", {"accepted_by": buyer}),
+        ), 1):
+            event_id = f"evt.{world}.{sequence}"
+            event_digest = digest(event_id)
+            purchase_events.append({
+                "event_id": event_id, "event_type": event_type, "sequence": sequence, "cycle": 0,
+                "player_id": buyer, "payload": {**payload, "trade_id": trade},
+                "digest": event_digest, "previous_digest": previous,
+            })
+            previous = event_digest
+
+        def settlement(name, state, revision, events):
+            text = json.dumps(state, separators=(",", ":"), sort_keys=True)
+            return (name, world, revision, "fixture.1", genesis, "ACTIVE", "HEALTHY",
+                    Jsonb(state), text, digest(text), Jsonb(events), False)
+
+        outcome = {
+            "ok": True, "settled": True, "request_id": "fixture.supply.original",
+            "observation": {"sequence": 3, **purchase_state["players"][buyer]},
+            "events": purchase_events,
+        }
+        fill = command_args(
+            settlement("settlement.fixture.supply.fill", purchase_state, 1, purchase_events),
+            key, intent, buyer, outcome,
+        )
+        later_state = {**purchase_state, "sequence": 4, "cycle": 1, "candidate": "later-world-event"}
+        later_event = {
+            "event_id": f"evt.{world}.4", "event_type": "CYCLE_ADVANCED", "sequence": 4, "cycle": 1,
+            "player_id": "player.system-tempo", "payload": {"cycle": 1},
+            "digest": digest(f"evt.{world}.4"), "previous_digest": previous,
+        }
+
+        with self.connect(service=True) as conn:
+            scope = (world, buyer, key, digest(intent))
+            self.assertIsNone(rpc(conn, LOOKUP, scope))
+            self.assertEqual(rpc(conn, LEGACY_COMMIT, tuple(bootstrap))["revision"], 1)
+            self.assertEqual(rpc(conn, COMMAND_COMMIT, fill),
+                             {"ok": True, "idempotent": False, "revision": 2, "sequence": 3})
+            backend = conn.info.backend_pid
+
+        with self.connect(service=True) as conn:
+            later = settlement("settlement.fixture.supply.later", later_state, 2, [later_event])
+            self.assertEqual(rpc(conn, LEGACY_COMMIT, later),
+                             {"ok": True, "idempotent": False, "revision": 3, "sequence": 4})
+
+        with self.connect(service=True) as conn:
+            self.assertNotEqual(conn.info.backend_pid, backend)
+            original = {"ok": True, "idempotent": True, "revision": 2, "sequence": 3, "outcome": outcome}
+            self.assertEqual(rpc(conn, LOOKUP, scope), original)
+            self.assertEqual(rpc(conn, COMMAND_COMMIT, fill), original)
+            with self.assertRaisesRegex(psycopg.Error, "IDEMPOTENCY_CONFLICT"):
+                rpc(conn, LOOKUP, (*scope[:-1], digest(intent + "-changed")))
+
+        with self.connect() as conn:
+            self.assertEqual(conn.execute(
+                "SELECT revision, sequence, state_json FROM noema_world_heads WHERE world_id=%s", (world,),
+            ).fetchone(), (3, 4, later_state))
+            self.assertEqual(conn.execute(
+                "SELECT outcome FROM noema_command_settlements WHERE world_id=%s", (world,),
+            ).fetchall(), [(outcome,)])
+            self.assertEqual(conn.execute(
+                "SELECT event_type, payload FROM noema_settled_events WHERE world_id=%s "
+                "AND sequence BETWEEN 1 AND 3 ORDER BY sequence", (world,),
+            ).fetchall(), [(e["event_type"], e["payload"]) for e in purchase_events])
+            self.assertEqual(conn.execute(
+                "SELECT count(*) FROM noema_settled_events WHERE world_id=%s", (world,),
+            ).fetchone(), (5,))
+            self.assertEqual(conn.execute(
+                "SELECT count(*) FROM noema_canonical_settlements WHERE world_id=%s", (world,),
+            ).fetchone(), (3,))
+
     def assert_waiting(self, backend_pid, monitor):
         deadline = time.monotonic() + 4
         while time.monotonic() < deadline:
