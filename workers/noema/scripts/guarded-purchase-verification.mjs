@@ -30,9 +30,11 @@ const rpcPool = new Pool({ ...options, options: '-c role=service_role' });
 const tmp = await mkdtemp(join(tmpdir(), 'noema-guarded-purchase-'));
 const bundle = join(tmp, 'guarded.mjs');
 const guardedRpc = 'fixture_commit_guarded_purchase';
-const jsonParams = new Set(['p_events', 'p_state_json', 'p_outcome', 'p_delta_patch', 'p_peer_receipts']);
+const batchRpc = 'fixture_commit_tempo_batch';
+const lookupRpc = 'fixture_lookup_tempo_slot';
+const jsonParams = new Set(['p_events', 'p_state_json', 'p_outcome', 'p_delta_patch', 'p_peer_receipts', 'p_primary', 'p_peers', 'p_refusals']);
 const rpcNames = new Set(['noema_commit_canonical_settlement', 'noema_commit_command_settlement',
-  'noema_get_command_settlement', guardedRpc]);
+  'noema_get_command_settlement', guardedRpc, batchRpc, lookupRpc]);
 const guardedKeys = new Set(['p_settlement_id', 'p_world_id', 'p_expected_revision', 'p_expected_sequence',
   'p_writer_generation', 'p_genesis_id', 'p_state_json', 'p_canonical_state_json', 'p_state_digest', 'p_events',
   'p_actor_id', 'p_idempotency_key', 'p_intent_digest', 'p_outcome']);
@@ -109,15 +111,18 @@ async function route(request) {
   assert.ok(keys.every(key => /^[a-z][a-z0-9_]+$/.test(key)));
   const args = keys.map(key => jsonParams.has(key) ? JSON.stringify(body[key]) : body[key]);
   const named = keys.map((key, index) => `${key} => $${index + 1}`).join(',');
-  const target = guarded ? 'fixture_purchase.commit_guarded' : 'public.' + rpc;
+  const target = guarded ? 'fixture_purchase.commit_guarded'
+    : rpc === batchRpc ? 'fixture_tempo.commit_tempo_batch'
+      : rpc === lookupRpc ? 'fixture_tempo.lookup_tempo_slot' : 'public.' + rpc;
   const sql = `SELECT ${target}(${named}) AS reply`;
   let result;
   try {
-    result = guarded && body.p_idempotency_key === 'guarded-race'
+    const batchRace = rpc === batchRpc && body.p_primary?.idempotency_key === 'tempo-race';
+    result = (guarded && body.p_idempotency_key === 'guarded-race') || batchRace
       ? await race(sql, args)
       : await rpcPool.query(sql, args);
   } catch (error) {
-    phases.push({ rpc, key: body.p_idempotency_key, error: error.message });
+    phases.push({ rpc, key: body.p_primary?.idempotency_key ?? body.p_idempotency_key, error: error.message });
     return reply({ code: error.code, message: error.message }, 409);
   }
   const outcome = result.rows[0].reply;
@@ -130,7 +135,9 @@ async function route(request) {
 }
 
 async function main() {
-  await pool.query(await readFile(new URL('../../../supabase/tests/guarded_purchase/guarded_purchase.sql', import.meta.url), 'utf8'));
+  for (const sql of ['guarded_purchase.sql', 'tempo_batch.sql']) {
+    await pool.query(await readFile(new URL('../../../supabase/tests/guarded_purchase/' + sql, import.meta.url), 'utf8'));
+  }
   const overlay = ['world-do.ts', 'world-actions.ts', 'settle.ts', 'types.ts', 'index.ts'];
   await mkdir(join(tmp, 'src'));
   await Promise.all(overlay.map(file => cp(join(root, 'src', file), join(tmp, 'src', file))));
@@ -140,10 +147,11 @@ async function main() {
     entryPoints: [join(root, 'src/index.ts')], outfile: bundle, format: 'esm', platform: 'node',
     target: 'es2022', bundle: true, external: ['cloudflare:*'],
     plugins: [{ name: 'isolated-guard-overlay', setup(context) {
-      context.onResolve({ filter: /^\.\/fixture-purchase-quote$/ }, () => ({ path: join(tmp, 'src/fixture-purchase-quote.ts') }));
-      context.onLoad({ filter: /(?:world-do|world-actions|settle|types|index|fixture-purchase-quote|mini-chamber)\.ts$/ }, async ({ path }) => {
+      context.onResolve({ filter: /^\.\/fixture-(?:purchase-quote|tempo-receipt)$/ }, ({ path }) =>
+        ({ path: join(tmp, 'src', path.slice(2) + '.ts') }));
+      context.onLoad({ filter: /(?:world-do|world-actions|settle|types|index|fixture-purchase-quote|fixture-tempo-receipt|mini-chamber)\.ts$/ }, async ({ path }) => {
         const file = basename(path);
-        if (file === 'fixture-purchase-quote.ts') {
+        if (file === 'fixture-purchase-quote.ts' || file === 'fixture-tempo-receipt.ts') {
           return { contents: await readFile(path, 'utf8'), loader: 'ts', resolveDir: join(root, 'src') };
         }
         if (dirname(path) !== join(root, "src")) return undefined;
@@ -153,7 +161,7 @@ async function main() {
         const source = await readFile(path, 'utf8');
         const stock = 'stock_amount: 2,';
         assert.equal(source.split(stock).length, 2);
-        return { contents: source.replace(stock, 'stock_amount: 6,'), loader: 'ts', resolveDir: dirname(path) };
+        return { contents: source.replace(stock, 'stock_amount: 9,'), loader: 'ts', resolveDir: dirname(path) };
       });
     } }],
   });
@@ -276,6 +284,93 @@ async function main() {
   assert.deepEqual(await counts(), countsAfterWithdrawal);
   console.log('SIGNED_QUOTED_PURCHASE_POSTGRES_OK', JSON.stringify({
     beforeRevision: before.revision, afterWithdrawalRevision: afterWithdrawal.revision, afterRace, afterBuy, countsAfterWithdrawal,
+  }));
+  // Prepare two distinct fills before pinning. The ordinary signed MOVE
+  // below checkpoints the pin through normal settlement.
+  await accept(seller, 'HARVEST', 'tempo-stock-source', { entity_id: 'entity.acceptance-source', amount: 2 });
+  await accept(seller, 'TRADE', 'tempo-stock', { phase: 'stock', stall_id: stall, asset: { ...asset, amount: 2 } });
+  const tempoListing = async key => (await accept(seller, 'TRADE', key, {
+    phase: 'list', stall_id: stall, offer_asset: asset, ask_asset: price, max_fills: 1,
+  })).observation.shop_listings;
+  const [one] = await tempoListing('tempo-list-one');
+  const two = (await tempoListing('tempo-list-two')).find(listing => listing.listing_id !== one.listing_id);
+  assert.ok(two);
+  const namespace = await runtime.getDurableObjectNamespace('WORLD_DO', 'guarded-purchase');
+  const operator = async (args) => {
+    const response = await namespace.get(namespace.idFromName(world)).fetch('https://do/admin-tempo', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(args),
+    });
+    return response.json();
+  };
+  const evictGuardedWorld = () => runtime.unsafeEvictDurableObject(
+    'guarded-purchase', 'NoemaWorldDO', { name: world, webSockets: 'close' },
+  );
+  const pinned = await operator({ action: 'pin', mode: 'STEP_TEST', reason: 'disposable guarded batch fixture' });
+  assert.equal(pinned.ok, true, JSON.stringify(pinned));
+  await accept(seller, 'MOVE', 'tempo-checkpoint-pin', { direction: 'east' });
+  const checkpoint = await operator({ action: 'step' });
+  assert.equal(checkpoint.ok, true, JSON.stringify(checkpoint));
+  await evictGuardedWorld();
+  const batchBefore = await head();
+  assert.equal(batchBefore.state_json.player_tempo.mode, 'STEP_TEST');
+  assert.deepEqual(batchBefore.state_json.player_tempo.accepted, []);
+
+  async function queuedQuote(actor, listing, key) {
+    const reported = await accept(actor, 'OBSERVE', 'observe-' + key, {
+      observation_schema: 'noema.hosted-observation/1',
+      fixture_quote_request: {
+        listing_id: listing.listing_id, purchase_key: key, energy_floor: 0, compute_floor: 0,
+      },
+    });
+    assert.equal(typeof reported.fixture_purchase_quote, 'string');
+    return {
+      world_id: world, protocol_version: '1', command: 'TRADE', request_id: key, idempotency_key: key,
+      arguments: {
+        phase: 'fulfill', listing_id: listing.listing_id, fixture_purchase_guard: reported.fixture_purchase_quote,
+      },
+    };
+  }
+  const queue = (actor, envelope) => post('/v1/command', envelope, tokens[actor]);
+  const slot = (actor, envelope) => post('/v1/fixture/tempo-receipt', { genesis_id: genesis, original: envelope }, tokens[actor]);
+  const readyOne = await queuedQuote(buyer, one, 'tempo-fills');
+  const readyTwo = await queuedQuote(2, one, 'tempo-refused');
+  assert.equal((await queue(buyer, readyOne)).settled, false);
+  await evictGuardedWorld();
+  assert.equal((await queue(2, readyTwo)).settled, false);
+  assert.equal((await slot(2, readyTwo)).status, 'unresolved');
+  const closed = await operator({ action: 'step' });
+  assert.equal(closed.ok, true, JSON.stringify({ closed, phases }));
+  const batchAfter = await head();
+  assert.equal(batchAfter.revision, batchBefore.revision + 1);
+  assert.equal(batchAfter.state_json.stalls[stall].listings.find(listing => listing.listing_id === one.listing_id).fills_remaining, 0);
+  assert.ok(!JSON.stringify(batchAfter.state_json).includes(readyTwo.arguments.fixture_purchase_guard));
+  await evictGuardedWorld();
+  const acceptedSlot = await slot(buyer, readyOne);
+  assert.equal(acceptedSlot.status, 'found');
+  assert.equal(acceptedSlot.outcome.events.filter(event => event.event_type === 'RESOURCE_TRANSFER').length, 2);
+  const refusedSlot = await slot(2, readyTwo);
+  assert.deepEqual(refusedSlot, {
+    status: 'refused', reason: 'NOT_FOUND', revision: batchAfter.revision, sequence: batchAfter.sequence,
+  });
+  assert.deepEqual(await slot(buyer, readyTwo), { status: 'unresolved' });
+  assert.equal((await pool.query(
+    'SELECT 1 FROM public.noema_command_settlements WHERE world_id=$1 AND idempotency_key=$2', [world, 'tempo-refused'],
+  )).rowCount, 0);
+  assert.deepEqual(await head(), batchAfter);
+
+  const stale = await queuedQuote(buyer, two, 'tempo-race');
+  assert.equal((await queue(buyer, stale)).settled, false);
+  const beforeBatchRace = await head();
+  actualBlock = false;
+  await operator({ action: 'step' });
+  assert.equal(actualBlock, true);
+  assert.ok(phases.some(phase => phase.rpc === batchRpc && phase.key === 'tempo-race' && phase.error === 'STALE_GENESIS'));
+  assert.deepEqual(await head(), { ...beforeBatchRace, genesis_id: alternate });
+  assert.deepEqual(await slot(2, readyTwo), refusedSlot);
+  assert.deepEqual(await slot(buyer, stale), { status: 'unresolved' });
+  console.log('SIGNED_TEMPO_BATCH_POSTGRES_OK', JSON.stringify({
+    pinnedRevision: batchBefore.revision, purchaseRevision: batchAfter.revision, purchaseSequence: batchAfter.sequence,
+    refusedStatus: refusedSlot.status, staleGenesisBlocked: actualBlock,
   }));
 }
 
