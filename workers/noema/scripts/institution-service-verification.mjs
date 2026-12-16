@@ -22,6 +22,7 @@ const orinRechargeEnabled = mode === '--orin-recharge' || orinSupplyEnabled;
 const orinCompletionEnabled = mode === '--orin-completion' || orinRechargeEnabled;
 const orinServiceEnabled = mode === '--orin-service' || orinCompletionEnabled;
 const orinDemandEnabled = mode === '--orin-demand' || orinServiceEnabled;
+const activateWatchFixture = orinDemandEnabled || orderedArtificer;
 assert.ok(mode === undefined || successionEnabled || artificerEnabled || orinDemandEnabled, 'unknown institution qualification mode');
 const bundleOnly = portText === '--bundle-only';
 const port = Number(portText);
@@ -145,7 +146,7 @@ async function buildRuntime() {
                 config_frozen: false, genesis_id: ${JSON.stringify(genesis)} });
               return new Response(null, { status: 204 });
             }
-            if (${orinDemandEnabled} && url.pathname === ${JSON.stringify(activateProbe)}) {
+            if (${activateWatchFixture} && url.pathname === ${JSON.stringify(activateProbe)}) {
               const before = await this.stores.get('world_meta');
               const response = await readWorldHead(this.fixtureEnv, this.scope, { mode: 'meta', strict: true });
               const head = response.ok ? response.head : null;
@@ -432,7 +433,7 @@ async function main() {
   } else {
     await stageFixtureStartingConditions(library, founder, first, second);
   }
-  if (orinDemandEnabled) {
+  if (activateWatchFixture) {
     const activatedHead = await head();
     const activatedCounts = await counts();
     await direct(activateProbe);
@@ -463,6 +464,11 @@ async function main() {
     assert.equal(frame.world_id, world);
     assert.equal(frame.projection, 'public');
     assert.equal(frame.sequence, before.sequence);
+    if (orderedArtificer) {
+      assert.equal(frame.watch_live, 'watch-live/1.0');
+      assert.equal(frame.world_status, 'ACTIVE');
+      assert.equal(frame.freshness, 'live');
+    }
     assert.deepEqual(await head(), before);
     assert.deepEqual(await counts(), beforeCounts);
     if (name) watchCaptures.push({ capture: name, sequence: frame.sequence,
