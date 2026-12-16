@@ -27,6 +27,10 @@ DECLARE
   own_task jsonb := 'null'::jsonb;
   own_reservation jsonb := 'null'::jsonb;
   departure jsonb;
+  expiration jsonb;
+  standby_ready boolean;
+  current_lease jsonb;
+  renewal_due boolean;
 BEGIN
   SELECT * INTO scoped FROM fixture_commission.lifecycle_scope WHERE world_id = p_world;
   IF NOT FOUND THEN RETURN 'null'::jsonb; END IF;
@@ -149,6 +153,25 @@ BEGIN
       IF task ? 'recovery' THEN
         own_task := own_task || jsonb_build_object('recovered_assignment', true);
       END IF;
+      IF standby.lease_duration_cycles IS NOT NULL AND task->>'state' = 'IN_PROGRESS'
+          AND task->>'assignee_player_id' = p_actor THEN
+        current_lease := task->'execution_lease';
+        IF current_lease->>'schema' = 'annex-task-execution-lease/1'
+            AND current_lease->>'actor_id' = p_actor AND current_lease->>'controller_id' = p_controller
+            AND current_lease->>'assignment_event_id' = task->>'assignment_event_id'
+            AND jsonb_typeof(current_lease->'expires_cycle') = 'number'
+            AND current_lease->'expires_cycle' > to_jsonb(head.cycle) THEN
+          renewal_due := coalesce(current_lease->'renewals' = '0'::jsonb
+            AND current_lease->'expires_cycle' = to_jsonb(head.cycle::bigint + 1),false);
+          own_task := own_task || jsonb_build_object('lease_status','ACTIVE','renewal_due',renewal_due);
+          IF renewal_due THEN
+            capabilities := capabilities || jsonb_build_array('TASK_RENEW');
+          END IF;
+        ELSE
+          own_task := own_task || jsonb_build_object('lease_status','EXPIRED','renewal_due',false);
+          capabilities := capabilities - 'TASK_COMPLETE';
+        END IF;
+      END IF;
     END IF;
     reservation := project #> '{reservations,reservation.annex.ferrous}';
     IF reservation->>'resource_id' = 'resource.ferrous_ore.refined'
@@ -170,17 +193,31 @@ BEGIN
       'task', own_task, 'reservation', own_reservation,
       'validation_passed', coalesce(project #>> '{validation,result}' = 'PASSED'
         AND project #>> '{validation,topology_revision}' = project->>'expected_topology_revision', false));
-    IF caller_role = 'OWNER' AND standby.standby_actor_id IS NOT NULL THEN
+    IF standby.standby_actor_id IS NOT NULL AND (caller_role = 'OWNER'
+        OR (p_actor = standby.standby_actor_id AND standby.lease_duration_cycles IS NOT NULL)) THEN
       departure := fixture_commission.annex_task_departure(
         p_world, head.state_json, task, scoped.collaborator_actor_id, scoped.collaborator_controller_id, head.sequence);
-      IF departure IS NOT NULL
+      IF departure IS NULL AND standby.lease_duration_cycles IS NOT NULL AND NOT (head.state_json ? 'player_tempo') THEN
+        expiration := fixture_commission.annex_task_lease_expiry(
+          p_world, task, scoped.collaborator_actor_id, scoped.collaborator_controller_id, head.sequence, head.cycle);
+      END IF;
+      IF (departure IS NOT NULL OR expiration IS NOT NULL)
           AND project #>> ARRAY['collaborators',standby.standby_actor_id,'state'] = 'JOINED'
           AND head.state_json #> ARRAY['players',standby.standby_actor_id,'entered'] = 'true'::jsonb
           AND coalesce(nullif(head.state_json #>> ARRAY['players',standby.standby_actor_id,'lifecycle_status'],''),'ACTIVE') = 'ACTIVE'
           AND fixture_commission.ferrous_reservation_valid(reservation, scoped.owner_actor_id, project->>'cost_profile_digest', false) THEN
-        own_project := own_project || jsonb_build_object('recovery', jsonb_build_object(
-          'status','COLLABORATOR_DEPARTED', 'event_id', departure->>'event_id', 'sequence',departure->'sequence'));
-        capabilities := capabilities || jsonb_build_array('TASK_REASSIGN');
+        standby_ready := fixture_commission.annex_standby_ready(p_world, project, task,
+          standby.standby_actor_id, standby.standby_controller_id, head.cycle);
+        IF caller_role = 'OWNER' OR expiration IS NOT NULL THEN
+          own_project := own_project || jsonb_build_object('recovery', jsonb_build_object(
+            'status', CASE WHEN departure IS NOT NULL THEN 'COLLABORATOR_DEPARTED' ELSE 'ASSIGNMENT_LEASE_EXPIRED' END,
+            'event_id', coalesce(departure,expiration)->>'event_id', 'sequence', coalesce(departure,expiration)->'sequence'));
+        END IF;
+        IF caller_role = 'OWNER' AND (departure IS NOT NULL OR standby_ready) THEN
+          capabilities := capabilities || jsonb_build_array('TASK_REASSIGN');
+        ELSIF caller_role = 'COLLABORATOR' AND expiration IS NOT NULL AND NOT standby_ready THEN
+          capabilities := capabilities || jsonb_build_array('TASK_READY');
+        END IF;
       END IF;
     END IF;
   END IF;

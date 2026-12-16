@@ -28,7 +28,7 @@ OWNER_OPS = frozenset({
     "PROJECT_PROPOSE", "PROJECT_AUTHORIZE", "PROJECT_FUND", "TASK_ASSIGN",
     "PROJECT_VALIDATE", "PROJECT_COMMISSION", "TASK_REASSIGN",
 })
-COLLABORATOR_OPS = frozenset({"COLLABORATOR_JOIN", "TASK_ACCEPT", "TASK_PROGRESS", "TASK_COMPLETE"})
+COLLABORATOR_OPS = frozenset({"COLLABORATOR_JOIN", "TASK_ACCEPT", "TASK_PROGRESS", "TASK_READY", "TASK_RENEW", "TASK_COMPLETE"})
 PROJECT_STATES = frozenset({"PROPOSED", "AUTHORIZED", "FUNDED", "IN_PROGRESS", "VALIDATING", "COMMISSIONED"})
 TASK_STATES = frozenset({"ASSIGNED", "ACCEPTED", "IN_PROGRESS", "COMPLETED"})
 CHECKPOINT_FIELDS = frozenset(SCOPE_FIELDS) | {
@@ -71,13 +71,16 @@ def _project_valid(project):
     if "recovery" in project:
         recovery = project["recovery"]
         if (not isinstance(recovery, dict) or set(recovery) != {"status", "event_id", "sequence"}
-                or recovery["status"] != "COLLABORATOR_DEPARTED" or not _counter(recovery["sequence"])
+                or recovery["status"] not in ("COLLABORATOR_DEPARTED", "ASSIGNMENT_LEASE_EXPIRED")
+                or not _counter(recovery["sequence"])
                 or not isinstance(recovery["event_id"], str)
                 or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,256}", recovery["event_id"])):
             return False
     return (
         (task is None or isinstance(task, dict) and task.get("task_id") == TASK
          and task.get("state") in TASK_STATES and type(task.get("assigned_to_self")) is bool
+         and (("lease_status" not in task and "renewal_due" not in task)
+              or task.get("lease_status") in ("ACTIVE", "EXPIRED") and type(task.get("renewal_due")) is bool)
          and ("recovered_assignment" not in task or task["recovered_assignment"] is True))
         and (reservation is None or isinstance(reservation, dict) and reservation.get("resource_id") == RESOURCE
              and reservation.get("material") == MATERIAL and reservation.get("grade") == GRADE
@@ -173,8 +176,16 @@ def _collaborator_phase(project):
         return None
     if state == "FUNDED" and not project["collaborator_joined"] and task is None:
         return "COLLABORATOR_JOIN"
+    if (state == "IN_PROGRESS" and project["collaborator_joined"] and task is not None
+            and not task["assigned_to_self"]
+            and project.get("recovery", {}).get("status") == "ASSIGNMENT_LEASE_EXPIRED"):
+        return "TASK_READY"
     if not project["collaborator_joined"] or task is None or not task["assigned_to_self"]:
         return None
+    if task.get("lease_status") == "EXPIRED":
+        return None
+    if task.get("lease_status") == "ACTIVE" and task.get("renewal_due"):
+        return "TASK_RENEW"
     if state == "IN_PROGRESS" and task.get("recovered_assignment"):
         return {"ASSIGNED": "TASK_ACCEPT", "ACCEPTED": "TASK_PROGRESS",
                 "IN_PROGRESS": "TASK_COMPLETE"}.get(task["state"])

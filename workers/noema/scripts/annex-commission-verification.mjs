@@ -12,13 +12,17 @@ import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } from 'miniflare';
 import { prepareSdkBridge, runSdkProbe, stagePreparedSdk } from './sdk-http-bridge.mjs';
 import { verifyCollaboratorRecovery } from './annex-collaborator-recovery-verification.mjs';
+import { verifyExecutionLease } from './annex-execution-lease-verification.mjs';
+import { verifyRenewalOutbox } from './annex-renewal-outbox-verification.mjs';
 
 const [portText, database, mode] = process.argv.slice(2);
 const port = Number(portText);
 const pgModule = process.env.NOEMA_VERIFY_PG_MODULE ?? '';
 const bundleOnly = portText === '--bundle-only';
 const recoveryOnly = mode === '--collaborator-recovery';
-assert.ok(mode === undefined || recoveryOnly);
+const leaseOnly = mode === '--execution-lease';
+const renewalOnly = mode === '--renewal-outbox';
+assert.ok(mode === undefined || recoveryOnly || leaseOnly || renewalOnly);
 if (!bundleOnly) {
   assert.ok(Number.isInteger(port) && port >= 1024 && port <= 65535);
   assert.match(database ?? '', /^noema_receipt_test(?:_[a-z0-9]+)?$/);
@@ -88,6 +92,7 @@ let fulfillmentStaleKey = null;
 let fulfillmentHeadSeen = null;
 let fulfillmentFixtureScope = null;
 let sdkMoveCommitAttempts = 0;
+const renewalProbe = renewalOnly ? { fault: null, calls: [] } : null;
 
 function stableJson(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -101,8 +106,24 @@ async function fixtureWrite(body, lifecycle = false) {
   const names = ['p_world', 'p_genesis', 'p_revision', 'p_sequence', 'p_project_revision',
     'p_topology_revision', 'p_actor', 'p_controller', 'p_key'];
   if (lifecycle) names.push('p_operation');
+  const resolveOnly = body.p_resolve_only === true;
+  if (resolveOnly) {
+    assert.ok(lifecycle && body.p_operation === 'TASK_RENEW');
+    names.push('p_resolve_only');
+  }
   assert.deepEqual(Object.keys(body).sort(), [...names].sort());
   assert.equal(body.p_world, world);
+  const call = renewalProbe && lifecycle && body.p_operation === 'TASK_RENEW'
+    ? { kind: resolveOnly ? 'lookup' : 'submit', key: body.p_key,
+        expectedRevision: body.p_revision, expectedSequence: body.p_sequence } : null;
+  if (call) {
+    renewalProbe.calls.push(call);
+    if (!resolveOnly && renewalProbe.fault === 'before_writer') {
+      renewalProbe.fault = null;
+      call.result = 'unsent';
+      return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
+    }
+  }
   const client = await rpcPool.connect();
   try {
     await client.query('BEGIN');
@@ -113,6 +134,15 @@ async function fixtureWrite(body, lifecycle = false) {
       names.map(name => body[name]));
     await client.query('COMMIT');
     const result = rows[0].result;
+    if (call) {
+      call.result = result?.idempotent === true ? 'replayed' : result?.ok === true ? 'committed'
+        : result?.status === 'NOT_APPLIED' ? 'not_applied' : 'unresolved';
+      if (!resolveOnly && renewalProbe.fault === 'after_commit' && call.result === 'committed') {
+        renewalProbe.fault = null;
+        call.result = 'ack_lost';
+        return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
+      }
+    }
     if (lifecycle && loseFundAck && body.p_operation === 'PROJECT_FUND' && result.ok && !result.idempotent) {
       loseFundAck = false;
       fundAckDropped = true;
@@ -344,7 +374,8 @@ async function bootWorker() {
     ['fixture-signed-harvest-provenance-worker-overlay.patch', tmp],
     ['fixture-autonomous-maintenance-worker-overlay.patch', tmp],
     ['fixture-annex-warm-publication-overlay.patch', tmp],
-    ['fixture-annex-watch-stream-overlay.patch', tmp]]) {
+    ['fixture-annex-watch-stream-overlay.patch', tmp],
+    ['fixture-annex-warm-renewal-overlay.patch', tmp]]) {
     execFileSync('patch', ['-p1', '--batch', '--forward', '--fuzz=0', '-i', fileURLToPath(new URL('./' + patch, import.meta.url))],
       { cwd, stdio: 'inherit' });
   }
@@ -935,7 +966,7 @@ async function installFixtureSchema() {
 }
 
 async function main() {
-  if (!recoveryOnly) await installFixtureSchema();
+  if (!recoveryOnly && !leaseOnly && !renewalOnly) await installFixtureSchema();
   const source = await readFile(new URL('./annex-refined-ferrous-fixture.json', import.meta.url));
   assert.equal(createHash('sha256').update(source).digest('hex'), 'f5c86f905055dd9e42fe8cfd163da47ea7aecea605882c7a75ebc5629b5e4931');
   const retained = JSON.parse(source.toString('utf8'));
@@ -1103,6 +1134,26 @@ async function main() {
         'alternate credential in recovery WATCH capture');
       console.log('NOEMA_RECOVERY_WATCH_FRAME', JSON.stringify(frame));
     }
+    return;
+  }
+  if (leaseOnly) {
+    const inspect = async actor => {
+      const response = await runtime.dispatchFetch(new URL('/v1/fixture/annex-initiative', url), {
+        headers: { authorization: 'Bearer ' + actor.access_token, 'x-noema-seal': seal },
+      });
+      return { status: response.status, cache: response.headers.get('cache-control'), body: await response.json() };
+    };
+    await verifyExecutionLease({
+      world, genesis, projectId, annexId, fundingLot, retained, unplanned, owner, original: visitor, standby: beneficiary,
+      pool, readHead, stageFixtureCheckpoint, tick, command, evict, watch, counts, inspect, post,
+    });
+    return;
+  }
+  if (renewalOnly) {
+    await verifyRenewalOutbox({
+      world, projectId, annexId, fundingLot, retained, unplanned, owner, original: visitor,
+      standby: beneficiary, pool, readHead, stageFixtureCheckpoint, tick, command, evict, watch, counts, renewalProbe,
+    });
     return;
   }
   const sighting = await command(owner, 'OBSERVE', 'survey-existing-site', { observation_schema: 'noema.hosted-observation/1' });
@@ -2010,10 +2061,16 @@ try {
   await Promise.all([pool?.end(), rpcPool?.end()]);
   await rm(tmp, { recursive: true, force: true });
 }
-if (!bundleOnly && !recoveryOnly) {
+if (!bundleOnly && !recoveryOnly && !leaseOnly && !renewalOnly) {
   // Use the installed disposable schema with a fresh world and Workerd instance.
   // Existing probes finish and dispose their runtime before the recovery run.
   execFileSync(process.execPath, [fileURLToPath(import.meta.url), portText, database, '--collaborator-recovery'], {
+    stdio: 'inherit', timeout: 90_000,
+  });
+  execFileSync(process.execPath, [fileURLToPath(import.meta.url), portText, database, '--execution-lease'], {
+    stdio: 'inherit', timeout: 90_000,
+  });
+  execFileSync(process.execPath, [fileURLToPath(import.meta.url), portText, database, '--renewal-outbox'], {
     stdio: 'inherit', timeout: 90_000,
   });
 }

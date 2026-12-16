@@ -17,6 +17,7 @@ from planner import COLLABORATOR_OPS, COMMISSION, LIFECYCLE, OWNER_OPS, PROJECT,
 
 
 OBSERVE = "/v1/fixture/annex-initiative"
+RENEWAL_RECEIPT = "/v1/fixture/annex-lifecycle-receipt"
 MAX_BYTES = 64 * 1024
 PACKET_FIELDS = frozenset({
     "world_id", "genesis_id", "expected_revision", "expected_sequence", "project_id", "project_revision",
@@ -63,7 +64,7 @@ def make_request(url, token, seal):
     def request(route, wire=None):
         if route == OBSERVE and wire is None:
             req = Request(f"http://127.0.0.1:{port}{route}", headers=headers, method="GET")
-        elif route in (LIFECYCLE, COMMISSION) and isinstance(wire, str):
+        elif route in (LIFECYCLE, COMMISSION, RENEWAL_RECEIPT) and isinstance(wire, str):
             req = Request(f"http://127.0.0.1:{port}{route}", data=wire.encode(),
                           headers={**headers, "Content-Type": "application/json"}, method="POST")
         else:
@@ -153,15 +154,15 @@ def _prepare(connection, scope, request):
         if retained_scope != scope_json:
             raise TickError("outbox_scope_mismatch")
         if route is not None:
-            return route, wire, None
+            return route, wire, None, True
         observation = request(OBSERVE)
         if observation is None:
-            return None, None, "observation_unavailable"
+            return None, None, "observation_unavailable", False
         if revision is not None and all(observation.get(field) == value for field, value in scope.items()):
             observed_revision, observed_sequence = observation.get("revision"), observation.get("sequence")
             if (type(observed_revision) is int and type(observed_sequence) is int
                     and (observed_revision < revision or observed_sequence < sequence)):
-                return None, None, "observation_predates_settlement"
+                return None, None, "observation_predates_settlement", False
         result = decide(observation, scope, json.loads(memory) if memory is not None else None)
         intent = result["intent"]
         if intent is not None:
@@ -172,7 +173,7 @@ def _prepare(connection, scope, request):
             "UPDATE initiative_outbox SET memory = ?, pending_route = ?, pending_wire = ? WHERE singleton = 1",
             (_json(next_memory) if next_memory is not None else None, route, wire),
         )
-        return route, wire, result["reason"]
+        return route, wire, result["reason"], False
 
 
 def _confirmed(receipt, packet, operation):
@@ -191,17 +192,35 @@ def _confirmed(receipt, packet, operation):
             and outcome["project_revision"] == packet["project_revision"] + 1)
 
 
+def _confirmed_renewal_no_effect(receipt, packet, scope):
+    if (not isinstance(receipt, dict) or receipt.get("schema") != "annex-lifecycle-resolution/1"
+            or receipt.get("ok") is not False or receipt.get("status") != "NOT_APPLIED"
+            or receipt.get("reason") != "STALE_WRITER_HEAD" or packet.get("operation") != "TASK_RENEW"):
+        return False
+    if any(receipt.get(field) != value for field, value in scope.items()):
+        return False
+    if any(type(receipt.get(field)) is not type(value) or receipt[field] != value for field, value in packet.items()):
+        return False
+    maximum = 2**53 - 1
+    revision, sequence = receipt.get("revision"), receipt.get("sequence")
+    return (type(revision) is int and packet["expected_revision"] < revision <= maximum
+            and type(sequence) is int and packet["expected_sequence"] <= sequence <= maximum)
+
+
 def tick(db_path, scope, request, *, interrupt=False):
     if not _scope_valid(scope):
         raise TickError("invalid_fixture_scope")
     with closing(_private_database(db_path)) as connection:
-        route, wire, waiting_reason = _prepare(connection, scope, request)
+        route, wire, waiting_reason, pending = _prepare(connection, scope, request)
         if route is None:
             return {"status": "waiting", "reason": waiting_reason}
         packet, operation = _packet(route, wire, scope)
-        receipt = request(route, wire)
+        receipt_route = RENEWAL_RECEIPT if pending and operation == "TASK_RENEW" else route
+        receipt = request(receipt_route, wire)
         identity = {"operation": operation, "idempotency_key": packet["idempotency_key"]}
-        if not _confirmed(receipt, packet, operation):
+        applied = _confirmed(receipt, packet, operation)
+        no_effect = _confirmed_renewal_no_effect(receipt, packet, scope)
+        if not applied and not no_effect:
             if interrupt:
                 os._exit(82)
             return {"status": "unresolved", **identity}
@@ -212,6 +231,9 @@ def tick(db_path, scope, request, *, interrupt=False):
                 "WHERE singleton = 1 AND pending_route = ? AND pending_wire = ?",
                 (receipt["revision"], receipt["sequence"], route, wire),
             )
+        if no_effect:
+            return {"status": "superseded", **identity, "reason": "stale_writer_head",
+                    "revision": receipt["revision"], "sequence": receipt["sequence"]}
         return {
             "status": "settled", **identity, "revision": receipt["revision"],
             "sequence": receipt["sequence"], "idempotent": receipt["idempotent"],
