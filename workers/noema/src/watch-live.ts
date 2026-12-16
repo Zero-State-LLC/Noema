@@ -694,13 +694,13 @@ export function phraseWatchEvent(
         // entity-scoped event that resolves no public room — and returns empty
         // rather than an unlocated "Stocks recovered", which would be the very
         // filler §4 bans if anything ever bypassed that gate.
-        return site ? `Stocks recovered at ${site}` : "";
+        return entitySite ? `Stocks recovered at ${entitySite}` : "";
       }
       // RFC-0132: one line per act, site only, no actor or private state.
       const rfc0132 = rfc0132Operation(payload);
-      if (rfc0132 === "RESTORE") return site ? `An abandoned asset was restored at ${site}` : "";
-      if (rfc0132 === "VEST") return site ? `An asset at ${site} passed into institutional hands` : "";
-      if (rfc0132 === "PROMOTE") return site ? `Construction finished at ${site}` : "";
+      if (rfc0132 === "RESTORE") return entitySite ? `An abandoned asset was restored at ${entitySite}` : "";
+      if (rfc0132 === "VEST") return entitySite ? `An asset at ${entitySite} passed into institutional hands` : "";
+      if (rfc0132 === "PROMOTE") return entitySite ? `Construction finished at ${entitySite}` : "";
       return site ? `Public activity at ${site}` : "Public activity";
     }
     case "INFRASTRUCTURE_DISRUPTED": {
@@ -1077,19 +1077,21 @@ function sourceToWatchEvent(
   // wherever the agent has since moved.
   const rfc0132Act =
     String(ev.event_type || "").toUpperCase() === "ENTITY_UPDATE" && rfc0132Operation(ev.payload) !== null;
-  if (scopeId || rfc0132Act) {
+  const stockProduction = ev.event_type.toUpperCase() === "ENTITY_UPDATE" && ev.payload?.operation === "PRODUCTION";
+  if (scopeId || rfc0132Act || stockProduction) {
     // §5: resolve via the entity's public room; if none, the event is
     // omitted, not anonymized into filler. Actor-site fallback must not
     // republish a hidden-entity org act as a public Chamber Market line.
     const home = entityHome(scopeId, publicRooms);
     if (!home) return null;
-    if (!publicRoomId || rfc0132Act) publicRoomId = home.room.room_id;
+    if (!publicRoomId || rfc0132Act || stockProduction) publicRoomId = home.room.room_id;
   }
   const located = withResolvedPublicRoom(ev, publicRoomId);
   const band = typeof ev.payload?.band === "string" ? ev.payload.band : undefined;
   const roomRefs = Object.values(publicRooms);
-  // RFC-0132: PROMOTE is a system act — never attach an actor label.
-  const actor = ev.event_type.toUpperCase() === "ENTITY_UPDATE" && rfc0132Operation(ev.payload) === "PROMOTE"
+  // Scheduled production and promotion belong to the world, not the actor whose command closed the cycle.
+  const scheduledProduction = stockProduction && ev.payload?.authorizer === "schedule";
+  const actor = scheduledProduction || (rfc0132Act && rfc0132Operation(ev.payload) === "PROMOTE")
     ? null
     : publicOccupantLabel(ev, roomRefs) ||
       (isRepairUpdate(ev)
