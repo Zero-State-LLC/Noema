@@ -10,13 +10,20 @@ from urllib.parse import urlsplit
 from noema_client import NoemaClient
 from noema_client.config import StoredCredential, save_credential
 from noema_client.policy import ClientPolicy
-from noema_orin.artificer_orders import VerifiedOrderCraft, propose_artificer_order
+from noema_orin.artificer_orders import (
+    VerifiedOrderCraft, _can_craft, _same_anchor_head, _signed_orders, propose_artificer_order,
+)
 from noema_orin.scope import PersistenceScope
 
 from orin_institution_probe import FIXTURE_ADMIN, LIMIT, fixture_transport
 
 FIELDS = {"url", "scope", "token", "seal", "public_frame", "execute", "index"}
 SYNTHETIC_ID = re.compile(r"[a-zA-Z0-9_.:-]{1,128}")
+
+
+class OrderProbeFailure(ValueError):
+    def __init__(self, code):
+        self.code = code
 
 
 def read_order_packet():
@@ -64,12 +71,28 @@ def run(packet):
 
     def authorize_wire(verb, args):
         if verb != "COMMIT" or args != {"operation": action, **expected}:
-            raise ValueError("Artificer fixture wire exceeded its scoped operation")
+            raise OrderProbeFailure("WIRE_NOT_EXACT")
         return key, action
 
     for name in ("NOEMA_TOKEN", "NOEMA_WORLD_ID", "NOEMA_CONFIG_DIR", "NOEMA_ADMIN_TOKEN", "NOEMA_SERVER"):
         os.environ.pop(name, None)
     transcript, envelope = [], {}
+    transport = fixture_transport(origin, scope, token, seal, execute, transcript,
+                                  replay_wire=envelope, action_validator=authorize_wire)
+    observed = None
+
+    def capture_observation(method, url, body=None, token=None, headers=None):
+        nonlocal observed
+        try:
+            reply = transport(method, url, body, token, headers)
+        except ValueError as error:
+            if isinstance(error, OrderProbeFailure):
+                raise
+            raise OrderProbeFailure("TRANSPORT_VALIDATION") from error
+        if isinstance(body, dict) and body.get("command") == "OBSERVE":
+            observed = reply.get("observation")
+        return reply
+
     with TemporaryDirectory(prefix="noema-artificer-orders-") as directory:
         config = Path(directory)
         save_credential(StoredCredential(
@@ -79,13 +102,23 @@ def run(packet):
         client = NoemaClient(
             server=packet["url"], config_home=config, transport="http", world_id=scope.world_id,
             admin_token=FIXTURE_ADMIN, policy=ClientPolicy(allowed_actions=[action]),
-            http=fixture_transport(origin, scope, token, seal, execute, transcript,
-                                   replay_wire=envelope, action_validator=authorize_wire),
+            http=capture_observation,
         )
         decision = propose_artificer_order(client, scope, packet["public_frame"], witness=witness, fixture_opt_in=True)
         if decision is None:
             if execute:
-                raise ValueError("Artificer fixture expected grounded order choice")
+                if not isinstance(observed, dict):
+                    raise OrderProbeFailure("OBSERVATION_UNAVAILABLE")
+                if not _same_anchor_head(observed, packet["public_frame"]):
+                    raise OrderProbeFailure("ANCHOR_HEAD_MISMATCH")
+                offers = observed.get("affordances")
+                if not isinstance(offers, list) or not all(isinstance(row, dict) for row in offers):
+                    raise OrderProbeFailure("INVALID_AFFORDANCES")
+                if not _signed_orders(observed, offers):
+                    raise OrderProbeFailure("NO_SIGNED_ORDER")
+                if witness is None and not _can_craft(observed, offers):
+                    raise OrderProbeFailure("CRAFT_NOT_AVAILABLE")
+                raise OrderProbeFailure("NO_GROUNDED_DELIVERY" if witness else "NO_GROUNDED_CRAFT")
             return {"decision": "abstain", "wire": transcript}
         if not execute or decision.proposal.action != action:
             raise ValueError("unexpected Artificer proposal or phase")
@@ -102,6 +135,9 @@ def run(packet):
 if __name__ == "__main__":
     try:
         print(json.dumps(run(read_order_packet())))
+    except OrderProbeFailure as error:
+        print(error.code, file=sys.stderr)
+        sys.exit(1)
     except Exception as error:
         print(type(error).__name__, file=sys.stderr)
         sys.exit(1)
