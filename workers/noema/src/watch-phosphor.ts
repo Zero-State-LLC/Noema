@@ -341,6 +341,17 @@ function nudge(x: number, y: number, taken: Set<string>): [number, number] {
   return [x + 0.75, y + 0.75];
 }
 
+/** Locale-independent order shared by web and native WATCH projections. */
+function compareUnicodeCodePoints(left: string, right: string): number {
+  const a = Array.from(left, (char) => char.codePointAt(0)!);
+  const b = Array.from(right, (char) => char.codePointAt(0)!);
+  const length = Math.min(a.length, b.length);
+  for (let i = 0; i < length; i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return a.length - b.length;
+}
+
 /** Deterministic public topology. Hidden rooms/exits never enter the graph. */
 export function layoutPublicTopology(
   rooms: PhosphorRoom[] | undefined | null,
@@ -348,7 +359,7 @@ export function layoutPublicTopology(
   focusRoomId?: string,
 ): PhosphorLayout {
   const publicRooms = (rooms || []).filter(isPublicWatchRoom).slice().sort((a, b) =>
-    String(a.room_id).localeCompare(String(b.room_id)),
+    compareUnicodeCodePoints(String(a.room_id), String(b.room_id)),
   );
   const allowed = new Set(publicRooms.map((r) => String(r.room_id)));
   const pos = new Map<string, [number, number]>();
@@ -368,8 +379,8 @@ export function layoutPublicTopology(
       if (!room) continue;
       const here = pos.get(id) || [0, 0];
       const exits = publicExits(room, allowed).slice().sort((a, b) => {
-        const d = String(a.direction || "").localeCompare(String(b.direction || ""));
-        return d || String(a.to_room_id || "").localeCompare(String(b.to_room_id || ""));
+        const d = compareUnicodeCodePoints(String(a.direction || ""), String(b.direction || ""));
+        return d || compareUnicodeCodePoints(String(a.to_room_id || ""), String(b.to_room_id || ""));
       });
       for (let i = 0; i < exits.length; i++) {
         const to = String(exits[i].to_room_id);
