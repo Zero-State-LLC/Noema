@@ -334,7 +334,8 @@ async function bootWorker() {
   await Promise.all(overlay.map(file => cp(join(root, 'src', file), join(staged, 'src', file))));
   for (const [patch, cwd] of [['fixture-fulfillment-worker-overlay.patch', tmp],
     ['fixture-annex-navigation.patch', tmp], ['fixture-annex-route.patch', staged],
-    ['fixture-gate-c-repair-worker-overlay.patch', tmp]]) {
+    ['fixture-gate-c-repair-worker-overlay.patch', tmp],
+    ['fixture-signed-harvest-provenance-worker-overlay.patch', tmp]]) {
     execFileSync('patch', ['-p1', '--batch', '--forward', '--fuzz=0', '-i', fileURLToPath(new URL('./' + patch, import.meta.url))],
       { cwd, stdio: 'inherit' });
   }
@@ -358,11 +359,11 @@ async function bootWorker() {
   const overlays = [{ name: 'isolated-annex-overlay', setup(context) {
       context.onResolve({ filter: /^\.\/fixture-annex-commission$/ }, () =>
         ({ path: fileURLToPath(new URL('./fixture-annex-commission.ts', import.meta.url)) }));
-      context.onResolve({ filter: /^\.\/fixture-(?:fulfillment-head|pinned-repair|repair-provenance|repair-replay)$/ }, ({ path }) =>
+      context.onResolve({ filter: /^\.\/fixture-(?:fulfillment-head|pinned-repair|repair-provenance|repair-replay|harvest-provenance)$/ }, ({ path }) =>
         ({ path: join(staged, 'src', basename(path) + '.ts') }));
       context.onResolve({ filter: /^\.\/topology-functional-facility-candidate-1\.json$/ }, () =>
         ({ path: join(staged, 'src', 'topology-functional-facility-candidate-1.json') }));
-      context.onLoad({ filter: /(?:actions|world-do|world-actions|types|settle|index|fixture-annex-commission|fixture-fulfillment-head|fixture-pinned-repair|fixture-repair-provenance|fixture-repair-replay)\.ts$/ }, async ({ path }) => {
+      context.onLoad({ filter: /(?:actions|world-do|world-actions|types|settle|index|fixture-annex-commission|fixture-fulfillment-head|fixture-pinned-repair|fixture-repair-provenance|fixture-repair-replay|fixture-harvest-provenance)\.ts$/ }, async ({ path }) => {
         const file = basename(path);
         if (file === 'fixture-annex-commission.ts'
             || (dirname(path) === join(staged, 'src') && file.startsWith('fixture-'))) {
@@ -388,6 +389,7 @@ async function bootWorker() {
         export { canonicalEventDigest } from './canonical-state';
         export { replayFixtureRepair } from './fixture-repair-replay';
         export { REPAIR_MATERIAL_EVENT } from './fixture-repair-provenance';
+        export { HARVEST_PROVENANCE_EVENT } from './fixture-harvest-provenance';
         export { default as candidate } from './topology-functional-facility-candidate-1.json';`,
     },
   });
@@ -395,8 +397,10 @@ async function bootWorker() {
     const replay = await import(pathToFileURL(repairReplayBundle).href);
     assert.equal(typeof replay.replayFixtureRepair, 'function');
     assert.equal(replay.REPAIR_MATERIAL_EVENT, 'FIXTURE_REPAIR_MATERIAL_CONSUMED');
+    assert.equal(replay.HARVEST_PROVENANCE_EVENT, 'FIXTURE_HARVEST_LOT_ACQUIRED');
     console.log('ANNEX_FULFILLMENT_FENCE_WORKER_BUNDLE_OK');
     console.log('ANNEX_GATE_C_REPAIR_REPLAY_MODULE_OK');
+    console.log('ANNEX_GATE_C_HARVEST_PROVENANCE_BUNDLE_OK');
     return null;
   }
   runtime = new Miniflare(convertV4MiniflareOptions({
@@ -572,6 +576,192 @@ async function verifyPinnedRepairProvenance({ actor, builder, act, command, evic
   console.log('SIGNED_ANNEX_PINNED_REPAIR_PROVENANCE_OK', JSON.stringify({
     revision: after.revision, conditionBefore: 60, conditionAfter: 95, soundFerrousConsumed: 1,
     oldLegBytesMatch: true, privateWatchExcluded: true, exactTypedReplay: true, coldReceipt: true,
+  }));
+}
+
+async function verifySignedHarvestProvenance({ actor, act, command, evict, watch }) {
+  const library = await import(pathToFileURL(repairReplayBundle).href);
+  const {
+    canonicalEventDigest, effectiveStorageCapacity, carriedItemBulk,
+    replayFixtureRepair, HARVEST_PROVENANCE_EVENT, REPAIR_MATERIAL_EVENT,
+  } = library;
+  const initial = await readHead();
+  const stage = structuredClone(initial.state_json);
+  assert.equal(stage.fixture_repair_qualification, 'private-repair-provenance/1');
+  assert.equal(stage.fixture_harvest_qualification, undefined);
+  assert.equal(stage.players[actor.player_id].room_id, annexId);
+  const foundry = { room_id: foundryId, source_entity_id: 'entity.fixture.provenance-foundry' };
+  const vault = { room_id: 'room.infrastructure-vault', source_entity_id: 'entity.fixture.provenance-vault' };
+  assert.ok(foundry.room_id < vault.room_id);
+  const itemId = 'item.fixture.harvest-provenance-welder';
+  const vaultExit = 'edge.fixture.harvest-vault';
+  const vaultReturn = 'edge.fixture.harvest-vault-return';
+  const unlistedId = 'entity.fixture.provenance-unlisted';
+  const stock = entityId => ({
+    entity_id: entityId, label: 'Fixture ferrous ore', entity_type: 'RESOURCE', condition: 100,
+    stock_resource: 'materials', stock_amount: 3, max_stock: 3, regen_rate: 0,
+  });
+  stage.rooms[foundry.room_id].entities.push(stock(foundry.source_entity_id), stock(unlistedId));
+  stage.rooms[vault.room_id] ??= {
+    room_id: vault.room_id, name: 'Infrastructure Vault', description: 'A public fixture source.',
+    entities: [], exits: [],
+  };
+  assert.ok(!stage.rooms[vault.room_id].hidden);
+  stage.rooms[vault.room_id].entities.push(stock(vault.source_entity_id));
+  stage.rooms[parentId].exits.push({ direction: 'south', exit_id: vaultExit, to_room_id: vault.room_id });
+  stage.rooms[vault.room_id].exits.push({ direction: 'north', exit_id: vaultReturn, to_room_id: parentId });
+  assert.equal(stage.items?.[itemId], undefined);
+  stage.items[itemId] = {
+    item_id: itemId, label: 'Arc Welder', archetype: 'arc_welder', category: 'TOOL', equip_slot: 'TOOL_SLOT',
+    quality: 'STANDARD', condition: 60, max_condition: 100, bulk: 2, equipped_bulk: 1,
+    location: { kind: 'CONTAINER', container_entity_id: actor.player_id },
+    owner_id: actor.player_id, creator_id: actor.player_id, forged_cycle: stage.cycle,
+  };
+  const player = stage.players[actor.player_id];
+  player.material_lots = [];
+  player.budgets.energy = Math.max(player.budgets.energy, 36);
+  player.budgets.compute = Math.max(player.budgets.compute, 12);
+  player.budgets.storage = effectiveStorageCapacity(stage.items, actor.player_id) -
+    carriedItemBulk(stage.items, actor.player_id);
+  assert.ok(player.budgets.storage >= 4);
+  await stageFixtureCheckpoint(initial, stage, actor.player_id, 'signed-harvest-sources');
+  await evict();
+
+  const move = async (key, args, room) => {
+    const result = await act(actor, 'MOVE', key, args);
+    assert.equal(result.observation?.location?.room_id, room);
+  };
+  const harvestArgs = entityId => ({ operation: 'HARVEST', entity_id: entityId, amount: 1 });
+  const harvest = (key, entityId) => act(actor, 'COMMIT', key, harvestArgs(entityId));
+  const repairArgs = { operation: 'REPAIR', entity_id: itemId };
+  const legacyTypes = ['BUDGET_CONSUMED', 'RESOURCE_TRANSFER', 'ENTITY_UPDATE'];
+  const bucket = { material: 'FERROUS_ORE', grade: 'SOUND', amount: 2 };
+
+  await move('harvest-provenance-depart-annex', { exit_id: inward }, parentId);
+  await move('legacy-provenance-visit-foundry', { direction: 'north' }, foundry.room_id);
+  assert.deepEqual((await harvest('legacy-provenance-foundry', foundry.source_entity_id)).events
+    .map(event => event.event_type), legacyTypes);
+  await move('legacy-provenance-leave-foundry', { direction: 'south' }, parentId);
+  await move('legacy-provenance-visit-vault', { exit_id: vaultExit }, vault.room_id);
+  assert.deepEqual((await harvest('legacy-provenance-vault', vault.source_entity_id)).events
+    .map(event => event.event_type), legacyTypes);
+  await move('legacy-provenance-leave-vault', { exit_id: vaultReturn }, parentId);
+
+  const legacyHead = await readHead();
+  assert.deepEqual(legacyHead.state_json.players[actor.player_id].material_lots, [bucket]);
+  const qualified = structuredClone(legacyHead.state_json);
+  const legacyLabeled = { ...bucket, origin_room_id: foundry.room_id };
+  qualified.players[actor.player_id].material_lots = [legacyLabeled];
+  qualified.fixture_harvest_qualification = 'signed-source-buckets/1';
+  qualified.fixture_harvest_sources = [foundry, vault];
+  await stageFixtureCheckpoint(legacyHead, qualified, actor.player_id, 'activate-signed-acquisition-policy');
+  await evict();
+
+  await move('provenance-negative-enter-annex', { exit_id: outward }, annexId);
+  const beforeOldRefusal = await readHead();
+  const oldCounts = await counts();
+  const denied = await command(actor, 'COMMIT', 'provenance-unverified-repair-refused', repairArgs);
+  assert.equal(denied.error?.code, 'FIXTURE_REPAIR_MATCHING_LOT_REQUIRED');
+  assert.deepEqual(await readHead(), beforeOldRefusal);
+  assert.deepEqual(await counts(), oldCounts);
+  await move('provenance-negative-leave-annex', { exit_id: inward }, parentId);
+
+  const storedEvents = async key => (await pool.query(
+    'SELECT e.event_id,e.event_type,e.sequence,e.cycle,e.world_id,e.player_id,e.controller_id,'
+    + 'e.payload,e.previous_digest,e.canonical_digest AS digest'
+    + ' FROM public.noema_command_settlements c JOIN public.noema_settled_events e USING (settlement_id)'
+    + ' WHERE c.world_id=$1 AND c.actor_id=$2 AND c.idempotency_key=$3 ORDER BY e.sequence',
+    [world, actor.player_id, key],
+  )).rows;
+  const acquired = [];
+  const acquisitionWitnesses = [];
+  const collect = async (key, from) => {
+    const before = await readHead();
+    const result = await harvest(key, from.source_entity_id);
+    assert.deepEqual(result.events.map(event => event.event_type), [...legacyTypes, HARVEST_PROVENANCE_EVENT]);
+    assert.ok(!stableJson(result.observation.material_lots).includes('fixture_harvest'));
+    const after = await readHead();
+    assert.equal(after.revision, before.revision + 1);
+    assert.equal(after.sequence, before.sequence + 4);
+    const currentStock = after.state_json.rooms[from.room_id].entities.find(entity => entity.entity_id === from.source_entity_id);
+    assert.equal(currentStock.stock_amount, 1);
+    const events = await storedEvents(key);
+    assert.deepEqual(events.map(event => event.event_type), [...legacyTypes, HARVEST_PROVENANCE_EVENT]);
+    let previous = before.ledger_head_digest;
+    for (const event of events) {
+      assert.equal(event.world_id, world);
+      assert.equal(event.player_id, actor.player_id);
+      assert.equal(event.controller_id, actor.controller_id);
+      assert.equal(event.previous_digest, previous);
+      assert.equal(await canonicalEventDigest({
+        world_id: event.world_id, sequence: event.sequence, cycle: event.cycle, event_id: event.event_id,
+        event_type: event.event_type, payload: event.payload, previous_digest: previous,
+      }), event.digest);
+      previous = event.digest;
+    }
+    assert.equal(previous, after.ledger_head_digest);
+    assert.deepEqual(events[3].payload, {
+      schema_version: 'fixture-harvest-lot-acquisition/1',
+      player_id: actor.player_id, controller_id: actor.controller_id,
+      source_room_id: from.room_id, source_entity_id: from.source_entity_id,
+      transfer_event_id: events[1].event_id, stock_event_id: events[2].event_id,
+      material: 'FERROUS_ORE', grade: 'SOUND', amount: 1, stock_before: 2, stock_after: 1,
+    });
+    acquired.push({
+      material: 'FERROUS_ORE', grade: 'SOUND', amount: 1, origin_room_id: from.room_id,
+      fixture_harvest: { source_entity_id: from.source_entity_id, transfer_event_id: events[1].event_id },
+    });
+    assert.deepEqual(after.state_json.players[actor.player_id].material_lots, [legacyLabeled, ...acquired]);
+    acquisitionWitnesses.push(events[3]);
+    return result;
+  };
+
+  await move('qualified-provenance-visit-vault', { exit_id: vaultExit }, vault.room_id);
+  const vaultReceipt = await collect('qualified-provenance-vault', vault);
+  await move('qualified-provenance-leave-vault', { exit_id: vaultReturn }, parentId);
+  await move('qualified-provenance-visit-foundry', { direction: 'north' }, foundry.room_id);
+  const beforeUnlisted = await readHead();
+  const beforeUnlistedCounts = await counts();
+  const unlisted = await command(actor, 'COMMIT', 'provenance-unlisted-source', harvestArgs(unlistedId));
+  assert.equal(unlisted.error?.code, 'FIXTURE_HARVEST_SOURCE_NOT_ADMITTED');
+  assert.deepEqual(await readHead(), beforeUnlisted);
+  assert.deepEqual(await counts(), beforeUnlistedCounts);
+  await collect('qualified-provenance-foundry', foundry);
+  await move('qualified-provenance-leave-foundry', { direction: 'south' }, parentId);
+  await move('qualified-provenance-enter-annex', { exit_id: outward }, annexId);
+
+  const beforeRepair = await readHead();
+  const repaired = await act(actor, 'COMMIT', 'verified-acquisition-repair', repairArgs);
+  assert.deepEqual(repaired.events.map(event => event.event_type),
+    ['BUDGET_CONSUMED', 'ENTITY_UPDATE', REPAIR_MATERIAL_EVENT]);
+  const after = await readHead();
+  assert.equal(after.state_json.items[itemId].condition, 95);
+  assert.equal(after.state_json.items[itemId].owner_id, actor.player_id);
+  assert.deepEqual(after.state_json.players[actor.player_id].material_lots, [legacyLabeled, acquired[0]]);
+  const repairRows = await storedEvents('verified-acquisition-repair');
+  assert.deepEqual(repairRows[2].payload.lot, {
+    material: 'FERROUS_ORE', grade: 'SOUND', amount: 1, origin_room_id: foundry.room_id,
+  });
+  const replay = await replayFixtureRepair(beforeRepair.state_json, beforeRepair, repairRows);
+  assert.deepEqual(replay.material_lots, [legacyLabeled, acquired[0]]);
+  assert.deepEqual(replay.item, after.state_json.items[itemId]);
+  assert.deepEqual(replay.budgets, after.state_json.players[actor.player_id].budgets);
+  const publicFrame = await watch();
+  assert.equal(publicFrame.sequence, after.sequence);
+  const publicBytes = stableJson(publicFrame);
+  for (const privateValue of [HARVEST_PROVENANCE_EVENT, REPAIR_MATERIAL_EVENT,
+    ...acquisitionWitnesses.map(event => event.event_id), repairRows[2].event_id]) {
+    assert.ok(!publicBytes.includes(privateValue), 'private harvest or repair provenance entered WATCH');
+  }
+  const finalCounts = await counts();
+  await evict();
+  assert.deepEqual(await command(actor, 'COMMIT', 'qualified-provenance-vault', harvestArgs(vault.source_entity_id)), vaultReceipt);
+  assert.deepEqual(await command(actor, 'COMMIT', 'verified-acquisition-repair', repairArgs), repaired);
+  assert.deepEqual(await readHead(), after);
+  assert.deepEqual(await counts(), finalCounts);
+  console.log('SIGNED_ANNEX_HARVEST_PROVENANCE_REPAIR_OK', JSON.stringify({
+    qualifiedSources: acquired.length, consumedKnownBuckets: 1, earlierUnknownUnitsRetained: legacyLabeled.amount,
+    exactRepairReplay: true, coldAcquisitionAndRepairReceipts: true, watchPrivateEventsExcluded: true,
   }));
 }
 
@@ -1579,6 +1769,7 @@ async function main() {
   }));
 
   await verifyPinnedRepairProvenance({ actor: beneficiary, builder: owner, act, command, evict, watch, before: laterDelivery });
+  await verifySignedHarvestProvenance({ actor: beneficiary, act, command, evict, watch });
 }
 
 try {
