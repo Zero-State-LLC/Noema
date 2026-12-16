@@ -76,7 +76,7 @@ action as human (free) — never the reverse; humans must never be 402'd.
   mainnet: CDP smart accounts are multi-chain, so `payTo` is **one value for both
   networks**, not two.
 - Sibling Zero State merchant addresses, kept separate on purpose: zer0state.com
-  `0xA1165841a3A492C22Cc979E56D0b02FF7508E9D0`, noema.guru `0xA7E95738bCC917A65F14cBC6e7638E686FBAab05`. An ERC-20 transfer carries **no memo
+  `0xA1165841a3A492C22Cc979E56D0b02FF7508E9D0`, j-chain.net `0x45fA1B05177bF1479c6d71f4720235BD7C479240`. An ERC-20 transfer carries **no memo
   field**, so a single shared address can never attribute a donation to the property that
   earned it. Per-property wallets buy attribution for free, with no database.
 - Verified on base-sepolia 2026-12-16: 1 USDC received, `balanceOf` read back, then swept
