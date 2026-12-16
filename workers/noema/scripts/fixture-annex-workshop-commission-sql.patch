@@ -1,0 +1,154 @@
+--- a/commission-hosted.sql
++++ b/commission-hosted.sql
+@@ -24,6 +24,17 @@
+   UNIQUE (world_id, commission_id)
+ );
+ 
++-- Detached, explicit synthetic admission for one exact successor fixture.
++CREATE TABLE fixture_commission.workshop_admission (
++  world_id text PRIMARY KEY REFERENCES fixture_commission.spec_bundle,
++  schema_digest text NOT NULL,
++  project_template_digest text NOT NULL,
++  facility_template_digest text NOT NULL,
++  service_contract_digest text NOT NULL,
++  force_rollback boolean NOT NULL DEFAULT false
++);
++REVOKE ALL ON fixture_commission.workshop_admission FROM PUBLIC, anon, authenticated, service_role;
++
+ -- The supported input surface is the pinned fixture and the tested Worker
+ -- state's canonical JSON. Refuse any pre-head where this serializer differs
+ -- from the actual Worker digest rather than treating it as general JCS.
+@@ -174,8 +185,12 @@
+   WHERE scoped.world_id = p_world AND scoped.genesis_id = p_genesis
+     AND scoped.actor_id = p_actor AND scoped.controller_id = p_controller
+     AND length(p_key) BETWEEN 1 AND 200
+-    AND fixture_commission.digest(scoped.body) =
+-      'sha256:ad809256b8af560dd5ad5075182150ca4102057f3ba7f0d4f4dbf5fd3667cb19'
++    AND (
++      fixture_commission.digest(scoped.body) =
++        'sha256:ad809256b8af560dd5ad5075182150ca4102057f3ba7f0d4f4dbf5fd3667cb19'
++      OR (p_world = 'test.hosted-canonical.fixture-commission-6e8f510ace'
++        AND fixture_commission.digest(scoped.body) =
++          'sha256:868ecfd3794e2f4aaef9dff1a37947be07a73d87b7fdedeed1eaad0e3b1e0c93'))
+ $$;
+ 
+ CREATE FUNCTION fixture_commission.read_one(
+@@ -218,6 +233,13 @@
+   v_player jsonb;
+   v_project jsonb;
+   v_fixture_reservation jsonb;
++  v_workshop jsonb;
++  v_admission fixture_commission.workshop_admission%ROWTYPE;
++  v_workshop_entity jsonb;
++  v_repair_grant jsonb;
++  v_entities jsonb := '[]'::jsonb;
++  v_facility_class text := 'archive';
++  v_facility_label text := 'Fixture annex shell';
+   v_parent jsonb;
+   v_topology jsonb;
+   v_delta jsonb;
+@@ -306,6 +328,65 @@
+         v_fixture_reservation, p_actor, v_project->>'cost_profile_digest', true) THEN
+     RAISE EXCEPTION 'STALE_PROJECT';
+   END IF;
++  v_workshop := v_bundle->'private_workshop_successor';
++  IF v_workshop IS NOT NULL THEN
++    v_repair_grant := v_head.state_json->'fixture_repair_grant';
++    SELECT * INTO v_admission FROM fixture_commission.workshop_admission WHERE world_id = p_world;
++    IF NOT FOUND OR v_workshop->>'status' IS DISTINCT FROM 'DRAFT_UNACCEPTED'
++        OR v_repair_grant->>'world_id' IS DISTINCT FROM p_world
++        OR v_repair_grant->>'facility_id' IS DISTINCT FROM v_bundle #>> '{facility,facility_id}'
++        OR v_repair_grant->>'player_id' IS NOT DISTINCT FROM p_actor
++        OR NOT coalesce(v_head.state_json->'players'->(v_repair_grant->>'player_id')->'entered' = 'true'::jsonb, false)
++        OR nullif(v_repair_grant->>'controller_id', '') IS NULL
++        OR NOT coalesce(v_repair_grant->>'expires_cycle' ~ '^[0-9]{1,9}$', false)
++        OR (v_repair_grant->>'expires_cycle')::integer <= v_head.cycle
++        OR v_head.state_json ? 'fixture_repair_qualification'
++        OR v_admission.schema_digest IS DISTINCT FROM
++          'sha256:63aab1f2cc02ccb78ad58b623d2cc3eb9d2cfa7c3c76a27a2fc69d310e326c21'
++        OR v_admission.project_template_digest IS DISTINCT FROM
++          'sha256:4c9a1b6107b09ff9c8f1436160d17459a0573a53ad930bba42708702ed5d0d71'
++        OR v_admission.facility_template_digest IS DISTINCT FROM
++          'sha256:4c0cb7c9e4563a7c659ec1bda01082af233b654c4d617a371096ab30f81084b9'
++        OR v_admission.service_contract_digest IS DISTINCT FROM
++          'sha256:3e3c27c522e89aa5951f03d0c498cf4f7760369b4199e0324613352a8d66c3a3'
++        OR fixture_commission.digest(v_workshop->'schema_subject') IS DISTINCT FROM v_admission.schema_digest
++        OR fixture_commission.digest((v_workshop->'project_profile') - 'digest')
++          IS DISTINCT FROM v_admission.project_template_digest
++        OR fixture_commission.digest(v_workshop->'facility_profile') IS DISTINCT FROM v_admission.facility_template_digest
++        OR fixture_commission.digest(v_workshop->'service_definition') IS DISTINCT FROM v_admission.service_contract_digest
++        OR v_project->>'template_id' IS DISTINCT FROM v_workshop #>> '{project_profile,template_id}'
++        OR v_project->>'template_version' IS DISTINCT FROM v_workshop #>> '{project_profile,version}'
++        OR v_project->>'template_digest' IS DISTINCT FROM v_admission.project_template_digest
++        OR v_project->'design' IS DISTINCT FROM v_bundle #> '{project,design}'
++        OR fixture_commission.digest(v_project->'design') IS DISTINCT FROM v_project->>'design_digest'
++        OR v_project->>'cost_profile_digest' IS DISTINCT FROM v_workshop #>> '{project_profile,construction_cost_pin,digest}'
++        OR v_record->>'schema_digest' IS DISTINCT FROM v_admission.schema_digest
++        OR v_bundle #>> '{event,payload,schema_digest}' IS DISTINCT FROM v_admission.schema_digest
++        OR v_delta->'facilities' IS DISTINCT FROM jsonb_build_array(v_bundle->'facility')
++        OR v_bundle #>> '{facility,capability_mode}' IS DISTINCT FROM 'FUNCTIONAL'
++        OR v_bundle #>> '{facility,state}' IS DISTINCT FROM 'COMMISSIONED'
++        OR v_bundle #>> '{facility,template_id}' IS DISTINCT FROM v_workshop #>> '{facility_profile,template_id}'
++        OR v_bundle #>> '{facility,template_version}' IS DISTINCT FROM v_workshop #>> '{facility_profile,template_version}'
++        OR v_bundle #>> '{facility,template_digest}' IS DISTINCT FROM v_admission.facility_template_digest
++        OR v_bundle #>> '{facility,service_contract_id}' IS DISTINCT FROM v_workshop #>> '{service_definition,service_contract_id}'
++        OR v_bundle #>> '{facility,service_contract_digest}' IS DISTINCT FROM v_admission.service_contract_digest
++        OR NOT EXISTS (
++          SELECT 1 FROM jsonb_array_elements(v_delta->'areas') AS areas(area)
++          WHERE area->>'area_id' = v_bundle #>> '{facility,area_id}'
++            AND area->>'state' = 'COMMISSIONED' AND area->>'access_policy_id' = 'access.public'
++        ) THEN
++      RAISE EXCEPTION 'WORKSHOP_SYNTHETIC_ADMISSION_REFUSED';
++    END IF;
++    v_facility_class := 'workshop';
++    v_facility_label := 'Commissioned Workshop';
++    v_workshop_entity := jsonb_build_object(
++      'entity_id', v_bundle #>> '{facility,facility_id}', 'label', v_facility_label,
++      'entity_type', 'INFRASTRUCTURE', 'infra_type', v_facility_class, 'condition', 100,
++      'owner_id', p_actor, 'creator_id', p_actor, 'steward_id', p_actor,
++      'last_steward_cycle', v_head.cycle);
++    v_entities := jsonb_build_array(v_workshop_entity);
++  END IF;
++
+   IF v_head.state_json->>'topology_revision' IS DISTINCT FROM p_topology_revision::text
+       OR v_delta->>'base_topology_revision' IS DISTINCT FROM p_topology_revision::text THEN
+     RAISE EXCEPTION 'STALE_TOPOLOGY';
+@@ -367,19 +448,25 @@
+     'payload', jsonb_build_object(
+       'entity_id', v_bundle #>> '{facility,facility_id}', 'entity_type', 'INFRASTRUCTURE',
+       'owner_id', p_actor, 'location', v_annex_id, 'room_id', v_annex_id,
+-      'label', 'Fixture annex shell', 'properties', jsonb_build_object('infra_type', 'archive'),
++      'label', v_facility_label, 'properties', jsonb_build_object('infra_type', v_facility_class),
+       'state', jsonb_build_object('condition', 100, 'steward_id', p_actor)));
+   v_event := v_event || jsonb_build_object(
+     'digest', fixture_commission.digest(v_event), 'player_id', p_actor, 'controller_id', p_controller);
+ 
+   v_next := v_head.state_json || jsonb_build_object(
+     'sequence', p_sequence + 1, 'topology_revision', p_topology_revision + 1, 'topology', v_topology);
++  IF v_workshop IS NOT NULL THEN
++    v_next := v_next || jsonb_build_object('fixture_repair_qualification', 'private-repair-provenance/1');
++  END IF;
+   v_next := jsonb_set(v_next, ARRAY['projects', v_project_id], v_project || jsonb_build_object(
+     'state', 'COMMISSIONED', 'revision', p_project_revision + 1, 'updated_cycle', v_head.cycle));
+   v_next := jsonb_set(v_next, ARRAY['rooms', v_parent_id], v_parent);
+   v_next := jsonb_set(v_next, ARRAY['rooms', v_annex_id], jsonb_build_object(
+-    'room_id', v_annex_id, 'name', 'Research Annex', 'description', 'A commissioned annex shell.',
+-    'entities', jsonb_build_array(), 'exits', jsonb_build_array(
++    'room_id', v_annex_id,
++    'name', CASE WHEN v_workshop IS NULL THEN 'Research Annex' ELSE 'Workshop Annex' END,
++    'description', CASE WHEN v_workshop IS NULL THEN 'A commissioned annex shell.'
++      ELSE 'An operational Workshop.' END,
++    'entities', v_entities, 'exits', jsonb_build_array(
+       jsonb_build_object('direction', 'west', 'exit_id', v_return_exit_id, 'to_room_id', v_parent_id))));
+   v_next := jsonb_set(v_next, '{commission_records}', v_records || jsonb_build_object(
+     v_record->>'commission_id', jsonb_build_object(
+@@ -397,6 +484,9 @@
+     p_allow_bootstrap := false, p_force_checkpoint := true, p_is_checkpoint := true);
+   IF v_ack->'idempotent' IS DISTINCT FROM 'false'::jsonb THEN RAISE EXCEPTION 'UNEXPECTED_WRITER_ACK'; END IF;
+ 
++  IF v_workshop IS NOT NULL AND v_admission.force_rollback THEN
++    RAISE EXCEPTION 'FORCED_WORKSHOP_FIXTURE_ROLLBACK';
++  END IF;
+   INSERT INTO fixture_commission.commission_proof VALUES (
+     v_settlement, p_world, v_record->>'commission_id', v_digest, v_bundle->'event', v_record, v_delta,
+     fixture_commission.digest(jsonb_build_object('event', v_bundle->'event', 'topology_delta', v_delta)));

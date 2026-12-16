@@ -14,24 +14,30 @@ import { prepareSdkBridge, runSdkProbe, stagePreparedSdk } from './sdk-http-brid
 import { verifyCollaboratorRecovery } from './annex-collaborator-recovery-verification.mjs';
 import { verifyExecutionLease } from './annex-execution-lease-verification.mjs';
 import { verifyRenewalOutbox } from './annex-renewal-outbox-verification.mjs';
+import { verifyWorkshopCommission } from './annex-workshop-commission-verification.mjs';
 
 const [portText, database, mode] = process.argv.slice(2);
 const port = Number(portText);
 const pgModule = process.env.NOEMA_VERIFY_PG_MODULE ?? '';
-const bundleOnly = portText === '--bundle-only';
+const workshopOnly = mode === '--workshop-commission' || portText === '--bundle-workshop-only';
+const bundleOnly = portText === '--bundle-only' || portText === '--bundle-workshop-only';
 const recoveryOnly = mode === '--collaborator-recovery';
 const leaseOnly = mode === '--execution-lease';
 const renewalOnly = mode === '--renewal-outbox';
-assert.ok(mode === undefined || recoveryOnly || leaseOnly || renewalOnly);
+assert.ok(mode === undefined || recoveryOnly || leaseOnly || renewalOnly || workshopOnly);
 if (!bundleOnly) {
   assert.ok(Number.isInteger(port) && port >= 1024 && port <= 65535);
   assert.match(database ?? '', /^noema_receipt_test(?:_[a-z0-9]+)?$/);
   assert.ok(isAbsolute(pgModule));
+  if (workshopOnly) assert.equal(database, 'noema_receipt_test_workshop');
 }
 const Pool = bundleOnly ? null : createRequire(import.meta.url)(pgModule).Pool;
 const root = process.env.NOEMA_FIXTURE_WORKER_ROOT ?? fileURLToPath(new URL('../', import.meta.url));
-const world = 'test.hosted-canonical.fixture-commission-' + randomBytes(5).toString('hex');
+const world = workshopOnly ? 'test.hosted-canonical.fixture-commission-6e8f510ace'
+  : 'test.hosted-canonical.fixture-commission-' + randomBytes(5).toString('hex');
 const genesis = 'fixture.genesis.annex';
+const workshopCacheLossPath = '/__verify/workshop-cache-loss';
+let workshopStateReads = 0;
 const adapterTarget = 'annex-fixture.invalid';
 const seal = 'sha256:9b9c211c156a9b49e700fa39e409733099a38df9d95c7f6fb90ca3e9e740a395';
 const options = { host: '127.0.0.1', port, database, user: 'postgres', statement_timeout: 10000 };
@@ -179,6 +185,7 @@ async function route(request) {
     assert.equal(url.searchParams.get('world_id'), 'eq.' + world);
     const projection = url.searchParams.get('select');
     assert.ok(projections.has(projection));
+    if (workshopOnly && projection === meta + ',state_json') workshopStateReads++;
     const { rows } = await pool.query(
       'SELECT row_to_json(h) AS head FROM (SELECT ' + projection + ' FROM public.noema_world_heads WHERE world_id=$1) h', [world],
     );
@@ -384,7 +391,7 @@ async function bootWorker() {
   assert.equal(worldDo.split(original).length, 2);
   const acceptedHead = 'if (head.revision! < current) return;';
   assert.equal(worldDo.split(acceptedHead).length, 2);
-  const worldDoFixture = worldDo.replace(original, 'this.meta = stored || { status: "DEMO_SEED", config_frozen: false,'
+  let worldDoFixture = worldDo.replace(original, 'this.meta = stored || { status: "DEMO_SEED", config_frozen: false,'
     + ' ...(this.env.NOEMA_ENV === "local" && this.env.DEFAULT_WORLD_ID?.startsWith("test.hosted-canonical.fixture-commission-")'
     + ' ? { genesis_id: "fixture.genesis.annex" } : {}) };')
     .replace(acceptedHead, acceptedHead + '\n'
@@ -396,6 +403,17 @@ async function bootWorker() {
       + '        && head.genesis_id === "fixture.genesis.annex") {\n'
       + '      this.meta.status = "ACTIVE";\n'
       + '    }');
+  if (workshopOnly) {
+    const fetchStart = 'async fetch(request: Request): Promise<Response> {';
+    assert.equal(worldDoFixture.split(fetchStart).length, 2);
+    worldDoFixture = worldDoFixture.replace(fetchStart, fetchStart + `
+      if (this.env.NOEMA_ENV === 'local' && this.env.DEFAULT_WORLD_ID === ${JSON.stringify(world)}
+          && request.method === 'POST' && request.url === 'https://fixture-do.invalid${workshopCacheLossPath}') {
+        const deleted = await this.state.storage.delete('world');
+        return new Response(null, { status: deleted ? 204 : 409 });
+      }
+    `);
+  }
   const overlays = [{ name: 'isolated-annex-overlay', setup(context) {
       context.onResolve({ filter: /^\.\/fixture-annex-commission$/ }, () =>
         ({ path: join(staged, 'src', 'fixture-annex-commission.ts') }));
@@ -442,6 +460,7 @@ async function bootWorker() {
     console.log('ANNEX_FULFILLMENT_FENCE_WORKER_BUNDLE_OK');
     console.log('ANNEX_GATE_C_REPAIR_REPLAY_MODULE_OK');
     console.log('ANNEX_GATE_C_HARVEST_PROVENANCE_BUNDLE_OK');
+    if (workshopOnly) console.log('ANNEX_WORKSHOP_COMMISSION_WORKER_BUNDLE_OK');
     return null;
   }
   runtime = new Miniflare(convertV4MiniflareOptions({
@@ -941,7 +960,18 @@ async function verifyOrdinaryMaintenanceWear({ actor, act, tick, evict, watch })
 }
 
 async function installFixtureSchema() {
-  await pool.query(await readFile(new URL('./commission-hosted.sql', import.meta.url), 'utf8'));
+  const originalSql = new URL('./commission-hosted.sql', import.meta.url);
+  if (workshopOnly) {
+    const sqlDirectory = join(tmp, 'workshop-sql');
+    await mkdir(sqlDirectory);
+    await cp(fileURLToPath(originalSql), join(sqlDirectory, 'commission-hosted.sql'));
+    execFileSync('patch', ['-p1', '--batch', '--forward', '--fuzz=0', '-i',
+      fileURLToPath(new URL('./fixture-annex-workshop-commission-sql.patch', import.meta.url))],
+    { cwd: sqlDirectory, stdio: 'inherit' });
+    await pool.query(await readFile(join(sqlDirectory, 'commission-hosted.sql'), 'utf8'));
+  } else {
+    await pool.query(await readFile(originalSql, 'utf8'));
+  }
   await pool.query(await readFile(new URL('./annex-demand.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./annex-lifecycle.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./annex-initiative-read.sql', import.meta.url), 'utf8'));
@@ -967,8 +997,11 @@ async function installFixtureSchema() {
 
 async function main() {
   if (!recoveryOnly && !leaseOnly && !renewalOnly) await installFixtureSchema();
-  const source = await readFile(new URL('./annex-refined-ferrous-fixture.json', import.meta.url));
-  assert.equal(createHash('sha256').update(source).digest('hex'), 'f5c86f905055dd9e42fe8cfd163da47ea7aecea605882c7a75ebc5629b5e4931');
+  const source = await readFile(new URL(workshopOnly
+    ? './annex-workshop-successor-fixture.json' : './annex-refined-ferrous-fixture.json', import.meta.url));
+  const expectedDigest = workshopOnly ? '611c98c3efb164356a53bf230428827edf0ed50c7400d71295ec949b21f301e4'
+    : 'f5c86f905055dd9e42fe8cfd163da47ea7aecea605882c7a75ebc5629b5e4931';
+  assert.equal(createHash('sha256').update(source).digest('hex'), expectedDigest);
   const retained = JSON.parse(source.toString('utf8'));
   const url = await bootWorker();
   async function runResidentTick(script, actor, interrupt) {
@@ -1063,6 +1096,21 @@ async function main() {
   assert.equal(enterVisitor.ok, true, enterVisitor.error?.code);
   assert.equal(enterBeneficiary.ok, true, enterBeneficiary.error?.code);
 
+  if (workshopOnly) {
+    const ns = await runtime.getDurableObjectNamespace('WORLD_DO', 'annex-fixture');
+    const binding = ns.get(ns.idFromName(world));
+    const dropLocalWorld = async () => {
+      const response = await binding.fetch('https://fixture-do.invalid' + workshopCacheLossPath, { method: 'POST' });
+      assert.equal(response.status, 204, 'expected disposable Workshop snapshot root');
+      await evict();
+    };
+    await verifyWorkshopCommission({
+      world, genesis, retained, owner, helper: visitor, beneficiary, itemId: wornItemId, evidencePlatform: 'WORKERD',
+      post, command, evict, dropLocalWorld, readHead, checkpointPreHead, stageFixtureCheckpoint, counts, pool, watch,
+      stateReads: () => workshopStateReads, writerDiagnostic: () => commissionTrace.at(-1),
+    });
+    return;
+  }
   const unplanned = await checkpointPreHead(owner.player_id, beneficiary.player_id);
   const ownerAt = head => head.state_json.players[owner.player_id];
   const ownerLots = head => ownerAt(head).material_lots ?? [];

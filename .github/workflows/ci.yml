@@ -220,6 +220,8 @@ jobs:
       run: |
         NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
           node scripts/command-receipt-postgres-fixture.cjs 5432
+        # Clone just the migrated fixture before any scenario installs its own schemas.
+        createdb --template=noema_receipt_test noema_receipt_test_workshop
         NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
           node scripts/command-receipt-verification.mjs 5432 noema_receipt_test
         # Production flag combination: receipts on, bounded replay storage unset.
@@ -228,4 +230,12 @@ jobs:
         # A lost settlement race stays out of INCIDENT on the legacy and tempo alarm paths.
         NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
           node scripts/settlement-lost-race-verification.mjs 5432 noema_receipt_test
-
+    - name: Commission a functional Workshop and repair after cold recovery
+      working-directory: workers/noema
+      run: |
+        set -o pipefail
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          node scripts/annex-commission-verification.mjs 5432 noema_receipt_test_workshop --workshop-commission \
+          | tee "$RUNNER_TEMP/noema-workshop-qualification.log"
+        grep -F 'SIGNED_ANNEX_FUNCTIONAL_WORKSHOP_COLD_REPAIR_OK ' "$RUNNER_TEMP/noema-workshop-qualification.log" \
+          | grep -F '"evidencePlatform":"WORKERD"'
