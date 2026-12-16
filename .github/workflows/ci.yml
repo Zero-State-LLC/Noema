@@ -160,7 +160,7 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:17
+        image: public.ecr.aws/docker/library/postgres:17
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
           POSTGRES_DB: postgres
@@ -210,9 +210,12 @@ jobs:
         echo "PYTHONPATH=$RUNNER_TEMP/noema-client/src:$RUNNER_TEMP/noema-orin/src" >> "$GITHUB_ENV"
     - name: Verify settlement replay binding and HTTP outcomes
       # Each harness creates and removes its own network-isolated PostgreSQL.
-      # postgres:17 is already cached by the service above; retain harness deadlines.
+      # Reuse the official image downloaded by the service without contacting Docker Hub.
       working-directory: workers/noema
       run: |
+        docker image tag public.ecr.aws/docker/library/postgres:17 postgres:17
+        server_version_num=$(psql -XAt -v ON_ERROR_STOP=1 -c 'SHOW server_version_num')
+        test "$((server_version_num / 10000))" -eq 17
         node scripts/sql-settlement-replay.acceptance.mjs --run-local
         node scripts/settlement-outcome-http.mjs --run-local
     - name: Verify concurrent commands, lost acknowledgements and recovery
