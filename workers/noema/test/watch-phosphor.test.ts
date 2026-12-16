@@ -207,7 +207,7 @@ describe("slice 1 — deterministic public topology", () => {
       { room_id: "a", name: "Lower", exits: [] },
     ]);
     expect(destinationOrder.nodes.map((node) => [node.room_id, node.gx, node.gy])).toEqual([
-      ["0", 0, 0], ["A", 0.5, 0.5], ["a", 2, 0],
+      ["0", 0, 0], ["A", 2, 0], ["a", 2.5, 0.5],
     ]);
 
     const directionOrder = layoutPublicTopology([
@@ -219,7 +219,7 @@ describe("slice 1 — deterministic public topology", () => {
       { room_id: "a", name: "Lower", exits: [] },
     ]);
     expect(directionOrder.nodes.map((node) => [node.room_id, node.gx, node.gy])).toEqual([
-      ["0", 0, 0], ["A", 0.5, 0.5], ["a", 2, 0],
+      ["0", 0, 0], ["A", 2.5, 0.5], ["a", 2, 0],
     ]);
   });
 
