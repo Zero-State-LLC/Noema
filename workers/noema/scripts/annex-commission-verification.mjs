@@ -69,6 +69,9 @@ let initiativeReads = 0;
 let procurementAckKey = null;
 let procurementLookupUnavailable = false;
 const procurementCommitAttempts = new Map();
+let fulfillmentAckKey = null;
+let fulfillmentLookupUnavailable = false;
+const fulfillmentCommitAttempts = new Map();
 
 function stableJson(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -166,6 +169,10 @@ async function route(request) {
       && body.p_idempotency_key === procurementAckKey) {
     return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
   }
+  if (fulfillmentLookupUnavailable && rpc === 'noema_get_command_settlement'
+      && body.p_idempotency_key === fulfillmentAckKey) {
+    return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
+  }
   const keys = Object.keys(body);
   assert.ok(keys.every(key => /^[a-z][a-z0-9_]*$/.test(key)));
   const args = keys.map(key => jsonParams.has(key) && body[key] !== null ? JSON.stringify(body[key]) : body[key]);
@@ -178,11 +185,24 @@ async function route(request) {
     const key = body.p_idempotency_key;
     procurementCommitAttempts.set(key, (procurementCommitAttempts.get(key) ?? 0) + 1);
   }
+  const isFulfillment = rpc === 'noema_commit_command_settlement'
+    && /^orin[.]annex[.]fulfill[.][a-f0-9]{32}$/.test(body.p_idempotency_key ?? '');
+  if (isFulfillment) {
+    const key = body.p_idempotency_key;
+    fulfillmentCommitAttempts.set(key, (fulfillmentCommitAttempts.get(key) ?? 0) + 1);
+  }
   const { rows } = await rpcPool.query('SELECT public.' + rpc + '(' + named + ') AS reply', args);
   if (isProcurement && procurementAckKey === null && rows[0].reply.ok && !rows[0].reply.idempotent
       && body.p_outcome.events?.some(event => event.event_type === 'BUDGET_CONSUMED' && event.payload?.reason === 'REFINE')) {
     procurementAckKey = body.p_idempotency_key;
     procurementLookupUnavailable = true;
+    return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
+  }
+  if (isFulfillment && fulfillmentAckKey === null && rows[0].reply.ok && !rows[0].reply.idempotent
+      && body.p_outcome.events?.some(event => event.event_type === 'RESOURCE_TRANSFER'
+        && event.payload?.transfer_id?.startsWith('contract.') && event.payload.resource === 'influence')) {
+    fulfillmentAckKey = body.p_idempotency_key;
+    fulfillmentLookupUnavailable = true;
     return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
   }
   if (isRepairCommit
@@ -400,6 +420,7 @@ async function main() {
   }
   const tick = (actor, interrupt = false) => runResidentTick('initiative', actor, interrupt);
   const procure = (actor, interrupt = false) => runResidentTick('procurement', actor, interrupt);
+  const fulfill = (actor, interrupt = false) => runResidentTick('fulfillment', actor, interrupt);
   async function post(path, body, token, requestSeal = seal) {
     const response = await runtime.dispatchFetch(new URL(path, url), {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-noema-seal': requestSeal,
@@ -930,82 +951,165 @@ async function main() {
     conditionBefore: 60, conditionAfter: 95, energySpent: 2, computeSpent: 1, cargoSpent: 1, repairAckDropped,
   }));
 
-  const craft = { recipe_id: 'cargo_rig' };
-  const deliver = { contract_id: secondDemand.id };
   const maker = visitor;
   const makerAt = head => head.state_json.players[maker.player_id];
-  const assertRefusal = async (verb, key, args, expectedCode) => {
-    const predecessor = await readHead();
-    const oldCounts = await counts();
-    const result = await command(maker, verb, key, args);
-    assert.equal(result.error?.code, expectedCode, JSON.stringify({ verb, key, actual: result.error?.code }));
-    assert.deepEqual(await readHead(), predecessor);
-    assert.deepEqual(await counts(), oldCounts);
-  };
   assert.equal(makerAt(afterRepair).room_id, parentId);
   const demand = afterRepair.state_json.contracts[secondDemand.id];
   assert.equal(demand.poster_id, beneficiary.player_id);
   assert.equal(demand.status, 'OPEN');
-  await act(maker, 'HARVEST', 'annex-rig-salvage', { entity_id: sourceId, amount: 2 });
-  await act(maker, 'MOVE', 'annex-rig-enter-foundry', { direction: 'north' });
-  await act(maker, 'HARVEST', 'annex-rig-ore', { entity_id: rigOreSourceId, amount: 2 });
-  await act(maker, 'MOVE', 'annex-rig-return-from-foundry', { direction: 'south' });
-  await assertRefusal('CRAFT', 'annex-rig-craft-without-shop', craft, 'FORBIDDEN');
-  await act(maker, 'MOVE', 'annex-rig-enter-workshop', { exit_id: outward });
-  const beforeCraft = await readHead();
-  assert.equal(makerAt(beforeCraft).room_id, annexId);
-  assert.deepEqual(heldLots(makerAt(beforeCraft)).map(({ material, grade, amount }) => [material, grade, amount]).sort(),
-    [['FERROUS_ORE', 'SOUND', 2], ['SALVAGE_COMPOSITE', 'SOUND', 2]]);
-  const crafted = await act(maker, 'CRAFT', 'annex-rig-craft', craft);
-  assert.deepEqual(crafted.events.map(event => event.event_type), ['BUDGET_CONSUMED', 'ENTITY_CREATE']);
-  assert.deepEqual(crafted.events[0].payload.cost_paid, { energy: 4, compute: 2 });
-  const created = crafted.events[1].payload;
-  assert.equal(created.properties.origin_room_id, annexId);
-  assert.equal(created.properties.creator_id, maker.player_id);
-  assert.equal(created.properties.archetype, craft.recipe_id);
-  const itemId = created.entity_id;
-  const produced = await readHead();
-  assert.deepEqual(heldLots(makerAt(produced)), []);
-  assert.equal(produced.state_json.items[itemId].equipped_slot, 'RIG_SLOT');
-  assert.equal(produced.state_json.items[itemId].condition, 100);
-  await assertRefusal('CONTRACT_FULFILL', 'annex-rig-deliver-at-wrong-room', deliver, 'NOT_COLOCATED');
-  await act(maker, 'MOVE', 'annex-rig-return-to-patron', { exit_id: inward });
-  await assertRefusal('CONTRACT_FULFILL', 'annex-rig-deliver-while-equipped', deliver, 'BUDGET_EXCEEDED');
-  await act(maker, 'UNEQUIP', 'annex-rig-unequip', { item_id: itemId });
-  const beforeDelivery = await readHead();
-  const beforeDeliveryCounts = await counts();
-  const delivered = await act(maker, 'CONTRACT_FULFILL', 'annex-rig-delivered', deliver);
-  const delivery = await readHead();
-  assert.deepEqual(delivered.events.map(event => event.event_type), ['ENTITY_UPDATE', 'RESOURCE_TRANSFER']);
-  assert.deepEqual(delivered.events[0].payload, {
-    entity_id: itemId,
-    set: { owner_id: demand.org_id, steward_id: demand.org_id, location: { kind: 'ROOM', room_id: parentId } },
-    unset: [],
+
+  await act(beneficiary, 'MOVE', 'annex-rig-patron-return', { exit_id: inward });
+  const patronView = await act(beneficiary, 'OBSERVE', 'annex-rig-patron-view', {
+    observation_schema: 'noema.hosted-observation/1',
   });
-  assert.deepEqual(delivered.events[1].payload, {
-    transfer_id: 'contract.' + secondDemand.id, from_id: demand.org_id, to_id: maker.player_id,
-    resource: 'influence', amount: 1,
-  });
-  const fulfillment = delivery.state_json.contracts[secondDemand.id];
-  assert.equal(fulfillment.status, 'FULFILLED');
-  assert.equal(fulfillment.fulfilled_by, maker.player_id);
-  assert.equal(delivery.state_json.contracts[firstDemand.id].status, 'OPEN');
-  assert.equal(delivery.state_json.items[itemId].owner_id, demand.org_id);
-  assert.equal(delivery.state_json.items[itemId].origin_room_id, annexId);
-  assert.equal(makerAt(delivery).budgets.storage, makerAt(beforeDelivery).budgets.storage + 2);
-  assert.equal(makerAt(delivery).budgets.influence, makerAt(beforeDelivery).budgets.influence + 1);
-  assert.deepEqual(delivery.state_json.projects[projectId].demand_evidence, pre.state_json.projects[projectId].demand_evidence);
-  assert.deepEqual(await counts(), {
-    events: beforeDeliveryCounts.events + 2, receipts: beforeDeliveryCounts.receipts + 1, commissions: 1,
-  });
-  await evict();
-  assert.deepEqual(await act(maker, 'CONTRACT_FULFILL', 'annex-rig-delivered', deliver), delivered);
+  assert.equal(patronView.observation.location.room_id, parentId);
+  assert.ok(patronView.observation.open_contracts.some(order => order.contract_id === secondDemand.id));
+  assert.ok(!patronView.observation.affordances.some(offer => offer.operation === 'CONTRACT_FULFILL'
+    && offer.target_id === secondDemand.id));
+  const beforeSelfCheck = await readHead();
+  const beforeSelfOrder = await counts();
+  const selfOrder = await fulfill(beneficiary);
+  assert.deepEqual(selfOrder, { status: 'waiting', reason: 'no_eligible_local_rig_order' });
+  assert.deepEqual(await readHead(), beforeSelfCheck);
+  assert.deepEqual(await counts(), beforeSelfOrder);
+
+  const selected = [];
+  const routes = [];
+  const paid = [];
+  let made = null;
+  let delivery = null;
+  let coldReplay = false;
+  for (let turn = 0; turn < 14; turn++) {
+    const before = await readHead();
+    const previousCounts = await counts();
+    let result = await fulfill(maker, true);
+    if (result.status === 'waiting') {
+      assert.ok(delivery, 'maker stopped before delivery: ' + result.reason);
+      assert.equal(result.reason, 'fulfilled_contract');
+      assert.deepEqual(await readHead(), delivery);
+      assert.deepEqual(await counts(), previousCounts);
+      break;
+    }
+    if (result.status === 'interrupted') {
+      assert.ok(fulfillmentAckKey, 'maker failed to validate a receipt before the injected delivery response loss');
+      assert.equal(coldReplay, false);
+      const afterLoss = await readHead();
+      assert.equal(afterLoss.revision, before.revision + 1);
+      assert.equal(afterLoss.state_json.contracts[secondDemand.id].status, 'FULFILLED');
+      await evict();
+      fulfillmentLookupUnavailable = false;
+      result = await fulfill(maker);
+      assert.equal(result.operation, 'CONTRACT_FULFILL');
+      assert.equal(result.idempotency_key, fulfillmentAckKey);
+      assert.deepEqual(await readHead(), afterLoss);
+      coldReplay = true;
+    }
+    assert.equal(result.status, 'settled', JSON.stringify(result));
+    assert.equal(fulfillmentCommitAttempts.get(result.idempotency_key), 1);
+    const after = await readHead();
+    assert.equal(after.revision, before.revision + 1);
+    assert.equal(after.sequence, result.sequence);
+    const { rows: [receipt] } = await pool.query(
+      'SELECT outcome FROM public.noema_command_settlements WHERE world_id=$1 AND actor_id=$2 AND idempotency_key=$3',
+      [world, maker.player_id, result.idempotency_key],
+    );
+    assert.equal(receipt.outcome.request_id, result.idempotency_key);
+    const events = receipt.outcome.events;
+    assert.deepEqual(await counts(), {
+      events: previousCounts.events + events.length, receipts: previousCounts.receipts + 1, commissions: 1,
+    });
+    switch (result.operation) {
+      case 'MOVE': {
+        const movement = events.find(event => event.event_type === 'MOVE').payload;
+        assert.equal(movement.player_id, maker.player_id);
+        assert.equal(movement.from, makerAt(before).room_id);
+        assert.equal(movement.to, makerAt(after).room_id);
+        routes.push([movement.from, movement.to]);
+        break;
+      }
+      case 'HARVEST': {
+        const transfer = events.find(event => event.event_type === 'RESOURCE_TRANSFER').payload;
+        assert.equal(transfer.to_id, maker.player_id);
+        assert.equal(transfer.amount, 2);
+        assert.equal(transfer.grade, 'SOUND');
+        paid.push(transfer.from_id);
+        break;
+      }
+      case 'CRAFT': {
+        assert.equal(made, null);
+        assert.equal(makerAt(before).room_id, annexId);
+        assert.deepEqual(heldLots(makerAt(before)).map(({ material, grade, amount }) => [material, grade, amount]).sort(),
+          [['FERROUS_ORE', 'SOUND', 2], ['SALVAGE_COMPOSITE', 'SOUND', 2]]);
+        assert.deepEqual(events.map(event => event.event_type), ['BUDGET_CONSUMED', 'ENTITY_CREATE']);
+        assert.deepEqual(events[0].payload.cost_paid, { energy: 4, compute: 2 });
+        const created = events[1].payload;
+        assert.equal(created.properties.archetype, 'cargo_rig');
+        assert.equal(created.properties.origin_room_id, annexId);
+        assert.equal(created.properties.creator_id, maker.player_id);
+        assert.deepEqual(heldLots(makerAt(after)), []);
+        const item = after.state_json.items[created.entity_id];
+        assert.equal(item.equipped_slot, 'RIG_SLOT');
+        assert.equal(item.condition, 100);
+        assert.equal(item.origin_room_id, annexId);
+        made = { id: item.item_id, revision: after.revision };
+        break;
+      }
+      case 'UNEQUIP':
+        assert.ok(made);
+        assert.equal(before.state_json.items[made.id].equipped_slot, 'RIG_SLOT');
+        assert.equal(after.state_json.items[made.id].equipped_slot, undefined);
+        break;
+      case 'CONTRACT_FULFILL': {
+        assert.ok(made);
+        assert.equal(delivery, null);
+        assert.equal(makerAt(before).room_id, parentId);
+        assert.deepEqual(events.map(event => event.event_type), ['ENTITY_UPDATE', 'RESOURCE_TRANSFER']);
+        const destination = { kind: 'ROOM', room_id: parentId };
+        assert.deepEqual(events[0].payload, {
+          entity_id: made.id,
+          set: { owner_id: demand.org_id, steward_id: demand.org_id, location: destination },
+          unset: [],
+        });
+        assert.deepEqual(events[1].payload, {
+          transfer_id: 'contract.' + secondDemand.id, from_id: demand.org_id, to_id: maker.player_id,
+          resource: 'influence', amount: 1,
+        });
+        const order = after.state_json.contracts[secondDemand.id];
+        const item = after.state_json.items[made.id];
+        assert.equal(order.status, 'FULFILLED');
+        assert.equal(order.fulfilled_by, maker.player_id);
+        assert.equal(after.state_json.contracts[firstDemand.id].status, 'OPEN');
+        assert.equal(item.owner_id, demand.org_id);
+        assert.equal(item.steward_id, demand.org_id);
+        assert.equal(item.origin_room_id, annexId);
+        assert.deepEqual(item.location, destination);
+        assert.equal(makerAt(after).budgets.storage, makerAt(before).budgets.storage + 2);
+        assert.equal(makerAt(after).budgets.influence, makerAt(before).budgets.influence + 1);
+        assert.deepEqual(after.state_json.projects[projectId].demand_evidence, pre.state_json.projects[projectId].demand_evidence);
+        delivery = after;
+        break;
+      }
+      default:
+        assert.fail('unexpected fulfillment operation ' + result.operation);
+    }
+    selected.push(result.operation);
+  }
+
+  assert.ok(delivery && coldReplay);
+  assert.deepEqual(paid.sort(), [sourceId, rigOreSourceId].sort());
+  assert.deepEqual(routes, [[parentId, foundryId], [foundryId, parentId], [parentId, annexId], [annexId, parentId]]);
+  assert.deepEqual(selected.sort(), ['MOVE', 'MOVE', 'MOVE', 'MOVE', 'HARVEST', 'HARVEST', 'CRAFT', 'UNEQUIP', 'CONTRACT_FULFILL'].sort());
+  const noRepeat = await counts();
+  const repeated = await command(maker, 'CONTRACT_FULFILL', 'annex-rig-delivered-fresh-key', { contract_id: secondDemand.id });
+  assert.equal(repeated.error?.code, 'NOT_FOUND');
   assert.deepEqual(await readHead(), delivery);
-  await assertRefusal('CONTRACT_FULFILL', 'annex-rig-delivered-fresh-key', deliver, 'NOT_FOUND');
-  console.log('SIGNED_ANNEX_CRAFT_ORDER_FULFILLED_OK', JSON.stringify({
-    forgeRevision: produced.revision, deliveryRevision: delivery.revision, craftOrigin: annexId,
-    deliveredAt: parentId, influencePaid: 1, rawFerrousUsed: 2, salvageUsed: 2, coldReplay: true,
+  assert.deepEqual(await counts(), noRepeat);
+  console.log('ORIN_HOSTED_ANNEX_AUTONOMOUS_FULFILLMENT_OK', JSON.stringify({
+    forgeRevision: made.revision, deliveryRevision: delivery.revision,
+    craftOrigin: annexId, deliveredAt: parentId, influencePaid: 1,
+    actions: selected.length, writerSubmissions: fulfillmentCommitAttempts.size, coldReplay,
   }));
+
 }
 
 try {
