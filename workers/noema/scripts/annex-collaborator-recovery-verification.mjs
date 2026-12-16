@@ -211,7 +211,14 @@ export async function verifyCollaboratorRecovery({
   assert.deepEqual(await readHead(), completed.after);
   await act(owner, 'PROJECT_VALIDATE');
   const validated = await readHead();
-  await capture('annex-validated', validated, false);
+  const validatedCounts = await counts();
+  const warmValidation = await watch();
+  assert.ok(warmValidation.sequence <= validated.sequence);
+  assert.ok(!warmValidation.rooms.some(room => room.room_id === annexId));
+  assert.deepEqual(await readHead(), validated);
+  assert.deepEqual(await counts(), validatedCounts);
+  await evict();
+  await capture('annex-validated-cold', validated, false);
   const commissioned = await act(owner, 'PROJECT_COMMISSION');
   const finished = commissioned.after;
   assert.equal(project(finished).state, 'COMMISSIONED');
