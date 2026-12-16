@@ -480,6 +480,11 @@ async function main() {
   await evictGuardedWorld();
   await awaitSignal('recovered journal after eviction while proof is unavailable', () => outageRecoveryReads > priorReads);
   assert.equal((await recoveryState()).pending, true);
+  const held = await queue(buyer, outagePurchase);
+  assert.equal(held.error?.code, 'SETTLEMENT_UNCERTAIN');
+  const heldProjection = await namespace.get(namespace.idFromName(world)).fetch('https://do/watch');
+  assert.equal(heldProjection.status, 503);
+  assert.equal(outageBatchAttempts, 1);
   assert.equal(fingerprint(await head()), fingerprint(outageHead));
 
   // Commit a harmless world-name edit as a separate Writer transaction while
