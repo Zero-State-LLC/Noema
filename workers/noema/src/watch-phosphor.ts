@@ -1392,6 +1392,7 @@ export function phosphorInlineScript(bind?: {
     const nudge = ${nudge.toString()};
     const phosphorLabelAnchor = ${phosphorLabelAnchor.toString()};
     const clampPhosphorNode = ${clampPhosphorNode.toString()};
+    const compareUnicodeCodePoints = ${compareUnicodeCodePoints.toString()};
     const layoutPublicTopology = ${layoutPublicTopology.toString()};
     const collectPulses = ${collectPulses.toString()};
     const capPulses = ${capPulses.toString()};

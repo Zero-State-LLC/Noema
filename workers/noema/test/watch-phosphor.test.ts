@@ -840,7 +840,7 @@ describe("slice 4 — TEXT / canvas failure leave HTML authority", () => {
     expect(adminHtml()).toContain('setWatchFollow({ handle: "", room_id: id })');
   });
 
-  it("boots the inlined client without esbuild __name", () => {
+  it("sorts multiple rooms in the inlined public client", () => {
     const src =
       watchHtml()
         .split("<script>")
@@ -910,12 +910,16 @@ describe("slice 4 — TEXT / canvas failure leave HTML authority", () => {
       expect(wrap.hidden).toBe(true);
       g.NoemaPhosphor?.update({
         sequence: 1,
-        rooms: [{ room_id: "room.a", name: "Alpha", description: "A" }],
+        rooms: [
+          { room_id: "😀", name: "Emoji" },
+          { room_id: "a", name: "Lowercase" },
+          { room_id: "A", name: "Uppercase" },
+        ],
       });
       const node = g.NoemaPhosphor?.lastLayout?.nodes[0];
-      expect(node?.room_id).toBe("room.a");
+      expect(g.NoemaPhosphor?.lastLayout?.nodes.map(({ room_id }) => room_id)).toEqual(["A", "a", "😀"]);
       expect(node && node.y <= 180 && node.x <= 320).toBe(true);
-      expect(g.NoemaPhosphor?.hit(node!.x, node!.y)?.room_id).toBe("room.a");
+      expect(g.NoemaPhosphor?.hit(node!.x, node!.y)?.room_id).toBe("A");
     } finally {
       g.document = prevDoc;
       g.window = prevWin;
