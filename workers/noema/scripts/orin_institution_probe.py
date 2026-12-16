@@ -15,7 +15,12 @@ from noema_orin.scope import PersistenceScope
 
 ISOLATED_PATH = "/v1/operator/test-world/command"
 DISCOVERY_PATH = "/.well-known/noema-agent.json"
-ACTION_KEY = "form"
+QUARRY = "entity.acceptance-source"
+ACTION_KEYS = {
+    ("COMMIT", "ORG_CREATE"): "form",
+    ("COMMIT", "HARVEST"): "fund",
+    ("BUILD", "CONSTRUCT"): "build",
+}
 # The pinned SDK checks for a JWT-shaped isolated admin header. This local
 # placeholder is consumed by the adapter and never sent to the Worker.
 FIXTURE_ADMIN = "fixture.operator.scope"
@@ -27,14 +32,35 @@ def read_packet():
     if len(raw) > LIMIT:
         raise ValueError("fixture packet exceeds byte limit")
     packet = json.loads(raw)
-    if not isinstance(packet, dict) or set(packet) != {
-        "url", "scope", "token", "seal", "public_frame", "execute",
-    }:
+    required = {"url", "scope", "token", "seal", "public_frame", "execute"}
+    if not isinstance(packet, dict) or not required <= set(packet) <= required | {"service"}:
         raise ValueError("unexpected fixture packet fields")
     return packet
 
 
-def fixture_transport(origin, scope, signed_token, seal, execute, transcript):
+def fixture_action_key(verb, args, service):
+    if not isinstance(args, dict):
+        raise ValueError("fixture command arguments must be an object")
+    operation = args.get("operation")
+    if service is None:
+        if (verb == "COMMIT" and operation == "ORG_CREATE" and args.get("name") == "Chargeworks"
+                and set(args) == {"operation", "name", "charter"}):
+            return ACTION_KEYS[verb, operation]
+        raise ValueError("fixture cannot dispatch this formation action")
+
+    authority = args.get("acting_for") == service["org_id"] and args.get("office_id") == service["office_id"]
+    if (verb == "COMMIT" and operation == "HARVEST" and authority and args.get("entity_id") == QUARRY
+            and set(args) == {"operation", "entity_id", "amount", "acting_for", "office_id"}):
+        amount = args.get("amount")
+        if type(amount) is int and 1 <= amount <= 12:
+            return ACTION_KEYS[verb, operation]
+    if (verb == "BUILD" and operation == "CONSTRUCT" and authority
+            and set(args) == {"operation", "class", "acting_for", "office_id"} and args["class"] == "generator"):
+        return ACTION_KEYS[verb, operation]
+    raise ValueError("fixture cannot dispatch this service action")
+
+
+def fixture_transport(origin, scope, signed_token, seal, execute, transcript, service=None):
     def request(method, url, body=None, token=None, headers=None):
         target = urlsplit(url)
         if (target.scheme != "http" or target.netloc != origin.netloc
@@ -57,13 +83,11 @@ def fixture_transport(origin, scope, signed_token, seal, execute, transcript):
                 if args != {"observation_schema": "noema.hosted-observation/1"} or "OBSERVE" in transcript:
                     raise ValueError("fixture requires one negotiated observation")
                 transcript.append(verb)
-            elif verb == "COMMIT" and execute and isinstance(args, dict):
-                if (args.get("operation") != "ORG_CREATE" or args.get("name") != "Chargeworks"
-                        or set(args) != {"operation", "name", "charter"}
-                        or body.get("idempotency_key") != ACTION_KEY or body.get("request_id") != ACTION_KEY
-                        or transcript[-1:] != ["OBSERVE"]):
-                    raise ValueError("fixture cannot dispatch this action")
-                transcript.append("ORG_CREATE")
+            elif execute and transcript[-1:] == ["OBSERVE"]:
+                key = fixture_action_key(verb, args, service)
+                if body.get("idempotency_key") != key or body.get("request_id") != key:
+                    raise ValueError("fixture request identity does not match")
+                transcript.append(args["operation"])
             else:
                 raise ValueError("fixture command denied")
             path = "/v1/command"
@@ -113,6 +137,19 @@ def run(packet):
             or not isinstance(seal, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", seal)
             or type(execute) is not bool):
         raise ValueError("invalid fixture credentials or mode")
+    service = packet.get("service")
+    if service is not None and (
+        not isinstance(service, dict) or set(service) != {"org_id", "office_id"}
+        or any(not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", value) for value in service.values())
+    ):
+        raise ValueError("invalid service fixture scope")
+    if service is None:
+        propose = propose_chargeworks
+        actions = ["ORG_CREATE"]
+    else:
+        from noema_orin.institution_demand import propose_chargeworks_service
+        propose = propose_chargeworks_service
+        actions = ["HARVEST", "CONSTRUCT"]
     for key in ("NOEMA_TOKEN", "NOEMA_WORLD_ID", "NOEMA_CONFIG_DIR", "NOEMA_ADMIN_TOKEN", "NOEMA_SERVER"):
         os.environ.pop(key, None)
 
@@ -125,22 +162,26 @@ def run(packet):
         ), config)
         client = NoemaClient(
             server=packet["url"], config_home=config, transport="http", world_id=scope.world_id,
-            admin_token=FIXTURE_ADMIN, policy=ClientPolicy(allowed_actions=["ORG_CREATE"]),
-            http=fixture_transport(origin, scope, token, seal, execute, transcript),
+            admin_token=FIXTURE_ADMIN, policy=ClientPolicy(allowed_actions=actions),
+            http=fixture_transport(origin, scope, token, seal, execute, transcript, service),
         )
-        proposal = propose_chargeworks(client, scope, packet["public_frame"], fixture_opt_in=True)
+        proposal = propose(client, scope, packet["public_frame"], fixture_opt_in=True)
         if proposal is None:
             if execute:
                 raise ValueError("execution fixture expected a grounded proposal")
             return {"decision": "abstain", "wire": transcript}
-        if proposal.action != "ORG_CREATE" or not execute:
+        if proposal.action not in actions or not execute:
             raise ValueError("unexpected proposed action or phase")
-        outcome = client.act(proposal, idempotency_key=ACTION_KEY, request_id=ACTION_KEY)
-        if not outcome.ok or not outcome.settled or outcome.request_id != ACTION_KEY:
+        verb = "BUILD" if proposal.action == "CONSTRUCT" else "COMMIT"
+        key = fixture_action_key(verb, {**(proposal.arguments or {}), "operation": proposal.action}, service)
+        outcome = client.act(proposal, idempotency_key=key, request_id=key)
+        if not outcome.ok or not outcome.settled or outcome.request_id != key:
             raw_code = (outcome.error or {}).get("code", "UNSETTLED")
             code = raw_code if isinstance(raw_code, str) and re.fullmatch(r"[A-Z_]{1,50}", raw_code) else "UNSETTLED"
             return {"decision": "refused", "code": code, "wire": transcript}
-        return {"decision": "formed", "request_id": ACTION_KEY, "wire": transcript}
+        if service is None:
+            return {"decision": "formed", "request_id": key, "wire": transcript}
+        return {"decision": "executed", "action": proposal.action, "request_id": key, "wire": transcript}
 
 
 if __name__ == "__main__":

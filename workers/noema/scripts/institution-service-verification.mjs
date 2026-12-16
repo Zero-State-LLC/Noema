@@ -11,7 +11,8 @@ import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } fro
 
 const [portText, database, mode] = process.argv.slice(2);
 const successionEnabled = mode === '--succession';
-const orinDemandEnabled = mode === '--orin-demand';
+const orinServiceEnabled = mode === '--orin-service';
+const orinDemandEnabled = mode === '--orin-demand' || orinServiceEnabled;
 assert.ok(mode === undefined || successionEnabled || orinDemandEnabled, 'unknown institution qualification mode');
 const bundleOnly = portText === '--bundle-only';
 const port = Number(portText);
@@ -580,12 +581,35 @@ async function main() {
   const stock = async () => (await head()).state_json.rooms[entry].entities.find(e => e.entity_id === quarry).stock_amount;
   assert.equal(await stock(), 12);
   assert.equal((await organization()).treasury.storage, 0);
-  const funded = await settled(operator, 'HARVEST', 'fund', harvest);
+
+  async function plannedService(action, key) {
+    const publicFrame = await captureWatch(null);
+    const before = await head();
+    const beforeCounts = await counts();
+    const choice = await runOrinChoice({
+      url: url.origin, token: operator.access_token, seal, public_frame: publicFrame, execute: Boolean(action),
+      scope: { world_id: world, genesis_id: genesis, profile: 'hosted', protocol: 'agent-protocol/v1',
+        controller_id: operator.controller_id, player_id: operator.player_id },
+      service: { org_id: org, office_id: office },
+    });
+    if (action) {
+      assert.deepEqual(choice, { decision: 'executed', action, request_id: key, wire: ['DISCOVERY', 'OBSERVE', action] });
+      return verifySettlement(operator, key);
+    }
+    assert.deepEqual(choice, { decision: 'abstain', wire: ['DISCOVERY', 'OBSERVE'] });
+    assert.deepEqual(await head(), before);
+    assert.deepEqual(await counts(), beforeCounts);
+    return null;
+  }
+
+  const funded = orinServiceEnabled ? await plannedService('HARVEST', 'fund')
+    : await settled(operator, 'HARVEST', 'fund', harvest);
   assert.deepEqual(funded.events.find(e => e.event_type === 'RESOURCE_TRANSFER').payload,
     { kind: 'harvest', from_id: quarry, to_id: org, resource: 'storage', amount: 5 });
   assert.equal(await stock(), 7);
   assert.equal((await organization()).treasury.storage, 5);
-  const built = await settled(operator, 'CONSTRUCT', 'build', { class: 'generator', acting_for: org, office_id: office });
+  const built = orinServiceEnabled ? await plannedService('CONSTRUCT', 'build')
+    : await settled(operator, 'CONSTRUCT', 'build', { class: 'generator', acting_for: org, office_id: office });
   const id = built.events.find(e => e.event_type === 'ENTITY_CREATE').payload.entity_id;
   const generator = async () => (await head()).state_json.rooms[entry].entities.find(e => e.entity_id === id);
   assert.equal((await organization()).treasury.storage, 0);
@@ -593,6 +617,7 @@ async function main() {
   assert.equal((await generator()).steward_id, org);
   assert.equal((await generator()).condition, 100);
   assert.equal((await generator()).in_progress, true);
+  if (orinServiceEnabled) await plannedService(null);
   const label = (await generator()).label;
   const developing = await captureWatch('generator-under-construction');
   assert.equal(developing.rooms.find(room => room.room_id === entry).entities.find(entity => entity.label === label).in_progress, true);
@@ -688,6 +713,13 @@ async function main() {
       officialSdkNegotiatedReads: true, noDemandAbstained: true, oneSenderAbstained: true,
       duplicateSenderAbstained: true, distinctSenders: 2, formationSettledByWriter: true,
       servedAbstained: true, publicDemandTextExcluded: true,
+    }));
+  }
+  if (orinServiceEnabled) {
+    console.log('ORIN_INSTITUTION_SERVICE_HOSTED_OK', JSON.stringify({
+      fundedFromObservedDeficit: 5, scopedTreasuryDebit: 5, authorizedOffice: true,
+      formationFundAndBuildSettledByWriter: true, abstainedWithExistingScaffold: true,
+      contributedViaSignedFixture: true, serviceEnergyDelivered: [4, 4],
     }));
   }
   if (succession) {
