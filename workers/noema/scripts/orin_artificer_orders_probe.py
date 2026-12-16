@@ -110,7 +110,22 @@ def run(packet):
                 if not isinstance(observed, dict):
                     raise OrderProbeFailure("OBSERVATION_UNAVAILABLE")
                 if not _same_anchor_head(observed, packet["public_frame"]):
-                    raise OrderProbeFailure("ANCHOR_HEAD_MISMATCH")
+                    frame = packet["public_frame"]
+                    if (frame.get("watch_live"), frame.get("projection"), frame.get("world_status")) != (
+                        "watch-live/1.0", "public", "ACTIVE"
+                    ):
+                        raise OrderProbeFailure("WATCH_FRAME_CONTRACT_MISMATCH")
+                    if frame.get("freshness") != "live":
+                        raise OrderProbeFailure("WATCH_FRAME_NONLIVE")
+                    if frame.get("world_id") != observed.get("world_id"):
+                        raise OrderProbeFailure("WATCH_WORLD_MISMATCH")
+                    if frame.get("sequence") != observed.get("sequence"):
+                        raise OrderProbeFailure("WATCH_SEQUENCE_MISMATCH")
+                    if frame.get("cycle") != observed.get("cycle"):
+                        raise OrderProbeFailure("WATCH_CYCLE_MISMATCH")
+                    if observed.get("in_world") is not True or (observed.get("location") or {}).get("room_id") != "room.anchor":
+                        raise OrderProbeFailure("OBSERVATION_NOT_AT_ANCHOR")
+                    raise OrderProbeFailure("WATCH_ANCHOR_MISMATCH")
                 offers = observed.get("affordances")
                 if not isinstance(offers, list) or not all(isinstance(row, dict) for row in offers):
                     raise OrderProbeFailure("INVALID_AFFORDANCES")
