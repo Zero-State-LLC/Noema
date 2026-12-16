@@ -258,13 +258,19 @@ def run(packet):
             verb = "BUILD" if proposal.action in {"CONSTRUCT", "BUILD_CONTRIBUTE"} else "COMMIT"
             key = fixture_action_key(verb, {**(proposal.arguments or {}), "operation": proposal.action}, service)
         outcome = client.act(proposal, idempotency_key=key, request_id=key)
-        if not outcome.ok or not outcome.settled or outcome.request_id != key:
+        # Office assignment reports a successful reducer outcome without a
+        # settled flag. The hosted parent must prove its independent Writer receipt.
+        acknowledged_assignment = (
+            staffing is not None and proposal.action == "ORG_OFFICE_ASSIGN" and outcome.settled is False
+        )
+        if not outcome.ok or (not outcome.settled and not acknowledged_assignment) or outcome.request_id != key:
             raw_code = (outcome.error or {}).get("code", "UNSETTLED")
             code = raw_code if isinstance(raw_code, str) and re.fullmatch(r"[A-Z_]{1,50}", raw_code) else "UNSETTLED"
             return {"decision": "refused", "code": code, "wire": transcript}
         if service is None and beneficiary is None and staffing is None:
             return {"decision": "formed", "request_id": key, "wire": transcript}
-        result = {"decision": "executed", "action": proposal.action, "request_id": key, "wire": transcript}
+        decision = "acknowledged" if acknowledged_assignment else "executed"
+        result = {"decision": decision, "action": proposal.action, "request_id": key, "wire": transcript}
         if replay_wire:
             if staffing is not None:
                 name = "staffing_envelope"

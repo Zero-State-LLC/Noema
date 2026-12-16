@@ -555,7 +555,8 @@ async function main() {
     const key = operation === 'ORG_JOIN' ? 'voluntary-join' : 'grant';
     const { staffing_envelope: envelope, ...decision } = choice;
     assert.deepEqual(decision, {
-      decision: 'executed', action: operation, request_id: key, wire: ['DISCOVERY', 'OBSERVE', operation],
+      decision: operation === 'ORG_OFFICE_ASSIGN' ? 'acknowledged' : 'executed',
+      action: operation, request_id: key, wire: ['DISCOVERY', 'OBSERVE', operation],
     });
     assert.equal(envelope.command, 'COMMIT');
     assert.equal(envelope.request_id, key);
@@ -563,8 +564,10 @@ async function main() {
     assert.equal(envelope.world_id, world);
     assert.deepEqual(envelope.arguments, { operation, ...args });
     assert.ok(Number.isSafeInteger(envelope.client_action_sequence) && envelope.client_action_sequence > 0);
+    const receipt = await verifySettlement(actor, key);
+    if (operation === 'ORG_OFFICE_ASSIGN') assert.equal(receipt.settled, false);
     staffingEnvelopes.set(key, envelope);
-    return verifySettlement(actor, key);
+    return receipt;
   }
   const canJoin = observation => observation.affordances.some(row =>
     row.operation === 'ORG_JOIN' && row.org_id === org && row.available === true);
