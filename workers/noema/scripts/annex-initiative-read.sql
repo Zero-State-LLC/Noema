@@ -114,15 +114,8 @@ BEGIN
     INTO public_room_count, rooms_without_workshop, site_workshops
     FROM coverage;
 
-    SELECT count(*) INTO pending_orders FROM (
-      SELECT 1 FROM jsonb_each(
-        CASE WHEN jsonb_typeof(head.state_json->'annex_work_orders') = 'object'
-          THEN head.state_json->'annex_work_orders' ELSE '{}'::jsonb END
-      ) AS orders(id, work)
-      WHERE work->>'room_id' = 'room.origin' AND work->>'service' = 'workshop'
-        AND work->>'state' = 'PENDING'
-      LIMIT 32
-    ) AS pending;
+    pending_orders := jsonb_array_length(fixture_commission.annex_contract_demand(
+      p_world, head.state_json, head.sequence, head.cycle));
   END IF;
 
   -- Reuse the funding guard against this same canonical snapshot. Inventory

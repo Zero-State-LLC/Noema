@@ -36,6 +36,8 @@ DECLARE
   remaining_lots jsonb;
   source_lots jsonb;
   funded_player jsonb;
+  demand_sources jsonb;
+  demand_evidence jsonb;
   reservation jsonb;
   task jsonb;
   task_state text;
@@ -76,7 +78,7 @@ BEGIN
   END IF;
 
   v_intent := fixture_commission.digest(jsonb_build_array(
-    'fixture-annex-lifecycle/ferrous-refined/v1', p_world, p_genesis, p_revision, p_sequence,
+    'fixture-annex-lifecycle/signed-demand/v1', p_world, p_genesis, p_revision, p_sequence,
     cost_profile_id, cost_profile_digest, v_scope_pin,
     p_project_revision, p_topology_revision, p_actor, p_controller, p_key, p_operation,
     scoped.owner_actor_id, scoped.owner_controller_id,
@@ -136,6 +138,14 @@ BEGIN
 
   IF p_operation = 'PROJECT_PROPOSE' THEN
     IF project IS NOT NULL OR p_project_revision IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'STALE_PROJECT'; END IF;
+    IF player->>'room_id' IS DISTINCT FROM 'room.origin' THEN
+      RAISE EXCEPTION 'ANNEX_DEMAND_NOT_COLOCATED';
+    END IF;
+    demand_sources := fixture_commission.annex_contract_demand(p_world, head.state_json, head.sequence, head.cycle);
+    IF jsonb_array_length(demand_sources) < 2 THEN RAISE EXCEPTION 'INSUFFICIENT_SIGNED_ANNEX_DEMAND'; END IF;
+    demand_evidence := jsonb_build_object(
+      'schema', 'fixture.annex-contract-demand/v1', 'writer_revision', head.revision,
+      'world_sequence', head.sequence, 'cycle', head.cycle, 'contracts', demand_sources);
     SELECT body INTO STRICT bundle FROM fixture_commission.spec_bundle WHERE world_id = p_world;
     IF bundle #>> '{project,cost_profile_id}' IS DISTINCT FROM cost_profile_id
         OR bundle #>> '{project,cost_profile_digest}' IS DISTINCT FROM cost_profile_digest THEN
@@ -144,7 +154,8 @@ BEGIN
     next_project := (bundle->'project') || jsonb_build_object(
       'world_id', p_world, 'owner_player_id', p_actor, 'state', 'PROPOSED',
       'created_cycle', head.cycle, 'expected_topology_revision', p_topology_revision,
-      'collaborators', '{}'::jsonb, 'tasks', '{}'::jsonb, 'reservations', '{}'::jsonb);
+      'collaborators', '{}'::jsonb, 'tasks', '{}'::jsonb, 'reservations', '{}'::jsonb,
+      'demand_evidence', demand_evidence);
   ELSE
     IF project->>'project_id' IS DISTINCT FROM project_id OR project->>'world_id' IS DISTINCT FROM p_world
         OR project->>'owner_player_id' IS DISTINCT FROM scoped.owner_actor_id
@@ -277,6 +288,10 @@ BEGIN
     'payload', jsonb_build_object('operation', p_operation, 'project_id', project_id,
       'project_revision_before', p_project_revision, 'project_revision', p_project_revision + 1,
       'project_state', next_project->>'state', 'topology_revision', p_topology_revision));
+  IF demand_evidence IS NOT NULL THEN
+    event := jsonb_set(event, '{payload,demand_evidence_digest}',
+      to_jsonb(fixture_commission.digest(demand_evidence)));
+  END IF;
   event := event || jsonb_build_object('digest', fixture_commission.digest(event),
     'player_id', p_actor, 'controller_id', p_controller);
   outcome := event->'payload' || jsonb_build_object('ok', true, 'event_id', event_id);

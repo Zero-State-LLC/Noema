@@ -332,6 +332,7 @@ async function counts() {
 
 async function main() {
   await pool.query(await readFile(new URL('./commission-hosted.sql', import.meta.url), 'utf8'));
+  await pool.query(await readFile(new URL('./annex-demand.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./annex-lifecycle.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./annex-initiative-read.sql', import.meta.url), 'utf8'));
   await pool.query(`
@@ -475,11 +476,49 @@ async function main() {
   assert.deepEqual(await procure(owner), { status: 'waiting', reason: 'no_observed_annex_need' });
   assert.deepEqual(await readHead(), unplanned);
   assert.deepEqual(await counts(), initialCounts);
-  const demanded = structuredClone(unplanned.state_json);
-  demanded.annex_work_orders = Object.fromEntries([1, 2].map(id => [
-    'work.order.annex.' + id, { room_id: parentId, service: 'workshop', state: 'PENDING' },
-  ]));
-  const emptyOpportunity = await stageFixtureCheckpoint(unplanned, demanded, owner.player_id, 'workshop-demand');
+  const postDemand = async (actor, suffix, archetype) => {
+    const organization = await command(actor, 'ORG_CREATE', 'annex-org-' + suffix, {
+      name: 'Annex craft patron ' + suffix, charter: 'Acquire tools for work at the project site',
+    });
+    assert.equal(organization.ok, true, organization.error?.code);
+    const created = organization.events.find(event => event.event_type === 'ORG_CREATE');
+    assert.equal(created.payload.creator_id, actor.player_id);
+    const orgId = created.payload.org_id;
+    const before = await readHead();
+    const key = 'annex-contract-' + suffix;
+    const args = {
+      org_id: orgId, contract_kind: 'CRAFT_ITEM', target_item_archetype: archetype,
+      reward_resource: 'influence', reward_amount: 1,
+    };
+    const posted = await command(actor, 'CONTRACT_POST', key, args);
+    assert.equal(posted.ok, true, posted.error?.code);
+    const event = posted.events.find(candidate => candidate.event_type === 'ENTITY_CREATE'
+      && candidate.payload.operation === 'CONTRACT_POST');
+    assert.equal(event.payload.actor_id, actor.player_id);
+    assert.equal(event.payload.org_id, orgId);
+    assert.equal(event.payload.room_id, parentId);
+    const after = await readHead();
+    const contract = after.state_json.contracts[event.payload.entity_id];
+    assert.equal(contract.status, 'OPEN');
+    assert.equal(contract.target_item_archetype, archetype);
+    assert.equal(contract.reward_amount, 1);
+    assert.equal(contract.reward_resource, 'influence');
+    assert.equal(after.state_json.players[actor.player_id].budgets.influence,
+      before.state_json.players[actor.player_id].budgets.influence - 1);
+    assert.deepEqual(await command(actor, 'CONTRACT_POST', key, args), posted);
+    assert.deepEqual(await readHead(), after);
+    return { id: contract.contract_id, event: event.event_id };
+  };
+  const firstDemand = await postDemand(visitor, 'welder', 'arc_welder');
+  const oneOrder = await readHead();
+  const oneOrderCounts = await counts();
+  assert.deepEqual(await tick(owner), { status: 'waiting', reason: 'insufficient_observed_demand' });
+  assert.deepEqual(await procure(owner), { status: 'waiting', reason: 'no_observed_annex_need' });
+  assert.deepEqual(await readHead(), oneOrder);
+  assert.deepEqual(await counts(), oneOrderCounts);
+  const secondDemand = await postDemand(beneficiary, 'rig', 'cargo_rig');
+  assert.notEqual(secondDemand.id, firstDemand.id);
+  const emptyOpportunity = await readHead();
   const beforeEmptyTick = await counts();
   const emptyTick = await tick(owner);
   assert.deepEqual(emptyTick, { status: 'waiting', reason: 'unaffordable_refined_ferrous_quote' });
@@ -575,8 +614,10 @@ async function main() {
       .filter(item => item.location?.container_entity_id === owner.player_id).length,
     tradeStateType: Array.isArray(opportunity.state_json.trades) ? 'array' : typeof opportunity.state_json.trades,
   }));
-  assert.equal(Object.keys(opportunity.state_json.annex_work_orders ?? {}).length, 2,
-    'Signed procurement must retain the committed demand checkpoint');
+  for (const demand of [firstDemand, secondDemand]) {
+    assert.equal(opportunity.state_json.contracts[demand.id]?.status, 'OPEN',
+      'Signed procurement must preserve the commissioned opportunity');
+  }
   console.log('ORIN_HOSTED_ANNEX_PROCUREMENT_OK', JSON.stringify({
     emptyRevision: emptyOpportunity.revision, readyRevision: opportunity.revision,
     operations: procured, coldReplay: procurementColdReplay, writerSubmissions: procurementCommitAttempts.size,
@@ -627,6 +668,31 @@ async function main() {
     );
     assert.equal(rows.length, 1);
     assert.equal(rows[0].outcome.operation, result.operation);
+    if (result.operation === 'PROJECT_PROPOSE') {
+      const proof = after.state_json.projects[projectId].demand_evidence;
+      assert.equal(proof.schema, 'fixture.annex-contract-demand/v1');
+      assert.equal(proof.writer_revision, progress.revision);
+      assert.equal(proof.world_sequence, progress.sequence);
+      assert.equal(proof.cycle, progress.state_json.cycle);
+      assert.deepEqual(proof.contracts.map(contract => [contract.contract_id, contract.posted_event_id]),
+        [firstDemand, secondDemand].map(demand => [demand.id, demand.event]));
+      assert.deepEqual(proof.contracts.map(contract => contract.item_archetype), ['arc_welder', 'cargo_rig']);
+      for (const contract of proof.contracts) {
+        const { rows: [source] } = await pool.query(
+          'SELECT canonical_digest, sequence, settlement_id FROM public.noema_settled_events WHERE world_id=$1 AND event_id=$2',
+          [world, contract.posted_event_id],
+        );
+        assert.equal(contract.posted_event_digest, source.canonical_digest);
+        assert.equal(contract.posted_sequence, source.sequence);
+        assert.equal(contract.receipt_settlement_id, source.settlement_id);
+      }
+      assert.equal(rows[0].outcome.demand_evidence_digest, digest(proof));
+      console.log('ORIN_HOSTED_SIGNED_CONTRACT_DEMAND_OK', JSON.stringify({
+        zeroDemandRevision: unplanned.revision, oneDemandRevision: oneOrder.revision,
+        twoDemandRevision: emptyOpportunity.revision, proposalRevision: after.revision,
+        groundedContracts: proof.contracts.length, evidenceDigest: rows[0].outcome.demand_evidence_digest,
+      }));
+    }
     if (result.operation === 'PROJECT_FUND') {
       assert.deepEqual(ownerLots(progress), [fundingLot]);
       assert.deepEqual(ownerLots(after), []);
