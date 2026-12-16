@@ -238,7 +238,8 @@ async function main() {
     return response.json();
   }
   const credentials = await Promise.all(Array.from({ length: 6 }, async (_, i) => {
-    const token = await post('/v1/auth/dev-token', { handle: 'receipt-' + i, controller_type: 'agent' });
+    const handle = i === 5 ? 'receipt-0-rival' : 'receipt-' + i;
+    const token = await post('/v1/auth/dev-token', { handle, controller_type: 'agent' });
     assert.equal(typeof token.access_token, 'string');
     return token;
   }));
@@ -479,6 +480,7 @@ async function main() {
   const firstPlan = await orinReceipt('prepare');
   const firstSupplier = suppliers.find(supplier => supplier.listing_id === firstPlan.listing_id);
   assert.ok(firstSupplier);
+  assert.ok(credentials[5].agent_id < credentials[2].agent_id, 'rival must precede Orin in the canonical tempo order');
   const competing = await queuedQuote(5, firstSupplier, 'tempo-orin-rival');
   assert.equal((await queue(5, competing)).settled, false);
   assert.deepEqual(await orinReceipt('submit', firstPlan.purchase_key), { state: 'unresolved', witness: null });
