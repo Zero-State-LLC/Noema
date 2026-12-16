@@ -19,7 +19,7 @@ const fields = [
 const lifecycleFields = [...fields, "operation"] as const;
 const lifecycleOperations = new Set([
   "PROJECT_PROPOSE", "PROJECT_AUTHORIZE", "PROJECT_FUND", "COLLABORATOR_JOIN",
-  "TASK_ASSIGN", "TASK_ACCEPT", "TASK_PROGRESS", "TASK_COMPLETE", "PROJECT_VALIDATE",
+  "TASK_ASSIGN", "TASK_ACCEPT", "TASK_PROGRESS", "TASK_COMPLETE", "PROJECT_VALIDATE", "TASK_REASSIGN",
 ]);
 
 function refusal(status: number, code: string) {

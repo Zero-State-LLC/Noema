@@ -26,7 +26,7 @@ LIFECYCLE = "/v1/fixture/annex-lifecycle"
 COMMISSION = "/v1/fixture/annex-commission"
 OWNER_OPS = frozenset({
     "PROJECT_PROPOSE", "PROJECT_AUTHORIZE", "PROJECT_FUND", "TASK_ASSIGN",
-    "PROJECT_VALIDATE", "PROJECT_COMMISSION",
+    "PROJECT_VALIDATE", "PROJECT_COMMISSION", "TASK_REASSIGN",
 })
 COLLABORATOR_OPS = frozenset({"COLLABORATOR_JOIN", "TASK_ACCEPT", "TASK_PROGRESS", "TASK_COMPLETE"})
 PROJECT_STATES = frozenset({"PROPOSED", "AUTHORIZED", "FUNDED", "IN_PROGRESS", "VALIDATING", "COMMISSIONED"})
@@ -68,9 +68,17 @@ def _project_valid(project):
         return False
     task = project["task"]
     reservation = project["reservation"]
+    if "recovery" in project:
+        recovery = project["recovery"]
+        if (not isinstance(recovery, dict) or set(recovery) != {"status", "event_id", "sequence"}
+                or recovery["status"] != "COLLABORATOR_DEPARTED" or not _counter(recovery["sequence"])
+                or not isinstance(recovery["event_id"], str)
+                or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,256}", recovery["event_id"])):
+            return False
     return (
         (task is None or isinstance(task, dict) and task.get("task_id") == TASK
-         and task.get("state") in TASK_STATES and type(task.get("assigned_to_self")) is bool)
+         and task.get("state") in TASK_STATES and type(task.get("assigned_to_self")) is bool
+         and ("recovered_assignment" not in task or task["recovered_assignment"] is True))
         and (reservation is None or isinstance(reservation, dict) and reservation.get("resource_id") == RESOURCE
              and reservation.get("material") == MATERIAL and reservation.get("grade") == GRADE
              and all(_counter(reservation.get(field)) for field in ("reserved", "consumed", "released", "remaining")))
@@ -147,6 +155,9 @@ def _owner_phase(project, materials):
         return "PROJECT_FUND"
     if state == "FUNDED" and project["collaborator_joined"] and task is None and _held(reservation, consumed=0):
         return "TASK_ASSIGN"
+    if (state == "IN_PROGRESS" and task and task["state"] == "IN_PROGRESS"
+            and "recovery" in project and not task.get("recovered_assignment") and _held(reservation, consumed=0)):
+        return "TASK_REASSIGN"
     complete = (project["collaborator_joined"] and task is not None and task["state"] == "COMPLETED"
                 and not task["assigned_to_self"] and _held(reservation, consumed=MATERIAL_COST))
     if state == "IN_PROGRESS" and complete:
@@ -164,6 +175,9 @@ def _collaborator_phase(project):
         return "COLLABORATOR_JOIN"
     if not project["collaborator_joined"] or task is None or not task["assigned_to_self"]:
         return None
+    if state == "IN_PROGRESS" and task.get("recovered_assignment"):
+        return {"ASSIGNED": "TASK_ACCEPT", "ACCEPTED": "TASK_PROGRESS",
+                "IN_PROGRESS": "TASK_COMPLETE"}.get(task["state"])
     return {
         ("FUNDED", "ASSIGNED"): "TASK_ACCEPT",
         ("FUNDED", "ACCEPTED"): "TASK_PROGRESS",
@@ -212,6 +226,8 @@ def decide(checkpoint, expected_scope, prior=None):
             "fingerprint": fingerprint, "goal": prior.get("goal") if prior is not None else None,
         }
         project, site = checkpoint["project"], checkpoint["site"]
+        if project and project.get("recovery") and project["recovery"]["sequence"] > checkpoint["sequence"]:
+            return _result("invalid_recovery_evidence", prior)
         if project is not None and project["state"] == "COMMISSIONED":
             return _result("commissioned", memory)
         if not (site["visible"] and site["co_located"] and site["capacity"]["annex_available"]):

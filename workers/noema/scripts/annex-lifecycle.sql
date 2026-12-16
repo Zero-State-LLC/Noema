@@ -10,6 +10,46 @@ CREATE TABLE fixture_commission.lifecycle_scope (
     collaborator_controller_id <> owner_controller_id AND collaborator_controller_id <> '')
 );
 
+CREATE TABLE fixture_commission.recovery_scope (
+  world_id text PRIMARY KEY REFERENCES fixture_commission.lifecycle_scope,
+  standby_actor_id text NOT NULL CHECK (standby_actor_id <> ''),
+  standby_controller_id text NOT NULL CHECK (standby_controller_id <> '')
+);
+
+-- Silence alone is not failure evidence. This fixture admits one retained
+-- signed departure after the original assignee actually started this task.
+CREATE FUNCTION fixture_commission.annex_task_departure(
+  p_world text, p_state jsonb, p_task jsonb, p_actor text, p_controller text, p_sequence integer
+) RETURNS jsonb LANGUAGE sql STABLE STRICT SET search_path = pg_catalog AS $$
+  SELECT jsonb_build_object('event_id', departed.event_id, 'sequence', departed.sequence,
+    'progress_event_id', progress.event_id)
+  FROM public.noema_settled_events progress
+  CROSS JOIN LATERAL (
+    SELECT e.* FROM public.noema_settled_events e
+    WHERE e.world_id = p_world AND e.player_id = p_actor
+      AND e.sequence > progress.sequence AND e.sequence <= p_sequence
+      AND e.event_type IN ('AGENT_LEFT_WORLD','AGENT_ENTERED_WORLD')
+    ORDER BY e.sequence DESC LIMIT 1
+  ) departed
+  JOIN public.noema_command_settlements r ON r.settlement_id = departed.settlement_id
+  WHERE p_state #> ARRAY['players',p_actor,'entered'] = 'false'::jsonb
+    AND p_task->>'assignee_player_id' = p_actor AND p_task->>'state' = 'IN_PROGRESS'
+    AND NOT (p_task ? 'recovery')
+    AND progress.world_id = p_world AND progress.player_id = p_actor
+    AND progress.controller_id = p_controller AND progress.event_id = p_task->>'last_event_id'
+    AND progress.event_type = 'FIXTURE_ANNEX_LIFECYCLE'
+    AND progress.payload->>'operation' = 'TASK_PROGRESS'
+    AND progress.payload->>'project_id' = 'project.test.1'
+    AND departed.event_type = 'AGENT_LEFT_WORLD' AND departed.controller_id = p_controller
+    AND departed.payload->>'player_id' = p_actor
+    AND r.world_id = p_world AND r.actor_id = p_actor AND r.outcome->'ok' = 'true'::jsonb
+    AND r.outcome #>> '{provenance,player_id}' = p_actor
+    AND r.outcome #>> '{provenance,controller_id}' = p_controller
+    AND r.outcome #> '{observation,in_world}' = 'false'::jsonb
+    AND r.outcome->'events' @> jsonb_build_array(jsonb_build_object('event_id', departed.event_id,
+      'event_type','AGENT_LEFT_WORLD','sequence',departed.sequence));
+$$;
+
 CREATE FUNCTION fixture_commission.apply_lifecycle(
   p_world text, p_genesis text, p_revision bigint, p_sequence integer,
   p_project_revision integer, p_topology_revision integer,
@@ -25,6 +65,11 @@ DECLARE
   cost_profile_digest constant text := 'sha256:672f114e75ba1f6b10ca96decea718af92b3f7942afe4baa9330702873aeef52';
   owner_operation boolean;
   scoped fixture_commission.lifecycle_scope%ROWTYPE;
+  standby fixture_commission.recovery_scope%ROWTYPE;
+  recovery_enabled boolean;
+  active_assignee text;
+  active_controller text;
+  departure jsonb;
   bundle jsonb;
   head public.noema_world_heads%ROWTYPE;
   player jsonb;
@@ -52,7 +97,7 @@ DECLARE
   receipt jsonb;
   outcome jsonb;
 BEGIN
-  IF p_operation IN ('PROJECT_PROPOSE', 'PROJECT_AUTHORIZE', 'PROJECT_FUND', 'TASK_ASSIGN', 'PROJECT_VALIDATE') THEN
+  IF p_operation IN ('PROJECT_PROPOSE', 'PROJECT_AUTHORIZE', 'PROJECT_FUND', 'TASK_ASSIGN', 'TASK_REASSIGN', 'PROJECT_VALIDATE') THEN
     owner_operation := true;
   ELSIF p_operation IN ('COLLABORATOR_JOIN', 'TASK_ACCEPT', 'TASK_PROGRESS', 'TASK_COMPLETE') THEN
     owner_operation := false;
@@ -65,10 +110,19 @@ BEGIN
 
   SELECT * INTO scoped FROM fixture_commission.lifecycle_scope WHERE world_id = p_world;
   IF NOT FOUND THEN RAISE EXCEPTION 'INVALID_ANNEX_LIFECYCLE_SCOPE'; END IF;
+  SELECT * INTO standby FROM fixture_commission.recovery_scope WHERE world_id = p_world;
+  recovery_enabled := FOUND;
+  IF recovery_enabled AND (standby.standby_actor_id IN (scoped.owner_actor_id, scoped.collaborator_actor_id)
+      OR standby.standby_controller_id IN (scoped.owner_controller_id, scoped.collaborator_controller_id)) THEN
+    RAISE EXCEPTION 'INVALID_ANNEX_RECOVERY_SCOPE';
+  END IF;
   IF (owner_operation AND (p_actor IS DISTINCT FROM scoped.owner_actor_id
           OR p_controller IS DISTINCT FROM scoped.owner_controller_id))
-      OR (NOT owner_operation AND (p_actor IS DISTINCT FROM scoped.collaborator_actor_id
-          OR p_controller IS DISTINCT FROM scoped.collaborator_controller_id)) THEN
+      OR (NOT owner_operation AND NOT (p_actor IS NOT DISTINCT FROM scoped.collaborator_actor_id
+          AND p_controller IS NOT DISTINCT FROM scoped.collaborator_controller_id)
+          AND NOT (recovery_enabled AND p_actor IS NOT DISTINCT FROM standby.standby_actor_id
+            AND p_controller IS NOT DISTINCT FROM standby.standby_controller_id))
+      OR (p_operation = 'TASK_REASSIGN' AND NOT recovery_enabled) THEN
     RAISE EXCEPTION 'INVALID_ANNEX_LIFECYCLE_SCOPE';
   END IF;
   v_scope_pin := fixture_commission.intent(p_world, p_genesis, p_revision, p_sequence, p_project_revision,
@@ -83,6 +137,10 @@ BEGIN
     p_project_revision, p_topology_revision, p_actor, p_controller, p_key, p_operation,
     scoped.owner_actor_id, scoped.owner_controller_id,
     scoped.collaborator_actor_id, scoped.collaborator_controller_id));
+  IF recovery_enabled THEN
+    v_intent := fixture_commission.digest(jsonb_build_array('fixture-annex-recovery/v1', v_intent,
+      standby.standby_actor_id, standby.standby_controller_id));
+  END IF;
   settlement := p_world || '.annex-lifecycle.' || substr(v_intent, 8);
   event_id := settlement || '.event';
 
@@ -170,6 +228,14 @@ BEGIN
     task := project->'tasks'->task_id;
     reservation := project->'reservations'->reservation_id;
     next_project := project;
+    IF recovery_enabled AND task #>> '{recovery,standby_actor_id}' = standby.standby_actor_id
+        AND task #>> '{recovery,standby_controller_id}' = standby.standby_controller_id THEN
+      active_assignee := standby.standby_actor_id;
+      active_controller := standby.standby_controller_id;
+    ELSE
+      active_assignee := scoped.collaborator_actor_id;
+      active_controller := scoped.collaborator_controller_id;
+    END IF;
   END IF;
 
   CASE p_operation
@@ -225,8 +291,27 @@ BEGIN
     next_project := jsonb_set(project, ARRAY['tasks', task_id], jsonb_build_object(
       'task_id', task_id, 'assignee_player_id', scoped.collaborator_actor_id, 'state', 'ASSIGNED',
       'required', true, 'assignment_event_id', event_id));
+  WHEN 'TASK_REASSIGN' THEN
+    departure := fixture_commission.annex_task_departure(
+      p_world, head.state_json, task, scoped.collaborator_actor_id, scoped.collaborator_controller_id, p_sequence);
+    IF prior_state IS DISTINCT FROM 'IN_PROGRESS' OR departure IS NULL
+        OR project #>> ARRAY['collaborators', standby.standby_actor_id, 'state'] IS DISTINCT FROM 'JOINED'
+        OR head.state_json #> ARRAY['players', standby.standby_actor_id, 'entered'] IS DISTINCT FROM 'true'::jsonb
+        OR coalesce(nullif(head.state_json #>> ARRAY['players',standby.standby_actor_id,'lifecycle_status'],''),'ACTIVE')
+          IS DISTINCT FROM 'ACTIVE'
+        OR NOT fixture_commission.ferrous_reservation_valid(reservation, scoped.owner_actor_id, cost_profile_digest, false) THEN
+      RAISE EXCEPTION 'ANNEX_RECOVERY_NOT_AVAILABLE';
+    END IF;
+    task := (task - 'last_event_id') || jsonb_build_object(
+      'state', 'ASSIGNED', 'assignee_player_id', standby.standby_actor_id, 'assignment_event_id', event_id,
+      'recovery', departure || jsonb_build_object(
+        'original_actor_id', scoped.collaborator_actor_id, 'original_controller_id', scoped.collaborator_controller_id,
+        'original_assignment_event_id', task->>'assignment_event_id',
+        'standby_actor_id', standby.standby_actor_id, 'standby_controller_id', standby.standby_controller_id));
+    next_project := jsonb_set(project, ARRAY['tasks', task_id], task);
   WHEN 'TASK_ACCEPT', 'TASK_PROGRESS', 'TASK_COMPLETE' THEN
-    IF task->>'assignee_player_id' IS DISTINCT FROM p_actor
+    IF task->>'assignee_player_id' IS DISTINCT FROM p_actor OR p_actor IS DISTINCT FROM active_assignee
+        OR p_controller IS DISTINCT FROM active_controller
         OR project #>> ARRAY['collaborators', p_actor, 'state'] IS DISTINCT FROM 'JOINED' THEN
       RAISE EXCEPTION 'INVALID_ANNEX_ASSIGNEE';
     END IF;
@@ -236,7 +321,8 @@ BEGIN
     WHEN 'TASK_COMPLETE' THEN expected_task_state := 'IN_PROGRESS'; task_state := 'COMPLETED';
     END CASE;
     IF task->>'state' IS DISTINCT FROM expected_task_state
-        OR prior_state IS DISTINCT FROM (CASE WHEN p_operation = 'TASK_COMPLETE' THEN 'IN_PROGRESS' ELSE 'FUNDED' END) THEN
+        OR prior_state IS DISTINCT FROM (CASE WHEN p_operation = 'TASK_COMPLETE' OR task ? 'recovery'
+          THEN 'IN_PROGRESS' ELSE 'FUNDED' END) THEN
       RAISE EXCEPTION 'INVALID_ANNEX_TRANSITION';
     END IF;
     task := task || jsonb_build_object('state', task_state, 'last_event_id', event_id);
@@ -254,10 +340,10 @@ BEGIN
   WHEN 'PROJECT_VALIDATE' THEN
     IF prior_state IS DISTINCT FROM 'IN_PROGRESS' OR task->>'state' IS DISTINCT FROM 'COMPLETED'
         OR (SELECT count(*) FROM jsonb_object_keys(project->'tasks')) <> 1
-        OR task->>'assignee_player_id' IS DISTINCT FROM scoped.collaborator_actor_id
+        OR task->>'assignee_player_id' IS DISTINCT FROM active_assignee
         OR NOT EXISTS (
           SELECT 1 FROM public.noema_settled_events e
-          WHERE e.world_id = p_world AND e.player_id = scoped.collaborator_actor_id
+          WHERE e.world_id = p_world AND e.player_id = active_assignee AND e.controller_id = active_controller
             AND e.event_id = task->>'last_event_id' AND e.payload->>'operation' = 'TASK_COMPLETE'
         ) THEN
       RAISE EXCEPTION 'INCOMPLETE_ANNEX_WORK';
@@ -292,6 +378,9 @@ BEGIN
     event := jsonb_set(event, '{payload,demand_evidence_digest}',
       to_jsonb(fixture_commission.digest(demand_evidence)));
   END IF;
+  IF p_operation = 'TASK_REASSIGN' THEN
+    event := jsonb_set(event, '{payload,recovery}', task->'recovery');
+  END IF;
   event := event || jsonb_build_object('digest', fixture_commission.digest(event),
     'player_id', p_actor, 'controller_id', p_controller);
   outcome := event->'payload' || jsonb_build_object('ok', true, 'event_id', event_id);
@@ -306,6 +395,9 @@ END;
 $$;
 
 REVOKE ALL ON TABLE fixture_commission.lifecycle_scope FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON TABLE fixture_commission.recovery_scope FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION fixture_commission.annex_task_departure(text,jsonb,jsonb,text,text,integer)
+  FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION fixture_commission.apply_lifecycle(text,text,bigint,integer,integer,integer,text,text,text,text)
   FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION fixture_commission.apply_lifecycle(text,text,bigint,integer,integer,integer,text,text,text,text)

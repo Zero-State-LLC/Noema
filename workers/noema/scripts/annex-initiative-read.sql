@@ -7,6 +7,7 @@ CREATE FUNCTION fixture_commission.read_initiative(
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   scoped fixture_commission.lifecycle_scope%ROWTYPE;
+  standby fixture_commission.recovery_scope%ROWTYPE;
   pinned fixture_commission.spec_bundle%ROWTYPE;
   head public.noema_world_heads%ROWTYPE;
   caller_role text;
@@ -25,9 +26,13 @@ DECLARE
   own_project jsonb := 'null'::jsonb;
   own_task jsonb := 'null'::jsonb;
   own_reservation jsonb := 'null'::jsonb;
+  departure jsonb;
 BEGIN
   SELECT * INTO scoped FROM fixture_commission.lifecycle_scope WHERE world_id = p_world;
   IF NOT FOUND THEN RETURN 'null'::jsonb; END IF;
+  SELECT * INTO standby FROM fixture_commission.recovery_scope WHERE world_id = p_world
+    AND standby_actor_id NOT IN (scoped.owner_actor_id, scoped.collaborator_actor_id)
+    AND standby_controller_id NOT IN (scoped.owner_controller_id, scoped.collaborator_controller_id);
   SELECT * INTO pinned FROM fixture_commission.spec_bundle WHERE world_id = p_world;
   IF NOT FOUND OR pinned.actor_id IS DISTINCT FROM scoped.owner_actor_id
       OR pinned.controller_id IS DISTINCT FROM scoped.owner_controller_id
@@ -40,7 +45,8 @@ BEGIN
     caller_role := 'OWNER';
     capabilities := jsonb_build_array(
       'PROJECT_PROPOSE', 'PROJECT_AUTHORIZE', 'PROJECT_FUND', 'TASK_ASSIGN', 'PROJECT_VALIDATE', 'PROJECT_COMMISSION');
-  ELSIF p_actor = scoped.collaborator_actor_id AND p_controller = scoped.collaborator_controller_id THEN
+  ELSIF (p_actor = scoped.collaborator_actor_id AND p_controller = scoped.collaborator_controller_id)
+      OR (p_actor = standby.standby_actor_id AND p_controller = standby.standby_controller_id) THEN
     caller_role := 'COLLABORATOR';
     capabilities := jsonb_build_array('COLLABORATOR_JOIN', 'TASK_ACCEPT', 'TASK_PROGRESS', 'TASK_COMPLETE');
   ELSE
@@ -140,6 +146,9 @@ BEGIN
         'task_id', 'task.annex.assemble',
         'state', task->>'state',
         'assigned_to_self', coalesce(task->>'assignee_player_id' = p_actor, false));
+      IF task ? 'recovery' THEN
+        own_task := own_task || jsonb_build_object('recovered_assignment', true);
+      END IF;
     END IF;
     reservation := project #> '{reservations,reservation.annex.ferrous}';
     IF reservation->>'resource_id' = 'resource.ferrous_ore.refined'
@@ -155,10 +164,25 @@ BEGIN
     END IF;
     own_project := jsonb_build_object(
       'project_id', 'project.test.1', 'revision', (project->>'revision')::integer, 'state', project->>'state',
-      'collaborator_joined', coalesce(project #>> ARRAY['collaborators', scoped.collaborator_actor_id, 'state'] = 'JOINED', false),
+      'collaborator_joined', coalesce(project #>> ARRAY['collaborators',
+        CASE WHEN caller_role = 'COLLABORATOR' THEN p_actor ELSE scoped.collaborator_actor_id END,
+        'state'] = 'JOINED', false),
       'task', own_task, 'reservation', own_reservation,
       'validation_passed', coalesce(project #>> '{validation,result}' = 'PASSED'
         AND project #>> '{validation,topology_revision}' = project->>'expected_topology_revision', false));
+    IF caller_role = 'OWNER' AND standby.standby_actor_id IS NOT NULL THEN
+      departure := fixture_commission.annex_task_departure(
+        p_world, head.state_json, task, scoped.collaborator_actor_id, scoped.collaborator_controller_id, head.sequence);
+      IF departure IS NOT NULL
+          AND project #>> ARRAY['collaborators',standby.standby_actor_id,'state'] = 'JOINED'
+          AND head.state_json #> ARRAY['players',standby.standby_actor_id,'entered'] = 'true'::jsonb
+          AND coalesce(nullif(head.state_json #>> ARRAY['players',standby.standby_actor_id,'lifecycle_status'],''),'ACTIVE') = 'ACTIVE'
+          AND fixture_commission.ferrous_reservation_valid(reservation, scoped.owner_actor_id, project->>'cost_profile_digest', false) THEN
+        own_project := own_project || jsonb_build_object('recovery', jsonb_build_object(
+          'status','COLLABORATOR_DEPARTED', 'event_id', departure->>'event_id', 'sequence',departure->'sequence'));
+        capabilities := capabilities || jsonb_build_array('TASK_REASSIGN');
+      END IF;
+    END IF;
   END IF;
 
   RETURN jsonb_build_object(

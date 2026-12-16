@@ -11,11 +11,14 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } from 'miniflare';
 import { prepareSdkBridge, runSdkProbe, stagePreparedSdk } from './sdk-http-bridge.mjs';
+import { verifyCollaboratorRecovery } from './annex-collaborator-recovery-verification.mjs';
 
-const [portText, database] = process.argv.slice(2);
+const [portText, database, mode] = process.argv.slice(2);
 const port = Number(portText);
 const pgModule = process.env.NOEMA_VERIFY_PG_MODULE ?? '';
 const bundleOnly = portText === '--bundle-only';
+const recoveryOnly = mode === '--collaborator-recovery';
+assert.ok(mode === undefined || recoveryOnly);
 if (!bundleOnly) {
   assert.ok(Number.isInteger(port) && port >= 1024 && port <= 65535);
   assert.match(database ?? '', /^noema_receipt_test(?:_[a-z0-9]+)?$/);
@@ -52,6 +55,7 @@ const wornItemId = 'item.fixture.annex-service-welder';
 const repairKey = 'annex.service-repair-once';
 const sdkMoveKey = 'annex.sdk.prepared-move';
 const fixtureOperator = randomBytes(32).toString('hex');
+const fixtureSigning = randomBytes(32).toString('hex');
 const jsonParams = new Set(['p_events', 'p_state_json', 'p_outcome', 'p_delta_patch', 'p_peer_receipts']);
 const meta = 'world_id,sequence,cycle,genesis_id,status,settlement_health,updated_at,revision,ledger_head_event_id,state_digest,writer_generation,ledger_head_digest';
 const projections = new Set([meta, meta + ',state_json', 'revision,writer_generation,sequence,ledger_head_digest']);
@@ -386,6 +390,7 @@ async function bootWorker() {
     stdin: {
       resolveDir: join(root, 'src'),
       contents: `export { applyWorldCommand } from './world-actions';
+        export { mintControllerToken } from './auth';
         export { effectiveStorageCapacity, carriedItemBulk } from './items';
         export { canonicalEventDigest } from './canonical-state';
         export { replayFixtureRepair } from './fixture-repair-replay';
@@ -399,6 +404,7 @@ async function bootWorker() {
     assert.equal(typeof replay.replayFixtureRepair, 'function');
     assert.equal(replay.REPAIR_MATERIAL_EVENT, 'FIXTURE_REPAIR_MATERIAL_CONSUMED');
     assert.equal(replay.HARVEST_PROVENANCE_EVENT, 'FIXTURE_HARVEST_LOT_ACQUIRED');
+    assert.equal(typeof replay.mintControllerToken, 'function');
     console.log('ANNEX_FULFILLMENT_FENCE_WORKER_BUNDLE_OK');
     console.log('ANNEX_GATE_C_REPAIR_REPLAY_MODULE_OK');
     console.log('ANNEX_GATE_C_HARVEST_PROVENANCE_BUNDLE_OK');
@@ -411,7 +417,7 @@ async function bootWorker() {
     bindings: {
       DEFAULT_WORLD_ID: world, NOEMA_ENV: 'local', NOEMA_PROTOCOL_VERSION: '1', NOEMA_COMMAND_RECEIPTS: '1',
       NOEMA_CHECKPOINT_INTERVAL: '1', FIXTURE_FULFILLMENT_HEAD_WORLD: world, FIXTURE_PINNED_REPAIR_WORLD: world,
-      TOKEN_SIGNING_SECRET: randomBytes(32).toString('hex'), FIXTURE_ANNEX_COMMISSION: '1',
+      TOKEN_SIGNING_SECRET: fixtureSigning, FIXTURE_ANNEX_COMMISSION: '1',
       ADMIN_OPERATOR_TOKEN: fixtureOperator,
       SUPABASE_URL: 'https://' + adapterTarget, SUPABASE_SERVICE_ROLE_KEY: 'local-adapter', NOEMA_ALLOW_PROD_BOOTSTRAP: '1',
     },
@@ -899,7 +905,7 @@ async function verifyOrdinaryMaintenanceWear({ actor, act, tick, evict, watch })
   await verifyAutonomousMaintenance({ actor, tick, evict, watch, workloadCondition: 62 });
 }
 
-async function main() {
+async function installFixtureSchema() {
   await pool.query(await readFile(new URL('./commission-hosted.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./annex-demand.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./annex-lifecycle.sql', import.meta.url), 'utf8'));
@@ -922,6 +928,10 @@ async function main() {
     CREATE TRIGGER fixture_commission_injected_failure BEFORE INSERT ON fixture_commission.commission_proof
       FOR EACH ROW EXECUTE FUNCTION fixture_commission.fail_after_writer();
   `);
+}
+
+async function main() {
+  if (!recoveryOnly) await installFixtureSchema();
   const source = await readFile(new URL('./annex-refined-ferrous-fixture.json', import.meta.url));
   assert.equal(createHash('sha256').update(source).digest('hex'), 'f5c86f905055dd9e42fe8cfd163da47ea7aecea605882c7a75ebc5629b5e4931');
   const retained = JSON.parse(source.toString('utf8'));
@@ -1031,6 +1041,24 @@ async function main() {
     + 'world_id,owner_actor_id,owner_controller_id,collaborator_actor_id,collaborator_controller_id)'
     + ' VALUES ($1,$2,$3,$4,$5)', [world, owner.player_id, owner.controller_id, visitor.player_id, visitor.controller_id]);
   await evict();
+  if (recoveryOnly) {
+    const { mintControllerToken } = await import(pathToFileURL(repairReplayBundle).href);
+    const alternate = await mintControllerToken({ NOEMA_ENV: 'local', TOKEN_SIGNING_SECRET: fixtureSigning }, {
+      handle: 'annex-visitor', controllerType: 'agent', playerId: visitor.player_id, controllerId: 'ctrl.agent.annex-alternate',
+    });
+    const inspect = async actor => {
+      const response = await runtime.dispatchFetch(new URL('/v1/fixture/annex-initiative', url), {
+        headers: { authorization: 'Bearer ' + actor.access_token, 'x-noema-seal': seal },
+      });
+      return { status: response.status, cache: response.headers.get('cache-control'), body: await response.json() };
+    };
+    await verifyCollaboratorRecovery({
+      world, genesis, projectId, annexId, outward, fundingLot, retained, unplanned, owner,
+      original: visitor, standby: beneficiary, alternate, pool, readHead, stageFixtureCheckpoint,
+      tick, command, evict, watch, counts, inspect, post,
+    });
+    return;
+  }
   const sighting = await command(owner, 'OBSERVE', 'survey-existing-site', { observation_schema: 'noema.hosted-observation/1' });
   assert.equal(sighting.observation.location.room_id, parentId);
   assert.equal((await watch()).rooms.some(room => room.room_id === annexId), false);
@@ -1917,4 +1945,11 @@ try {
   await runtime?.dispose();
   await Promise.all([pool?.end(), rpcPool?.end()]);
   await rm(tmp, { recursive: true, force: true });
+}
+if (!bundleOnly && !recoveryOnly) {
+  // Use the installed disposable schema with a fresh world and Workerd instance.
+  // Existing probes finish and dispose their runtime before the recovery run.
+  execFileSync(process.execPath, [fileURLToPath(import.meta.url), portText, database, '--collaborator-recovery'], {
+    stdio: 'inherit', timeout: 90_000,
+  });
 }
