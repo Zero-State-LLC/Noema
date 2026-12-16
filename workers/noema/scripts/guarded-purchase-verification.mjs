@@ -1,6 +1,6 @@
 // Disposable Workerd + PostgreSQL qualification. Invoked by the existing native CI pass.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { cp, mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -395,6 +395,29 @@ async function main() {
   await evictGuardedWorld();
   assert.equal((await queue(2, readyTwo)).settled, false);
   assert.equal((await slot(2, readyTwo)).status, 'unresolved');
+  const orinDb = join(tmp, 'orin-refused.sqlite');
+  const orinReceipt = operation => new Promise((resolve, reject) => {
+    // Keep the Node event loop serving the Writer adapter during Python HTTP.
+    const process = spawn('python3', [fileURLToPath(new URL('./orin-refusal/tempo-orin-refusal.py', import.meta.url)), operation],
+      { stdio: ['pipe', 'pipe', 'pipe'] });
+    const output = [];
+    process.stdout.on('data', part => output.push(part));
+    process.stderr.resume();
+    const timer = setTimeout(() => process.kill(), 12_000);
+    process.on('error', error => { clearTimeout(timer); reject(error); });
+    process.on('close', code => {
+      clearTimeout(timer);
+      if (code !== 0) return reject(new Error(`Python terminal receipt step ${operation} exited ${code}`));
+      try { resolve(JSON.parse(Buffer.concat(output).toString())); }
+      catch { reject(new Error('Python terminal receipt returned invalid JSON')); }
+    });
+    process.stdin.on('error', error => { clearTimeout(timer); reject(error); });
+    process.stdin.end(JSON.stringify({
+      db: orinDb, url: url.toString(), access_token: tokens[2], seal,
+      original: readyTwo, sequence: batchBefore.sequence,
+    }) + '\n');
+  });
+  assert.deepEqual(await orinReceipt('seed'), { state: 'unresolved', witness: null });
   const closed = await operator({ action: 'step' });
   assert.equal(closed.ok, true, JSON.stringify({ closed, phases }));
   const batchAfter = await head();
@@ -410,6 +433,12 @@ async function main() {
     status: 'refused', reason: 'NOT_FOUND', revision: batchAfter.revision, sequence: batchAfter.sequence,
   });
   assert.deepEqual(await slot(buyer, readyTwo), { status: 'unresolved' });
+  const terminal = { state: 'refused', reason: 'NOT_FOUND', revision: batchAfter.revision, sequence: batchAfter.sequence };
+  assert.deepEqual(await orinReceipt('recover'), terminal);
+  assert.deepEqual(await orinReceipt('cold'), { ...terminal, purchase_key: readyTwo.idempotency_key });
+  console.log('ORIN_HOSTED_TERMINAL_REFUSAL_OK', JSON.stringify({
+    revision: terminal.revision, sequence: terminal.sequence,
+  }));
   assert.equal((await pool.query(
     'SELECT 1 FROM public.noema_command_settlements WHERE world_id=$1 AND idempotency_key=$2', [world, 'tempo-refused'],
   )).rowCount, 0);
