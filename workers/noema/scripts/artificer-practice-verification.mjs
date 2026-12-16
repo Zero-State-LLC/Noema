@@ -36,6 +36,9 @@ export async function stageArtificerInputs({ library, head, writer, digest, worl
   } }));
   state.stalls ??= {};
   const stalls = patrons.map(({ actor, orgId, stallId }) => {
+    const player = state.players[actor.player_id];
+    assert.equal(player.room_id, anchor);
+    player.budgets.energy = 40;
     state.stalls[stallId] = { stall_id: stallId, room_id: anchor, resources: { energy: 0, compute: 0, influence: 0 },
       material_lots: [], item_ids: [], listings: [] };
     return { room: anchor, entity: { entity_id: stallId, label: 'Trial Patron Stall', entity_type: 'INFRASTRUCTURE',

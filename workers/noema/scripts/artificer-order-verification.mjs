@@ -128,6 +128,7 @@ export async function trainThroughArtificerOrders({
         location: { kind: 'CONTAINER', container_entity_id: actor.player_id } }, unset: [],
     });
     const beforeUse = (await head()).state_json.players[actor.player_id].budgets.energy;
+    assert.equal(beforeUse, 40, 'patron must have room for the full energy grant');
     const used = await settled(actor, 'USE_ITEM', 'discharge-power.' + index, { item_id: itemId });
     const spent = one(used, 'ENTITY_UPDATE').payload;
     assert.equal(spent.entity_id, itemId);
