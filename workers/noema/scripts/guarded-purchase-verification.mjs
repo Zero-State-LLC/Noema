@@ -131,7 +131,7 @@ async function route(request) {
 
 async function main() {
   await pool.query(await readFile(new URL('../../../supabase/tests/guarded_purchase/guarded_purchase.sql', import.meta.url), 'utf8'));
-  const overlay = ['world-do.ts', 'world-actions.ts', 'settle.ts'];
+  const overlay = ['world-do.ts', 'world-actions.ts', 'settle.ts', 'types.ts'];
   await mkdir(join(tmp, 'src'));
   await Promise.all(overlay.map(file => cp(join(root, 'src', file), join(tmp, 'src', file))));
   execFileSync('patch', ['-p1', '--batch', '--forward', '--fuzz=0', '-i', fileURLToPath(new URL('./guarded-purchase-overlay.patch', import.meta.url))],
@@ -140,8 +140,12 @@ async function main() {
     entryPoints: [join(root, 'src/index.ts')], outfile: bundle, format: 'esm', platform: 'node',
     target: 'es2022', bundle: true, external: ['cloudflare:*'],
     plugins: [{ name: 'isolated-guard-overlay', setup(context) {
-      context.onLoad({ filter: /(?:world-do|world-actions|settle|mini-chamber)\.ts$/ }, async ({ path }) => {
+      context.onResolve({ filter: /^\.\/fixture-purchase-quote$/ }, () => ({ path: join(tmp, 'src/fixture-purchase-quote.ts') }));
+      context.onLoad({ filter: /(?:world-do|world-actions|settle|types|fixture-purchase-quote|mini-chamber)\.ts$/ }, async ({ path }) => {
         const file = basename(path);
+        if (file === 'fixture-purchase-quote.ts') {
+          return { contents: await readFile(path, 'utf8'), loader: 'ts', resolveDir: join(root, 'src') };
+        }
         if (overlay.includes(file)) {
           return { contents: await readFile(join(tmp, 'src', file), 'utf8'), loader: 'ts', resolveDir: dirname(path) };
         }
@@ -159,6 +163,7 @@ async function main() {
     bindings: {
       DEFAULT_WORLD_ID: world, NOEMA_ENV: 'local', NOEMA_PROTOCOL_VERSION: '1',
       TOKEN_SIGNING_SECRET: randomBytes(32).toString('hex'), NOEMA_COMMAND_RECEIPTS: '1',
+      FIXTURE_PURCHASE_QUOTE_SECRET: randomBytes(32).toString('hex'),
       SUPABASE_URL: 'https://' + adapterTarget, SUPABASE_SERVICE_ROLE_KEY: 'local-adapter',
       NOEMA_ALLOW_PROD_BOOTSTRAP: '1',
     },
@@ -210,15 +215,21 @@ async function main() {
   const before = await head();
   assert.equal(before.genesis_id, genesis);
   assert.equal(observed.sequence, before.sequence);
-  const intent = {
-    phase: 'fulfill', listing_id: listing.listing_id,
-    fixture_purchase_guard: {
-      world_id: world, genesis_id: genesis, revision: before.revision, sequence: before.sequence,
-      room_id: observed.location.room_id, stall_id: stall, seller_id: sellerId, material: asset.material,
-      grade: asset.grade, quantity: asset.amount, price: 1, energy_floor: observed.budgets.energy - 1, compute_floor: 0,
-    },
+  const quote = async (purchaseKey) => {
+    const response = await accept(buyer, 'OBSERVE', 'quote-authenticated', {
+      observation_schema: 'noema.hosted-observation/1',
+      fixture_quote_request: {
+        listing_id: listing.listing_id, purchase_key: purchaseKey,
+        energy_floor: observed.budgets.energy - 1, compute_floor: 0,
+      },
+    });
+    assert.equal(response.observation.sequence, before.sequence);
+    assert.equal(typeof response.fixture_purchase_quote, 'string');
+    return { phase: 'fulfill', listing_id: listing.listing_id, fixture_purchase_guard: response.fixture_purchase_quote };
   };
-
+  const raceIntent = await quote('guarded-race');
+  const forged = await send(buyer, 'TRADE', 'different-key', raceIntent);
+  assert.equal(forged.error?.code, 'FIXTURE_PURCHASE_QUOTE_INVALID');
   const counts = async () => (await pool.query(
     'SELECT (SELECT count(*)::integer FROM public.noema_settled_events WHERE world_id=$1) AS events,'
     + ' (SELECT count(*)::integer FROM public.noema_command_settlements WHERE world_id=$1) AS receipts,'
@@ -226,7 +237,7 @@ async function main() {
     + ' (SELECT settlement_id FROM public.noema_command_settlements WHERE world_id=$1)) AS origins', [world],
   )).rows[0];
   const beforeRace = await counts();
-  const raced = await send(buyer, 'TRADE', 'guarded-race', intent);
+  const raced = await send(buyer, 'TRADE', 'guarded-race', raceIntent);
   assert.equal(raced.error?.code, 'STALE_GENESIS', JSON.stringify({ raced, phases }));
   assert.equal(actualBlock, true);
   assert.deepEqual(await head(), { ...before, genesis_id: alternate });
@@ -237,6 +248,7 @@ async function main() {
     [world, 'guarded-race'])).rowCount, 0);
   await pool.query('UPDATE public.noema_world_heads SET genesis_id=$2 WHERE world_id=$1', [world, genesis]);
 
+  const intent = await quote('guarded-buy');
   const first = await send(buyer, 'TRADE', 'guarded-buy', intent);
   assert.equal(first.error?.code, 'SETTLEMENT_UNCERTAIN', JSON.stringify({ first, phases }));
   assert.equal(lostReply, true);
@@ -258,7 +270,7 @@ async function main() {
   assert.deepEqual(await accept(buyer, 'TRADE', 'guarded-buy', intent), committed);
   assert.deepEqual(await head(), afterWithdrawal);
   assert.deepEqual(await counts(), countsAfterWithdrawal);
-  console.log('SIGNED_GUARDED_PURCHASE_POSTGRES_OK', JSON.stringify({
+  console.log('SIGNED_QUOTED_PURCHASE_POSTGRES_OK', JSON.stringify({
     beforeRevision: before.revision, afterWithdrawalRevision: afterWithdrawal.revision, afterRace, afterBuy, countsAfterWithdrawal,
   }));
 }

@@ -27,7 +27,10 @@
        p_status: input.status,
 --- a/src/world-do.ts
 +++ b/src/world-do.ts
-@@ -3,7 +3,7 @@
+@@ -1,9 +1,10 @@
++import { issueFixturePurchaseQuote, verifyFixturePurchaseQuote } from "./fixture-purchase-quote";
+ import { RESIDENT_IDS, isResidentAgent, isWatchResidentId, type WatchResidentBinding } from "./watch-resident";
+ import { publishObservationIdentity } from "./observation-identity";
  import { enrichEntity, normalizeStructuredCommand } from "./actions";
  import { isHiddenRoom } from "./construction";
  import { persistDeepTime } from "./deep-time";
@@ -36,7 +39,7 @@
  import {
    MAX_WATCH_HISTORY_LIMIT,
    buildWatchLive,
-@@ -101,7 +101,7 @@
+@@ -101,7 +102,7 @@
    worldAfterHeadRead,
    worldFromHead,
  } from "./settle";
@@ -45,7 +48,39 @@
  import {
    buildCompactionReceipt,
    COMPACTION_RECEIPTS_STORAGE_KEY,
-@@ -2420,7 +2420,12 @@
+@@ -967,7 +968,8 @@
+     } | null;
+     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+     const { principal, envelope: command, world_id, allow_bootstrap } = raw;
+-    if (!principal?.player_id || !command || command.command !== "OBSERVE" || allow_bootstrap === true) {
++    if (!principal?.player_id || !command || command.command !== "OBSERVE" || allow_bootstrap === true ||
++      command.arguments?.fixture_quote_request !== undefined) {
+       return null;
+     }
+     const headerWorld = url.searchParams.get("world_id") || request.headers.get("x-noema-world-id");
+@@ -2374,13 +2376,19 @@
+         }, { status: 403 });
+       }
+ 
+-      const applied = await this.applyCommand(agent, body.envelope);
++      const quoteRequested = command.arguments?.fixture_quote_request !== undefined;
++      const applied = quoteRequested
++        ? await this.observeFixturePurchaseQuote(agent, command)
++        : await this.applyCommand(agent, body.envelope);
+       // The closed legacy wire contract is unchanged unless the caller explicitly
+       // selects the proposed hosted schema for this read-only OBSERVE request.
+       const result = selectedObservation
+         ? publishObservationIdentity(applied, agent, this.world, this.meta)
+         : applied;
+-      return Response.json(result, { status: receiptMutation && result.error?.code === "PLAYER_UNAVAILABLE" ? 403 : commandResultHttpStatus(result) });
++      return Response.json(result, {
++        status: receiptMutation && result.error?.code === "PLAYER_UNAVAILABLE" ? 403 : commandResultHttpStatus(result),
++        ...(quoteRequested ? { headers: { "Cache-Control": "private, no-store" } } : {}),
++      });
+     } catch (e) {
+       if (e instanceof WorldHeadUnavailableError) {
+         return Response.json(settlementResyncResult(body.envelope?.request_id), { status: 200 });
+@@ -2420,7 +2428,12 @@
    private async loadMeta(): Promise<void> {
      if (this.meta) return;
      const stored = await this.state.storage.get<WorldMeta>("world_meta");
@@ -59,7 +94,7 @@
      if (this.meta.force_next_checkpoint === true) {
        this.forceNextCheckpoint = true;
      }
-@@ -2798,6 +2803,13 @@
+@@ -2798,6 +2811,13 @@
      principal: PlayerPrincipal, envelope: CommandEnvelope, receipt: CommandReceiptBinding,
      durable: { revision: number; outcome: CommandResult },
    ): Promise<CommandResult> {
@@ -73,7 +108,7 @@
      // The SQL receipt alone proves the outcome. While head reads are failing,
      // skip the full repair read and leave the projection for a later check.
      if (this.commandVerificationBackingOff()) {
-@@ -2854,6 +2866,9 @@
+@@ -2854,6 +2874,9 @@
      let nextStateDigest: string | null = this.localStateDigest;
      const beforeCycle = this.world?.cycle ?? world.cycle;
      const peerReceipts = await buildPeerCommandReceipts(world.world_id, receipt, resolvedTempoOutcomes);
@@ -83,7 +118,7 @@
      const committed = await commitCanonicalSettlement(this.env, {
        settlement_id: receipt.settlement_id,
        expected_revision: head?.revision ?? 0,
-@@ -2868,7 +2883,7 @@
+@@ -2868,7 +2891,7 @@
        events: bootstrap ? withIsolatedBootstrapEvent(ledgerEvents, world.world_id, meta.genesis_id) : ledgerEvents,
        previous_digest: head?.ledger_head_digest ?? null,
        allow_bootstrap: bootstrap,
@@ -92,7 +127,7 @@
        on_committed_head: ({ ledger_head_digest, state_digest }) => {
          nextLedgerDigest = ledger_head_digest;
          if (state_digest) nextStateDigest = state_digest;
-@@ -2876,6 +2891,7 @@
+@@ -2876,6 +2899,7 @@
      }, {
        binding: receipt,
        outcome: result,
@@ -100,7 +135,7 @@
        ...(peerReceipts.length ? { peer_receipts: peerReceipts } : {}),
      });
  
-@@ -2922,7 +2938,7 @@
+@@ -2922,7 +2946,7 @@
      await this.load();
      const replayKey = envl.idempotency_key || envl.request_id;
      const canonical = this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -109,26 +144,77 @@
        return this.applyCommandOnce(principal, envl);
      }
      const key = JSON.stringify([this.world!.world_id, this.meta!.genesis_id ?? null, principal.player_id, replayKey]);
-@@ -2958,6 +2974,18 @@
+@@ -2955,9 +2979,62 @@
+     }
+   }
+ 
++  private fixturePurchaseSecret(): string | undefined {
++    const secret = this.env.FIXTURE_PURCHASE_QUOTE_SECRET;
++    if (this.env.NOEMA_ENV === "local" && this.world?.world_id === this.env.DEFAULT_WORLD_ID &&
++      this.world?.world_id.startsWith("test.hosted-canonical.fixture-genesis-") && this.meta?.genesis_id === "fixture.genesis.a" && this.commandReceiptsEnabled() &&
++      secret && secret !== this.env.TOKEN_SIGNING_SECRET) return secret;
++    return undefined;
++  }
++
++  private fixturePurchaseHeadMatches(head: WorldHead | null): head is WorldHead & { revision: number } {
++    return Boolean(head?.state_json && typeof head.revision === "number" &&
++      head.world_id === this.world!.world_id && head.state_json.world_id === head.world_id &&
++      head.genesis_id === this.meta!.genesis_id && head.state_json.sequence === head.sequence &&
++      head.writer_generation === (this.meta!.writer_generation || "do.1") &&
++      !this.world!.player_tempo && !head.state_json.player_tempo &&
++      !this.forceNextCheckpoint && !this.meta!.force_next_checkpoint &&
++      (this.meta!.revision ?? 0) === head.revision &&
++      stableStringify(canonicalWorldView(this.world!)) === stableStringify(canonicalWorldView(head.state_json)));
++  }
++
++  private async observeFixturePurchaseQuote(principal: PlayerPrincipal, command: CommandEnvelope): Promise<CommandResult> {
++    const secret = this.fixturePurchaseSecret();
++    if (!secret || command.command !== "OBSERVE" || command.player_id && command.player_id !== principal.player_id ||
++        !principal.scopes.includes("noema.action.submit") || !this.world!.players[principal.player_id]?.entered) {
++      return this.receiptError(command, "INVALID_REQUEST");
++    }
++    const read = await readWorldHead(this.env, this.world!.world_id, { mode: "state", strict: true });
++    if (!read.ok || !this.fixturePurchaseHeadMatches(read.head)) {
++      return this.receiptError(command, "FIXTURE_PURCHASE_HEAD_REFUSED");
++    }
++    const view = cloneWorldForCandidate(this.world!);
++    const observed = await applyWorldCommand(view, principal, command, async () => true, {
++      holdTempoAdmission: true,
++      admission: "hosted",
++    });
++    if (!observed.ok || !observed.observation) return observed;
++    const token = await issueFixturePurchaseQuote(
++      secret, principal, read.head, observed.observation, command.arguments?.fixture_quote_request,
++    );
++    return token
++      ? { ...observed, fixture_purchase_quote: token }
++      : this.receiptError(command, "FIXTURE_PURCHASE_TERMS_REFUSED");
++  }
++
    private async applyCommandOnce(principal: PlayerPrincipal, envl: CommandEnvelope): Promise<CommandResult> {
      await this.load();
      const mutating = isMutatingCommand(commandForOps(envl.command, envl.arguments));
 +    // Isolated experiment only. The envelope argument is part of the receipt intent hash.
 +    const rawGuard = envl.arguments?.fixture_purchase_guard;
 +    const guarded = rawGuard !== undefined;
-+    const guard = rawGuard as Record<string, unknown> | null;
-+    if (guarded && (!guard || typeof guard !== "object" || Array.isArray(guard) ||
-+      this.env.NOEMA_ENV !== "local" || this.world!.world_id !== this.env.DEFAULT_WORLD_ID ||
-+      !this.world!.world_id.startsWith("test.hosted-canonical.fixture-genesis-") ||
-+      this.meta!.genesis_id !== "fixture.genesis.a" || !this.commandReceiptsEnabled() ||
-+      !mutating || envl.command !== "TRADE" || envl.arguments?.phase !== "fulfill" || envl.arguments?.swap_id ||
-+      envl.arguments?.line !== undefined)) {
-+      return this.receiptError(envl, "INVALID_REQUEST");
-+    }
++    const secret = guarded ? this.fixturePurchaseSecret() : undefined;
++    const guard = secret && mutating && envl.command === "TRADE" && envl.arguments?.phase === "fulfill" &&
++      !envl.arguments.swap_id && envl.arguments.line === undefined
++      ? await verifyFixturePurchaseQuote(rawGuard, secret, principal, this.world!.world_id,
++        this.meta!.genesis_id!, envl.arguments.listing_id, envl.request_id, envl.idempotency_key)
++      : null;
++    if (guarded && !guard) return this.receiptError(envl, "FIXTURE_PURCHASE_QUOTE_INVALID");
      let receipt: CommandReceiptBinding | undefined;
      let firstHead: WorldHead | null = null;
      let usedWarmHead = false;
-@@ -2978,7 +3006,7 @@
+@@ -2974,11 +3051,14 @@
+       const existing = await getCommandReceipt(this.env, worldId, receipt);
+       if (!existing.ok) return this.receiptError(envl, existing.code);
+       if ("outcome" in existing) return this.replayCommandReceipt(principal, envl, receipt, existing);
++      if (guard && guard.valid_before_ms <= Date.now()) {
++        return this.receiptError(envl, "FIXTURE_PURCHASE_QUOTE_EXPIRED");
++      }
+       const warmVerified =
          this.commandCacheVerified &&
          !this.commandCacheNeedsRepair &&
          this.localLedgerHeadDigest !== undefined;
@@ -137,18 +223,12 @@
          const headRead = await getCommandHead(this.env, worldId);
          if (!headRead.ok) return this.receiptError(envl, headRead.code);
          const h = headRead.head;
-@@ -3019,6 +3047,19 @@
+@@ -3019,6 +3099,13 @@
          const read = await readWorldHead(this.env, worldId, { mode: "state", strict: true });
          if (!read.ok) return this.receiptError(envl, read.code);
          firstHead = read.head;
-+        if (guarded && (!firstHead?.state_json || typeof firstHead.revision !== "number" ||
-+          firstHead.world_id !== guard!.world_id || firstHead.state_json.world_id !== firstHead.world_id ||
-+          firstHead.genesis_id !== guard!.genesis_id || firstHead.genesis_id !== this.meta!.genesis_id ||
-+          firstHead.revision !== guard!.revision || firstHead.sequence !== guard!.sequence ||
-+          firstHead.state_json.sequence !== firstHead.sequence || this.world!.player_tempo ||
-+          firstHead.state_json.player_tempo || this.forceNextCheckpoint || this.meta!.force_next_checkpoint ||
-+          (this.meta!.revision ?? 0) !== firstHead.revision ||
-+          stableStringify(canonicalWorldView(this.world!)) !== stableStringify(canonicalWorldView(firstHead.state_json)))) {
++        if (guard && (!this.fixturePurchaseHeadMatches(firstHead) ||
++          firstHead.revision !== guard.revision || firstHead.sequence !== guard.sequence)) {
 +          return {
 +            ok: false, request_id: envl.request_id,
 +            error: { code: "FIXTURE_PURCHASE_HEAD_REFUSED", message: "The quoted canonical purchase head is unavailable." },
@@ -157,7 +237,7 @@
          if (!firstHead && (!this.allowCanonicalBootstrap && this.env.NOEMA_ALLOW_PROD_BOOTSTRAP !== "1")) {
            return this.receiptError(envl, "MISSING_HEAD");
          }
-@@ -3197,6 +3238,7 @@
+@@ -3197,6 +3284,7 @@
          holdTempoAdmission: !mutating && this.meta!.status === "INCIDENT",
          admission: "hosted",
          receiptIntentDigest: receipt?.intent_digest,
@@ -165,7 +245,7 @@
          onTempoResolved: (outcomes) => resolvedTempoOutcomes.push(...outcomes),
        });
      } catch (e) {
-@@ -3232,6 +3274,9 @@
+@@ -3232,6 +3320,9 @@
          principal, envl, w, result, receipt, firstHead, ledgerEvents, resolvedTempoOutcomes, usedWarmHead,
        );
      }
@@ -206,3 +286,94 @@
  
        const storageCap = effectiveStorageCapacity(w.items, principal.player_id);
        const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
+--- a/src/types.ts
++++ b/src/types.ts
+@@ -16,6 +16,7 @@
+   ASSETS: Fetcher;
+   /** Shared with Python IdentityService for controller access tokens. */
+   TOKEN_SIGNING_SECRET?: string;
++  FIXTURE_PURCHASE_QUOTE_SECRET?: string;
+   /** Legacy Supabase JWT secret (HS256). Optional when the project signs with ES256 JWKS. */
+   SUPABASE_JWT_SECRET?: string;
+   /** Project URL — used for ES256 JWKS at /auth/v1/.well-known/jwks.json */
+@@ -237,6 +238,7 @@
+   rule_id?: string;
+   /** RFC-0139: portable items, crafting, refining, equipment. */
+   recipe_id?: string;
++  material_deficits?: import("./actions").Affordance["material_deficits"];
+   item_id?: string;
+   slot?: string;
+   material?: string;
+@@ -515,6 +517,7 @@
+ 
+ export interface CommandResult {
+   ok: boolean;
++  fixture_purchase_quote?: string;
+   request_id: string;
+   observation?: Observation;
+   events?: Array<{ event_id: string; event_type: string; sequence: number; payload?: Record<string, unknown> }>;
+--- /dev/null
++++ b/src/fixture-purchase-quote.ts
+@@ -0,0 +1,62 @@
++// Fixture-only signing. This key is independent of Controller JWT signing.
++import { mintHs256, verifyHs256 } from "./jwt";
++import type { CommandResult, PlayerPrincipal } from "./types";
++import type { WorldHead } from "./settle";
++
++const scope = {
++  audience: "noema.fixture.purchase-quote/1",
++  issuer: "noema.fixture.purchase-quote",
++};
++const quoteLifetimeMs = 15_000;
++
++function nonnegativeInteger(value: unknown): value is number {
++  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
++}
++
++export async function issueFixturePurchaseQuote(
++  secret: string, principal: PlayerPrincipal, authority: WorldHead,
++  observed: NonNullable<CommandResult["observation"]>, request: unknown,
++): Promise<string | null> {
++  if (!request || typeof request !== "object" || Array.isArray(request)) return null;
++  const wanted = request as Record<string, unknown>;
++  const listing = observed.shop_listings?.find(candidate => candidate.listing_id === wanted.listing_id);
++  if (typeof wanted.purchase_key !== "string" || !/^[A-Za-z0-9_.-]{1,128}$/.test(wanted.purchase_key) ||
++    !listing || !observed.location?.room_id || listing.owner_id === principal.player_id || observed.sequence !== authority.sequence ||
++    !nonnegativeInteger(wanted.energy_floor) || !nonnegativeInteger(wanted.compute_floor)) return null;
++  const offer = listing.offer_asset as Record<string, unknown> | null;
++  const ask = listing.ask_asset as Record<string, unknown> | null;
++  if (offer?.kind !== "LOT" || typeof offer.material !== "string" || typeof offer.grade !== "string" ||
++    !nonnegativeInteger(offer.amount) || offer.amount === 0 || ask?.kind !== "RESOURCE" ||
++    ask.resource !== "energy" || !nonnegativeInteger(ask.amount) || ask.amount === 0) return null;
++  if ((observed.budgets?.energy ?? 0) - ask.amount < wanted.energy_floor ||
++    (observed.budgets?.compute ?? 0) < wanted.compute_floor) return null;
++  return mintHs256({
++    aud: scope.audience, iss: scope.issuer,
++    player_id: principal.player_id, controller_id: principal.controller_id,
++    world_id: authority.world_id, genesis_id: authority.genesis_id,
++    revision: authority.revision, sequence: authority.sequence,
++    room_id: observed.location.room_id, stall_id: listing.stall_id,
++    listing_id: listing.listing_id, seller_id: listing.owner_id, purchase_key: wanted.purchase_key,
++    material: offer.material, grade: offer.grade, quantity: offer.amount, price: ask.amount,
++    energy_floor: wanted.energy_floor, compute_floor: wanted.compute_floor,
++    // Expiry applies on first admission only, after the durable exact receipt probe.
++    valid_before_ms: Date.now() + quoteLifetimeMs,
++  }, secret);
++}
++
++export async function verifyFixturePurchaseQuote(
++  token: unknown, secret: string, principal: PlayerPrincipal, worldId: string, genesisId: string,
++  listingId: unknown, requestId: string, purchaseKey: string | undefined,
++): Promise<(Record<string, unknown> & { valid_before_ms: number }) | null> {
++  if (typeof token !== "string" || token.length > 2048) return null;
++  try {
++    const quote = await verifyHs256(token, secret, scope);
++    if (quote.player_id !== principal.player_id || quote.controller_id !== principal.controller_id ||
++        quote.world_id !== worldId || quote.genesis_id !== genesisId || quote.listing_id !== listingId ||
++        quote.purchase_key !== requestId || quote.purchase_key !== purchaseKey ||
++        !nonnegativeInteger(quote.valid_before_ms)) return null;
++    return { ...quote, valid_before_ms: quote.valid_before_ms };
++  } catch {
++    return null;
++  }
++}
