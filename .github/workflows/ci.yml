@@ -229,6 +229,7 @@ jobs:
         createdb --template=noema_receipt_test noema_receipt_test_orinrecharge
         createdb --template=noema_receipt_test noema_receipt_test_orinsupply
         createdb --template=noema_receipt_test noema_receipt_test_orinstaff
+        createdb --template=noema_receipt_test noema_receipt_test_orinapplication
         NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
           node scripts/command-receipt-verification.mjs 5432 noema_receipt_test
         # Production flag combination: receipts on, bounded replay storage unset.
@@ -325,3 +326,16 @@ jobs:
           node scripts/institution-service-verification.mjs 5432 noema_receipt_test_orinstaff --orin-staffing \
           | tee "$RUNNER_TEMP/noema-orin-staffing.log"
         grep -F 'ORIN_INSTITUTION_STAFFING_HOSTED_OK ' "$RUNNER_TEMP/noema-orin-staffing.log"
+    - name: Apply for the vacant resource office through a signed resident choice
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        orin_pin=c7b143139f2b8b7f6d4a0280ff8311b2bba52c88
+        git -C "$RUNNER_TEMP/noema-institution-orin" fetch --quiet --depth=1 https://github.com/Zero-State-LLC/Noema-Orin.git "$orin_pin"
+        git -C "$RUNNER_TEMP/noema-institution-orin" checkout --quiet FETCH_HEAD
+        test "$(git -C "$RUNNER_TEMP/noema-institution-orin" rev-parse HEAD)" = "$orin_pin"
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          PYTHONPATH="$RUNNER_TEMP/noema-client/src:$RUNNER_TEMP/noema-institution-orin/src" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_orinapplication --orin-application \
+          | tee "$RUNNER_TEMP/noema-orin-application.log"
+        grep -F 'ORIN_INSTITUTION_APPLICATION_HOSTED_OK ' "$RUNNER_TEMP/noema-orin-application.log"

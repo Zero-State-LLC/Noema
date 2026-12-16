@@ -16,6 +16,7 @@ from noema_orin.scope import PersistenceScope
 ISOLATED_PATH = "/v1/operator/test-world/command"
 DISCOVERY_PATH = "/.well-known/noema-agent.json"
 QUARRY = "entity.acceptance-source"
+WILLINGNESS = "I can serve as Quartermaster."
 ACTION_KEYS = {
     ("COMMIT", "ORG_CREATE"): "form",
     ("COMMIT", "HARVEST"): "fund",
@@ -34,15 +35,20 @@ def read_packet():
         raise ValueError("fixture packet exceeds byte limit")
     packet = json.loads(raw)
     required = {"url", "scope", "token", "seal", "public_frame", "execute"}
-    if not isinstance(packet, dict) or not required <= set(packet) <= required | {"service", "beneficiary", "staffing"}:
+    if not isinstance(packet, dict) or not required <= set(packet) <= required | {"service", "beneficiary", "staffing", "application"}:
         raise ValueError("unexpected fixture packet fields")
     return packet
 
 
-def fixture_action_key(verb, args, service, beneficiary=None, staffing=None):
+def fixture_action_key(verb, args, service, beneficiary=None, staffing=None, application=None):
     if not isinstance(args, dict):
         raise ValueError("fixture command arguments must be an object")
     operation = args.get("operation")
+    if application is not None:
+        recipient = application["membership_event"]["payload"]["authorized_by"]
+        if verb == "MESSAGE" and args == {"recipient_id": recipient, "text": WILLINGNESS}:
+            return "offer-willingness"
+        raise ValueError("fixture application requires the scoped founder recipient")
     if staffing is not None:
         if verb == "COMMIT" and args == staffing["arguments"]:
             return "voluntary-join" if operation == "ORG_JOIN" else "grant"
@@ -80,7 +86,7 @@ def fixture_action_key(verb, args, service, beneficiary=None, staffing=None):
     raise ValueError("fixture cannot dispatch this service action")
 
 
-def fixture_transport(origin, scope, signed_token, seal, execute, transcript, service=None, replay_wire=None, beneficiary=None, staffing=None):
+def fixture_transport(origin, scope, signed_token, seal, execute, transcript, service=None, replay_wire=None, beneficiary=None, staffing=None, application=None):
     def request(method, url, body=None, token=None, headers=None):
         target = urlsplit(url)
         if (target.scheme != "http" or target.netloc != origin.netloc
@@ -104,11 +110,14 @@ def fixture_transport(origin, scope, signed_token, seal, execute, transcript, se
                     raise ValueError("fixture requires one negotiated observation")
                 transcript.append(verb)
             elif execute and transcript[-1:] == ["OBSERVE"]:
-                key = fixture_action_key(verb, args, service, beneficiary, staffing)
+                key = fixture_action_key(verb, args, service, beneficiary, staffing, application)
                 if body.get("idempotency_key") != key or body.get("request_id") != key:
                     raise ValueError("fixture request identity does not match")
-                operation = "RECHARGE" if beneficiary is not None else args["operation"]
-                if (operation in {"BUILD_CONTRIBUTE", "RECHARGE", "ORG_JOIN", "ORG_OFFICE_ASSIGN"}
+                if application is not None:
+                    operation = "MESSAGE"
+                else:
+                    operation = "RECHARGE" if beneficiary is not None else args["operation"]
+                if (operation in {"BUILD_CONTRIBUTE", "RECHARGE", "ORG_JOIN", "ORG_OFFICE_ASSIGN", "MESSAGE"}
                         or (operation == "HARVEST" and service and service.get("contribution_supply") is True)):
                     sequence = body.get("client_action_sequence")
                     if replay_wire is None or type(sequence) is not int or sequence < 1:
@@ -195,6 +204,16 @@ def run(packet):
                 or any(not isinstance(args[key], str) or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", args[key])
                        for key in allowed_keys)):
             raise ValueError("invalid staffing fixture operation")
+    application = packet.get("application")
+    if application is not None:
+        event = application.get("membership_event") if isinstance(application, dict) else None
+        payload = event.get("payload") if isinstance(event, dict) else None
+        if (any(value is not None for value in (service, beneficiary, staffing))
+                or not isinstance(payload, dict) or set(application) != {"membership_event"}
+                or event.get("event_type") != "ORG_MEMBER_ADD" or payload.get("agent_id") != scope.player_id
+                or not isinstance(payload.get("authorized_by"), str)
+                or not re.fullmatch(r"player\.[a-zA-Z0-9_.:-]{1,120}", payload["authorized_by"])):
+            raise ValueError("invalid membership witness for fixture application")
     construction = service.get("construction_event") if service else None
     if construction is not None:
         payload = construction.get("payload") if isinstance(construction, dict) else None
@@ -203,7 +222,12 @@ def run(packet):
                 or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", payload["entity_id"])):
             raise ValueError("invalid construction fixture receipt")
     witness_args = {}
-    if staffing is not None:
+    if application is not None:
+        from noema_orin.institution_demand import VerifiedMembershipWitness, propose_chargeworks_application
+        propose = propose_chargeworks_application
+        actions = ["MESSAGE"]
+        witness_args["witness"] = VerifiedMembershipWitness(scope, application["membership_event"])
+    elif staffing is not None:
         from noema_orin.institution_demand import propose_chargeworks_staffing
         propose = propose_chargeworks_staffing
         actions = [staffing["arguments"]["operation"]]
@@ -240,7 +264,7 @@ def run(packet):
         client = NoemaClient(
             server=packet["url"], config_home=config, transport="http", world_id=scope.world_id,
             admin_token=FIXTURE_ADMIN, policy=ClientPolicy(allowed_actions=actions),
-            http=fixture_transport(origin, scope, token, seal, execute, transcript, service, replay_wire, beneficiary, staffing),
+            http=fixture_transport(origin, scope, token, seal, execute, transcript, service, replay_wire, beneficiary, staffing, application),
         )
         proposal = propose(client, scope, packet["public_frame"], fixture_opt_in=True, **witness_args)
         if proposal is None:
@@ -249,7 +273,9 @@ def run(packet):
             return {"decision": "abstain", "wire": transcript}
         if proposal.action not in actions or not execute:
             raise ValueError("unexpected proposed action or phase")
-        if staffing is not None:
+        if application is not None:
+            key = fixture_action_key("MESSAGE", proposal.arguments, None, application=application)
+        elif staffing is not None:
             args = {**(proposal.arguments or {}), "operation": proposal.action}
             key = fixture_action_key("COMMIT", args, None, staffing=staffing)
         elif beneficiary is not None:
@@ -267,12 +293,14 @@ def run(packet):
             raw_code = (outcome.error or {}).get("code", "UNSETTLED")
             code = raw_code if isinstance(raw_code, str) and re.fullmatch(r"[A-Z_]{1,50}", raw_code) else "UNSETTLED"
             return {"decision": "refused", "code": code, "wire": transcript}
-        if service is None and beneficiary is None and staffing is None:
+        if all(value is None for value in (service, beneficiary, staffing, application)):
             return {"decision": "formed", "request_id": key, "wire": transcript}
         decision = "acknowledged" if acknowledged_assignment else "executed"
         result = {"decision": decision, "action": proposal.action, "request_id": key, "wire": transcript}
         if replay_wire:
-            if staffing is not None:
+            if application is not None:
+                name = "application_envelope"
+            elif staffing is not None:
                 name = "staffing_envelope"
             elif beneficiary is not None:
                 name = "recharge_envelope"

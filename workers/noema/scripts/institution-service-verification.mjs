@@ -11,7 +11,8 @@ import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } fro
 
 const [portText, database, mode] = process.argv.slice(2);
 const successionEnabled = mode === '--succession';
-const orinStaffingEnabled = mode === '--orin-staffing';
+const orinApplicationEnabled = mode === '--orin-application';
+const orinStaffingEnabled = mode === '--orin-staffing' || orinApplicationEnabled;
 const orinSupplyEnabled = mode === '--orin-contribution-supply' || orinStaffingEnabled;
 const orinRechargeEnabled = mode === '--orin-recharge' || orinSupplyEnabled;
 const orinCompletionEnabled = mode === '--orin-completion' || orinRechargeEnabled;
@@ -600,12 +601,55 @@ async function main() {
   assert.equal(joining.payload.authorized_by, founder.player_id);
   const assigned = { org_id: org, ...assignArgs };
   let grant;
+  let applicationEnvelope;
+  let applicationReceipt;
+  async function plannedApplication(witness, execute) {
+    const publicFrame = await captureWatch(null);
+    const before = await head();
+    const beforeCounts = await counts();
+    const choice = await runOrinChoice({
+      url: url.origin, token: operator.access_token, seal, public_frame: publicFrame, execute,
+      scope: { world_id: world, genesis_id: genesis, profile: 'hosted', protocol: 'agent-protocol/v1',
+        controller_id: operator.controller_id, player_id: operator.player_id },
+      application: { membership_event: witness },
+    });
+    if (!execute) {
+      assert.deepEqual(choice, { decision: 'abstain', wire: ['DISCOVERY', 'OBSERVE'] });
+      assert.deepEqual(await head(), before);
+      assert.deepEqual(await counts(), beforeCounts);
+      return;
+    }
+    const { application_envelope: envelope, ...decision } = choice;
+    assert.deepEqual(decision, {
+      decision: 'executed', action: 'MESSAGE', request_id: 'offer-willingness', wire: ['DISCOVERY', 'OBSERVE', 'MESSAGE'],
+    });
+    assert.equal(envelope.command, 'MESSAGE');
+    assert.equal(envelope.request_id, 'offer-willingness');
+    assert.equal(envelope.idempotency_key, 'offer-willingness');
+    assert.equal(envelope.world_id, world);
+    assert.deepEqual(envelope.arguments, { recipient_id: founder.player_id, text: willingnessText });
+    assert.ok(Number.isSafeInteger(envelope.client_action_sequence) && envelope.client_action_sequence > 0);
+    applicationReceipt = await verifySettlement(operator, 'offer-willingness');
+    applicationEnvelope = envelope;
+    return applicationReceipt;
+  }
   if (orinStaffingEnabled) {
     await plannedStaffing(operator, 'ORG_JOIN', joinArgs, false);
     await plannedStaffing(founder, 'ORG_OFFICE_ASSIGN', assignArgs, false);
-    const volunteered = await settled(operator, 'MESSAGE', 'offer-willingness', {
-      recipient_id: founder.player_id, text: willingnessText,
-    });
+    let volunteered;
+    if (orinApplicationEnabled) {
+      assert.equal(joining.sequence, (await head()).sequence);
+      const readsBefore = stateReads;
+      await direct(cacheProbe);
+      await evict();
+      volunteered = await plannedApplication(joining, true);
+      assert.ok(stateReads > readsBefore, 'application must follow cold Writer recovery of the joined world');
+      await plannedApplication(joining, false);
+    } else {
+      volunteered = await settled(operator, 'MESSAGE', 'offer-willingness', {
+        recipient_id: founder.player_id, text: willingnessText,
+      });
+    }
     const message = volunteered.events.find(event => event.event_type === 'MESSAGE');
     const delivered = volunteered.events.find(event => event.event_type === 'MESSAGE_DELIVERED');
     assert.equal(message.payload.sender_id, operator.player_id);
@@ -861,6 +905,9 @@ async function main() {
     assert.deepEqual(await commit(founder, 'ORG_OFFICE_ASSIGN', 'grant', assigned), grant);
     assert.deepEqual(await commit(operator, 'ORG_JOIN', 'voluntary-join', joinArgs), joined);
   }
+  if (orinApplicationEnabled) {
+    assert.deepEqual(await post('/v1/command', applicationEnvelope, operator.access_token), applicationReceipt);
+  }
   assert.deepEqual(await commit(founder, 'ORG_OFFICE_ACT', 'publish-charter', publication), charter);
   if (succession) {
     const replay = await commit(operator, 'ORG_OFFICE_VACATE', 'vacate-quartermaster', succession.vacancy);
@@ -941,6 +988,13 @@ async function main() {
       noOfferAbstained: true, exactVoluntaryMembership: true, missingWillingnessAbstained: true,
       exactWillingMemberAssigned: true, occupiedOfficeAbstained: true,
       exactReplayLeftHeadUnchanged: true, scriptedOfficeAndCharter: true,
+    }));
+  }
+  if (orinApplicationEnabled) {
+    console.log('ORIN_INSTITUTION_APPLICATION_HOSTED_OK', JSON.stringify({
+      applicationSelectedAfterVerifiedJoin: true, coldWriterRecovery: true,
+      directedPrivateMessageWriterVerified: true, advancedHeadAbstained: true,
+      exactApplicationReplayLeftHeadUnchanged: true, retainedApplicantAssignment: true,
     }));
   }
   if (succession) {
