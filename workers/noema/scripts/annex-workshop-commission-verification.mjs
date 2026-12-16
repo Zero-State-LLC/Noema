@@ -52,6 +52,10 @@ export async function verifyWorkshopCommission({
       + ' VALUES ($1,$2,$3,$4,$5)',
     [world, owner.player_id, owner.controller_id, helper.player_id, helper.controller_id]);
   await dropLocalWorld();
+  const beforeCommission = await watch('before-commission');
+  assert.equal(beforeCommission.sequence, setup.sequence);
+  assert.ok(!beforeCommission.rooms.some(row => row.room_id === annex));
+  assert.deepEqual(await readHead(), setup);
 
   const makePacket = (head, key, operation) => ({
     world_id: world, genesis_id: genesis, project_id: projectId, expected_revision: head.revision,
@@ -144,6 +148,16 @@ export async function verifyWorkshopCommission({
   const selected = observation.observation.location.exits.find(exit => exit.to_room_id === annex);
   assert.equal(selected?.exit_id, exitId);
   assert.deepEqual(await readHead(), commissioned);
+  const visibleWorkshop = frame => frame.rooms.find(row => row.room_id === annex)
+    ?.entities.find(entity => entity.entity_type === 'INFRASTRUCTURE' && entity.label === 'Commissioned Workshop');
+  const commissionedFrame = await watch('workshop-commissioned');
+  assert.equal(commissionedFrame.projection, 'public');
+  assert.equal(commissionedFrame.sequence, commissioned.sequence);
+  assert.ok(commissionedFrame.rooms.find(row => row.room_id === room)
+    ?.exits.some(row => row.to_room_id === annex));
+  assert.equal(visibleWorkshop(commissionedFrame)?.condition_band, 'ok');
+  assert.ok(!visibleWorkshop(commissionedFrame)?.in_progress);
+  assert.deepEqual(await readHead(), commissioned);
   const wrongSite = await command(beneficiary, 'COMMIT', 'workshop-repair-wrong-site', repairArgs);
   assert.equal(wrongSite.ok, false);
   assert.ok(['FIXTURE_REPAIR_NOT_AVAILABLE', 'SETTLEMENT_UNCERTAIN'].includes(wrongSite.error?.code));
@@ -158,6 +172,11 @@ export async function verifyWorkshopCommission({
   const entered = await readHead();
   assert.equal(entered.revision, commissioned.revision + 1);
   assert.ok(stateReads() > firstCold);
+  const enteredFrame = await watch('visitor-entered');
+  assert.equal(enteredFrame.sequence, entered.sequence);
+  assert.deepEqual(visibleWorkshop(enteredFrame), visibleWorkshop(commissionedFrame));
+  assert.ok(enteredFrame.rooms.find(row => row.room_id === annex)?.players_present > 0);
+  assert.deepEqual(await readHead(), entered);
 
   const ledger = async (from, to) => (await pool.query(
     'SELECT event_type,player_id,controller_id,payload,sequence::integer FROM public.noema_settled_events'
@@ -200,9 +219,12 @@ export async function verifyWorkshopCommission({
   assert.deepEqual(await command(beneficiary, 'COMMIT', 'workshop-service-paid', repairArgs), paid);
   assert.deepEqual(await counts(), totals);
   assert.deepEqual(await readHead(), restored);
-  const observed = await watch();
+  const observed = await watch('repair-settled');
   assert.equal(observed.sequence, restored.sequence);
   assert.ok(!JSON.stringify(observed).includes('FIXTURE_REPAIR_MATERIAL_CONSUMED'));
+  assert.deepEqual(visibleWorkshop(observed), visibleWorkshop(commissionedFrame));
+  assert.deepEqual(await counts(), totals);
+  assert.deepEqual(await readHead(), restored);
   console.log('SIGNED_ANNEX_FUNCTIONAL_WORKSHOP_COLD_REPAIR_OK', JSON.stringify({
     evidencePlatform, pins, commissionRevision: commissioned.revision, commissionSequence: commissioned.sequence,
     repairRevision: restored.revision, repairSequence: restored.sequence, conditionBefore: 60, conditionAfter: 95,

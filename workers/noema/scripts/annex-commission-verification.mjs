@@ -1109,6 +1109,9 @@ async function main() {
       post, command, evict, dropLocalWorld, readHead, checkpointPreHead, stageFixtureCheckpoint, counts, pool, watch,
       stateReads: () => workshopStateReads, writerDiagnostic: () => commissionTrace.at(-1),
     });
+    for (const frame of watchFrames.values()) {
+      console.log('NOEMA_WORKSHOP_WATCH_FRAME', JSON.stringify(frame));
+    }
     return;
   }
   const unplanned = await checkpointPreHead(owner.player_id, beneficiary.player_id);
