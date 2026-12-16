@@ -2,12 +2,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { enrichEntity } from "../src/actions";
 import { mintControllerToken } from "../src/auth";
 import type { CommandResult } from "../src/types";
+import type { WatchEvent } from "../src/watch-live";
 import { fixtureWorld, harness, WORLD } from "./agent-http-do-fixture";
 
 const sellerId = "player.boundary";
 const buyerId = "player.partner";
 const stallId = "entity.supply-stall";
 const cacheId = "entity.salvage-cache";
+const otherCacheId = "entity.production-node-ewm";
+const workshopId = "entity.background-workshop";
 const lot = { kind: "LOT", material: "SALVAGE_COMPOSITE", grade: "SOUND", amount: 4 };
 const payment = { kind: "RESOURCE", resource: "energy", amount: 1 };
 
@@ -26,18 +29,29 @@ async function campaign(buildFacility: boolean) {
   world.rooms["room.a"].entities = [enrichEntity({
     entity_id: stallId, entity_type: "INFRASTRUCTURE", label: "Supply stall", owner_id: sellerId,
     infra_type: "barter_stall", condition: 100,
+  }), enrichEntity({
+    entity_id: otherCacheId, entity_type: "RESOURCE", label: "Arrival cache", condition: 100,
+    stock_resource: "materials", stock_amount: 0, max_stock: 16, regen_rate: 1,
+  }), enrichEntity({
+    entity_id: workshopId, entity_type: "INFRASTRUCTURE", label: "Arrival workshop", owner_id: sellerId,
+    infra_type: "workshop", condition: 100, in_progress: true,
   })];
   world.rooms["room.b"].entities = [enrichEntity({
     entity_id: cacheId, entity_type: "RESOURCE", label: "Salvage cache", condition: 100,
     stock_resource: "materials", stock_amount: 4, max_stock: 16, regen_rate: 2,
   })];
+  world.pending_messages = [{
+    message_id: "message.fixture.timed",
+    sender_id: buyerId, recipient_id: sellerId, text: "PRIVATE_MESSAGE_SENTINEL",
+    sent_cycle: 0, deliver_at_cycle: 1,
+  }];
   const h = harness(world);
   const seller = await h.agent();
   const buyer = await mintControllerToken(h.env, { handle: "Partner", controllerType: "agent", playerId: buyerId });
   const send = async (actor: typeof seller, command: string, args: Record<string, unknown> = {},
     extra: Record<string, unknown> = {}) => {
     const response = await h.command(actor.access_token, command, args, extra);
-    expect(response.status).toBe(200);
+    expect(response.status, await response.clone().text()).toBe(200);
     return await response.json() as CommandResult;
   };
   const ok = async (...args: Parameters<typeof send>) => {
@@ -46,6 +60,15 @@ async function campaign(buildFacility: boolean) {
     return result;
   };
   const state = async () => (await h.persistedWorld())!;
+  const watch = async (query = "") => {
+    const response = await h.hit(`/v1/watch/live${query}`);
+    expect(response.status, await response.clone().text()).toBe(200);
+    return await response.json() as {
+      projection: string;
+      sequence: number;
+      recent_events: WatchEvent[];
+    };
+  };
   const stock = async () => {
     const amount = (await state()).rooms["room.b"].entities.find(e => e.entity_id === cacheId)?.stock_amount;
     if (typeof amount !== "number") throw new Error("Missing authoritative cache stock");
@@ -134,11 +157,55 @@ async function campaign(buildFacility: boolean) {
   await ok(seller, "MOVE", { direction: "east" });
   expect(await stock()).toBe(0);
   const beforeWait = await state();
+  const beforeProjection = await watch();
   await ok(buyer, "WAIT");
   expect((await state()).cycle).toBe(beforeWait.cycle);
   const tick = await ok(seller, "WAIT");
   const commissioned = await state();
   expect(commissioned.cycle).toBe(beforeWait.cycle + 1);
+  const cooccurring = tick.events?.filter(event =>
+    (event.payload?.operation === "PRODUCTION" && [cacheId, otherCacheId].includes(String(event.payload?.entity_id))) ||
+    (event.payload?.operation === "PROMOTE" && [facilityId, workshopId].includes(String(event.payload?.entity_id))),
+  ) ?? [];
+  expect(cooccurring).toHaveLength(buildFacility ? 4 : 3);
+  const neutralStock = cooccurring.find(event => event.payload?.entity_id === otherCacheId);
+  const workshopPromotion = cooccurring.find(event => event.payload?.entity_id === workshopId);
+  const delivered = tick.events?.find(event => event.event_type === "MESSAGE_DELIVERED");
+  expect(neutralStock?.payload).toMatchObject({ from: 0, to: 1 });
+  if (!neutralStock || !workshopPromotion || !delivered) throw new Error("Missing co-occurring cycle events");
+  expect(neutralStock.sequence).toBeLessThan(delivered.sequence);
+  expect(delivered.sequence).toBeLessThan(workshopPromotion.sequence);
+  expect(beforeProjection.sequence).toBe(beforeWait.sequence);
+  expect(beforeProjection.recent_events.some(event => event.verb === "promote")).toBe(false);
+  const commissionedProjection = await watch();
+  expect(commissionedProjection.projection).toBe("public");
+  expect(commissionedProjection.sequence).toBe(commissioned.sequence);
+  const historyQuery = `?before_sequence=${commissioned.sequence + 1}&limit=20`;
+  const commissionedHistory = await watch(historyQuery);
+  const cooccurringSeqs = cooccurring.map(event => event.sequence).sort((a, b) => b - a);
+  const matchingHistory = commissionedHistory.recent_events.filter(event => cooccurringSeqs.includes(event.sequence));
+  expect(matchingHistory.map(event => event.sequence)).toEqual(cooccurringSeqs);
+  for (const event of cooccurring) {
+    const projected = matchingHistory.find(entry => entry.sequence === event.sequence);
+    const room = event.payload?.entity_id === workshopId || event.payload?.entity_id === otherCacheId
+      ? "room.a" : "room.b";
+    const promote = event.payload?.operation === "PROMOTE";
+    expect(projected).toMatchObject({
+      room_id: room,
+      verb: promote ? "promote" : "production",
+      line: `${promote ? "Construction finished" : "Stocks recovered"} at ${room === "room.a" ? "Arrival" : "East"}`,
+    });
+    expect(projected).not.toHaveProperty("caused_by");
+    expect(projected).not.toHaveProperty("payload");
+    expect(projected).not.toHaveProperty("actor_label");
+    expect(projected).not.toHaveProperty("resident_id");
+  }
+  expect(JSON.stringify(commissionedHistory)).not.toContain("PRIVATE_MESSAGE_SENTINEL");
+  const paged = await watch(`?before_sequence=${cooccurringSeqs[0]}&limit=1`);
+  expect(paged.recent_events).toEqual(
+    commissionedHistory.recent_events.filter(event => event.sequence < cooccurringSeqs[0]).slice(0, 1),
+  );
+  expect(paged.recent_events).toHaveLength(1);
   if (buildFacility) {
     const facility = commissioned.rooms["room.b"].entities.find(e => e.entity_id === facilityId);
     expect(facility).toMatchObject({ owner_id: buyerId, condition: 100 });
@@ -147,8 +214,8 @@ async function campaign(buildFacility: boolean) {
       event.payload?.entity_id === cacheId);
     const promotion = tick.events?.find(event => event.payload?.operation === "PROMOTE" &&
       event.payload?.entity_id === facilityId);
-    expect(production).toBeDefined();
-    expect(promotion).toBeDefined();
+    if (!production || !promotion) throw new Error("Missing facility promotion or production");
+    expect(promotion.sequence).toBeLessThan(production.sequence);
   }
   const firstStock = await stock();
   await ok(buyer, "WAIT");
@@ -160,6 +227,8 @@ async function campaign(buildFacility: boolean) {
   await ok(seller, "OBSERVE");
   expect((await state()).rooms).toEqual(settled.rooms);
   expect(await stock()).toBe(produced);
+  const restoredHistory = await watch(historyQuery);
+  expect(restoredHistory.recent_events).toEqual(commissionedHistory.recent_events);
   const output = produced - firstStock;
   const harvestable = Math.floor(output);
   expect(harvestable).toBe(buildFacility ? 5 : 1);
