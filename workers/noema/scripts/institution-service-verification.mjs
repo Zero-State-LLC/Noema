@@ -1,0 +1,366 @@
+import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } from 'miniflare';
+
+const [portText, database] = process.argv.slice(2);
+const bundleOnly = portText === '--bundle-only';
+const port = Number(portText);
+const pgModule = process.env.NOEMA_VERIFY_PG_MODULE ?? '';
+if (!bundleOnly) {
+  assert.ok(Number.isInteger(port) && port >= 1024 && port <= 65535);
+  assert.match(database ?? '', /^noema_receipt_test(?:_[a-z0-9]+)?$/);
+  assert.ok(isAbsolute(pgModule), 'set NOEMA_VERIFY_PG_MODULE to an absolute local path');
+}
+const root = process.env.NOEMA_FIXTURE_WORKER_ROOT ?? fileURLToPath(new URL('../', import.meta.url));
+const world = 'test.hosted-canonical.receipt-' + randomBytes(5).toString('hex');
+const genesis = 'fixture.genesis.institution-e';
+const adapterTarget = 'noema-institution-writer.invalid';
+const seal = 'sha256:9b9c211c156a9b49e700fa39e409733099a38df9d95c7f6fb90ca3e9e740a395';
+const entry = 'room.anchor';
+const quarry = 'entity.acceptance-source';
+const fixtureName = 'institution-service';
+const objectClass = 'InstitutionFixtureWorld';
+const cacheProbe = '/__verify/cache-loss';
+const metaProbe = '/__verify/genesis';
+const stem = join(root, 'src');
+const tmp = await mkdtemp(join(tmpdir(), 'noema-institution-'));
+const bundle = join(tmp, 'institution.mjs');
+const libraryBundle = join(tmp, 'canonical.mjs');
+const options = { host: '127.0.0.1', port, database, user: 'postgres', connectionTimeoutMillis: 3000, statement_timeout: 5000 };
+const Pool = bundleOnly ? null : createRequire(import.meta.url)(pgModule).Pool;
+const pool = Pool ? new Pool(options) : null;
+const writer = Pool ? new Pool({ ...options, options: '-c role=service_role' }) : null;
+let runtime;
+let stateReads = 0;
+
+const jsonArgs = new Set(['p_events','p_state_json','p_outcome','p_delta_patch','p_peer_receipts']);
+const rpcs = new Set(['noema_commit_canonical_settlement','noema_commit_command_settlement',
+  'noema_get_command_settlement','noema_get_checkpoint_and_deltas']);
+const metaFields = 'world_id,sequence,cycle,genesis_id,status,settlement_health,updated_at,revision,ledger_head_event_id,state_digest,writer_generation,ledger_head_digest';
+const stateFields = metaFields + ',state_json';
+const projections = new Set([metaFields, stateFields, 'revision,writer_generation,sequence,ledger_head_digest']);
+const reply = (value, status = 200) => new AdapterResponse(JSON.stringify(value),
+  { status, headers: { 'content-type': 'application/json' } });
+const digest = value => 'sha256:' + createHash('sha256').update(value).digest('hex');
+
+async function outbound(request) {
+  const url = new URL(request.url);
+  assert.equal(url.origin, 'https://' + adapterTarget);
+  if (request.method === 'GET' && url.pathname === '/rest/v1/noema_world_heads') {
+    assert.equal(url.searchParams.get('world_id'), 'eq.' + world);
+    const projection = url.searchParams.get('select');
+    assert.ok(projections.has(projection), 'unexpected canonical head projection');
+    if (projection === stateFields) stateReads++;
+    const { rows } = await pool.query(
+      'SELECT row_to_json(h) head FROM (SELECT ' + projection + ' FROM public.noema_world_heads WHERE world_id=$1) h',
+      [world]);
+    return reply(rows.map(row => row.head));
+  }
+  assert.equal(request.method, 'POST');
+  assert.ok(url.pathname.startsWith('/rest/v1/rpc/'));
+  const rpc = url.pathname.slice('/rest/v1/rpc/'.length);
+  assert.ok(rpcs.has(rpc), 'unexpected Writer RPC');
+  const body = JSON.parse(await request.text());
+  assert.equal(body.p_world_id, world);
+  const keys = Object.keys(body);
+  assert.ok(keys.every(key => /^p_[a-z_]+$/.test(key)));
+  const named = keys.map((key, index) => key + ' => $' + (index + 1)).join(',');
+  const args = keys.map(key => jsonArgs.has(key) && body[key] !== null ? JSON.stringify(body[key]) : body[key]);
+  try {
+    const { rows } = await writer.query('SELECT public.' + rpc + '(' + named + ') AS reply', args);
+    return reply(rows[0].reply);
+  } catch (error) {
+    return reply({ code: /^[A-Z_]+$/.test(error.message) ? error.message : error.code }, 409);
+  }
+}
+
+async function buildRuntime() {
+  const options = { format: 'esm', platform: 'node', target: 'es2022', bundle: true, external: ['cloudflare:*'] };
+  await build({ ...options, outfile: bundle, stdin: { resolveDir: stem, loader: 'ts', sourcefile: 'institution-fixture.ts',
+    contents: `
+      import worker, { NoemaWorldDO as World } from './index';
+      export default worker;
+      export class ${objectClass} extends World {
+        private stores: DurableObjectStorage;
+        private scope: string | undefined;
+        constructor(state, env) {
+          super(state, env);
+          this.stores = state.storage;
+          this.scope = env.NOEMA_ENV === 'local' ? env.DEFAULT_WORLD_ID : undefined;
+        }
+        async fetch(request) {
+          const url = new URL(request.url);
+          if (url.origin === 'https://fixture-do.invalid' && request.method === 'POST' &&
+              this.scope === ${JSON.stringify(world)}) {
+            if (url.pathname === ${JSON.stringify(metaProbe)}) {
+              if (await this.stores.get('world_meta')) return new Response(null, { status: 409 });
+              await this.stores.put('world_meta', { status: 'DEMO_SEED', settlement_health: 'HEALTHY',
+                config_frozen: false, genesis_id: ${JSON.stringify(genesis)} });
+              return new Response(null, { status: 204 });
+            }
+            if (url.pathname === ${JSON.stringify(cacheProbe)}) {
+              return new Response(null, { status: await this.stores.delete('world') ? 204 : 409 });
+            }
+          }
+          return super.fetch(request);
+        }
+      }
+    ` } });
+  await build({ ...options, outfile: libraryBundle, stdin: { resolveDir: stem, contents:
+    "export { canonicalStateDigestView } from './canonical-state';" } });
+}
+
+async function head() {
+  const { rows } = await pool.query(
+    'SELECT world_id,revision::integer,sequence,state_json,state_digest,genesis_id,writer_generation,'
+      + 'ledger_head_digest FROM public.noema_world_heads WHERE world_id=$1', [world]);
+  assert.equal(rows.length, 1);
+  return rows[0];
+}
+
+async function counts() {
+  const { rows } = await pool.query(
+    'SELECT (SELECT count(*)::integer FROM public.noema_settled_events WHERE world_id=$1) AS events,'
+      + ' (SELECT count(*)::integer FROM public.noema_command_settlements WHERE world_id=$1) AS receipts', [world]);
+  return rows[0];
+}
+
+async function stageFixtureStartingConditions(library, founder, first, second) {
+  const before = await head();
+  const state = structuredClone(before.state_json);
+  assert.equal(before.genesis_id, genesis);
+  assert.equal(state.entry_room_id, entry);
+  assert.deepEqual(state.organizations, {});
+  const here = state.rooms[entry].entities;
+  assert.ok(here.every(entity => entity.infra_type !== 'generator'));
+  const source = here.find(e => e.entity_id === quarry);
+  assert.ok(source);
+  Object.assign(source, { stock_amount: 12, max_stock: 12, regen_rate: 0 });
+  state.players[first.player_id].budgets.energy = 3;
+  state.players[second.player_id].budgets.energy = 5;
+  state.sequence = before.sequence + 1;
+  const material = await library.canonicalStateDigestView(state);
+  const event = {
+    event_id: world + '.controlled-fixture-conditions', world_id: world, sequence: state.sequence, cycle: state.cycle,
+    event_type: 'ENTITY_UPDATE', previous_digest: before.ledger_head_digest,
+    payload: { entity_id: quarry, set: { stock_amount: 12 }, unset: [] },
+  };
+  const key = 'scenario-e-fixture-start';
+  const { rows } = await writer.query(
+    'SELECT public.noema_commit_command_settlement('
+      + '$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'
+      + 'p_allow_bootstrap := false,p_force_checkpoint := true,p_is_checkpoint := true) AS reply',
+    [world + '.controlled-start', world, before.revision, before.writer_generation, genesis, 'ACTIVE', 'HEALTHY',
+      JSON.stringify(material.state_view), material.canonical_json, material.state_digest,
+      JSON.stringify([{ ...event, digest: digest(JSON.stringify(event)), player_id: 'system.fixture' }]),
+      founder.player_id, key, digest(world + '.' + key), '{"ok":true}']);
+  assert.equal(rows[0].reply.ok, true);
+}
+
+function success(result, label) {
+  assert.equal(result.ok, true, label + ': ' + String(result.error?.code ?? 'unknown'));
+  return result;
+}
+
+async function main() {
+  const provenancePaths = ['index.ts','world-do.ts','world-actions.ts','actions.ts','offices.ts','settle.ts','mini-chamber.ts'];
+  const provenance = Object.fromEntries(await Promise.all(provenancePaths.map(async name => [name,
+    digest(await readFile(join(stem, name)))])));
+  await buildRuntime();
+  const library = await import(pathToFileURL(libraryBundle).href);
+  assert.equal(typeof library.canonicalStateDigestView, 'function');
+  if (bundleOnly) {
+    console.log('INSTITUTION_SERVICE_WORKER_BUNDLE_OK', JSON.stringify(provenance));
+    return;
+  }
+  runtime = new Miniflare(convertV4MiniflareOptions({
+    name: fixtureName, modules: true, rootPath: tmp, scriptPath: bundle, host: '127.0.0.1', port: 0, cf: false,
+    compatibilityDate: '2026-08-01', compatibilityFlags: ['nodejs_compat'],
+    durableObjects: { WORLD_DO: { className: objectClass, useSQLite: true } },
+    bindings: { DEFAULT_WORLD_ID: world, NOEMA_ENV: 'local', NOEMA_PROTOCOL_VERSION: '1',
+      TOKEN_SIGNING_SECRET: randomBytes(32).toString('hex'), NOEMA_COMMAND_RECEIPTS: '1', NOEMA_CHECKPOINT_INTERVAL: '1',
+      SUPABASE_URL: 'https://' + adapterTarget, SUPABASE_SERVICE_ROLE_KEY: 'local-adapter', NOEMA_ALLOW_PROD_BOOTSTRAP: '1' },
+    outboundService: outbound,
+  }));
+  const url = await runtime.ready;
+  assert.equal(url.hostname, '127.0.0.1');
+  const namespace = await runtime.getDurableObjectNamespace('WORLD_DO', fixtureName);
+  const object = namespace.get(namespace.idFromName(world));
+  const evict = () => runtime.unsafeEvictDurableObject(fixtureName, objectClass, { name: world, webSockets: 'close' });
+  async function direct(path) {
+    const out = await object.fetch('https://fixture-do.invalid' + path, { method: 'POST' });
+    assert.equal(out.status, 204, path);
+  }
+  async function post(path, body, token) {
+    const response = await runtime.dispatchFetch(new URL(path, url), {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-noema-seal': seal,
+        ...(token ? { authorization: 'Bearer ' + token } : {}) },
+      body: JSON.stringify(body),
+    });
+    return response.json();
+  }
+  async function enroll(handle) {
+    const actor = await post('/v1/auth/dev-token', { handle, controller_type: 'agent' });
+    assert.equal(typeof actor.access_token, 'string');
+    assert.match(actor.player_id, /^player[.]/);
+    assert.match(actor.controller_id, /^ctrl[.]/);
+    return actor;
+  }
+  await direct(metaProbe);
+  const [founder, operator, first, second] = await Promise.all(['founder','operator','first','second'].map(enroll));
+  assert.equal(new Set([founder, operator, first, second].map(actor => actor.controller_id)).size, 4);
+  const command = (actor, verb, key, args = {}) => post('/v1/command', { request_id: key,
+    idempotency_key: key, world_id: world, protocol_version: '1', command: verb, arguments: args }, actor.access_token);
+  const commit = (actor, operation, key, args) => command(actor,
+    ['CONSTRUCT','BUILD_CONTRIBUTE'].includes(operation) ? 'BUILD' : 'COMMIT', key, { operation, ...args });
+  const observe = async (actor, key) => {
+    const result = success(await command(actor, 'OBSERVE', key,
+      { observation_schema: 'noema.hosted-observation/1' }), key);
+    for (const [field, value] of Object.entries({
+      identity_schema: 'noema.observation-identity/1', player_id: actor.player_id, controller_id: actor.controller_id,
+      world_id: world, genesis_id: genesis,
+    })) assert.equal(result.observation[field], value, field);
+    return result.observation;
+  };
+  for (const actor of [founder, operator, first, second]) {
+    success(await command(actor, 'ENTER_WORLD', 'enter.' + actor.player_id), 'enter');
+  }
+  await stageFixtureStartingConditions(library, founder, first, second);
+  await direct(cacheProbe);
+  await evict();
+
+  async function settled(actor, operation, key, args) {
+    const result = success(await commit(actor, operation, key, args), operation);
+    const { rows } = await pool.query(
+      'SELECT e.event_id,e.event_type,e.sequence::integer,e.payload,e.player_id,e.controller_id,r.outcome '
+        + 'FROM public.noema_settled_events e JOIN public.noema_command_settlements r USING (settlement_id) '
+        + 'WHERE r.world_id=$1 AND r.actor_id=$2 AND r.idempotency_key=$3 ORDER BY e.sequence', [world, actor.player_id, key]);
+    assert.equal(rows.length, result.events.length);
+    assert.ok(rows.length > 0);
+    for (const [index, row] of rows.entries()) {
+      const event = result.events[index];
+      assert.equal(row.player_id, actor.player_id);
+      assert.equal(row.controller_id, actor.controller_id);
+      assert.equal(row.event_id, event.event_id);
+      assert.equal(row.event_type, event.event_type);
+      assert.equal(row.sequence, event.sequence);
+      assert.deepEqual(row.payload, event.payload);
+      assert.deepEqual(row.outcome, result);
+    }
+    return result;
+  }
+
+  const before = await observe(first, 'observe-before-service');
+  assert.equal(before.budgets.energy, 3);
+  assert.ok(!before.affordances.some(a => a.operation === 'RECHARGE' && a.available));
+  const formation = await settled(founder, 'ORG_CREATE', 'form', { name: 'Chargeworks',
+    charter: 'Provide public energy at the landing.' });
+  const org = formation.events.find(e => e.event_type === 'ORG_CREATE').payload.org_id;
+  const organization = async () => (await head()).state_json.organizations[org];
+  assert.equal((await organization()).treasury.storage, 0);
+  await settled(founder, 'ORG_MEMBER_ADD', 'admit', { org_id: org, agent_id: operator.player_id, role: 'member' });
+  const designation = await settled(founder, 'ORG_OFFICE_CREATE', 'office', {
+    org_id: org, display_name: 'Quartermaster', authority_profile: 'OPERATE_RESOURCE_ACCOUNT',
+  });
+  const office = designation.events.find(e => e.event_type === 'ENTITY_CREATE').payload.entity_id;
+  const assigned = { org_id: org, office_id: office, agent_id: operator.player_id };
+  const grant = await settled(founder, 'ORG_OFFICE_ASSIGN', 'grant', assigned);
+  await evict();
+  assert.deepEqual((await organization()).members, [
+    { agent_id: founder.player_id, role: 'founder' }, { agent_id: operator.player_id, role: 'member' },
+  ]);
+  const role = (await organization()).offices[office];
+  assert.equal(role.status, 'OCCUPIED');
+  assert.equal(role.holder_player_id, operator.player_id);
+  assert.equal(role.authority_profile, 'OPERATE_RESOURCE_ACCOUNT');
+
+  const harvest = { entity_id: quarry, amount: 5, acting_for: org, office_id: office };
+  assert.equal((await commit(first, 'HARVEST', 'unauthorized', harvest)).error?.code, 'FORBIDDEN');
+  const stock = async () => (await head()).state_json.rooms[entry].entities.find(e => e.entity_id === quarry).stock_amount;
+  assert.equal(await stock(), 12);
+  assert.equal((await organization()).treasury.storage, 0);
+  const funded = await settled(operator, 'HARVEST', 'fund', harvest);
+  assert.deepEqual(funded.events.find(e => e.event_type === 'RESOURCE_TRANSFER').payload,
+    { kind: 'harvest', from_id: quarry, to_id: org, resource: 'storage', amount: 5 });
+  assert.equal(await stock(), 7);
+  assert.equal((await organization()).treasury.storage, 5);
+  const built = await settled(operator, 'CONSTRUCT', 'build', { class: 'generator', acting_for: org, office_id: office });
+  const id = built.events.find(e => e.event_type === 'ENTITY_CREATE').payload.entity_id;
+  const generator = async () => (await head()).state_json.rooms[entry].entities.find(e => e.entity_id === id);
+  assert.equal((await organization()).treasury.storage, 0);
+  assert.equal((await generator()).owner_id, org);
+  assert.equal((await generator()).steward_id, org);
+  assert.equal((await generator()).condition, 100);
+  assert.equal((await generator()).in_progress, true);
+  const args = { entity_id: id };
+  assert.equal((await commit(first, 'RECHARGE', 'too-early', args)).error?.code, 'FORBIDDEN');
+  assert.equal((await observe(first, 'observe-no-service')).budgets.energy, 3);
+  await settled(operator, 'HARVEST', 'contribution-material', { entity_id: quarry, amount: 1 });
+  const activated = await settled(operator, 'BUILD_CONTRIBUTE', 'commission', args);
+  assert.equal(activated.events.find(e => e.event_type === 'ENTITY_UPDATE').payload.completed, true);
+  assert.equal((await generator()).in_progress, undefined);
+  assert.equal(await stock(), 6);
+
+  async function recharge(actor, label, energy, condition) {
+    assert.equal((await observe(actor, 'observe.' + label)).budgets.energy, energy);
+    const result = await settled(actor, 'RECHARGE', label, args);
+    const paid = result.events.find(e => e.event_type === 'ENTITY_UPDATE').payload;
+    assert.deepEqual(paid, { entity_id: id, field: 'condition', from: condition, to: condition - 2,
+      actor_id: actor.player_id, operation: 'RECHARGE', energy_delta: 4 });
+    const current = (await head()).state_json;
+    assert.equal(current.players[actor.player_id].budgets.energy, energy + 4);
+    assert.equal((await generator()).condition, condition - 2);
+    return result;
+  }
+  const firstService = await recharge(first, 'first-service', 3, 100);
+  const reads = stateReads;
+  await direct(cacheProbe);
+  await evict();
+  await recharge(second, 'second-service', 5, 98);
+  assert.ok(stateReads > reads, 'the second service required canonical Writer recovery');
+  const latest = await head();
+  const totals = await counts();
+  await evict();
+  assert.deepEqual(await commit(first, 'RECHARGE', 'first-service', args), firstService);
+  assert.deepEqual(await commit(founder, 'ORG_OFFICE_ASSIGN', 'grant', assigned), grant);
+  assert.deepEqual(await head(), latest);
+  assert.deepEqual(await counts(), totals);
+
+  const watch = await runtime.dispatchFetch(new URL('/v1/watch/live', url));
+  assert.equal(watch.status, 200);
+  const watchText = await watch.text();
+  assert.ok(!/holder_player_id|authority_profile|ledger_head_digest/.test(watchText));
+  for (const actor of [founder, operator, first, second]) {
+    assert.ok(!watchText.includes(actor.access_token) && !watchText.includes(actor.controller_id));
+  }
+  const frame = JSON.parse(watchText);
+  assert.equal(frame.world_id, world);
+  assert.equal(frame.projection, 'public');
+  assert.equal(frame.sequence, latest.sequence);
+  assert.deepEqual(frame.organizations.find(item => item.org_id === org).offices,
+    [{ title: 'Quartermaster', status: 'OCCUPIED', holder_label: 'operator' }]);
+  const retainedGenerator = await generator();
+  const provenPublicGenerator = frame.rooms.find(room => room.room_id === entry).entities
+    .find(entity => entity.label === retainedGenerator.label);
+  assert.equal(provenPublicGenerator?.entity_type, 'INFRASTRUCTURE');
+  assert.equal(provenPublicGenerator?.condition_band, 'ok');
+  assert.equal(provenPublicGenerator?.in_progress, undefined);
+  const serverVersion = (await pool.query('SHOW server_version')).rows[0].server_version;
+  console.log('INSTITUTION_SERVICE_HOSTED_OK', JSON.stringify({ postgres: serverVersion, actors: 4, events: totals.events,
+    receipts: totals.receipts, serviceEnergy: [4,4], generatorCondition: [100,98,96], treasuryBuildUnits: 5,
+    coldWriterRecovery: true, exactReplayUnchanged: true, publicProjection: true, provenance }));
+}
+
+try {
+  await main();
+} finally {
+  await runtime?.dispose();
+  if (pool && writer) await Promise.all([pool.end(), writer.end()]);
+  await rm(tmp, { recursive: true, force: true });
+}

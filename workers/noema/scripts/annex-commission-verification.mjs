@@ -2080,4 +2080,7 @@ if (!bundleOnly && !recoveryOnly && !leaseOnly && !renewalOnly) {
   execFileSync(process.execPath, [fileURLToPath(import.meta.url), portText, database, '--renewal-outbox'], {
     stdio: 'inherit', timeout: 90_000,
   });
+  execFileSync(process.execPath, [fileURLToPath(new URL('./institution-service-verification.mjs', import.meta.url)), portText, database], {
+    stdio: 'inherit', timeout: 90_000,
+  });
 }
