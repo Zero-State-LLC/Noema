@@ -36,6 +36,8 @@ const phases = [];
 const backendCalls = [];
 let lostReplyCount = 0;
 let loseNextCommitReply = false;
+let withheldReceiptKey;
+const supplyReceiptKey = 'supply-purchase';
 let changeNextFence = false;
 let fenceResponsesChanged = 0;
 const changedWriterGeneration = 'fixture.changed-generation';
@@ -83,6 +85,11 @@ async function route(request) {
   assert.ok(rpcNames.has(rpc),'unexpected settlement RPC');
   const body = await request.json();
   assert.equal(body.p_world_id,world);
+  if (rpc === 'noema_get_command_settlement' && withheldReceiptKey !== undefined
+      && body.p_idempotency_key === withheldReceiptKey) {
+    backendCalls.push({name:rpc,ok:false,code:'FIXTURE_LOOKUP_UNAVAILABLE'});
+    return reply({code:'FIXTURE_LOOKUP_UNAVAILABLE'},503);
+  }
   const keys = Object.keys(body);
   assert.ok(keys.every(key => sqlNames.test(key)));
   const args = keys.map(key => jsonParams.has(key) ? JSON.stringify(body[key]) : body[key]);
@@ -102,6 +109,7 @@ async function route(request) {
   if (loseNextCommitReply && rpc.includes('commit') && result?.ok && !result.idempotent) {
     loseNextCommitReply = false;
     lostReplyCount += 1;
+    if (body.p_idempotency_key === supplyReceiptKey) withheldReceiptKey = supplyReceiptKey;
     return reply({code:'SETTLEMENT_UNCERTAIN'},503);
   }
   return reply(result);
@@ -121,6 +129,7 @@ const storageFlags = storageMode === 'split' ? {NOEMA_BOUNDED_REPLAY_STORAGE:'1'
 async function sourceHashes() {
   const files = [
     'src/index.ts',
+    'src/mini-chamber.ts',
     'src/world-do.ts',
     'src/world-actions.ts',
     'src/player-tempo.ts',
@@ -140,7 +149,20 @@ async function main() {
   const provenance = await sourceHashes();
   const serverVersion = (await pool.query('show server_version')).rows[0].server_version;
   const entry = JSON.stringify(join(root,'src/index.ts'));
-  await build({stdin:{sourcefile:'receipt-measure.ts',resolveDir:root,loader:'ts',contents:`
+  // Increase the existing test cache from two units to five in this bundle only.
+  // Signed commands still perform the harvest, build, sale, and payment.
+  const fixtureStock = {
+    name:'supply-fixture-stock',
+    setup(context) {
+      context.onLoad({filter:/mini-chamber\.ts$/}, async ({path}) => {
+        const source = await readFile(path,'utf8');
+        const original = 'stock_amount: 2,';
+        assert.equal(source.split(original).length,2,'confirm the isolated cache seed');
+        return {contents:source.replace(original,'stock_amount: 5,'),loader:'ts',resolveDir:join(root,'src')};
+      });
+    }
+  };
+  await build({plugins:[fixtureStock],stdin:{sourcefile:'receipt-measure.ts',resolveDir:root,loader:'ts',contents:`
     import worker, {NoemaWorldDO as World} from ${entry};
     export default worker;
     const storageMode = ${JSON.stringify(storageMode)};
@@ -367,6 +389,82 @@ async function main() {
   const recovered = assertSuccess(await command(4,'MOVE','after-recovery',{direction:'west'}),'write after repair');
   assert.equal(recovered.observation.location.room_id,'room.anchor');
   delta(afterSave,await counts('new command after fault recovery'),1);
+
+  const seller = 0;
+  const buyer = 1;
+  const sellerId = 'player.receipt-0';
+  const buyerId = 'player.receipt-1';
+  const harvested = assertSuccess(await command(seller,'HARVEST','supply-harvest',{
+    entity_id:'entity.acceptance-source',amount:5,
+  }),'harvest fixture cargo');
+  assert.ok(harvested.observation.material_lots.some(
+    lot=>lot.material==='SALVAGE_COMPOSITE' && lot.grade==='SOUND' && lot.amount===5
+  ));
+  const built = assertSuccess(await command(seller,'BUILD','supply-build',{
+    operation:'CONSTRUCT',class:'barter_stall',
+  }),'construct a barter stall');
+  const stall = built.events.find(event=>event.event_type==='ENTITY_CREATE'
+    && event.payload?.owner_id===sellerId)?.payload.entity_id;
+  assert.equal(typeof stall,'string');
+  for (let i=0;i<tokens.length;i++) assertSuccess(await command(i,'WAIT','supply-commission'),'commissioning vote');
+  const stock = {kind:'LOT',material:'SALVAGE_COMPOSITE',grade:'SOUND',amount:1};
+  const energy = {kind:'RESOURCE',resource:'energy',amount:1};
+  assertSuccess(await command(seller,'TRADE','supply-stock',{phase:'stock',stall_id:stall,asset:stock}),'stock one lot');
+  const listed = assertSuccess(await command(seller,'TRADE','supply-list',{
+    phase:'list',stall_id:stall,offer_asset:stock,ask_asset:energy,max_fills:1,
+  }),'list one lot');
+  const listing = listed.observation.shop_listings.find(row=>row.stall_id===stall && row.owner_id===sellerId);
+  assert.ok(listing,'the commissioned stall lists a funded lot');
+  const offered = assertSuccess(await command(buyer,'OBSERVE','supply-before-buy'),'observe the open sale');
+  assert.ok(offered.observation.shop_listings.some(row=>row.listing_id===listing.listing_id));
+  const beforePurchase = await counts('before supply purchase');
+  const intent = {phase:'fulfill',listing_id:listing.listing_id};
+  loseNextCommitReply = true;
+  const lostPurchase = await command(buyer,'TRADE',supplyReceiptKey,intent);
+  assert.equal(lostPurchase.ok,false);
+  assert.equal(lostPurchase.error?.code,'SETTLEMENT_UNCERTAIN');
+  assert.equal(withheldReceiptKey,supplyReceiptKey);
+  const afterPurchase = await counts('supply purchase committed with reply lost');
+  assert.equal(afterPurchase.revision,beforePurchase.revision+1);
+  assert.equal(afterPurchase.receipts,beforePurchase.receipts+1);
+  assert.ok(afterPurchase.events>beforePurchase.events);
+  const purchaseReceipt = (await pool.query(
+    'select outcome from public.noema_command_settlements where world_id=$1 and actor_id=$2 and idempotency_key=$3',
+    [world,buyerId,supplyReceiptKey],
+  )).rows[0].outcome;
+  const accepted = purchaseReceipt.events.find(event=>event.event_type==='TRADE_ACCEPTED'
+    && event.payload.accepted_by===buyerId);
+  assert.ok(accepted);
+  const legs = purchaseReceipt.events.filter(event=>event.event_type==='RESOURCE_TRANSFER'
+    && event.payload.trade_id===accepted.payload.trade_id).map(event=>event.payload);
+  assert.deepEqual(legs.map(leg=>[leg.from_id,leg.to_id,leg.resource,leg.amount]),
+    [[buyerId,stall,'energy',1],[stall,buyerId,'storage',1]]);
+  assert.equal(purchaseReceipt.observation.budgets.energy,offered.observation.budgets.energy-1);
+  assert.ok(purchaseReceipt.observation.material_lots.some(
+    lot=>lot.material==='SALVAGE_COMPOSITE' && lot.grade==='SOUND' && lot.amount===1
+  ));
+
+  const withdrawal = assertSuccess(await command(seller,'TRADE','supply-payment',{
+    phase:'withdraw',stall_id:stall,asset:energy,
+  }),'seller withdraws actual payment');
+  assert.equal(withdrawal.observation.budgets.energy,listed.observation.budgets.energy+1);
+  const afterWithdrawal = await counts('seller payment advanced the head');
+  assert.equal(afterWithdrawal.revision,afterPurchase.revision+1);
+  await probe('cache-loss');
+  await evict();
+  const stillUncertain = await command(buyer,'TRADE',supplyReceiptKey,intent);
+  assert.equal(stillUncertain.ok,false);
+  assert.equal(stillUncertain.error?.code,'SETTLEMENT_UNCERTAIN');
+  delta(afterWithdrawal,await counts('supply receipt lookup still unavailable'),0);
+  withheldReceiptKey = undefined;
+  const recoveredPurchase = assertSuccess(await command(buyer,'TRADE',supplyReceiptKey,intent),'exact purchase recovery');
+  assert.deepEqual(recoveredPurchase,purchaseReceipt);
+  delta(afterWithdrawal,await counts('supply receipt replay after cache loss'),0);
+  const latestBuyer = assertSuccess(await command(buyer,'OBSERVE','supply-after-replay'),'new observation after replay');
+  assert.equal(latestBuyer.observation.sequence,afterWithdrawal.sequence);
+  assert.equal(latestBuyer.observation.budgets.energy,purchaseReceipt.observation.budgets.energy);
+  assert.deepEqual(latestBuyer.observation.material_lots,purchaseReceipt.observation.material_lots);
+  console.log('SUPPLY_RECEIPT_OK '+storageMode);
 
   assert.deepEqual(await sourceHashes(),provenance,'tested source changed during the probe');
   console.log(JSON.stringify({postgres:serverVersion,backend:'sqlite',controllers:tokens.length,source_sha256:provenance,
