@@ -23,6 +23,8 @@ KEY = re.compile(r"orin\.annex\.fulfill\.[a-f0-9]{32}")
 IDENTIFIER = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 WORLD = re.compile(r"test\.hosted-canonical\.fixture-commission-[a-f0-9]{10}")
 SCOPE_FIELDS = ("world_id", "genesis_id", "player_id", "controller_id")
+HEAD_FIELDS = set(SCOPE_FIELDS) | {"revision", "sequence"}
+HEAD_REFUSED = "FIXTURE_FULFILLMENT_HEAD_REFUSED"
 
 
 class TickError(ValueError):
@@ -113,9 +115,19 @@ def _database(path):
     return connection
 
 
+def _head_matches(head, scope, sequence=None):
+    return (isinstance(head, dict) and set(head) == HEAD_FIELDS
+            and all(head[field] == scope[field] for field in SCOPE_FIELDS)
+            and _counter(head["revision"]) and head["revision"] > 0
+            and _counter(head["sequence"]) and head["sequence"] <= 2**31 - 1
+            and (sequence is None or head["sequence"] == sequence))
+
+
 def _observe(scope, request):
     key = "orin.annex.observe." + uuid4().hex
-    packet = {"command": "OBSERVE", "arguments": {"observation_schema": "noema.hosted-observation/1"},
+    packet = {"command": "OBSERVE", "arguments": {
+        "observation_schema": "noema.hosted-observation/1", "fixture_fulfillment_observe": True,
+    },
               "world_id": scope["world_id"],
               "request_id": key, "protocol_version": "1"}
     reply = request(_json(packet))
@@ -127,12 +139,13 @@ def _observe(scope, request):
             or observation.get("genesis_id") != scope["genesis_id"]
             or observation.get("identity_schema") != "noema.observation-identity/1"
             or observation.get("profile") != "hosted" or observation.get("protocol") != "agent-protocol/v1"
-            or not _counter(observation.get("sequence")) or not _counter(observation.get("cycle"))):
-        return None
-    return observation
+            or not _counter(observation.get("sequence")) or not _counter(observation.get("cycle"))
+            or not _head_matches(reply.get("fixture_expected_head"), scope, observation.get("sequence"))):
+        return None, None
+    return observation, reply["fixture_expected_head"]
 
 
-def _operation(packet, scope):
+def _operation(packet, scope, *, planned=False):
     if (not isinstance(packet, dict) or set(packet) != {"world_id", "request_id", "idempotency_key", "protocol_version", "command", "arguments"}
             or packet["world_id"] != scope["world_id"] or packet["protocol_version"] != "1"
             or not isinstance(packet["idempotency_key"], str) or KEY.fullmatch(packet["idempotency_key"]) is None
@@ -150,8 +163,13 @@ def _operation(packet, scope):
         return operation
     if operation == "UNEQUIP" and set(args) == {"operation", "item_id"} and _identifier(args["item_id"]):
         return operation
-    if operation == "CONTRACT_FULFILL" and set(args) == {"operation", "contract_id"} and _identifier(args["contract_id"]):
-        return operation
+    if operation == "CONTRACT_FULFILL":
+        expected = {"operation", "contract_id"}
+        if not planned:
+            expected.add("fixture_expected_head")
+        if (set(args) == expected and _identifier(args["contract_id"])
+                and (planned or _head_matches(args["fixture_expected_head"], scope))):
+            return operation
     raise TickError("invalid_outbox_intent")
 
 
@@ -322,7 +340,14 @@ def _confirmed(receipt, packet, operation, witness, scope, memory):
                 return None, None
             return sequence, memory
         if operation == "CONTRACT_FULFILL":
-            updated = reconcile(memory, packet, receipt, scope)
+            args = packet["arguments"]
+            # Match the stored observation and guard before invoking the purely semantic
+            # policy reconciler, whose intent does not include transport coordinates.
+            if (args["fixture_expected_head"] != witness.get("fixture_expected_head")
+                    or not _head_matches(args["fixture_expected_head"], scope, before["sequence"])):
+                return None, None
+            policy_args = {key: value for key, value in args.items() if key != "fixture_expected_head"}
+            updated = reconcile(memory, {**packet, "arguments": policy_args}, receipt, scope)
             return (sequence, updated) if isinstance(updated, dict) else (None, None)
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return None, None
@@ -341,7 +366,7 @@ def _prepare(connection, scope, request):
             raise TickError("outbox_scope_mismatch")
         if wire is not None:
             return wire, witness_text, json.loads(memory_text) if memory_text else None, None
-        observation = _observe(scope, request)
+        observation, head = _observe(scope, request)
         if observation is None:
             return None, None, None, "observation_unavailable"
         if floor is not None and observation["sequence"] < floor:
@@ -353,9 +378,13 @@ def _prepare(connection, scope, request):
         intent = result["intent"]
         wire = witness_text = None
         if intent is not None:
-            operation = _operation(intent, scope)
+            operation = _operation(intent, scope, planned=True)
+            witness = _witness(operation, intent, observation, result["memory"])
+            if operation == "CONTRACT_FULFILL":
+                intent = {**intent, "arguments": {**intent["arguments"], "fixture_expected_head": head}}
+                witness["fixture_expected_head"] = head
             wire = _json(intent)
-            witness_text = _json(_witness(operation, intent, observation, result["memory"]))
+            witness_text = _json(witness)
         memory = result["memory"]
         connection.execute("UPDATE fulfillment_outbox SET memory = ?, wire = ?, witness = ? WHERE singleton = 1",
                            (_json(memory) if memory is not None else None, wire, witness_text))
@@ -372,8 +401,27 @@ def tick(db_path, scope, request, *, interrupt=False):
         packet = json.loads(wire)
         operation = _operation(packet, scope)
         identity = {"operation": operation, "idempotency_key": packet["idempotency_key"]}
+        witness = json.loads(witness_text)
+        if operation == "CONTRACT_FULFILL" and (
+            witness.get("fixture_expected_head") != packet["arguments"]["fixture_expected_head"]
+            or not _head_matches(witness["fixture_expected_head"], scope, witness["observation"]["sequence"])
+        ):
+            raise TickError("outbox_head_mismatch")
         receipt = request(wire)
-        sequence, updated_memory = _confirmed(receipt, packet, operation, json.loads(witness_text), scope, memory)
+        if (operation == "CONTRACT_FULFILL" and isinstance(receipt, dict)
+                and receipt.get("request_id") == packet["request_id"] and receipt.get("ok") is False
+                and isinstance(receipt.get("error"), dict) and receipt["error"].get("code") == HEAD_REFUSED
+                and not receipt.get("events") and not receipt.get("settled")):
+            # The authenticated Worker returns this only after a scoped receipt miss.
+            # Ambiguous replies keep the original wire for exact replay.
+            with connection:
+                cleared = connection.execute(
+                    "UPDATE fulfillment_outbox SET wire = NULL, witness = NULL "
+                    "WHERE singleton = 1 AND wire = ? AND witness = ?", (wire, witness_text))
+                if cleared.rowcount != 1:
+                    return {"status": "unresolved", **identity}
+            return {"status": "stale_head", **identity}
+        sequence, updated_memory = _confirmed(receipt, packet, operation, witness, scope, memory)
         if sequence is None:
             if interrupt and operation == "CONTRACT_FULFILL":
                 os._exit(82)

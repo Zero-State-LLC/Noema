@@ -14,18 +14,21 @@ import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } fro
 const [portText, database] = process.argv.slice(2);
 const port = Number(portText);
 const pgModule = process.env.NOEMA_VERIFY_PG_MODULE ?? '';
-assert.ok(Number.isInteger(port) && port >= 1024 && port <= 65535);
-assert.match(database ?? '', /^noema_receipt_test(?:_[a-z0-9]+)?$/);
-assert.ok(isAbsolute(pgModule));
-const { Pool } = createRequire(import.meta.url)(pgModule);
-const root = fileURLToPath(new URL('../', import.meta.url));
+const bundleOnly = portText === '--bundle-only';
+if (!bundleOnly) {
+  assert.ok(Number.isInteger(port) && port >= 1024 && port <= 65535);
+  assert.match(database ?? '', /^noema_receipt_test(?:_[a-z0-9]+)?$/);
+  assert.ok(isAbsolute(pgModule));
+}
+const Pool = bundleOnly ? null : createRequire(import.meta.url)(pgModule).Pool;
+const root = process.env.NOEMA_FIXTURE_WORKER_ROOT ?? fileURLToPath(new URL('../', import.meta.url));
 const world = 'test.hosted-canonical.fixture-commission-' + randomBytes(5).toString('hex');
 const genesis = 'fixture.genesis.annex';
 const adapterTarget = 'annex-fixture.invalid';
 const seal = 'sha256:9b9c211c156a9b49e700fa39e409733099a38df9d95c7f6fb90ca3e9e740a395';
 const options = { host: '127.0.0.1', port, database, user: 'postgres', statement_timeout: 10000 };
-const pool = new Pool(options);
-const rpcPool = new Pool({ ...options, options: '-c role=service_role' });
+const pool = Pool ? new Pool(options) : null;
+const rpcPool = Pool ? new Pool({ ...options, options: '-c role=service_role' }) : null;
 const tmp = await mkdtemp(join(tmpdir(), 'noema-annex-'));
 const bundle = join(tmp, 'guarded.mjs');
 const staged = join(tmp, 'workers/noema');
@@ -49,7 +52,8 @@ const jsonParams = new Set(['p_events', 'p_state_json', 'p_outcome', 'p_delta_pa
 const meta = 'world_id,sequence,cycle,genesis_id,status,settlement_health,updated_at,revision,ledger_head_event_id,state_digest,writer_generation,ledger_head_digest';
 const projections = new Set([meta, meta + ',state_json', 'revision,writer_generation,sequence,ledger_head_digest']);
 const legacy = new Set(['noema_commit_canonical_settlement', 'noema_commit_command_settlement',
-  'noema_get_command_settlement', 'noema_get_checkpoint_and_deltas']);
+  'noema_get_command_settlement', 'noema_get_checkpoint_and_deltas',
+  'fixture_get_fulfillment_receipt', 'fixture_commit_fulfillment']);
 const reply = (value, status = 200) =>
   new AdapterResponse(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
 let runtime;
@@ -72,6 +76,9 @@ const procurementCommitAttempts = new Map();
 let fulfillmentAckKey = null;
 let fulfillmentLookupUnavailable = false;
 const fulfillmentCommitAttempts = new Map();
+let fulfillmentStaleKey = null;
+let fulfillmentHeadSeen = null;
+let fulfillmentFixtureScope = null;
 
 function stableJson(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -169,7 +176,7 @@ async function route(request) {
       && body.p_idempotency_key === procurementAckKey) {
     return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
   }
-  if (fulfillmentLookupUnavailable && rpc === 'noema_get_command_settlement'
+  if (fulfillmentLookupUnavailable && rpc === 'fixture_get_fulfillment_receipt'
       && body.p_idempotency_key === fulfillmentAckKey) {
     return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
   }
@@ -185,20 +192,49 @@ async function route(request) {
     const key = body.p_idempotency_key;
     procurementCommitAttempts.set(key, (procurementCommitAttempts.get(key) ?? 0) + 1);
   }
-  const isFulfillment = rpc === 'noema_commit_command_settlement'
+  const isDelivery = rpc === 'fixture_commit_fulfillment';
+  const isFulfillment = (rpc === 'noema_commit_command_settlement' || isDelivery)
     && /^orin[.]annex[.]fulfill[.][a-f0-9]{32}$/.test(body.p_idempotency_key ?? '');
+  if (isDelivery) {
+    assert.ok(isFulfillment);
+    const head = await readHead();
+    assert.equal(body.p_expected_revision, head.revision);
+    assert.equal(body.p_expected_sequence, head.sequence);
+    assert.equal(body.p_genesis_id, genesis);
+    assert.equal(body.p_actor_id, fulfillmentFixtureScope.player_id);
+    assert.equal(body.p_controller_id, fulfillmentFixtureScope.controller_id);
+    if (fulfillmentStaleKey === null) {
+      fulfillmentStaleKey = body.p_idempotency_key;
+      await stageFixtureCheckpoint(head, structuredClone(head.state_json), body.p_actor_id, 'delivery-head-race');
+    } else {
+      assert.equal(fulfillmentHeadSeen, null, 'More than one guarded delivery reached the Writer after stale refusal');
+      fulfillmentHeadSeen = { revision: body.p_expected_revision, sequence: body.p_expected_sequence };
+    }
+  }
   if (isFulfillment) {
+    const deliveryTransfer = body.p_outcome.events?.some(event => event.event_type === 'RESOURCE_TRANSFER'
+      && event.payload?.transfer_id?.startsWith('contract.') && event.payload.resource === 'influence');
+    assert.equal(Boolean(deliveryTransfer), isDelivery, 'Autonomous contract delivery must use the guarded Writer');
     const key = body.p_idempotency_key;
     fulfillmentCommitAttempts.set(key, (fulfillmentCommitAttempts.get(key) ?? 0) + 1);
   }
-  const { rows } = await rpcPool.query('SELECT public.' + rpc + '(' + named + ') AS reply', args);
+  let rows;
+  try {
+    ({ rows } = await rpcPool.query('SELECT public.' + rpc + '(' + named + ') AS reply', args));
+  } catch (error) {
+    if ((isDelivery || rpc === 'fixture_get_fulfillment_receipt') && error.code === 'P0001'
+        && ['FIXTURE_FULFILLMENT_HEAD_REFUSED', 'FIXTURE_FULFILLMENT_SCOPE_REFUSED', 'IDEMPOTENCY_CONFLICT'].includes(error.message)) {
+      return reply({ code: error.message }, 409);
+    }
+    throw error;
+  }
   if (isProcurement && procurementAckKey === null && rows[0].reply.ok && !rows[0].reply.idempotent
       && body.p_outcome.events?.some(event => event.event_type === 'BUDGET_CONSUMED' && event.payload?.reason === 'REFINE')) {
     procurementAckKey = body.p_idempotency_key;
     procurementLookupUnavailable = true;
     return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
   }
-  if (isFulfillment && fulfillmentAckKey === null && rows[0].reply.ok && !rows[0].reply.idempotent
+  if (isDelivery && fulfillmentAckKey === null && rows[0].reply.ok && !rows[0].reply.idempotent
       && body.p_outcome.events?.some(event => event.event_type === 'RESOURCE_TRANSFER'
         && event.payload?.transfer_id?.startsWith('contract.') && event.payload.resource === 'influence')) {
     fulfillmentAckKey = body.p_idempotency_key;
@@ -288,12 +324,13 @@ async function stageFixtureCheckpoint(head, state, actorId, action) {
 }
 
 async function bootWorker() {
-  const overlay = ['actions.ts', 'index.ts', 'types.ts', 'world-actions.ts', 'world-do.ts'];
+  const overlay = ['actions.ts', 'index.ts', 'settle.ts', 'types.ts', 'world-actions.ts', 'world-do.ts'];
   await mkdir(join(staged, 'src'), { recursive: true });
   await Promise.all(overlay.map(file => cp(join(root, 'src', file), join(staged, 'src', file))));
-  for (const [patch, cwd] of [['fixture-annex-navigation.patch', tmp], ['fixture-annex-route.patch', staged]]) {
+  for (const [patch, cwd] of [['fixture-fulfillment-worker-overlay.patch', tmp],
+    ['fixture-annex-navigation.patch', tmp], ['fixture-annex-route.patch', staged]]) {
     execFileSync('patch', ['-p1', '--batch', '--forward', '--fuzz=0', '-i', fileURLToPath(new URL('./' + patch, import.meta.url))],
-      { cwd, stdio: 'pipe' });
+      { cwd, stdio: 'inherit' });
   }
   const original = 'this.meta = stored || { status: "DEMO_SEED", config_frozen: false };';
   const worldDo = await readFile(join(staged, 'src/world-do.ts'), 'utf8');
@@ -318,9 +355,11 @@ async function bootWorker() {
     plugins: [{ name: 'isolated-annex-overlay', setup(context) {
       context.onResolve({ filter: /^\.\/fixture-annex-commission$/ }, () =>
         ({ path: fileURLToPath(new URL('./fixture-annex-commission.ts', import.meta.url)) }));
-      context.onLoad({ filter: /(?:actions|world-do|world-actions|types|index|fixture-annex-commission)\.ts$/ }, async ({ path }) => {
+      context.onResolve({ filter: /^\.\/fixture-fulfillment-head$/ }, () =>
+        ({ path: join(staged, 'src', 'fixture-fulfillment-head.ts') }));
+      context.onLoad({ filter: /(?:actions|world-do|world-actions|types|settle|index|fixture-annex-commission|fixture-fulfillment-head)\.ts$/ }, async ({ path }) => {
         const file = basename(path);
-        if (file === 'fixture-annex-commission.ts') {
+        if (file === 'fixture-annex-commission.ts' || file === 'fixture-fulfillment-head.ts') {
           return { contents: await readFile(path, 'utf8'), loader: 'ts', resolveDir: join(root, 'src') };
         }
         if (dirname(path) !== join(root, 'src') || !overlay.includes(file)) return undefined;
@@ -329,13 +368,17 @@ async function bootWorker() {
       });
     } }],
   });
+  if (bundleOnly) {
+    console.log('ANNEX_FULFILLMENT_FENCE_WORKER_BUNDLE_OK');
+    return null;
+  }
   runtime = new Miniflare(convertV4MiniflareOptions({
     name: 'annex-fixture', modules: true, rootPath: tmp, scriptPath: bundle,
     host: '127.0.0.1', port: 0, cf: false, compatibilityDate: '2026-08-01',
     compatibilityFlags: ['nodejs_compat'], durableObjects: { WORLD_DO: { className: 'NoemaWorldDO', useSQLite: true } },
     bindings: {
       DEFAULT_WORLD_ID: world, NOEMA_ENV: 'local', NOEMA_PROTOCOL_VERSION: '1', NOEMA_COMMAND_RECEIPTS: '1',
-      NOEMA_CHECKPOINT_INTERVAL: '1',
+      NOEMA_CHECKPOINT_INTERVAL: '1', FIXTURE_FULFILLMENT_HEAD_WORLD: world,
       TOKEN_SIGNING_SECRET: randomBytes(32).toString('hex'), FIXTURE_ANNEX_COMMISSION: '1',
       SUPABASE_URL: 'https://' + adapterTarget, SUPABASE_SERVICE_ROLE_KEY: 'local-adapter', NOEMA_ALLOW_PROD_BOOTSTRAP: '1',
     },
@@ -358,6 +401,7 @@ async function main() {
   await pool.query(await readFile(new URL('./annex-demand.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./annex-lifecycle.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./annex-initiative-read.sql', import.meta.url), 'utf8'));
+  await pool.query(await readFile(new URL('./fulfillment-fence.sql', import.meta.url), 'utf8'));
   await pool.query(`
     CREATE FUNCTION fixture_commission.fail_after_writer() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
@@ -952,6 +996,9 @@ async function main() {
   }));
 
   const maker = visitor;
+  fulfillmentFixtureScope = { player_id: maker.player_id, controller_id: maker.controller_id };
+  await pool.query('INSERT INTO fixture_fulfillment.scope(world_id,genesis_id,actor_id,controller_id) VALUES ($1,$2,$3,$4)',
+    [world, genesis, maker.player_id, maker.controller_id]);
   const makerAt = head => head.state_json.players[maker.player_id];
   assert.equal(makerAt(afterRepair).room_id, parentId);
   const demand = afterRepair.state_json.contracts[secondDemand.id];
@@ -968,6 +1015,20 @@ async function main() {
     && offer.target_id === secondDemand.id));
   const beforeSelfCheck = await readHead();
   const beforeSelfOrder = await counts();
+  const fencedSighting = await post('/v1/command', {
+    world_id: world, request_id: 'annex-delivery-head', protocol_version: '1', command: 'OBSERVE',
+    arguments: { observation_schema: 'noema.hosted-observation/1', fixture_fulfillment_observe: true },
+  }, maker.access_token);
+  assert.equal(fencedSighting.status, 200);
+  assert.equal(fencedSighting.cache, 'private, no-store');
+  assert.equal(fencedSighting.body.observation.sequence, beforeSelfCheck.sequence);
+  const makerExpectedHead = fencedSighting.body.fixture_expected_head;
+  assert.deepEqual(makerExpectedHead, { world_id: world, genesis_id: genesis, ...fulfillmentFixtureScope,
+    revision: beforeSelfCheck.revision, sequence: beforeSelfCheck.sequence });
+  const foreignHead = await command(beneficiary, 'COMMIT', 'annex-refused-foreign-maker-head', {
+    operation: 'CONTRACT_FULFILL', contract_id: secondDemand.id, fixture_expected_head: makerExpectedHead,
+  });
+  assert.equal(foreignHead.error?.code, 'FIXTURE_FULFILLMENT_SCOPE_REFUSED');
   const selfOrder = await fulfill(beneficiary);
   assert.deepEqual(selfOrder, { status: 'waiting', reason: 'no_eligible_local_rig_order' });
   assert.deepEqual(await readHead(), beforeSelfCheck);
@@ -978,11 +1039,15 @@ async function main() {
   const paid = [];
   let made = null;
   let delivery = null;
+  let deliveryHead = null;
+  let staleDelivery = false;
   let coldReplay = false;
   for (let turn = 0; turn < 14; turn++) {
     const before = await readHead();
     const previousCounts = await counts();
     let result = await fulfill(maker, true);
+    let verifiedHead;
+    let verifiedCounts;
     if (result.status === 'waiting') {
       if (!delivery) {
         const inspected = await act(maker, 'OBSERVE', 'annex-rig-inspect-wait-' + turn, {
@@ -999,9 +1064,31 @@ async function main() {
       }
       assert.ok(delivery, 'maker stopped before delivery: ' + result.reason);
       assert.equal(result.reason, 'fulfilled_contract');
-      assert.deepEqual(await readHead(), delivery);
+      assert.deepEqual(await readHead(), deliveryHead);
       assert.deepEqual(await counts(), previousCounts);
       break;
+    }
+    if (result.status === 'stale_head') {
+      assert.equal(staleDelivery, false);
+      assert.equal(result.operation, 'CONTRACT_FULFILL');
+      assert.equal(result.idempotency_key, fulfillmentStaleKey);
+      assert.equal(fulfillmentCommitAttempts.get(fulfillmentStaleKey), 1);
+      const advanced = await readHead();
+      assert.equal(advanced.revision, before.revision + 1);
+      assert.equal(advanced.sequence, before.sequence + 1);
+      assert.deepEqual(advanced.state_json.items, before.state_json.items);
+      assert.deepEqual(advanced.state_json.contracts, before.state_json.contracts);
+      assert.deepEqual(makerAt(advanced).budgets, makerAt(before).budgets);
+      assert.deepEqual(await counts(), {
+        events: previousCounts.events + 1, receipts: previousCounts.receipts + 1, commissions: 1,
+      });
+      const missing = await pool.query(
+        'SELECT 1 FROM public.noema_command_settlements WHERE world_id=$1 AND actor_id=$2 AND idempotency_key=$3',
+        [world, maker.player_id, fulfillmentStaleKey],
+      );
+      assert.equal(missing.rowCount, 0);
+      staleDelivery = true;
+      continue;
     }
     if (result.status === 'interrupted') {
       assert.ok(fulfillmentAckKey, 'maker failed to validate a receipt before the injected delivery response loss');
@@ -1009,17 +1096,27 @@ async function main() {
       const afterLoss = await readHead();
       assert.equal(afterLoss.revision, before.revision + 1);
       assert.equal(afterLoss.state_json.contracts[secondDemand.id].status, 'FULFILLED');
+      verifiedHead = afterLoss;
+      verifiedCounts = await counts();
+      await act(beneficiary, 'MOVE', 'annex-after-lost-delivery', { direction: 'north' });
+      deliveryHead = await readHead();
+      assert.equal(deliveryHead.revision, afterLoss.revision + 1);
+      assert.equal(deliveryHead.sequence, afterLoss.sequence + 1);
+      assert.deepEqual(deliveryHead.state_json.contracts[secondDemand.id], afterLoss.state_json.contracts[secondDemand.id]);
+      assert.deepEqual(deliveryHead.state_json.items[made.id], afterLoss.state_json.items[made.id]);
+      const afterInterveningCounts = await counts();
       await evict();
       fulfillmentLookupUnavailable = false;
       result = await fulfill(maker);
       assert.equal(result.operation, 'CONTRACT_FULFILL');
       assert.equal(result.idempotency_key, fulfillmentAckKey);
-      assert.deepEqual(await readHead(), afterLoss);
+      assert.deepEqual(await readHead(), deliveryHead);
+      assert.deepEqual(await counts(), afterInterveningCounts);
       coldReplay = true;
     }
     assert.equal(result.status, 'settled', JSON.stringify(result));
     assert.equal(fulfillmentCommitAttempts.get(result.idempotency_key), 1);
-    const after = await readHead();
+    const after = verifiedHead ?? await readHead();
     assert.equal(after.revision, before.revision + 1);
     assert.equal(after.sequence, result.sequence);
     const { rows: [receipt] } = await pool.query(
@@ -1028,7 +1125,7 @@ async function main() {
     );
     assert.equal(receipt.outcome.request_id, result.idempotency_key);
     const events = receipt.outcome.events;
-    assert.deepEqual(await counts(), {
+    assert.deepEqual(verifiedCounts ?? await counts(), {
       events: previousCounts.events + events.length, receipts: previousCounts.receipts + 1, commissions: 1,
     });
     switch (result.operation) {
@@ -1075,6 +1172,16 @@ async function main() {
       case 'CONTRACT_FULFILL': {
         assert.ok(made);
         assert.equal(delivery, null);
+        assert.ok(staleDelivery && coldReplay);
+        assert.deepEqual(fulfillmentHeadSeen, { revision: before.revision, sequence: before.sequence });
+        const { rows: [origin] } = await pool.query(
+          'SELECT f.genesis_id, f.controller_id, f.expected_revision::integer AS revision, f.expected_sequence AS sequence, f.request_id '
+          + 'FROM fixture_fulfillment.origin f JOIN public.noema_command_settlements c USING (settlement_id) '
+          + 'WHERE c.world_id=$1 AND c.actor_id=$2 AND c.idempotency_key=$3',
+          [world, maker.player_id, result.idempotency_key],
+        );
+        assert.deepEqual(origin, { genesis_id: genesis, controller_id: maker.controller_id,
+          revision: before.revision, sequence: before.sequence, request_id: result.idempotency_key });
         assert.equal(makerAt(before).room_id, parentId);
         assert.deepEqual(events.map(event => event.event_type), ['ENTITY_UPDATE', 'RESOURCE_TRANSFER']);
         const destination = { kind: 'ROOM', room_id: parentId };
@@ -1108,27 +1215,28 @@ async function main() {
     selected.push(result.operation);
   }
 
-  assert.ok(delivery && coldReplay);
+  assert.ok(delivery && deliveryHead && coldReplay && staleDelivery);
   assert.deepEqual(paid.sort(), [sourceId, rigOreSourceId].sort());
   assert.deepEqual(routes, [[parentId, foundryId], [foundryId, parentId], [parentId, annexId], [annexId, parentId]]);
   assert.deepEqual(selected.sort(), ['MOVE', 'MOVE', 'MOVE', 'MOVE', 'HARVEST', 'HARVEST', 'CRAFT', 'UNEQUIP', 'CONTRACT_FULFILL'].sort());
   const noRepeat = await counts();
   const repeated = await command(maker, 'CONTRACT_FULFILL', 'annex-rig-delivered-fresh-key', { contract_id: secondDemand.id });
   assert.equal(repeated.error?.code, 'NOT_FOUND');
-  assert.deepEqual(await readHead(), delivery);
+  assert.deepEqual(await readHead(), deliveryHead);
   assert.deepEqual(await counts(), noRepeat);
   console.log('ORIN_HOSTED_ANNEX_AUTONOMOUS_FULFILLMENT_OK', JSON.stringify({
     forgeRevision: made.revision, deliveryRevision: delivery.revision,
     craftOrigin: annexId, deliveredAt: parentId, influencePaid: 1,
-    actions: selected.length, writerSubmissions: fulfillmentCommitAttempts.size, coldReplay,
+    actions: selected.length, writerSubmissions: fulfillmentCommitAttempts.size, coldReplay, staleDelivery,
   }));
 
 }
 
 try {
-  await main();
+  if (bundleOnly) await bootWorker();
+  else await main();
 } finally {
   await runtime?.dispose();
-  await Promise.all([pool.end(), rpcPool.end()]);
+  await Promise.all([pool?.end(), rpcPool?.end()]);
   await rm(tmp, { recursive: true, force: true });
 }
