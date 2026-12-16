@@ -8,9 +8,11 @@ import { isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } from 'miniflare';
+import { stageArtificerInputs, verifyArtificerPractice } from './artificer-practice-verification.mjs';
 
 const [portText, database, mode] = process.argv.slice(2);
 const successionEnabled = mode === '--succession';
+const artificerEnabled = mode === '--artificer-practice';
 const orinApplicationEnabled = mode === '--orin-application';
 const orinStaffingEnabled = mode === '--orin-staffing' || orinApplicationEnabled;
 const orinSupplyEnabled = mode === '--orin-contribution-supply' || orinStaffingEnabled;
@@ -18,7 +20,7 @@ const orinRechargeEnabled = mode === '--orin-recharge' || orinSupplyEnabled;
 const orinCompletionEnabled = mode === '--orin-completion' || orinRechargeEnabled;
 const orinServiceEnabled = mode === '--orin-service' || orinCompletionEnabled;
 const orinDemandEnabled = mode === '--orin-demand' || orinServiceEnabled;
-assert.ok(mode === undefined || successionEnabled || orinDemandEnabled, 'unknown institution qualification mode');
+assert.ok(mode === undefined || successionEnabled || artificerEnabled || orinDemandEnabled, 'unknown institution qualification mode');
 const bundleOnly = portText === '--bundle-only';
 const port = Number(portText);
 const pgModule = process.env.NOEMA_VERIFY_PG_MODULE ?? '';
@@ -29,7 +31,7 @@ if (!bundleOnly) {
 }
 const root = process.env.NOEMA_FIXTURE_WORKER_ROOT ?? fileURLToPath(new URL('../', import.meta.url));
 const world = 'test.hosted-canonical.receipt-' + randomBytes(5).toString('hex');
-const genesis = 'fixture.genesis.institution-e';
+const genesis = artificerEnabled ? 'fixture.genesis.artificer-d' : 'fixture.genesis.institution-e';
 const adapterTarget = 'noema-institution-writer.invalid';
 const seal = 'sha256:9b9c211c156a9b49e700fa39e409733099a38df9d95c7f6fb90ca3e9e740a395';
 const entry = 'room.anchor';
@@ -418,7 +420,11 @@ async function main() {
   for (const actor of actors) {
     success(await command(actor, 'ENTER_WORLD', 'enter.' + actor.player_id), 'enter');
   }
-  await stageFixtureStartingConditions(library, founder, first, second);
+  if (artificerEnabled) {
+    await stageArtificerInputs({ library, head, writer, digest, world, genesis, trained: first, control: second });
+  } else {
+    await stageFixtureStartingConditions(library, founder, first, second);
+  }
   if (orinDemandEnabled) {
     const activatedHead = await head();
     const activatedCounts = await counts();
@@ -479,9 +485,18 @@ async function main() {
   }
 
   async function settled(actor, operation, key, args) {
-    const result = success(await (operation === 'MESSAGE' ? command(actor, operation, key, args)
+    const result = success(await (['MESSAGE', 'MOVE'].includes(operation) ? command(actor, operation, key, args)
       : commit(actor, operation, key, args)), operation);
     return verifySettlement(actor, key, result);
+  }
+
+  if (artificerEnabled) {
+    await verifyArtificerPractice({
+      trained: first, control: second, observe, settled, commit, head, counts,
+      cold: async () => { await direct(cacheProbe); await evict(); },
+      writerReads: () => stateReads,
+    });
+    return;
   }
 
   const before = await observe(first, 'observe-before-service');

@@ -230,6 +230,7 @@ jobs:
         createdb --template=noema_receipt_test noema_receipt_test_orinsupply
         createdb --template=noema_receipt_test noema_receipt_test_orinstaff
         createdb --template=noema_receipt_test noema_receipt_test_orinapplication
+        createdb --template=noema_receipt_test noema_receipt_test_artificer
         NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
           node scripts/command-receipt-verification.mjs 5432 noema_receipt_test
         # Production flag combination: receipts on, bounded replay storage unset.
@@ -339,3 +340,11 @@ jobs:
           node scripts/institution-service-verification.mjs 5432 noema_receipt_test_orinapplication --orin-application \
           | tee "$RUNNER_TEMP/noema-orin-application.log"
         grep -F 'ORIN_INSTITUTION_APPLICATION_HOSTED_OK ' "$RUNNER_TEMP/noema-orin-application.log"
+    - name: Compare achieved Artificer practice on held-out signed work
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_artificer --artificer-practice \
+          | tee "$RUNNER_TEMP/noema-artificer-practice.log"
+        grep -F 'ARTIFICER_PRACTICE_HOSTED_OK ' "$RUNNER_TEMP/noema-artificer-practice.log"
