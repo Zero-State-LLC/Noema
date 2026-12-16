@@ -225,6 +225,7 @@ jobs:
         createdb --template=noema_receipt_test noema_receipt_test_succession
         createdb --template=noema_receipt_test noema_receipt_test_orindemand
         createdb --template=noema_receipt_test noema_receipt_test_orinservice
+        createdb --template=noema_receipt_test noema_receipt_test_orincompletion
         NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
           node scripts/command-receipt-verification.mjs 5432 noema_receipt_test
         # Production flag combination: receipts on, bounded replay storage unset.
@@ -254,7 +255,7 @@ jobs:
       working-directory: workers/noema
       run: |
         set -euo pipefail
-        orin_pin=1efec3ff84a108f09fc9da5cbb23b94fd6f68c1b
+        orin_pin=702bf5479d425002db3dc8a2289a787f756aa420
         git init --quiet "$RUNNER_TEMP/noema-institution-orin"
         git -C "$RUNNER_TEMP/noema-institution-orin" fetch --quiet --depth=1 https://github.com/Zero-State-LLC/Noema-Orin.git "$orin_pin"
         git -C "$RUNNER_TEMP/noema-institution-orin" checkout --quiet FETCH_HEAD
@@ -273,3 +274,12 @@ jobs:
           node scripts/institution-service-verification.mjs 5432 noema_receipt_test_orinservice --orin-service \
           | tee "$RUNNER_TEMP/noema-orin-service.log"
         grep -F 'ORIN_INSTITUTION_SERVICE_HOSTED_OK ' "$RUNNER_TEMP/noema-orin-service.log"
+    - name: Resume Orin scaffold completion after cold recovery
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          PYTHONPATH="$RUNNER_TEMP/noema-client/src:$RUNNER_TEMP/noema-institution-orin/src" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_orincompletion --orin-completion \
+          | tee "$RUNNER_TEMP/noema-orin-completion.log"
+        grep -F 'ORIN_INSTITUTION_COMPLETION_HOSTED_OK ' "$RUNNER_TEMP/noema-orin-completion.log"

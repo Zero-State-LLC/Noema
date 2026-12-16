@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -11,7 +11,8 @@ import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } fro
 
 const [portText, database, mode] = process.argv.slice(2);
 const successionEnabled = mode === '--succession';
-const orinServiceEnabled = mode === '--orin-service';
+const orinCompletionEnabled = mode === '--orin-completion';
+const orinServiceEnabled = mode === '--orin-service' || orinCompletionEnabled;
 const orinDemandEnabled = mode === '--orin-demand' || orinServiceEnabled;
 assert.ok(mode === undefined || successionEnabled || orinDemandEnabled, 'unknown institution qualification mode');
 const bundleOnly = portText === '--bundle-only';
@@ -582,7 +583,7 @@ async function main() {
   assert.equal(await stock(), 12);
   assert.equal((await organization()).treasury.storage, 0);
 
-  async function plannedService(action, key) {
+  async function plannedService(action, key, constructionEvent) {
     const publicFrame = await captureWatch(null);
     const before = await head();
     const beforeCounts = await counts();
@@ -590,7 +591,7 @@ async function main() {
       url: url.origin, token: operator.access_token, seal, public_frame: publicFrame, execute: Boolean(action),
       scope: { world_id: world, genesis_id: genesis, profile: 'hosted', protocol: 'agent-protocol/v1',
         controller_id: operator.controller_id, player_id: operator.player_id },
-      service: { org_id: org, office_id: office },
+      service: { org_id: org, office_id: office, ...(constructionEvent ? { construction_event: constructionEvent } : {}) },
     });
     if (action) {
       assert.deepEqual(choice, { decision: 'executed', action, request_id: key, wire: ['DISCOVERY', 'OBSERVE', action] });
@@ -610,7 +611,8 @@ async function main() {
   assert.equal((await organization()).treasury.storage, 5);
   const built = orinServiceEnabled ? await plannedService('CONSTRUCT', 'build')
     : await settled(operator, 'CONSTRUCT', 'build', { class: 'generator', acting_for: org, office_id: office });
-  const id = built.events.find(e => e.event_type === 'ENTITY_CREATE').payload.entity_id;
+  const constructionEvent = built.events.find(e => e.event_type === 'ENTITY_CREATE');
+  const id = constructionEvent.payload.entity_id;
   const generator = async () => (await head()).state_json.rooms[entry].entities.find(e => e.entity_id === id);
   assert.equal((await organization()).treasury.storage, 0);
   assert.equal((await generator()).owner_id, org);
@@ -624,10 +626,35 @@ async function main() {
   const args = { entity_id: id };
   assert.equal((await commit(first, 'RECHARGE', 'too-early', args)).error?.code, 'FORBIDDEN');
   assert.equal((await observe(first, 'observe-no-service')).budgets.energy, 3);
+  const scaffoldHead = await head();
+  const witnessFile = join(tmp, 'chargeworks-construction-event.json');
+  if (orinCompletionEnabled) {
+    assert.equal(constructionEvent.sequence, scaffoldHead.sequence);
+    assert.equal(constructionEvent.payload.room_id, entry);
+    assert.equal(constructionEvent.payload.owner_id, org);
+    assert.deepEqual(constructionEvent.payload.properties,
+      { infra_type: 'generator', creator_id: operator.player_id, in_progress: true });
+    await writeFile(witnessFile, JSON.stringify(constructionEvent), { mode: 0o600, flag: 'wx' });
+  }
   await settled(operator, 'HARVEST', 'contribution-material', { entity_id: quarry, amount: 1 });
-  const activated = await settled(operator, 'BUILD_CONTRIBUTE', 'commission', args);
+  let activated;
+  if (orinCompletionEnabled) {
+    const afterHarvest = await head();
+    assert.equal(afterHarvest.revision, scaffoldHead.revision + 1);
+    assert.deepEqual(await generator(), scaffoldHead.state_json.rooms[entry].entities.find(e => e.entity_id === id));
+    const readsBefore = stateReads;
+    await direct(cacheProbe);
+    await evict();
+    const witness = JSON.parse(await readFile(witnessFile, 'utf8'));
+    assert.deepEqual(witness, constructionEvent);
+    activated = await plannedService('BUILD_CONTRIBUTE', 'commission', witness);
+    assert.ok(stateReads > readsBefore, 'scaffold continuation must read canonical state after eviction');
+  } else {
+    activated = await settled(operator, 'BUILD_CONTRIBUTE', 'commission', args);
+  }
   assert.equal(activated.events.find(e => e.event_type === 'ENTITY_UPDATE').payload.completed, true);
   assert.equal((await generator()).in_progress, undefined);
+  if (orinCompletionEnabled) await plannedService(null, null, constructionEvent);
   assert.equal(await stock(), 6);
 
   async function recharge(actor, label, energy, condition) {
@@ -667,6 +694,9 @@ async function main() {
   const totals = await counts();
   await evict();
   assert.deepEqual(await commit(first, 'RECHARGE', 'first-service', args), firstService);
+  if (orinCompletionEnabled) {
+    assert.deepEqual(await commit(operator, 'BUILD_CONTRIBUTE', 'commission', args), activated);
+  }
   assert.deepEqual(await commit(founder, 'ORG_OFFICE_ASSIGN', 'grant', assigned), grant);
   assert.deepEqual(await commit(founder, 'ORG_OFFICE_ACT', 'publish-charter', publication), charter);
   assert.deepEqual(await commit(operator, 'ORG_JOIN', 'voluntary-join', joinArgs), joined);
@@ -719,7 +749,15 @@ async function main() {
     console.log('ORIN_INSTITUTION_SERVICE_HOSTED_OK', JSON.stringify({
       fundedFromObservedDeficit: 5, scopedTreasuryDebit: 5, authorizedOffice: true,
       formationFundAndBuildSettledByWriter: true, abstainedWithExistingScaffold: true,
-      contributedViaSignedFixture: true, serviceEnergyDelivered: [4, 4],
+      contributedViaSignedFixture: !orinCompletionEnabled, serviceEnergyDelivered: [4, 4],
+    }));
+  }
+  if (orinCompletionEnabled) {
+    console.log('ORIN_INSTITUTION_COMPLETION_HOSTED_OK', JSON.stringify({
+      constructionReceiptWriterVerified: true, scaffoldScopeBound: true,
+      coldWriterRecovery: true, completedByExactSdkAffordance: true,
+      contributionReplayLeftHeadUnchanged: true, serviceEnergyDelivered: [4, 4],
+      contributedMaterialViaSignedFixture: true,
     }));
   }
   if (succession) {

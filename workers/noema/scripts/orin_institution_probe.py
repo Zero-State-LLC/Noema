@@ -20,6 +20,7 @@ ACTION_KEYS = {
     ("COMMIT", "ORG_CREATE"): "form",
     ("COMMIT", "HARVEST"): "fund",
     ("BUILD", "CONSTRUCT"): "build",
+    ("BUILD", "BUILD_CONTRIBUTE"): "commission",
 }
 # The pinned SDK checks for a JWT-shaped isolated admin header. This local
 # placeholder is consumed by the adapter and never sent to the Worker.
@@ -48,6 +49,13 @@ def fixture_action_key(verb, args, service):
             return ACTION_KEYS[verb, operation]
         raise ValueError("fixture cannot dispatch this formation action")
 
+    witness = service.get("construction_event")
+    if witness is not None:
+        expected_entity = witness["payload"]["entity_id"]
+        if (verb == "BUILD" and operation == "BUILD_CONTRIBUTE"
+                and args == {"operation": "BUILD_CONTRIBUTE", "entity_id": expected_entity}):
+            return ACTION_KEYS[verb, operation]
+        raise ValueError("fixture contribution is bound to the settled scaffold")
     authority = args.get("acting_for") == service["org_id"] and args.get("office_id") == service["office_id"]
     if (verb == "COMMIT" and operation == "HARVEST" and authority and args.get("entity_id") == QUARRY
             and set(args) == {"operation", "entity_id", "amount", "acting_for", "office_id"}):
@@ -139,17 +147,32 @@ def run(packet):
         raise ValueError("invalid fixture credentials or mode")
     service = packet.get("service")
     if service is not None and (
-        not isinstance(service, dict) or set(service) != {"org_id", "office_id"}
-        or any(not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", value) for value in service.values())
+        not isinstance(service, dict) or not {"org_id", "office_id"} <= set(service)
+        or set(service) - {"org_id", "office_id", "construction_event"}
+        or any(not isinstance(service[key], str) or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", service[key])
+               for key in ("org_id", "office_id"))
     ):
         raise ValueError("invalid service fixture scope")
+    construction = service.get("construction_event") if service else None
+    if construction is not None:
+        payload = construction.get("payload") if isinstance(construction, dict) else None
+        if (not isinstance(payload, dict) or payload.get("owner_id") != service["org_id"]
+                or not isinstance(payload.get("entity_id"), str)
+                or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", payload["entity_id"])):
+            raise ValueError("invalid construction fixture receipt")
+    witness_args = {}
     if service is None:
         propose = propose_chargeworks
         actions = ["ORG_CREATE"]
-    else:
+    elif construction is None:
         from noema_orin.institution_demand import propose_chargeworks_service
         propose = propose_chargeworks_service
         actions = ["HARVEST", "CONSTRUCT"]
+    else:
+        from noema_orin.institution_demand import VerifiedConstructionWitness, propose_chargeworks_completion
+        propose = propose_chargeworks_completion
+        actions = ["BUILD_CONTRIBUTE"]
+        witness_args["witness"] = VerifiedConstructionWitness(scope, construction)
     for key in ("NOEMA_TOKEN", "NOEMA_WORLD_ID", "NOEMA_CONFIG_DIR", "NOEMA_ADMIN_TOKEN", "NOEMA_SERVER"):
         os.environ.pop(key, None)
 
@@ -165,14 +188,14 @@ def run(packet):
             admin_token=FIXTURE_ADMIN, policy=ClientPolicy(allowed_actions=actions),
             http=fixture_transport(origin, scope, token, seal, execute, transcript, service),
         )
-        proposal = propose(client, scope, packet["public_frame"], fixture_opt_in=True)
+        proposal = propose(client, scope, packet["public_frame"], fixture_opt_in=True, **witness_args)
         if proposal is None:
             if execute:
                 raise ValueError("execution fixture expected a grounded proposal")
             return {"decision": "abstain", "wire": transcript}
         if proposal.action not in actions or not execute:
             raise ValueError("unexpected proposed action or phase")
-        verb = "BUILD" if proposal.action == "CONSTRUCT" else "COMMIT"
+        verb = "BUILD" if proposal.action in {"CONSTRUCT", "BUILD_CONTRIBUTE"} else "COMMIT"
         key = fixture_action_key(verb, {**(proposal.arguments or {}), "operation": proposal.action}, service)
         outcome = client.act(proposal, idempotency_key=key, request_id=key)
         if not outcome.ok or not outcome.settled or outcome.request_id != key:
