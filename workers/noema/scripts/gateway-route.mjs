@@ -25,6 +25,7 @@ const SCOPED_RECEIPT_ROUTE = "/__verify/scoped-receipt";
 const SCOPED_RECEIPT_ADAPTER_ORIGIN = "https://noema-institution-writer.invalid";
 const SCOPED_RECEIPT_WORLD_RE = /^test\.hosted-canonical\.receipt-[0-9a-f]{10}$/;
 const SCOPED_RECEIPT_BODY_LIMIT = 16 * 1024;
+const SCOPED_RECEIPT_REPLY_LIMIT = 128 * 1024;
 const SCOPED_RECEIPT_NO_STORE = "private, no-store";
 
 function scopedReceiptResponse(response: Response): Response {
@@ -170,6 +171,7 @@ export async function scopedReceiptGateway(
   try {
     binding = await scopedReceiptBinding(fixtureWorld, agent.player_id, input.envelope);
   } catch {
+    console.warn("Scoped fixture receipt binding failed");
     return scopedReceiptJson({ status: "UNRESOLVED" }, 200);
   }
   const rpcBody = {
@@ -192,22 +194,41 @@ export async function scopedReceiptGateway(
       body: JSON.stringify(rpcBody),
       redirect: "error",
     });
-    if (!upstream.ok) return scopedReceiptJson({ status: "UNRESOLVED" }, 200);
+    if (!upstream.ok) {
+      console.warn("Scoped fixture receipt Writer HTTP status " + upstream.status);
+      return scopedReceiptJson({ status: "UNRESOLVED" }, 200);
+    }
     const upstreamLength = Number(upstream.headers.get("content-length") || "0");
-    if (Number.isFinite(upstreamLength) && upstreamLength > 32 * 1024) {
+    if (Number.isFinite(upstreamLength) && upstreamLength > SCOPED_RECEIPT_REPLY_LIMIT) {
+      console.warn("Scoped fixture receipt Writer reply exceeds its byte limit");
       return scopedReceiptJson({ status: "UNRESOLVED" }, 200);
     }
-    const upstreamText = await upstream.text();
-    if (new TextEncoder().encode(upstreamText).byteLength > 32 * 1024) {
-      return scopedReceiptJson({ status: "UNRESOLVED" }, 200);
+    if (!upstream.body) return scopedReceiptJson({ status: "UNRESOLVED" }, 200);
+    const reader = upstream.body.getReader();
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let upstreamText = "";
+    let total = 0;
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      total += part.value.byteLength;
+      if (total > SCOPED_RECEIPT_REPLY_LIMIT) {
+        await reader.cancel();
+        console.warn("Scoped fixture receipt Writer reply exceeds its byte limit");
+        return scopedReceiptJson({ status: "UNRESOLVED" }, 200);
+      }
+      upstreamText += decoder.decode(part.value, { stream: true });
     }
+    upstreamText += decoder.decode();
     let reply: unknown;
     try { reply = JSON.parse(upstreamText); } catch { return scopedReceiptJson({ status: "UNRESOLVED" }, 200); }
     if (!scopedReceiptValidReply(reply, agent.player_id, agent.controller_id, binding.idempotency_key, input.genesis_id)) {
+      console.warn("Scoped fixture receipt Writer reply failed shape or scope validation");
       return scopedReceiptJson({ status: "UNRESOLVED" }, 200);
     }
     return scopedReceiptJson(reply, 200);
-  } catch {
+  } catch (error) {
+    console.warn("Scoped fixture receipt Writer transport failed " + (error instanceof Error ? error.name : "Unknown"));
     return scopedReceiptJson({ status: "UNRESOLVED" }, 200);
   }
 }

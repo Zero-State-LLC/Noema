@@ -151,6 +151,23 @@ async function outbound(request) {
   const args = keys.map(key => jsonArgs.has(key) && body[key] !== null ? JSON.stringify(body[key]) : body[key]);
   try {
     const { rows } = await writer.query('SELECT public.' + rpc + '(' + named + ') AS reply', args);
+    if (rpc === 'receipt_fixture_resolve' && receiptLookups === 1 && rows[0].reply?.status !== 'COMMITTED') {
+      const expected = await pool.query(
+        'SELECT r.intent_digest = $4 AS intent_matches, s.controller_id = $5 AS controller_matches,'
+        + ' s.genesis_id = $6 AS origin_genesis_matches, h.genesis_id = $6 AS head_genesis_matches,'
+        + ' r.outcome->\'settled\' = \'true\'::jsonb AS outcome_settled,'
+        + ' r.outcome->\'provenance\'->>\'controller_id\' = $5 AS outcome_controller_matches,'
+        + ' r.outcome->\'provenance\'->>\'player_id\' = $2 AS outcome_player_matches,'
+        + ' c.world_id = $1 AS settlement_world_matches'
+        + ' FROM public.noema_command_settlements r'
+        + ' LEFT JOIN public.receipt_fixture_scope s USING (command_identity)'
+        + ' LEFT JOIN public.noema_world_heads h ON h.world_id = r.world_id'
+        + ' LEFT JOIN public.noema_canonical_settlements c ON c.settlement_id = r.settlement_id'
+        + ' WHERE r.world_id = $1 AND r.actor_id = $2 AND r.idempotency_key = $3',
+        [body.p_world_id, body.p_actor_id, body.p_idempotency_key, body.p_intent_digest,
+          body.p_controller_id, body.p_genesis_id]);
+      console.error('Scoped fixture first Writer lookup unresolved ' + JSON.stringify(expected.rows[0] ?? {}));
+    }
     return reply(rows[0].reply);
   } catch (error) {
     const code = /^[A-Z_]+$/.test(error.message) ? error.message : error.code;
