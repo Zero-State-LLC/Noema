@@ -862,7 +862,10 @@ async function verifyOrdinaryMaintenanceWear({ actor, act, tick, evict, watch })
   })));
   player.budgets.energy = Math.max(player.budgets.energy, 42);
   player.budgets.compute = Math.max(player.budgets.compute, 24);
-  await stageFixtureCheckpoint(initial, stage, actor.player_id, 'workload-maintenance-targets');
+  const staged = await stageFixtureCheckpoint(initial, stage, actor.player_id, 'workload-maintenance-targets');
+  // The prior completed policy tick does no network I/O and leaves the DO
+  // cold. Load the staged state through a passive read before forcing eviction.
+  assert.equal((await watch()).sequence, staged.sequence);
   await evict();
 
   await act(actor, 'COMMIT', 'workload-equip-welder', { operation: 'EQUIP', entity_id: itemId });
@@ -891,6 +894,7 @@ async function verifyOrdinaryMaintenanceWear({ actor, act, tick, evict, watch })
   console.log('SIGNED_ANNEX_ARC_WELDER_WORKLOAD_WEAR_OK', JSON.stringify({
     initialCondition: 90, wornCondition: 62, infrastructureRepairs: targets.length, wearPerUse: 4,
   }));
+  assert.equal((await watch()).sequence, head.sequence);
   await evict();
   await verifyAutonomousMaintenance({ actor, tick, evict, watch, workloadCondition: 62 });
 }
