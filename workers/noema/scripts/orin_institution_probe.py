@@ -55,6 +55,10 @@ def fixture_action_key(verb, args, service, beneficiary=None):
 
     witness = service.get("construction_event")
     if witness is not None:
+        if service.get("contribution_supply") is True:
+            if verb == "COMMIT" and args == {"operation": "HARVEST", "entity_id": QUARRY, "amount": 1}:
+                return "contribution-material"
+            raise ValueError("fixture personal supply is bound to one unit from the local source")
         expected_entity = witness["payload"]["entity_id"]
         if (verb == "BUILD" and operation == "BUILD_CONTRIBUTE"
                 and args == {"operation": "BUILD_CONTRIBUTE", "entity_id": expected_entity}):
@@ -100,7 +104,8 @@ def fixture_transport(origin, scope, signed_token, seal, execute, transcript, se
                 if body.get("idempotency_key") != key or body.get("request_id") != key:
                     raise ValueError("fixture request identity does not match")
                 operation = "RECHARGE" if beneficiary is not None else args["operation"]
-                if operation in {"BUILD_CONTRIBUTE", "RECHARGE"}:
+                if (operation in {"BUILD_CONTRIBUTE", "RECHARGE"}
+                        or (operation == "HARVEST" and service and service.get("contribution_supply") is True)):
                     sequence = body.get("client_action_sequence")
                     if replay_wire is None or type(sequence) is not int or sequence < 1:
                         raise ValueError("fixture requires the SDK completion sequence")
@@ -158,7 +163,9 @@ def run(packet):
     service = packet.get("service")
     if service is not None and (
         not isinstance(service, dict) or not {"org_id", "office_id"} <= set(service)
-        or set(service) - {"org_id", "office_id", "construction_event"}
+        or set(service) - {"org_id", "office_id", "construction_event", "contribution_supply"}
+        or ("contribution_supply" in service
+            and (service["contribution_supply"] is not True or "construction_event" not in service))
         or any(not isinstance(service[key], str) or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", service[key])
                for key in ("org_id", "office_id"))
     ):
@@ -195,6 +202,9 @@ def run(packet):
         from noema_orin.institution_demand import VerifiedConstructionWitness, propose_chargeworks_completion
         propose = propose_chargeworks_completion
         actions = ["BUILD_CONTRIBUTE"]
+        if service.get("contribution_supply") is True:
+            actions.append("HARVEST")
+            witness_args["supply_fixture_opt_in"] = True
         witness_args["witness"] = VerifiedConstructionWitness(scope, construction)
     for key in ("NOEMA_TOKEN", "NOEMA_WORLD_ID", "NOEMA_CONFIG_DIR", "NOEMA_ADMIN_TOKEN", "NOEMA_SERVER"):
         os.environ.pop(key, None)
@@ -233,7 +243,12 @@ def run(packet):
             return {"decision": "formed", "request_id": key, "wire": transcript}
         result = {"decision": "executed", "action": proposal.action, "request_id": key, "wire": transcript}
         if replay_wire:
-            name = "recharge_envelope" if beneficiary is not None else "completion_envelope"
+            if beneficiary is not None:
+                name = "recharge_envelope"
+            elif service.get("contribution_supply") is True:
+                name = "supply_envelope"
+            else:
+                name = "completion_envelope"
             result[name] = replay_wire
         return result
 

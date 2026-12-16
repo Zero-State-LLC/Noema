@@ -227,6 +227,7 @@ jobs:
         createdb --template=noema_receipt_test noema_receipt_test_orinservice
         createdb --template=noema_receipt_test noema_receipt_test_orincompletion
         createdb --template=noema_receipt_test noema_receipt_test_orinrecharge
+        createdb --template=noema_receipt_test noema_receipt_test_orinsupply
         NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
           node scripts/command-receipt-verification.mjs 5432 noema_receipt_test
         # Production flag combination: receipts on, bounded replay storage unset.
@@ -297,3 +298,16 @@ jobs:
           node scripts/institution-service-verification.mjs 5432 noema_receipt_test_orinrecharge --orin-recharge \
           | tee "$RUNNER_TEMP/noema-orin-recharge.log"
         grep -F 'ORIN_INSTITUTION_RECHARGE_HOSTED_OK ' "$RUNNER_TEMP/noema-orin-recharge.log"
+    - name: Acquire and consume personal construction material through Orin
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        orin_pin=48f912a831863a19729b4d0bfe91f366b8584545
+        git -C "$RUNNER_TEMP/noema-institution-orin" fetch --quiet --depth=1 https://github.com/Zero-State-LLC/Noema-Orin.git "$orin_pin"
+        git -C "$RUNNER_TEMP/noema-institution-orin" checkout --quiet FETCH_HEAD
+        test "$(git -C "$RUNNER_TEMP/noema-institution-orin" rev-parse HEAD)" = "$orin_pin"
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          PYTHONPATH="$RUNNER_TEMP/noema-client/src:$RUNNER_TEMP/noema-institution-orin/src" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_orinsupply --orin-contribution-supply \
+          | tee "$RUNNER_TEMP/noema-orin-contribution-supply.log"
+        grep -F 'ORIN_INSTITUTION_CONTRIBUTION_SUPPLY_HOSTED_OK ' "$RUNNER_TEMP/noema-orin-contribution-supply.log"

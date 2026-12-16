@@ -11,7 +11,8 @@ import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } fro
 
 const [portText, database, mode] = process.argv.slice(2);
 const successionEnabled = mode === '--succession';
-const orinRechargeEnabled = mode === '--orin-recharge';
+const orinSupplyEnabled = mode === '--orin-contribution-supply';
+const orinRechargeEnabled = mode === '--orin-recharge' || orinSupplyEnabled;
 const orinCompletionEnabled = mode === '--orin-completion' || orinRechargeEnabled;
 const orinServiceEnabled = mode === '--orin-service' || orinCompletionEnabled;
 const orinDemandEnabled = mode === '--orin-demand' || orinServiceEnabled;
@@ -585,7 +586,8 @@ async function main() {
   assert.equal((await organization()).treasury.storage, 0);
 
   let completionEnvelope;
-  async function plannedService(action, key, constructionEvent) {
+  let supplyEnvelope;
+  async function plannedService(action, key, constructionEvent, personalSupply = false) {
     const publicFrame = await captureWatch(null);
     const before = await head();
     const beforeCounts = await counts();
@@ -593,10 +595,12 @@ async function main() {
       url: url.origin, token: operator.access_token, seal, public_frame: publicFrame, execute: Boolean(action),
       scope: { world_id: world, genesis_id: genesis, profile: 'hosted', protocol: 'agent-protocol/v1',
         controller_id: operator.controller_id, player_id: operator.player_id },
-      service: { org_id: org, office_id: office, ...(constructionEvent ? { construction_event: constructionEvent } : {}) },
+      service: { org_id: org, office_id: office,
+        ...(constructionEvent ? { construction_event: constructionEvent } : {}),
+        ...(personalSupply ? { contribution_supply: true } : {}) },
     });
     if (action) {
-      const { completion_envelope: envelope, ...decision } = choice;
+      const { completion_envelope: envelope, supply_envelope: supply, ...decision } = choice;
       assert.deepEqual(decision, { decision: 'executed', action, request_id: key, wire: ['DISCOVERY', 'OBSERVE', action] });
       if (action === 'BUILD_CONTRIBUTE') {
         assert.equal(envelope.command, 'BUILD');
@@ -608,6 +612,17 @@ async function main() {
         completionEnvelope = envelope;
       } else {
         assert.equal(envelope, undefined);
+      }
+      if (personalSupply) {
+        assert.equal(supply.command, 'COMMIT');
+        assert.equal(supply.request_id, key);
+        assert.equal(supply.idempotency_key, key);
+        assert.equal(supply.world_id, world);
+        assert.deepEqual(supply.arguments, { operation: 'HARVEST', entity_id: quarry, amount: 1 });
+        assert.ok(Number.isSafeInteger(supply.client_action_sequence) && supply.client_action_sequence > 0);
+        supplyEnvelope = supply;
+      } else {
+        assert.equal(supply, undefined);
       }
       return verifySettlement(operator, key);
     }
@@ -681,7 +696,27 @@ async function main() {
       { infra_type: 'generator', creator_id: operator.player_id, in_progress: true });
     await writeFile(witnessFile, JSON.stringify(constructionEvent), { mode: 0o600, flag: 'wx' });
   }
-  await settled(operator, 'HARVEST', 'contribution-material', { entity_id: quarry, amount: 1 });
+  const reserve = async () => (await head()).state_json.players[operator.player_id];
+  const lotUnits = player => (player.material_lots ?? []).reduce((sum, lot) => sum + lot.amount, 0);
+  let personalSupply;
+  let startingFreeStorage;
+  if (orinSupplyEnabled) {
+    const before = await reserve();
+    startingFreeStorage = before.budgets.storage;
+    assert.equal(lotUnits(before), 0);
+    assert.equal((await organization()).treasury.storage, 0);
+    personalSupply = await plannedService('HARVEST', 'contribution-material', constructionEvent, true);
+    const resource = personalSupply.events.find(event => event.event_type === 'RESOURCE_TRANSFER').payload;
+    assert.deepEqual(resource, {
+      kind: 'harvest', from_id: quarry, to_id: operator.player_id, resource: 'materials', amount: 1, grade: 'SOUND',
+    });
+    const after = await reserve();
+    assert.equal(after.budgets.storage, startingFreeStorage - 1);
+    assert.equal(lotUnits(after), 1);
+    assert.equal((await organization()).treasury.storage, 0);
+  } else {
+    await settled(operator, 'HARVEST', 'contribution-material', { entity_id: quarry, amount: 1 });
+  }
   let activated;
   if (orinCompletionEnabled) {
     const afterHarvest = await head();
@@ -700,6 +735,12 @@ async function main() {
   assert.equal(activated.events.find(e => e.event_type === 'ENTITY_UPDATE').payload.completed, true);
   assert.equal((await generator()).in_progress, undefined);
   if (orinCompletionEnabled) await plannedService(null, null, constructionEvent);
+  if (orinSupplyEnabled) {
+    const after = await reserve();
+    assert.equal(after.budgets.storage, startingFreeStorage);
+    assert.equal(lotUnits(after), 0);
+    await plannedService(null, null, constructionEvent, true);
+  }
   assert.equal(await stock(), 6);
 
   async function recharge(actor, label, energy, condition) {
@@ -748,6 +789,9 @@ async function main() {
   }
   if (orinCompletionEnabled) {
     assert.deepEqual(await post('/v1/command', completionEnvelope, operator.access_token), activated);
+  }
+  if (orinSupplyEnabled) {
+    assert.deepEqual(await post('/v1/command', supplyEnvelope, operator.access_token), personalSupply);
   }
   assert.deepEqual(await commit(founder, 'ORG_OFFICE_ASSIGN', 'grant', assigned), grant);
   assert.deepEqual(await commit(founder, 'ORG_OFFICE_ACT', 'publish-charter', publication), charter);
@@ -809,7 +853,7 @@ async function main() {
       constructionReceiptWriterVerified: true, scaffoldScopeBound: true,
       coldWriterRecovery: true, completedByExactSdkAffordance: true,
       contributionReplayLeftHeadUnchanged: true, serviceEnergyDelivered: [4, 4],
-      contributedMaterialViaSignedFixture: true,
+      contributedMaterialViaSignedFixture: !orinSupplyEnabled,
     }));
   }
   if (orinRechargeEnabled) {
@@ -817,6 +861,13 @@ async function main() {
       exactAvailableOfferSelected: true, beforeCommissionAbstained: true, repeatAfterBenefitAbstained: true,
       beneficiaries: rechargeEnvelopes.size, energyBefore: [3, 5], energyAfter: [7, 9],
       generatorCondition: [100, 98, 96], exactWriterReplayLeftHeadUnchanged: true,
+    }));
+  }
+  if (orinSupplyEnabled) {
+    console.log('ORIN_INSTITUTION_CONTRIBUTION_SUPPLY_HOSTED_OK', JSON.stringify({
+      onePersonalUnitAcquiredAndConsumed: true, treasuryUnaffected: true,
+      acquisitionAndCompletionSettledByWriter: true, exactSupplyReplayLeftHeadUnchanged: true,
+      stoppedAcquiringAfterCommission: true,
     }));
   }
   if (succession) {
