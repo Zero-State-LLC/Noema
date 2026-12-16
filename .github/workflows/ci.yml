@@ -232,6 +232,7 @@ jobs:
         createdb --template=noema_receipt_test noema_receipt_test_orinapplication
         createdb --template=noema_receipt_test noema_receipt_test_artificer
         createdb --template=noema_receipt_test noema_receipt_test_artificerorders
+        createdb --template=noema_receipt_test noema_receipt_test_artificerscoped
         createdb --template=noema_receipt_test noema_receipt_test_scope
         NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
           node scripts/command-receipt-verification.mjs 5432 noema_receipt_test
@@ -380,3 +381,18 @@ jobs:
           | tee "$RUNNER_TEMP/noema-artificer-orders.log"
         grep -F 'ARTIFICER_PRACTICE_HOSTED_OK ' "$RUNNER_TEMP/noema-artificer-orders.log" \
           | grep -F '"signedOrdersCompleted":3,"distinctPatrons":3,"makerInfluence":3,"patronEnergy":36'
+    - name: Recover signed Controller receipts without resubmitting commands
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        sdk_pin=8a8465c03e8196261c0c4ab67b299891005b544d
+        git -C "$RUNNER_TEMP/noema-client" fetch --quiet --depth=1 origin "$sdk_pin"
+        git -C "$RUNNER_TEMP/noema-client" checkout --quiet FETCH_HEAD
+        test "$(git -C "$RUNNER_TEMP/noema-client" rev-parse HEAD)" = "$sdk_pin"
+        psql -X -v ON_ERROR_STOP=1 -d noema_receipt_test_artificerscoped -f scripts/scoped-receipt-writer.sql
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          PYTHONPATH="$RUNNER_TEMP/noema-client/src:$RUNNER_TEMP/noema-institution-orin/src" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_artificerscoped --artificer-scoped-receipts \
+          | tee "$RUNNER_TEMP/noema-signed-scoped-receipts.log"
+        grep -F 'ARTIFICER_PRACTICE_HOSTED_OK ' "$RUNNER_TEMP/noema-signed-scoped-receipts.log" \
+          | grep -F '"signedReadOnlyReceiptsRecovered":6,"gatewayScopeControlsPassed":true'

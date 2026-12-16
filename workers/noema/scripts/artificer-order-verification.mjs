@@ -60,6 +60,7 @@ export async function writerVerifiedArtificerStallMap(patrons, head, anchor, gen
 
 export async function trainThroughArtificerOrders({
   patrons, maker, head, counts, cold, settled, verifySettlement, captureWatch, post, writerReads, scope, run,
+  readOnlyQualification = null,
 }) {
   const contracts = new Map();
   const purchases = [];
@@ -98,7 +99,7 @@ export async function trainThroughArtificerOrders({
     const selected = contracts.get(decision.contract_id);
     assert.ok(selected, 'chosen contract must be one of the signed open orders');
     assert.deepEqual(decision, { decision: 'recovered', action: 'CONTRACT_FULFILL', contract_id: selected.id,
-      org_id: selected.orgId, request_id: deliveryKey, wire: ['CONTRACT_FULFILL'] });
+      org_id: selected.orgId, request_id: deliveryKey, wire: [readOnlyQualification ? 'SCOPED_RECEIPT_LOOKUP' : 'CONTRACT_FULFILL'] });
     validateWire(craftEnvelope, craftKey, { operation: 'CRAFT', recipe_id: recipe, grade: 'SOUND' });
     validateWire(envelope, deliveryKey, { operation: 'CONTRACT_FULFILL', contract_id: selected.id });
     assert.deepEqual(await head(), before, 'the restarted process adds no canonical effects');
@@ -152,6 +153,9 @@ export async function trainThroughArtificerOrders({
     await cold();
     const delivery = await choice(index, true, 'recover_delivery');
     assert.deepEqual(delivery.outcome, committedDelivery);
+    if (index === 1 && readOnlyQualification) {
+      await readOnlyQualification.verify(delivery.envelope, delivery.outcome);
+    }
     const { actor, orgId, stallId } = delivery.selected;
     assert.deepEqual(one(delivery.outcome, 'ENTITY_UPDATE').payload, {
       entity_id: itemId,
@@ -191,18 +195,30 @@ export async function trainThroughArtificerOrders({
   await choice(3, false);
   const last = await head();
   const lastCounts = await counts();
+  const privateCounts = readOnlyQualification ? await readOnlyQualification.counts() : null;
   await cold();
   for (const { envelope, outcome } of purchases) {
-    assert.deepEqual(await post('/v1/command', envelope, maker.access_token), outcome);
+    if (readOnlyQualification) {
+      await readOnlyQualification.read(envelope, outcome);
+    } else {
+      assert.deepEqual(await post('/v1/command', envelope, maker.access_token), outcome);
+    }
   }
   assert.deepEqual(await head(), last);
   assert.deepEqual(await counts(), lastCounts);
+  if (readOnlyQualification) {
+    assert.equal(privateCounts.scopes, 6, 'each accepted primary command has one private Writer scope row');
+    assert.deepEqual(await readOnlyQualification.counts(), privateCounts);
+  }
   assert.equal(deliveredEnergy, 36);
   return {
     trainedItems,
     trainingCost: { energy: 12, compute: 3, soundSilica: 3, netSoundSalvage: 3 },
     service: { signedOrdersCompleted: 3, distinctPatrons: 3, makerInfluence: 3, patronEnergy: deliveredEnergy,
-      pendingItemRecovered: true, exactCraftAndDeliveryReplay: true, controllerCraftInterruptionsRecovered: 3,
-      controllerDeliveryInterruptionsRecovered: 3 },
+      pendingItemRecovered: true, controllerCraftInterruptionsRecovered: 3,
+      controllerDeliveryInterruptionsRecovered: 3,
+      ...(readOnlyQualification
+        ? { signedReadOnlyReceiptsRecovered: purchases.length, gatewayScopeControlsPassed: true }
+        : { exactCraftAndDeliveryReplay: true }) },
   };
 }

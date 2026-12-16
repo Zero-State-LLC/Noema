@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -11,10 +11,13 @@ import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } fro
 import { stageArtificerInputs, verifyArtificerPractice } from './artificer-practice-verification.mjs';
 import { establishArtificerPatrons, trainThroughArtificerOrders, writerVerifiedArtificerStallMap }
   from './artificer-order-verification.mjs';
+import { scopedReceiptGatewaySource } from './gateway-route.mjs';
+import { verifyScopedGatewayReceipts } from './gateway-receipt-checks.mjs';
 
 const [portText, database, mode] = process.argv.slice(2);
 const successionEnabled = mode === '--succession';
-const orderedArtificer = mode === '--artificer-orders';
+const scopedReceiptQualification = mode === '--artificer-scoped-receipts';
+const orderedArtificer = mode === '--artificer-orders' || scopedReceiptQualification;
 const artificerEnabled = mode === '--artificer-practice' || orderedArtificer;
 const orinApplicationEnabled = mode === '--orin-application';
 const orinStaffingEnabled = mode === '--orin-staffing' || orinApplicationEnabled;
@@ -37,6 +40,7 @@ const root = process.env.NOEMA_FIXTURE_WORKER_ROOT ?? fileURLToPath(new URL('../
 const world = 'test.hosted-canonical.receipt-' + randomBytes(5).toString('hex');
 const genesis = artificerEnabled ? 'fixture.genesis.artificer-d' : 'fixture.genesis.institution-e';
 const adapterTarget = 'noema-institution-writer.invalid';
+const signingSecret = randomBytes(32).toString('hex');
 const seal = 'sha256:9b9c211c156a9b49e700fa39e409733099a38df9d95c7f6fb90ca3e9e740a395';
 const entry = 'room.anchor';
 const institution = 'Chargeworks';
@@ -78,16 +82,33 @@ const pool = Pool ? new Pool(options) : null;
 const writer = Pool ? new Pool({ ...options, options: '-c role=service_role' }) : null;
 let runtime;
 let stateReads = 0;
+let receiptLookups = 0;
+let scopedWrites = 0;
+let scopedMaker;
 
 const jsonArgs = new Set(['p_events','p_state_json','p_outcome','p_delta_patch','p_peer_receipts']);
 const rpcs = new Set(['noema_commit_canonical_settlement','noema_commit_command_settlement',
   'noema_get_command_settlement','noema_get_checkpoint_and_deltas']);
+if (scopedReceiptQualification) rpcs.add('receipt_fixture_resolve');
 const metaFields = 'world_id,sequence,cycle,genesis_id,status,settlement_health,updated_at,revision,ledger_head_event_id,state_digest,writer_generation,ledger_head_digest';
 const stateFields = metaFields + ',state_json';
 const projections = new Set([metaFields, stateFields, 'revision,writer_generation,sequence,ledger_head_digest']);
 const reply = (value, status = 200) => new AdapterResponse(JSON.stringify(value),
   { status, headers: { 'content-type': 'application/json' } });
 const digest = value => 'sha256:' + createHash('sha256').update(value).digest('hex');
+
+function scopedFixtureCredential(actor, controller = actor.controller_id) {
+  const now = Math.floor(Date.now() / 1000);
+  const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const claims = encode({ typ: 'access', controller_type: 'agent', world_id: world,
+    provenance: 'internal_test_world', player_id: actor.player_id, controller_id: controller,
+    agent_id: actor.agent_id, sid: 'sess.' + randomBytes(6).toString('hex'),
+    jti: randomBytes(8).toString('hex'), iat: now, exp: now + 600,
+    scopes: ['noema.player.read', 'noema.world.observe', 'noema.action.submit'] });
+  const payload = encode({ alg: 'HS256', typ: 'JWT' }) + '.' + claims;
+  return { ...actor, controller_id: controller,
+    access_token: payload + '.' + createHmac('sha256', signingSecret).update(payload).digest('base64url') };
+}
 
 async function outbound(request) {
   const url = new URL(request.url);
@@ -104,10 +125,22 @@ async function outbound(request) {
   }
   assert.equal(request.method, 'POST');
   assert.ok(url.pathname.startsWith('/rest/v1/rpc/'));
-  const rpc = url.pathname.slice('/rest/v1/rpc/'.length);
+  let rpc = url.pathname.slice('/rest/v1/rpc/'.length);
   assert.ok(rpcs.has(rpc), 'unexpected Writer RPC');
   const body = JSON.parse(await request.text());
   assert.equal(body.p_world_id, world);
+  if (rpc === 'receipt_fixture_resolve') receiptLookups++;
+  if (scopedReceiptQualification && rpc === 'noema_commit_command_settlement'
+      && /^trial\.order\.[1-3]\.(craft|fulfill)$/.test(body.p_idempotency_key ?? '')) {
+    assert.equal(body.p_actor_id, scopedMaker.player_id);
+    assert.equal(body.p_genesis_id, genesis);
+    assert.equal(body.p_outcome.provenance.player_id, scopedMaker.player_id);
+    assert.equal(body.p_outcome.provenance.controller_id, scopedMaker.controller_id);
+    assert.equal((body.p_peer_receipts ?? []).length, 0);
+    body.p_scope_controller_id = scopedMaker.controller_id;
+    rpc = 'receipt_fixture_commit_primary';
+    scopedWrites++;
+  }
   const keys = Object.keys(body);
   assert.ok(keys.every(key => /^p_[a-z_]+$/.test(key)));
   const named = keys.map((key, index) => key + ' => $' + (index + 1)).join(',');
@@ -126,7 +159,10 @@ async function buildRuntime() {
     contents: `
       import worker, { NoemaWorldDO as World } from './index';
       import { readWorldHead } from './settle';
-      export default worker;
+      ${scopedReceiptQualification ? scopedReceiptGatewaySource() : ''}
+      ${scopedReceiptQualification ? `export default { async fetch(request, env, ctx) {
+        return (await scopedReceiptGateway(request, env, ${JSON.stringify(world)})) ?? worker.fetch(request, env, ctx);
+      } };` : 'export default worker;'}
       export class ${objectClass} extends World {
         private stores: DurableObjectStorage;
         private scope: string | undefined;
@@ -381,7 +417,7 @@ async function main() {
     compatibilityDate: '2026-08-01', compatibilityFlags: ['nodejs_compat'],
     durableObjects: { WORLD_DO: { className: objectClass, useSQLite: true } },
     bindings: { DEFAULT_WORLD_ID: world, NOEMA_ENV: 'local', NOEMA_PROTOCOL_VERSION: '1',
-      TOKEN_SIGNING_SECRET: randomBytes(32).toString('hex'), NOEMA_COMMAND_RECEIPTS: '1', NOEMA_CHECKPOINT_INTERVAL: '1',
+      TOKEN_SIGNING_SECRET: signingSecret, NOEMA_COMMAND_RECEIPTS: '1', NOEMA_CHECKPOINT_INTERVAL: '1',
       SUPABASE_URL: 'https://' + adapterTarget, SUPABASE_SERVICE_ROLE_KEY: 'local-adapter', NOEMA_ALLOW_PROD_BOOTSTRAP: '1' },
     outboundService: outbound,
   }));
@@ -402,6 +438,19 @@ async function main() {
     });
     return response.json();
   }
+  async function requestScopedReceipt(body, token) {
+    const response = await runtime.dispatchFetch(new URL('/__verify/scoped-receipt', url), {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
+      body: JSON.stringify(body),
+    });
+    return { status: response.status, cacheControl: response.headers.get('Cache-Control'), body: await response.json() };
+  }
+  async function scopedCounts() {
+    const { rows } = await pool.query(
+      'SELECT count(*)::integer AS scopes FROM public.receipt_fixture_scope AS s '
+      + 'JOIN public.noema_command_settlements AS r USING (command_identity) WHERE r.world_id=$1', [world]);
+    return { ...(await counts()), scopes: rows[0].scopes };
+  }
   async function enroll(handle) {
     const actor = await post('/v1/auth/dev-token', { handle, controller_type: 'agent' });
     assert.equal(typeof actor.access_token, 'string');
@@ -411,6 +460,7 @@ async function main() {
   }
   await direct(metaProbe);
   const [founder, operator, first, second] = await Promise.all(['founder','operator','first','second'].map(enroll));
+  if (scopedReceiptQualification) scopedMaker = scopedFixtureCredential(first);
   const patrons = orderedArtificer ? [founder, operator, await enroll('third-patron')] : [];
   const actors = orderedArtificer ? [...patrons, first, second] : [founder, operator, first, second];
   assert.equal(new Set(actors.map(actor => actor.controller_id)).size, actors.length);
@@ -516,15 +566,50 @@ async function main() {
     const custodyPath = orderedArtificer ? join(await mkdtemp(join(tmp, 'artificer-controller-')), 'orders.sqlite') : null;
     const orderScope = { world_id: world, genesis_id: genesis, profile: 'hosted', protocol: 'agent-protocol/v1',
       controller_id: first.controller_id, player_id: first.player_id };
+    const readOnlyQualification = scopedReceiptQualification ? {
+      verify: (envelope, original) => verifyScopedGatewayReceipts({
+        request: requestScopedReceipt, world, genesis, head, counts: scopedCounts, envelope, original,
+        maker: scopedFixtureCredential(first), other: scopedFixtureCredential(second),
+        alternate: scopedFixtureCredential(first, 'ctrl.fixture.alternate'), unscoped: first,
+      }),
+      read: async (envelope, original) => {
+        const recovered = await requestScopedReceipt({ world_id: world, genesis_id: genesis, envelope },
+          scopedFixtureCredential(first).access_token);
+        assert.equal(recovered.status, 200);
+        assert.equal(recovered.cacheControl, 'private, no-store');
+        assert.equal(recovered.body.status, 'COMMITTED');
+        assert.equal(recovered.body.genesis_id, genesis);
+        assert.deepEqual(recovered.body.outcome, original);
+      },
+      counts: scopedCounts,
+    } : null;
     const placeAndTrain = orderedArtificer ? () => trainThroughArtificerOrders({
       patrons: patronsWithStalls, maker: first, head, counts, cold, settled, verifySettlement, captureWatch, post,
-      writerReads: () => stateReads, scope: orderScope,
-      run: async (packet, custodyMode) => runOrinChoice({
-        ...packet, url: url.origin, token: first.access_token, seal, scope: orderScope,
-        ...(custodyMode === 'interrupt_delivery' ? { stall_map: writerVerifiedStallMap } : {}),
-        ...(custodyMode ? { custody: { mode: custodyMode, path: custodyPath } } : {}),
-      }, './orin_artificer_orders_probe.py', custodyMode === 'interrupt_craft' ? 73 :
-        custodyMode === 'interrupt_delivery' ? 74 : null),
+      writerReads: () => stateReads, scope: orderScope, readOnlyQualification,
+      run: async (packet, custodyMode) => {
+        const before = { receiptLookups, scopedWrites, stateReads };
+        const token = scopedReceiptQualification && custodyMode ? scopedFixtureCredential(first).access_token
+          : first.access_token;
+        const result = await runOrinChoice({
+          ...packet, url: url.origin, token, seal, scope: orderScope,
+          ...(custodyMode === 'interrupt_delivery' ? { stall_map: writerVerifiedStallMap } : {}),
+          ...(custodyMode ? { custody: { mode: custodyMode, path: custodyPath },
+            receipt_lookup: scopedReceiptQualification } : {}),
+        }, './orin_artificer_orders_probe.py', custodyMode === 'interrupt_craft' ? 73 :
+          custodyMode === 'interrupt_delivery' ? 74 : null);
+        if (scopedReceiptQualification && custodyMode === 'recover_delivery') {
+          assert.deepEqual({ receiptLookups, scopedWrites, stateReads },
+            { ...before, receiptLookups: before.receiptLookups + 1 },
+            'terminal recovery calls only the scoped read RPC');
+        } else if (scopedReceiptQualification && custodyMode === 'interrupt_delivery') {
+          assert.equal(receiptLookups, before.receiptLookups + 1, 'craft is recovered through the signed read path');
+          assert.equal(scopedWrites, before.scopedWrites + 1, 'only delivery writes after craft recovery');
+        } else if (scopedReceiptQualification && custodyMode === 'interrupt_craft') {
+          assert.equal(receiptLookups, before.receiptLookups);
+          assert.equal(scopedWrites, before.scopedWrites + 1);
+        }
+        return result;
+      },
     }) : undefined;
     await verifyArtificerPractice({
       trained: first, control: second, observe, settled, commit, head, counts, cold, placeAndTrain,

@@ -1,5 +1,6 @@
 """Trusted bridge for one signed order action in the disposable Artificer trial."""
 from contextlib import ExitStack
+from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
@@ -19,7 +20,7 @@ from noema_orin.scope import PersistenceScope
 from orin_institution_probe import FIXTURE_ADMIN, ISOLATED_PATH, LIMIT, fixture_transport
 
 FIELDS = {"url", "scope", "token", "seal", "public_frame", "execute", "index"}
-OPTIONAL_FIELDS = {"witness", "custody", "stall_map"}
+OPTIONAL_FIELDS = {"witness", "custody", "stall_map", "receipt_lookup"}
 SYNTHETIC_ID = re.compile(r"[a-zA-Z0-9_.:-]{1,128}")
 INTERRUPTED_AFTER_CRAFT = 73
 INTERRUPTED_AFTER_DELIVERY = 74
@@ -40,7 +41,31 @@ def read_order_packet():
     return packet
 
 
-def replay_pending(origin, scope, token, seal, envelope, key, operation, arguments):
+def read_scoped_receipt(origin, scope, token, envelope):
+    connection = HTTPConnection("127.0.0.1", origin.port, timeout=5)
+    try:
+        connection.request(
+            "POST", "/__verify/scoped-receipt",
+            json.dumps({"world_id": scope.world_id, "genesis_id": scope.genesis_id, "envelope": envelope}),
+            {"Content-Type": "application/json", "Authorization": "Bearer " + token},
+        )
+        response = connection.getresponse()
+        raw = response.read(LIMIT + 1)
+        if response.status != 200 or response.getheader("Cache-Control") != "private, no-store" or len(raw) > LIMIT:
+            raise OrderProbeFailure("SCOPED_RECEIPT_UNAVAILABLE")
+        record = json.loads(raw)
+    finally:
+        connection.close()
+    if (not isinstance(record, dict) or set(record) != {"status", "genesis_id", "revision", "sequence", "outcome"}
+            or record.get("status") != "COMMITTED" or record.get("genesis_id") != scope.genesis_id
+            or type(record.get("revision")) is not int or record["revision"] < 1
+            or type(record.get("sequence")) is not int or record["sequence"] < 0
+            or not isinstance(record.get("outcome"), dict)):
+        raise OrderProbeFailure("SCOPED_RECEIPT_UNRESOLVED")
+    return record["outcome"]
+
+
+def replay_pending(origin, scope, token, seal, envelope, key, operation, arguments, receipt_lookup=False):
     transcript, replayed = [], {}
 
     def authorize_wire(verb, args):
@@ -48,14 +73,19 @@ def replay_pending(origin, scope, token, seal, envelope, key, operation, argumen
             raise OrderProbeFailure("REPLAY_WIRE_NOT_EXACT")
         return key, operation
 
-    replay = fixture_transport(origin, scope, token, seal, True, transcript, replay_wire=replayed,
-                               action_validator=authorize_wire, replay_before_observe=True)
-    url = origin.geturl().rstrip("/") + ISOLATED_PATH
-    result = replay("POST", url, envelope, token, {"x-noema-admin-token": FIXTURE_ADMIN})
+    if receipt_lookup:
+        authorize_wire(envelope.get("command"), envelope.get("arguments"))
+        result = read_scoped_receipt(origin, scope, token, envelope)
+    else:
+        replay = fixture_transport(origin, scope, token, seal, True, transcript, replay_wire=replayed,
+                                   action_validator=authorize_wire, replay_before_observe=True)
+        url = origin.geturl().rstrip("/") + ISOLATED_PATH
+        result = replay("POST", url, envelope, token, {"x-noema-admin-token": FIXTURE_ADMIN})
+        if transcript != [operation] or json.dumps(replayed) != json.dumps(envelope):
+            raise OrderProbeFailure("REPLAY_WIRE_NOT_EXACT")
     events = result.get("events")
     provenance = result.get("provenance")
-    if (transcript != [operation] or json.dumps(replayed) != json.dumps(envelope)
-            or result.get("ok") is not True or result.get("settled") is not True or result.get("request_id") != key
+    if (result.get("ok") is not True or result.get("settled") is not True or result.get("request_id") != key
             or not isinstance(provenance, dict) or provenance.get("player_id") != scope.player_id
             or provenance.get("controller_id") != scope.controller_id
             or not isinstance(events, list) or len(events) != 2
@@ -64,12 +94,12 @@ def replay_pending(origin, scope, token, seal, envelope, key, operation, argumen
     return events
 
 
-def recover_craft(origin, scope, token, seal, custody, index):
+def recover_craft(origin, scope, token, seal, custody, index, receipt_lookup):
     saved = custody.pending_craft(index)
     if saved is None:
         raise OrderProbeFailure("NO_PENDING_CRAFT")
     events = replay_pending(origin, scope, token, seal, saved["envelope"], f"trial.order.{index}.craft",
-                            "CRAFT", {"recipe_id": "power_cell", "grade": "SOUND"})
+                            "CRAFT", {"recipe_id": "power_cell", "grade": "SOUND"}, receipt_lookup)
     if ([event.get("event_type") for event in events] != ["BUDGET_CONSUMED", "ENTITY_CREATE"]
             or events[0].get("payload") != {"player_id": scope.player_id, "reason": "CRAFT",
                                             "cost_paid": {"energy": 4, "compute": 1}}):
@@ -77,7 +107,7 @@ def recover_craft(origin, scope, token, seal, custody, index):
     return VerifiedOrderCraft(scope, saved["contract_id"], events[1]), saved
 
 
-def recover_delivery(origin, scope, token, seal, custody, index):
+def recover_delivery(origin, scope, token, seal, custody, index, receipt_lookup):
     saved = custody.pending_delivery(index)
     craft = custody.pending_craft(index)
     if saved is None or craft is None:
@@ -85,7 +115,8 @@ def recover_delivery(origin, scope, token, seal, custody, index):
     key = f"trial.order.{index}.fulfill"
     contract, org, item = (saved[field] for field in ("contract_id", "org_id", "item_id"))
     operation = "CONTRACT_FULFILL"
-    events = replay_pending(origin, scope, token, seal, saved["envelope"], key, operation, {"contract_id": contract})
+    events = replay_pending(origin, scope, token, seal, saved["envelope"], key, operation,
+                            {"contract_id": contract}, receipt_lookup)
     changed, reward = (event["payload"] for event in events)
     if ([event.get("event_type") for event in events] != ["ENTITY_UPDATE", "RESOURCE_TRANSFER"]
             or changed != {"entity_id": item, "set": {"owner_id": org, "steward_id": org,
@@ -95,7 +126,8 @@ def recover_delivery(origin, scope, token, seal, custody, index):
         raise OrderProbeFailure("INVALID_RECOVERED_DELIVERY_RECEIPT")
     custody.complete(index)
     return {"decision": "recovered", "action": operation, "contract_id": contract, "org_id": org, "request_id": key,
-            "wire": [operation], "envelope": saved["envelope"], "recovered_craft_envelope": craft["envelope"]}
+            "wire": ["SCOPED_RECEIPT_LOOKUP" if receipt_lookup else operation],
+            "envelope": saved["envelope"], "recovered_craft_envelope": craft["envelope"]}
 
 
 def run(packet):
@@ -123,6 +155,9 @@ def run_scoped(packet, stack):
     mode = None
     recovered = None
     custody_packet = packet.get("custody")
+    receipt_lookup = packet.get("receipt_lookup", False)
+    if type(receipt_lookup) is not bool or (receipt_lookup and custody_packet is None):
+        raise OrderProbeFailure("INVALID_RECEIPT_LOOKUP_MODE")
     if custody_packet is not None:
         if (not execute or "witness" in packet or not isinstance(custody_packet, dict)
                 or set(custody_packet) != {"mode", "path"} or not isinstance(custody_packet["path"], str)
@@ -135,13 +170,13 @@ def run_scoped(packet, stack):
         custody = stack.enter_context(OrderCustody(Path(custody_packet["path"]), scope))
         mode = custody_packet["mode"]
         if mode == "recover_delivery":
-            return recover_delivery(origin, scope, token, seal, custody, index)
+            return recover_delivery(origin, scope, token, seal, custody, index, receipt_lookup)
 
     supplied = packet.get("witness")
     witness = None
     key = f"trial.order.{index}"
     if mode == "interrupt_delivery":
-        witness, recovered = recover_craft(origin, scope, token, seal, custody, index)
+        witness, recovered = recover_craft(origin, scope, token, seal, custody, index, receipt_lookup)
     elif supplied is not None:
         if (not isinstance(supplied, dict) or set(supplied) != {"contract_id", "event"}
                 or not isinstance(supplied["contract_id"], str) or not SYNTHETIC_ID.fullmatch(supplied["contract_id"])
@@ -168,31 +203,37 @@ def run_scoped(packet, stack):
     transport = fixture_transport(origin, scope, token, seal, execute, transcript,
                                   replay_wire=envelope, action_validator=authorize_wire)
     observed = None
+    prepared_wire = None
+
+    def persist_before_send(body):
+        authorize_wire(body["command"], body.get("arguments"))
+        if body.get("request_id") != key or body.get("idempotency_key") != key:
+            raise OrderProbeFailure("CUSTODY_KEY_MISMATCH")
+        if mode == "interrupt_craft":
+            custody.remember_craft(index, decision.contract_id, decision.org_id, body)
+            return
+        stall_map = packet["stall_map"]
+        if (type(stall_map) is not dict or not stall_map
+                or any(not isinstance(org, str) or not SYNTHETIC_ID.fullmatch(org)
+                       or not isinstance(stall, str) or not stall.startswith("entity.apprentice-stall.")
+                       or not SYNTHETIC_ID.fullmatch(stall) for org, stall in stall_map.items())
+                or stall_map.get(decision.org_id) is None):
+            raise OrderProbeFailure("INVALID_WRITER_STALL_MAP")
+        custody.remember_delivery(index, witness.event["payload"]["entity_id"],
+                                  stall_map[decision.org_id], body)
 
     def capture_observation(method, url, body=None, token=None, headers=None):
         nonlocal observed
         if mode is not None and isinstance(body, dict) and body.get("command") == "COMMIT":
-            authorize_wire(body["command"], body.get("arguments"))
-            if body.get("request_id") != key or body.get("idempotency_key") != key:
-                raise OrderProbeFailure("CUSTODY_KEY_MISMATCH")
-            if mode == "interrupt_craft":
-                custody.remember_craft(index, decision.contract_id, decision.org_id, body)
-                interruption = INTERRUPTED_AFTER_CRAFT
+            if receipt_lookup:
+                if prepared_wire is None or json.dumps(body) != json.dumps(prepared_wire):
+                    raise OrderProbeFailure("SDK_PREPARED_WIRE_NOT_EXACT")
             else:
-                stall_map = packet["stall_map"]
-                if (type(stall_map) is not dict or not stall_map
-                        or any(not isinstance(org, str) or not SYNTHETIC_ID.fullmatch(org)
-                               or not isinstance(stall, str) or not stall.startswith("entity.apprentice-stall.")
-                               or not SYNTHETIC_ID.fullmatch(stall) for org, stall in stall_map.items())
-                        or stall_map.get(decision.org_id) is None):
-                    raise OrderProbeFailure("INVALID_WRITER_STALL_MAP")
-                custody.remember_delivery(index, witness.event["payload"]["entity_id"],
-                                          stall_map[decision.org_id], body)
-                interruption = INTERRUPTED_AFTER_DELIVERY
+                persist_before_send(body)
             reply = transport(method, url, body, token, headers)
             if reply.get("ok") is not True or reply.get("settled") is not True or reply.get("request_id") != key:
                 raise OrderProbeFailure("COMMAND_NOT_COMMITTED_BEFORE_EXIT")
-            os._exit(interruption)
+            os._exit(INTERRUPTED_AFTER_CRAFT if mode == "interrupt_craft" else INTERRUPTED_AFTER_DELIVERY)
         try:
             reply = transport(method, url, body, token, headers)
         except ValueError as error:
@@ -251,7 +292,13 @@ def run_scoped(packet, stack):
             decision.contract_id, decision.org_id
         ) != (recovered["contract_id"], recovered["org_id"]):
             raise OrderProbeFailure("RECOVERED_ORDER_SCOPE_MISMATCH")
-        outcome = client.act(decision.proposal, idempotency_key=key, request_id=key)
+        if receipt_lookup:
+            prepared = client.prepare_action(decision.proposal, idempotency_key=key, request_id=key)
+            prepared_wire = json.loads(prepared.to_json())["envelope"]
+            persist_before_send(prepared_wire)
+            outcome = client.send_prepared_action(prepared)
+        else:
+            outcome = client.act(decision.proposal, idempotency_key=key, request_id=key)
         if not outcome.ok or outcome.request_id != key or not outcome.settled:
             code = (outcome.error or {}).get("code", "UNSETTLED")
             if not isinstance(code, str) or not re.fullmatch(r"[A-Z_]{1,50}", code):
