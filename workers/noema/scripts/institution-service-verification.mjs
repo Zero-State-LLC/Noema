@@ -11,7 +11,8 @@ import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } fro
 
 const [portText, database, mode] = process.argv.slice(2);
 const successionEnabled = mode === '--succession';
-const orinSupplyEnabled = mode === '--orin-contribution-supply';
+const orinStaffingEnabled = mode === '--orin-staffing';
+const orinSupplyEnabled = mode === '--orin-contribution-supply' || orinStaffingEnabled;
 const orinRechargeEnabled = mode === '--orin-recharge' || orinSupplyEnabled;
 const orinCompletionEnabled = mode === '--orin-completion' || orinRechargeEnabled;
 const orinServiceEnabled = mode === '--orin-service' || orinCompletionEnabled;
@@ -33,6 +34,7 @@ const seal = 'sha256:9b9c211c156a9b49e700fa39e409733099a38df9d95c7f6fb90ca3e9e74
 const entry = 'room.anchor';
 const institution = 'Chargeworks';
 const demandText = 'Please establish a public charging point here.';
+const willingnessText = 'I can serve as Quartermaster.';
 
 function rechargeRequest(observation, recipient) {
   if (!observation.in_world || observation.budgets.energy >= 7
@@ -436,7 +438,8 @@ async function main() {
     assert.ok(bytes.length <= 64 * 1024, 'scenario WATCH capture exceeded evidence budget');
     const body = bytes.toString('utf8');
     assert.ok(!/"(?:holder_player_id|authority_profile|ledger_head_digest|controller_id|player_id|treasury|succession_from|succession_to|successors|designated_by)"\s*:/.test(body));
-    assert.ok(!body.includes(demandText), 'private service request entered public WATCH');
+    assert.ok(!body.includes(demandText) && !body.includes(willingnessText),
+      'private institutional communication entered public WATCH');
     for (const actor of actors) {
       for (const value of [actor.access_token, actor.controller_id, actor.player_id]) {
         assert.ok(!body.includes(value), 'private authority in institution WATCH capture');
@@ -531,9 +534,42 @@ async function main() {
   });
   const office = designation.events.find(e => e.event_type === 'ENTITY_CREATE').payload.entity_id;
   const joinArgs = { org_id: org };
+  const assignArgs = { office_id: office, agent_id: operator.player_id };
+  const staffingEnvelopes = new Map();
+  async function plannedStaffing(actor, operation, args, execute) {
+    const publicFrame = await captureWatch(null);
+    const before = await head();
+    const beforeCounts = await counts();
+    const choice = await runOrinChoice({
+      url: url.origin, token: actor.access_token, seal, public_frame: publicFrame, execute,
+      scope: { world_id: world, genesis_id: genesis, profile: 'hosted', protocol: 'agent-protocol/v1',
+        controller_id: actor.controller_id, player_id: actor.player_id },
+      staffing: { arguments: { operation, ...args } },
+    });
+    if (!execute) {
+      assert.deepEqual(choice, { decision: 'abstain', wire: ['DISCOVERY', 'OBSERVE'] });
+      assert.deepEqual(await head(), before);
+      assert.deepEqual(await counts(), beforeCounts);
+      return;
+    }
+    const key = operation === 'ORG_JOIN' ? 'voluntary-join' : 'grant';
+    const { staffing_envelope: envelope, ...decision } = choice;
+    assert.deepEqual(decision, {
+      decision: 'executed', action: operation, request_id: key, wire: ['DISCOVERY', 'OBSERVE', operation],
+    });
+    assert.equal(envelope.command, 'COMMIT');
+    assert.equal(envelope.request_id, key);
+    assert.equal(envelope.idempotency_key, key);
+    assert.equal(envelope.world_id, world);
+    assert.deepEqual(envelope.arguments, { operation, ...args });
+    assert.ok(Number.isSafeInteger(envelope.client_action_sequence) && envelope.client_action_sequence > 0);
+    staffingEnvelopes.set(key, envelope);
+    return verifySettlement(actor, key);
+  }
   const canJoin = observation => observation.affordances.some(row =>
     row.operation === 'ORG_JOIN' && row.org_id === org && row.available === true);
   assert.equal(canJoin(await observe(operator, 'observe-charter-unpublished')), false);
+  if (orinStaffingEnabled) await plannedStaffing(operator, 'ORG_JOIN', joinArgs, false);
   assert.equal((await commit(operator, 'ORG_JOIN', 'join-before-charter', joinArgs)).error?.code, 'FORBIDDEN');
   const publication = {
     org_id: org,
@@ -553,12 +589,34 @@ async function main() {
   assert.deepEqual((await organization()).members, [{ agent_id: founder.player_id, role: 'founder' }]);
   const offer = await observe(operator, 'observe-join-offer');
   assert.equal(canJoin(offer), true);
-  const joined = await settled(operator, 'ORG_JOIN', 'voluntary-join', joinArgs);
+  if (orinStaffingEnabled) assert.ok(!(await organization()).invited_player_ids?.includes(operator.player_id));
+  const joined = orinStaffingEnabled ? await plannedStaffing(operator, 'ORG_JOIN', joinArgs, true)
+    : await settled(operator, 'ORG_JOIN', 'voluntary-join', joinArgs);
   const joining = joined.events.find(event => event.event_type === 'ORG_MEMBER_ADD');
   assert.equal(joining.payload.agent_id, operator.player_id);
   assert.equal(joining.payload.authorized_by, founder.player_id);
-  const assigned = { org_id: org, office_id: office, agent_id: operator.player_id };
-  const grant = await settled(founder, 'ORG_OFFICE_ASSIGN', 'grant', assigned);
+  const assigned = { org_id: org, ...assignArgs };
+  let grant;
+  if (orinStaffingEnabled) {
+    await plannedStaffing(operator, 'ORG_JOIN', joinArgs, false);
+    await plannedStaffing(founder, 'ORG_OFFICE_ASSIGN', assignArgs, false);
+    const volunteered = await settled(operator, 'MESSAGE', 'offer-willingness', {
+      recipient_id: founder.player_id, text: willingnessText,
+    });
+    const message = volunteered.events.find(event => event.event_type === 'MESSAGE');
+    const delivered = volunteered.events.find(event => event.event_type === 'MESSAGE_DELIVERED');
+    assert.equal(message.payload.sender_id, operator.player_id);
+    assert.equal(delivered.payload.recipient_id, founder.player_id);
+    assert.equal(delivered.payload.message_id, message.payload.message_id);
+    assert.equal((await organization()).offices[office].requires_track, undefined);
+    grant = await plannedStaffing(founder, 'ORG_OFFICE_ASSIGN', assignArgs, true);
+    assert.deepEqual(grant.events.find(event => event.event_type === 'ENTITY_UPDATE').payload.set, {
+      office_status: 'OCCUPIED', holder_player_id: operator.player_id, institution_id: org, office_kind: 'INSTITUTION_OFFICE',
+    });
+    await plannedStaffing(founder, 'ORG_OFFICE_ASSIGN', assignArgs, false);
+  } else {
+    grant = await settled(founder, 'ORG_OFFICE_ASSIGN', 'grant', assigned);
+  }
   await settled(founder, 'ORG_OFFICE_ACT', 'close-charter', {
     ...publication, governance_rule: { ...publication.governance_rule, admission_mode: 'INVITE_ONLY' },
   });
@@ -793,9 +851,14 @@ async function main() {
   if (orinSupplyEnabled) {
     assert.deepEqual(await post('/v1/command', supplyEnvelope, operator.access_token), personalSupply);
   }
-  assert.deepEqual(await commit(founder, 'ORG_OFFICE_ASSIGN', 'grant', assigned), grant);
+  if (orinStaffingEnabled) {
+    assert.deepEqual(await post('/v1/command', staffingEnvelopes.get('grant'), founder.access_token), grant);
+    assert.deepEqual(await post('/v1/command', staffingEnvelopes.get('voluntary-join'), operator.access_token), joined);
+  } else {
+    assert.deepEqual(await commit(founder, 'ORG_OFFICE_ASSIGN', 'grant', assigned), grant);
+    assert.deepEqual(await commit(operator, 'ORG_JOIN', 'voluntary-join', joinArgs), joined);
+  }
   assert.deepEqual(await commit(founder, 'ORG_OFFICE_ACT', 'publish-charter', publication), charter);
-  assert.deepEqual(await commit(operator, 'ORG_JOIN', 'voluntary-join', joinArgs), joined);
   if (succession) {
     const replay = await commit(operator, 'ORG_OFFICE_VACATE', 'vacate-quartermaster', succession.vacancy);
     assert.deepEqual(replay, succession.retired);
@@ -868,6 +931,13 @@ async function main() {
       onePersonalUnitAcquiredAndConsumed: true, treasuryUnaffected: true,
       acquisitionAndCompletionSettledByWriter: true, exactSupplyReplayLeftHeadUnchanged: true,
       stoppedAcquiringAfterCommission: true,
+    }));
+  }
+  if (orinStaffingEnabled) {
+    console.log('ORIN_INSTITUTION_STAFFING_HOSTED_OK', JSON.stringify({
+      noOfferAbstained: true, exactVoluntaryMembership: true, missingWillingnessAbstained: true,
+      exactWillingMemberAssigned: true, occupiedOfficeAbstained: true,
+      exactReplayLeftHeadUnchanged: true, scriptedOfficeAndCharter: true,
     }));
   }
   if (succession) {

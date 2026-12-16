@@ -34,15 +34,19 @@ def read_packet():
         raise ValueError("fixture packet exceeds byte limit")
     packet = json.loads(raw)
     required = {"url", "scope", "token", "seal", "public_frame", "execute"}
-    if not isinstance(packet, dict) or not required <= set(packet) <= required | {"service", "beneficiary"}:
+    if not isinstance(packet, dict) or not required <= set(packet) <= required | {"service", "beneficiary", "staffing"}:
         raise ValueError("unexpected fixture packet fields")
     return packet
 
 
-def fixture_action_key(verb, args, service, beneficiary=None):
+def fixture_action_key(verb, args, service, beneficiary=None, staffing=None):
     if not isinstance(args, dict):
         raise ValueError("fixture command arguments must be an object")
     operation = args.get("operation")
+    if staffing is not None:
+        if verb == "COMMIT" and args == staffing["arguments"]:
+            return "voluntary-join" if operation == "ORG_JOIN" else "grant"
+        raise ValueError("fixture staffing requires the exact scoped operation")
     if beneficiary is not None:
         if verb == "RECHARGE" and args == {"entity_id": beneficiary["entity_id"]}:
             return beneficiary["request_id"]
@@ -76,7 +80,7 @@ def fixture_action_key(verb, args, service, beneficiary=None):
     raise ValueError("fixture cannot dispatch this service action")
 
 
-def fixture_transport(origin, scope, signed_token, seal, execute, transcript, service=None, replay_wire=None, beneficiary=None):
+def fixture_transport(origin, scope, signed_token, seal, execute, transcript, service=None, replay_wire=None, beneficiary=None, staffing=None):
     def request(method, url, body=None, token=None, headers=None):
         target = urlsplit(url)
         if (target.scheme != "http" or target.netloc != origin.netloc
@@ -100,11 +104,11 @@ def fixture_transport(origin, scope, signed_token, seal, execute, transcript, se
                     raise ValueError("fixture requires one negotiated observation")
                 transcript.append(verb)
             elif execute and transcript[-1:] == ["OBSERVE"]:
-                key = fixture_action_key(verb, args, service, beneficiary)
+                key = fixture_action_key(verb, args, service, beneficiary, staffing)
                 if body.get("idempotency_key") != key or body.get("request_id") != key:
                     raise ValueError("fixture request identity does not match")
                 operation = "RECHARGE" if beneficiary is not None else args["operation"]
-                if (operation in {"BUILD_CONTRIBUTE", "RECHARGE"}
+                if (operation in {"BUILD_CONTRIBUTE", "RECHARGE", "ORG_JOIN", "ORG_OFFICE_ASSIGN"}
                         or (operation == "HARVEST" and service and service.get("contribution_supply") is True)):
                     sequence = body.get("client_action_sequence")
                     if replay_wire is None or type(sequence) is not int or sequence < 1:
@@ -179,6 +183,18 @@ def run(packet):
         or beneficiary["request_id"] not in ("first-service", "second-service")
     ):
         raise ValueError("invalid beneficiary fixture scope")
+    staffing = packet.get("staffing")
+    if staffing is not None:
+        args = staffing.get("arguments") if isinstance(staffing, dict) else None
+        if (service is not None or beneficiary is not None or not isinstance(args, dict)
+                or set(staffing) != {"arguments"}):
+            raise ValueError("invalid staffing fixture scope")
+        operation = args.get("operation")
+        allowed_keys = {"org_id"} if operation == "ORG_JOIN" else {"office_id", "agent_id"}
+        if (operation not in ("ORG_JOIN", "ORG_OFFICE_ASSIGN") or set(args) != {"operation"} | allowed_keys
+                or any(not isinstance(args[key], str) or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", args[key])
+                       for key in allowed_keys)):
+            raise ValueError("invalid staffing fixture operation")
     construction = service.get("construction_event") if service else None
     if construction is not None:
         payload = construction.get("payload") if isinstance(construction, dict) else None
@@ -187,7 +203,11 @@ def run(packet):
                 or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", payload["entity_id"])):
             raise ValueError("invalid construction fixture receipt")
     witness_args = {}
-    if beneficiary is not None:
+    if staffing is not None:
+        from noema_orin.institution_demand import propose_chargeworks_staffing
+        propose = propose_chargeworks_staffing
+        actions = [staffing["arguments"]["operation"]]
+    elif beneficiary is not None:
         from noema_orin.institution_demand import propose_public_generator_recharge
         propose = propose_public_generator_recharge
         actions = ["RECHARGE"]
@@ -220,7 +240,7 @@ def run(packet):
         client = NoemaClient(
             server=packet["url"], config_home=config, transport="http", world_id=scope.world_id,
             admin_token=FIXTURE_ADMIN, policy=ClientPolicy(allowed_actions=actions),
-            http=fixture_transport(origin, scope, token, seal, execute, transcript, service, replay_wire, beneficiary),
+            http=fixture_transport(origin, scope, token, seal, execute, transcript, service, replay_wire, beneficiary, staffing),
         )
         proposal = propose(client, scope, packet["public_frame"], fixture_opt_in=True, **witness_args)
         if proposal is None:
@@ -229,7 +249,10 @@ def run(packet):
             return {"decision": "abstain", "wire": transcript}
         if proposal.action not in actions or not execute:
             raise ValueError("unexpected proposed action or phase")
-        if beneficiary is not None:
+        if staffing is not None:
+            args = {**(proposal.arguments or {}), "operation": proposal.action}
+            key = fixture_action_key("COMMIT", args, None, staffing=staffing)
+        elif beneficiary is not None:
             key = fixture_action_key("RECHARGE", proposal.arguments, None, beneficiary)
         else:
             verb = "BUILD" if proposal.action in {"CONSTRUCT", "BUILD_CONTRIBUTE"} else "COMMIT"
@@ -239,11 +262,13 @@ def run(packet):
             raw_code = (outcome.error or {}).get("code", "UNSETTLED")
             code = raw_code if isinstance(raw_code, str) and re.fullmatch(r"[A-Z_]{1,50}", raw_code) else "UNSETTLED"
             return {"decision": "refused", "code": code, "wire": transcript}
-        if service is None and beneficiary is None:
+        if service is None and beneficiary is None and staffing is None:
             return {"decision": "formed", "request_id": key, "wire": transcript}
         result = {"decision": "executed", "action": proposal.action, "request_id": key, "wire": transcript}
         if replay_wire:
-            if beneficiary is not None:
+            if staffing is not None:
+                name = "staffing_envelope"
+            elif beneficiary is not None:
                 name = "recharge_envelope"
             elif service.get("contribution_supply") is True:
                 name = "supply_envelope"
