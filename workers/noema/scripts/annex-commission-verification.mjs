@@ -65,6 +65,9 @@ let repairAckDropped = false;
 let repairLookupUnavailable = false;
 let repairCommitAttempts = 0;
 let initiativeReads = 0;
+let procurementAckKey = null;
+let procurementLookupUnavailable = false;
+const procurementCommitAttempts = new Map();
 
 function stableJson(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -158,13 +161,29 @@ async function route(request) {
   if (repairLookupUnavailable && rpc === 'noema_get_command_settlement' && body.p_idempotency_key === repairKey) {
     return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
   }
+  if (procurementLookupUnavailable && rpc === 'noema_get_command_settlement'
+      && body.p_idempotency_key === procurementAckKey) {
+    return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
+  }
   const keys = Object.keys(body);
   assert.ok(keys.every(key => /^[a-z][a-z0-9_]*$/.test(key)));
   const args = keys.map(key => jsonParams.has(key) && body[key] !== null ? JSON.stringify(body[key]) : body[key]);
   const named = keys.map((key, index) => key + ' => $' + (index + 1)).join(',');
   const isRepairCommit = rpc === 'noema_commit_command_settlement' && body.p_idempotency_key === repairKey;
   if (isRepairCommit) repairCommitAttempts += 1;
+  const isProcurement = rpc === 'noema_commit_command_settlement'
+    && /^orin[.]annex[.]procure[.][a-f0-9]{32}$/.test(body.p_idempotency_key ?? '');
+  if (isProcurement) {
+    const key = body.p_idempotency_key;
+    procurementCommitAttempts.set(key, (procurementCommitAttempts.get(key) ?? 0) + 1);
+  }
   const { rows } = await rpcPool.query('SELECT public.' + rpc + '(' + named + ') AS reply', args);
+  if (isProcurement && procurementAckKey === null && rows[0].reply.ok && !rows[0].reply.idempotent
+      && body.p_outcome.events?.some(event => event.event_type === 'BUDGET_CONSUMED' && event.payload?.reason === 'REFINE')) {
+    procurementAckKey = body.p_idempotency_key;
+    procurementLookupUnavailable = true;
+    return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
+  }
   if (isRepairCommit
       && rows[0].reply.ok && !rows[0].reply.idempotent) {
     assert.equal(repairAckDropped, false);
@@ -336,8 +355,8 @@ async function main() {
   assert.equal(createHash('sha256').update(source).digest('hex'), 'f5c86f905055dd9e42fe8cfd163da47ea7aecea605882c7a75ebc5629b5e4931');
   const retained = JSON.parse(source.toString('utf8'));
   const url = await bootWorker();
-  async function tick(actor, interrupt = false) {
-    const child = spawn('python3', [fileURLToPath(new URL('./orin_initiative_tick.py', import.meta.url))],
+  async function runResidentTick(script, actor, interrupt) {
+    const child = spawn('python3', [fileURLToPath(new URL('./orin_' + script + '_tick.py', import.meta.url))],
       { stdio: ['pipe', 'pipe', 'pipe'] });
     let output = '';
     let diagnostics = '';
@@ -358,7 +377,7 @@ async function main() {
     });
     const timer = setTimeout(() => child.kill(), 12000);
     child.stdin.end(JSON.stringify({
-      db: join(tmp, 'orin-' + actor.player_id + '.sqlite'), url: url.toString(),
+      db: join(tmp, 'orin-' + script + '-' + actor.player_id + '.sqlite'), url: url.toString(),
       access_token: actor.access_token, seal, interrupt,
       expected_scope: { world_id: world, genesis_id: genesis, player_id: actor.player_id, controller_id: actor.controller_id },
     }));
@@ -372,9 +391,11 @@ async function main() {
       return { status: 'interrupted' };
     }
     const safe = /^[a-zA-Z_ ]{1,100}$/.test(diagnostics.trim()) ? diagnostics.trim() : '';
-    assert.equal(code, 0, 'Initiative process failed ' + safe);
+    assert.equal(code, 0, script + ' process failed ' + safe);
     return JSON.parse(output);
   }
+  const tick = (actor, interrupt = false) => runResidentTick('initiative', actor, interrupt);
+  const procure = (actor, interrupt = false) => runResidentTick('procurement', actor, interrupt);
   async function post(path, body, token, requestSeal = seal) {
     const response = await runtime.dispatchFetch(new URL(path, url), {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-noema-seal': requestSeal,
@@ -398,10 +419,24 @@ async function main() {
     return body;
   }
   const evict = () => runtime.unsafeEvictDurableObject('annex-fixture', 'NoemaWorldDO', { name: world, webSockets: 'close' });
-  const watch = async () => {
+  const watchFrames = new Map();
+  const watch = async (capture) => {
     const response = await runtime.dispatchFetch(new URL('/v1/watch/live', url));
     assert.equal(response.status, 200);
-    return response.json();
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const frame = JSON.parse(bytes.toString('utf8'));
+    if (capture) {
+      assert.equal(watchFrames.has(capture), false);
+      assert.ok(bytes.length <= 64 * 1024, 'fixture WATCH capture exceeded the evidence budget');
+      for (const credential of [seal, owner.access_token, visitor.access_token, beneficiary.access_token]) {
+        assert.ok(!bytes.includes(credential), 'credential in fixture WATCH capture');
+      }
+      watchFrames.set(capture, {
+        capture, sequence: frame.sequence, sha256: createHash('sha256').update(bytes).digest('hex'),
+        bytes: bytes.length, body_base64: bytes.toString('base64'),
+      });
+    }
+    return frame;
   };
   const enterOwner = await command(owner, 'ENTER_WORLD', 'owner-enter');
   const enterVisitor = await command(visitor, 'ENTER_WORLD', 'visitor-enter');
@@ -437,6 +472,7 @@ async function main() {
   const initialCounts = await counts();
   assert.deepEqual(await tick(visitor), { status: 'waiting', reason: 'waiting_for_eligible_proposer' });
   assert.deepEqual(await tick(owner), { status: 'waiting', reason: 'insufficient_observed_demand' });
+  assert.deepEqual(await procure(owner), { status: 'waiting', reason: 'no_observed_annex_need' });
   assert.deepEqual(await readHead(), unplanned);
   assert.deepEqual(await counts(), initialCounts);
   const demanded = structuredClone(unplanned.state_json);
@@ -450,42 +486,80 @@ async function main() {
   assert.deepEqual(await readHead(), emptyOpportunity);
   assert.deepEqual(await counts(), beforeEmptyTick);
 
-  // Acquire the materials exclusively through signed commands on the Worker.
+  // Exclusive fixture scheduling lets each observation-backed command settle
+  // on its observed head. Only the resident process chooses the command.
   await evict();
-  const procure = async (verb, key, args) => {
-    const result = await command(owner, verb, key, args);
-    assert.equal(result.ok, true, JSON.stringify({ verb, key, code: result.error?.code }));
-    return result;
-  };
-  const atSource = await procure('MOVE', 'annex-ferrous-enter', { direction: 'north' });
-  assert.equal(atSource.observation.location.room_id, foundryId);
-  const beforeHarvest = await readHead();
-  const harvested = await procure('COMMIT', 'annex-ferrous-harvest', {
-    operation: 'HARVEST', entity_id: oreSourceId, amount: 4,
-  });
-  assert.deepEqual(harvested.events.map(event => event.event_type), ['BUDGET_CONSUMED', 'RESOURCE_TRANSFER', 'ENTITY_UPDATE']);
-  const afterHarvest = await readHead();
-  assert.equal(afterHarvest.state_json.rooms[foundryId].entities.find(entity => entity.entity_id === oreSourceId).stock_amount, 0);
-  assert.deepEqual(ownerLots(afterHarvest), [ferrousLot('SOUND', 4)]);
-  assert.equal(ownerAt(afterHarvest).budgets.storage, ownerAt(beforeHarvest).budgets.storage - 4);
-  const refine = { operation: 'REFINE', material: 'FERROUS_ORE' };
-  for (const [index, expected] of [[1, [ferrousLot('REFINED', 1), ferrousLot('SOUND', 2)]], [2, [fundingLot]]]) {
+  const procured = [];
+  let readyToPropose = false;
+  let procurementColdReplay = false;
+  for (let turn = 0; turn < 8; turn++) {
     const before = await readHead();
-    const key = 'annex-ferrous-refine-' + index;
-    const result = await procure('COMMIT', key, refine);
-    assert.deepEqual(result.events.map(event => event.event_type), ['BUDGET_CONSUMED', 'ENTITY_UPDATE']);
-    assert.equal(result.events[1].payload.entity_id, refineryId);
+    const oldCounts = await counts();
+    let result = await procure(owner, true);
+    if (result.status === 'waiting') {
+      assert.equal(result.reason, 'ready_for_annex_proposal');
+      assert.deepEqual(await readHead(), before);
+      assert.deepEqual(await counts(), oldCounts);
+      readyToPropose = true;
+      break;
+    }
+    if (result.status === 'interrupted') {
+      assert.ok(procurementAckKey, 'uncertain response must follow the injected Writer acknowledgment loss');
+      assert.equal(procurementColdReplay, false);
+      const afterLoss = await readHead();
+      assert.equal(afterLoss.revision, before.revision + 1);
+      const readsBeforeReplay = initiativeReads;
+      await evict();
+      procurementLookupUnavailable = false;
+      result = await procure(owner);
+      assert.equal(initiativeReads, readsBeforeReplay, 'restart must replay before fetching any new observation');
+      assert.equal(result.operation, 'REFINE');
+      assert.equal(result.idempotency_key, procurementAckKey);
+      assert.deepEqual(await readHead(), afterLoss);
+      procurementColdReplay = true;
+    }
+    assert.equal(result.status, 'settled', JSON.stringify(result));
     const after = await readHead();
-    assert.deepEqual(ownerLots(after), expected);
-    assert.equal(ownerAt(after).budgets.storage, ownerAt(before).budgets.storage + 1);
-    await evict();
-    assert.deepEqual(await procure('COMMIT', key, refine), result);
-    assert.deepEqual(await readHead(), after);
+    assert.equal(after.revision, before.revision + 1);
+    assert.equal(after.sequence, result.sequence);
+    assert.equal(procurementCommitAttempts.get(result.idempotency_key), 1);
+    const { rows: [receipt] } = await pool.query(
+      'SELECT outcome FROM public.noema_command_settlements WHERE world_id=$1 AND actor_id=$2 AND idempotency_key=$3',
+      [world, owner.player_id, result.idempotency_key],
+    );
+    assert.equal(receipt.outcome.request_id, result.idempotency_key);
+    const events = receipt.outcome.events;
+    assert.deepEqual(await counts(), {
+      events: oldCounts.events + events.length, receipts: oldCounts.receipts + 1, commissions: 0,
+    });
+    const priorBudget = ownerAt(before).budgets;
+    const budget = ownerAt(after).budgets;
+    if (result.operation === 'MOVE') {
+      const outbound = ownerAt(before).room_id === parentId;
+      assert.equal(ownerAt(after).room_id, outbound ? foundryId : parentId);
+      assert.deepEqual(ownerLots(after), ownerLots(before));
+    } else if (result.operation === 'HARVEST') {
+      assert.deepEqual(events.map(event => event.event_type), ['BUDGET_CONSUMED', 'RESOURCE_TRANSFER', 'ENTITY_UPDATE']);
+      assert.equal(events[1].payload.from_id, oreSourceId);
+      assert.equal(events[1].payload.amount, 4);
+      assert.equal(after.state_json.rooms[foundryId].entities.find(entity => entity.entity_id === oreSourceId).stock_amount, 0);
+      assert.deepEqual(ownerLots(after), [ferrousLot('SOUND', 4)]);
+      assert.equal(budget.storage, priorBudget.storage - 4);
+    } else {
+      assert.equal(result.operation, 'REFINE');
+      assert.deepEqual(events.map(event => event.event_type), ['BUDGET_CONSUMED', 'ENTITY_UPDATE']);
+      assert.equal(events[1].payload.entity_id, refineryId);
+      assert.deepEqual(ownerLots(after), procured.includes('REFINE') ? [fundingLot] : [ferrousLot('REFINED', 1), ferrousLot('SOUND', 2)]);
+      assert.equal(budget.storage, priorBudget.storage + 1);
+    }
+    procured.push(result.operation);
   }
-  const returnToSite = await procure('MOVE', 'annex-ferrous-return', { direction: 'south' });
-  assert.equal(returnToSite.observation.location.room_id, parentId);
+  assert.equal(readyToPropose, true);
+  assert.equal(procurementColdReplay, true);
+  assert.deepEqual(procured, ['MOVE', 'HARVEST', 'REFINE', 'REFINE', 'MOVE']);
   const opportunity = await readHead();
   assert.equal(opportunity.revision, opportunity.checkpoint_revision);
+  assert.equal(ownerAt(opportunity).room_id, parentId);
   assert.deepEqual(ownerLots(opportunity), [fundingLot]);
   const { rows: [readiness] } = await pool.query(
     "SELECT status, fixture_commission.ferrous_lots_available(state_json, $2) AS eligible,"
@@ -503,6 +577,10 @@ async function main() {
   }));
   assert.equal(Object.keys(opportunity.state_json.annex_work_orders ?? {}).length, 2,
     'Signed procurement must retain the committed demand checkpoint');
+  console.log('ORIN_HOSTED_ANNEX_PROCUREMENT_OK', JSON.stringify({
+    emptyRevision: emptyOpportunity.revision, readyRevision: opportunity.revision,
+    operations: procured, coldReplay: procurementColdReplay, writerSubmissions: procurementCommitAttempts.size,
+  }));
   const reservation = head => head.state_json.projects[projectId].reservations['reservation.annex.ferrous'];
   let progress = opportunity;
   const operations = [];
@@ -581,7 +659,7 @@ async function main() {
   // Lifecycle writes bypass the DO, which still holds the pre-project view.
   // Recreate it from the validated checkpoint before the commission trial.
   await evict();
-  const waiting = await watch();
+  const waiting = await watch('before');
   assert.equal(waiting.sequence, pre.sequence);
   assert.equal(waiting.rooms.some(room => room.room_id === annexId), false);
   const projectRevision = pre.state_json.projects[projectId].revision;
@@ -646,7 +724,8 @@ async function main() {
   assert.deepEqual(proof.topology_delta, retained.topology_delta);
   assert.equal(proof.replay_pair_digest, digest({ event: retained.event, topology_delta: retained.topology_delta }));
 
-  const projected = await watch();
+  const projected = await watch('installed');
+  assert.equal(projected.sequence, installed.sequence);
   const parent = projected.rooms.find(room => room.room_id === parentId);
   assert.deepEqual(parent.exits.filter(exit => exit.direction === 'east').map(exit => exit.to_room_id).sort(),
     [annexId, 'room.hall'].sort());
@@ -654,11 +733,14 @@ async function main() {
   assert.equal(entered.ok, true, entered.error?.code);
   assert.equal(entered.observation.location.room_id, annexId);
   await evict();
+  const inside = await watch('annex-after-restart');
+  assert.equal(inside.sequence, installed.sequence + 1);
   const returned = await command(visitor, 'MOVE', 'return-from-annex', { exit_id: inward });
   assert.equal(returned.ok, true, returned.error?.code);
   assert.equal(returned.observation.location.room_id, parentId);
   const final = await readHead();
   assert.equal(final.sequence, installed.sequence + 2);
+  assert.equal((await watch('returned')).sequence, final.sequence);
   assert.equal(final.state_json.players[visitor.player_id].budgets.energy,
     pre.state_json.players[visitor.player_id].budgets.energy - 2);
   assert.equal(final.state_json.rooms[annexId].entities.length, 0);
@@ -668,6 +750,9 @@ async function main() {
     preRevision: pre.revision, commissionRevision: installed.revision, finalSequence: final.sequence,
     rollbackObserved, ackDropped, exactReplay: replay.idempotent, visitorEnergySpent: 2,
   }));
+  for (const frame of watchFrames.values()) {
+    console.log('NOEMA_ANNEX_WATCH_FRAME', JSON.stringify(frame));
+  }
   const act = async (actor, verb, key, args = {}) => {
     const result = await command(actor, verb, key, args);
     assert.equal(result.ok, true, JSON.stringify({ verb, key, error: result.error?.code }));
