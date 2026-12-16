@@ -106,6 +106,7 @@ DECLARE
   v_return_exit_id constant text := 'edge.annex.origin';
   v_player jsonb;
   v_project jsonb;
+  v_fixture_reservation jsonb;
   v_parent jsonb;
   v_topology jsonb;
   v_delta jsonb;
@@ -167,13 +168,32 @@ BEGIN
     RAISE EXCEPTION 'RESIDENT_NOT_ACTIVE';
   END IF;
   v_project := v_head.state_json->'projects'->v_project_id;
+  v_fixture_reservation := v_project #> '{reservations,reservation.annex.steel}';
   IF v_project->>'project_id' IS DISTINCT FROM v_project_id
       OR v_project->>'world_id' IS DISTINCT FROM p_world
       OR v_project->>'owner_player_id' IS DISTINCT FROM p_actor
       OR v_project->>'parent_area_id' IS DISTINCT FROM 'area.origin'
       OR v_project->>'state' IS DISTINCT FROM 'VALIDATING'
       OR v_project->>'revision' IS DISTINCT FROM p_project_revision::text
-      OR v_bundle #>> '{event,payload,project_revision_before}' IS DISTINCT FROM p_project_revision::text THEN
+      OR v_project #>> '{tasks,task.annex.assemble,state}' IS DISTINCT FROM 'COMPLETED'
+      OR v_project #>> '{validation,result}' IS DISTINCT FROM 'PASSED'
+      OR v_project #>> '{validation,topology_revision}' IS DISTINCT FROM p_topology_revision::text
+      OR v_project #>> '{validation,completion_event_id}'
+        IS DISTINCT FROM v_project #>> '{tasks,task.annex.assemble,last_event_id}'
+      OR NOT EXISTS (
+        SELECT 1 FROM public.noema_settled_events
+        WHERE world_id = p_world AND player_id = p_actor
+          AND event_id = v_project #>> '{validation,event_id}'
+          AND payload->>'operation' = 'PROJECT_VALIDATE'
+          AND payload->>'project_id' = v_project_id
+          AND payload->>'project_revision' = p_project_revision::text
+          AND payload->>'topology_revision' = p_topology_revision::text
+      )
+      OR v_fixture_reservation->>'resource_id' IS DISTINCT FROM 'resource.steel'
+      OR v_fixture_reservation->'reserved' IS DISTINCT FROM '2'::jsonb
+      OR v_fixture_reservation->'consumed' IS DISTINCT FROM '2'::jsonb
+      OR v_fixture_reservation->'released' IS DISTINCT FROM '0'::jsonb
+      OR v_fixture_reservation->'remaining' IS DISTINCT FROM '0'::jsonb THEN
     RAISE EXCEPTION 'STALE_PROJECT';
   END IF;
   IF v_head.state_json->>'topology_revision' IS DISTINCT FROM p_topology_revision::text
