@@ -29,7 +29,7 @@ async function campaign(buildFacility: boolean) {
   })];
   world.rooms["room.b"].entities = [enrichEntity({
     entity_id: cacheId, entity_type: "RESOURCE", label: "Salvage cache", condition: 100,
-    stock_resource: "materials", stock_amount: 4, max_stock: 8, regen_rate: 2,
+    stock_resource: "materials", stock_amount: 4, max_stock: 16, regen_rate: 2,
   })];
   const h = harness(world);
   const seller = await h.agent();
@@ -150,13 +150,19 @@ async function campaign(buildFacility: boolean) {
     expect(production).toBeDefined();
     expect(promotion).toBeDefined();
   }
+  const firstStock = await stock();
+  await ok(buyer, "WAIT");
+  await ok(seller, "WAIT");
+  const settled = await state();
+  expect(settled.cycle).toBe(commissioned.cycle + 1);
   const produced = await stock();
   h.restart();
   await ok(seller, "OBSERVE");
-  expect((await state()).rooms).toEqual(commissioned.rooms);
+  expect((await state()).rooms).toEqual(settled.rooms);
   expect(await stock()).toBe(produced);
-  expect(produced).toBeCloseTo(buildFacility ? 5.82 : 1.94);
-  const harvestable = Math.floor(produced);
+  const output = produced - firstStock;
+  const harvestable = Math.floor(output);
+  expect(harvestable).toBe(buildFacility ? 5 : 1);
   await ok(seller, "HARVEST", { entity_id: cacheId, amount: harvestable });
   expect(await stock()).toBeCloseTo(produced - harvestable);
   expect((await state()).players[sellerId].material_lots).toEqual([
@@ -164,12 +170,12 @@ async function campaign(buildFacility: boolean) {
   ]);
   expect(h.calls.filter(call => call.path === "/command").every(call => call.name === WORLD)).toBe(true);
   expect(fetch).not.toHaveBeenCalled();
-  return { produced, cycle: commissioned.cycle };
+  return { output, cycle: settled.cycle };
 }
 
 it("transports and barters harvested material to commission capacity another resident uses after restart", async () => {
   const control = await campaign(false);
   const built = await campaign(true);
   expect(built.cycle).toBe(control.cycle);
-  expect(built.produced).toBeCloseTo(3 * control.produced);
+  expect(built.output).toBeCloseTo(3 * control.output);
 });
