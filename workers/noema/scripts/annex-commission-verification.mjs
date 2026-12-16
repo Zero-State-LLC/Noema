@@ -335,7 +335,8 @@ async function bootWorker() {
   for (const [patch, cwd] of [['fixture-fulfillment-worker-overlay.patch', tmp],
     ['fixture-annex-navigation.patch', tmp], ['fixture-annex-route.patch', staged],
     ['fixture-gate-c-repair-worker-overlay.patch', tmp],
-    ['fixture-signed-harvest-provenance-worker-overlay.patch', tmp]]) {
+    ['fixture-signed-harvest-provenance-worker-overlay.patch', tmp],
+    ['fixture-autonomous-maintenance-worker-overlay.patch', tmp]]) {
     execFileSync('patch', ['-p1', '--batch', '--forward', '--fuzz=0', '-i', fileURLToPath(new URL('./' + patch, import.meta.url))],
       { cwd, stdio: 'inherit' });
   }
@@ -765,6 +766,75 @@ async function verifySignedHarvestProvenance({ actor, act, command, evict, watch
   }));
 }
 
+async function verifyAutonomousMaintenance({ actor, tick, evict, watch }) {
+  const library = await import(pathToFileURL(repairReplayBundle).href);
+  const { effectiveStorageCapacity, carriedItemBulk, HARVEST_PROVENANCE_EVENT, REPAIR_MATERIAL_EVENT } = library;
+  const initial = await readHead();
+  const stage = structuredClone(initial.state_json);
+  const itemId = 'item.fixture.harvest-provenance-welder';
+  const player = stage.players[actor.player_id];
+  assert.equal(player.room_id, annexId);
+  assert.equal(stage.items[itemId].condition, 95);
+  stage.items[itemId].condition = 55;
+  player.material_lots = [];
+  player.budgets.energy = Math.max(player.budgets.energy, 42);
+  player.budgets.compute = Math.max(player.budgets.compute, 16);
+  player.budgets.storage = effectiveStorageCapacity(stage.items, actor.player_id) -
+    carriedItemBulk(stage.items, actor.player_id);
+  assert.ok(player.budgets.storage >= 1);
+  const start = await stageFixtureCheckpoint(initial, stage, actor.player_id, 'autonomous-maintenance-start');
+  await evict();
+
+  const operations = [];
+  const receipts = [];
+  for (let turn = 0; turn < 14; turn += 1) {
+    const result = await tick(actor);
+    assert.ok(['accepted', 'completed'].includes(result.status), 'maintenance stopped: ' + result.status);
+    operations.push(result.operation);
+    receipts.push(result.request_id);
+    if (result.status === 'completed') break;
+  }
+  assert.equal(operations.at(-1), 'repair');
+  assert.deepEqual(operations.filter(operation => operation !== 'move'), ['harvest', 'repair']);
+  assert.ok(operations.indexOf('harvest') >= 2 && operations.length - operations.indexOf('harvest') >= 4);
+  assert.equal(new Set(receipts).size, receipts.length);
+  const end = await readHead();
+  assert.equal(end.state_json.items[itemId].condition, 90);
+  assert.equal(end.state_json.players[actor.player_id].room_id, annexId);
+  assert.deepEqual(end.state_json.players[actor.player_id].material_lots, []);
+  assert.equal(end.revision, start.revision + operations.length);
+  const events = (await pool.query(
+    'SELECT e.event_type,e.player_id,e.controller_id,e.payload FROM public.noema_command_settlements c'
+    + ' JOIN public.noema_settled_events e USING (settlement_id) WHERE c.world_id=$1 AND c.actor_id=$2'
+    + ' AND c.idempotency_key=ANY($3) ORDER BY e.sequence',
+    [world, actor.player_id, receipts],
+  )).rows;
+  assert.ok(events.every(event => event.player_id === actor.player_id && event.controller_id === actor.controller_id));
+  const acquire = events.filter(event => event.event_type === HARVEST_PROVENANCE_EVENT);
+  const use = events.filter(event => event.event_type === REPAIR_MATERIAL_EVENT);
+  assert.equal(acquire.length, 1);
+  assert.equal(use.length, 1);
+  assert.equal(acquire[0].payload.source_room_id, use[0].payload.lot.origin_room_id);
+  assert.equal(acquire[0].payload.amount, 1);
+  assert.equal(use[0].payload.lot.amount, 1);
+  const source = acquire[0].payload;
+  assert.equal(end.state_json.rooms[source.source_room_id].entities.find(
+    entity => entity.entity_id === source.source_entity_id).stock_amount, source.stock_before - 1);
+  const frame = await watch();
+  assert.equal(frame.sequence, end.sequence);
+  assert.ok(!stableJson(frame).includes(HARVEST_PROVENANCE_EVENT));
+  assert.ok(!stableJson(frame).includes(REPAIR_MATERIAL_EVENT));
+  assert.ok(!stableJson(frame).includes('fixture_maintenance'));
+  const settled = await counts();
+  await evict();
+  assert.deepEqual(await tick(actor), { status: 'completed' });
+  assert.deepEqual(await readHead(), end);
+  assert.deepEqual(await counts(), settled);
+  console.log('AUTONOMOUS_ANNEX_MAINTENANCE_OK', JSON.stringify({
+    operations, improvement: 35, provenSourceUnitsConsumed: 1, noRepeatAfterRestart: true,
+  }));
+}
+
 async function main() {
   await pool.query(await readFile(new URL('./commission-hosted.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./annex-demand.sql', import.meta.url), 'utf8'));
@@ -834,6 +904,7 @@ async function main() {
   const tick = (actor, interrupt = false) => runResidentTick('initiative', actor, interrupt);
   const procure = (actor, interrupt = false) => runResidentTick('procurement', actor, interrupt);
   const fulfill = (actor, interrupt = false) => runResidentTick('fulfillment', actor, interrupt);
+  const maintain = actor => runResidentTick('maintenance', actor, false);
   async function post(path, body, token, requestSeal = seal) {
     const response = await runtime.dispatchFetch(new URL(path, url), {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-noema-seal': requestSeal,
@@ -1770,6 +1841,7 @@ async function main() {
 
   await verifyPinnedRepairProvenance({ actor: beneficiary, builder: owner, act, command, evict, watch, before: laterDelivery });
   await verifySignedHarvestProvenance({ actor: beneficiary, act, command, evict, watch });
+  await verifyAutonomousMaintenance({ actor: beneficiary, tick: maintain, evict, watch });
 }
 
 try {
