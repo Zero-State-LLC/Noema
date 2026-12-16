@@ -984,6 +984,19 @@ async function main() {
     const previousCounts = await counts();
     let result = await fulfill(maker, true);
     if (result.status === 'waiting') {
+      if (!delivery) {
+        const inspected = await act(maker, 'OBSERVE', 'annex-rig-inspect-wait-' + turn, {
+          observation_schema: 'noema.hosted-observation/1',
+        });
+        const view = inspected.observation;
+        console.log('ORIN_HOSTED_ANNEX_FULFILLMENT_WAIT', JSON.stringify({
+          reason: result.reason, selected, sequence: view.sequence, room: view.location.room_id,
+          materialLots: view.material_lots, budgets: view.budgets, exits: view.location.exits,
+          offers: view.affordances.filter(offer => offer.action === 'MOVE' || offer.recipe_id === 'cargo_rig')
+            .map(({ action, verb, operation, recipe_id, available, material_deficits, target_id, requires, reason }) =>
+              ({ action, verb, operation, recipe_id, available, material_deficits, target_id, requires, reason })),
+        }));
+      }
       assert.ok(delivery, 'maker stopped before delivery: ' + result.reason);
       assert.equal(result.reason, 'fulfilled_contract');
       assert.deepEqual(await readHead(), delivery);
