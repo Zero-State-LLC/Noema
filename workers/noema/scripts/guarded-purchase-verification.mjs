@@ -32,9 +32,10 @@ const bundle = join(tmp, 'guarded.mjs');
 const guardedRpc = 'fixture_commit_guarded_purchase';
 const batchRpc = 'fixture_commit_tempo_batch';
 const lookupRpc = 'fixture_lookup_tempo_slot';
+const ackRpc = 'fixture_lookup_tempo_batch_ack';
 const jsonParams = new Set(['p_events', 'p_state_json', 'p_outcome', 'p_delta_patch', 'p_peer_receipts', 'p_primary', 'p_peers', 'p_refusals']);
 const rpcNames = new Set(['noema_commit_canonical_settlement', 'noema_commit_command_settlement',
-  'noema_get_command_settlement', guardedRpc, batchRpc, lookupRpc]);
+  'noema_get_command_settlement', guardedRpc, batchRpc, lookupRpc, ackRpc]);
 const guardedKeys = new Set(['p_settlement_id', 'p_world_id', 'p_expected_revision', 'p_expected_sequence',
   'p_writer_generation', 'p_genesis_id', 'p_state_json', 'p_canonical_state_json', 'p_state_digest', 'p_events',
   'p_actor_id', 'p_idempotency_key', 'p_intent_digest', 'p_outcome']);
@@ -47,6 +48,9 @@ let runtime;
 let actualBlock = false;
 let lostReply = false;
 let lostLookup = false;
+let droppedBatchFingerprint;
+let batchCommitAttempts = 0;
+let batchAckProbes = 0;
 
 function reply(value, status = 200) {
   return new AdapterResponse(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
@@ -98,7 +102,14 @@ async function route(request) {
   if (request.method !== 'POST' || !url.pathname.startsWith('/rest/v1/rpc/')) return reply({ code: 'UNSUPPORTED_ROUTE' }, 404);
   const rpc = url.pathname.slice('/rest/v1/rpc/'.length);
   assert.ok(rpcNames.has(rpc));
-  const body = await request.json();
+  const raw = await request.text();
+  const body = JSON.parse(raw);
+  const alarmBatch = body.p_primary?.idempotency_key === 'tempo-alarm-fill';
+  if (alarmBatch && rpc === batchRpc) batchCommitAttempts += 1;
+  if (alarmBatch && rpc === ackRpc) {
+    batchAckProbes += 1;
+    assert.equal(fingerprint(raw), droppedBatchFingerprint, 'batch ACK probe changed original request bytes');
+  }
   assert.equal(body.p_world_id, world);
   if (rpc === batchRpc) {
     const payload = JSON.stringify(body);
@@ -119,7 +130,8 @@ async function route(request) {
   const named = keys.map((key, index) => `${key} => $${index + 1}`).join(',');
   const target = guarded ? 'fixture_purchase.commit_guarded'
     : rpc === batchRpc ? 'fixture_tempo.commit_tempo_batch'
-      : rpc === lookupRpc ? 'fixture_tempo.lookup_tempo_slot' : 'public.' + rpc;
+      : rpc === lookupRpc ? 'fixture_tempo.lookup_tempo_slot'
+        : rpc === ackRpc ? 'fixture_tempo.lookup_tempo_batch_ack' : 'public.' + rpc;
   const sql = `SELECT ${target}(${named}) AS reply`;
   let result;
   try {
@@ -132,6 +144,11 @@ async function route(request) {
     return reply({ code: error.code, message: error.message }, 409);
   }
   const outcome = result.rows[0].reply;
+  if (alarmBatch && rpc === batchRpc && outcome.ok && !outcome.idempotent) {
+    assert.equal(batchCommitAttempts, 1);
+    droppedBatchFingerprint = fingerprint(raw);
+    return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
+  }
   if (guarded && body.p_idempotency_key === 'guarded-buy' && outcome.ok && !outcome.idempotent) {
     lostReply = true;
     lostLookup = true;
@@ -155,6 +172,14 @@ async function main() {
     plugins: [{ name: 'isolated-guard-overlay', setup(context) {
       context.onResolve({ filter: /^\.\/fixture-(?:purchase-quote|tempo-receipt)$/ }, ({ path }) =>
         ({ path: join(tmp, 'src', path.slice(2) + '.ts') }));
+      context.onLoad({ filter: /player-tempo-catalog\.1\.0\.json$/ }, async ({ path }) => {
+        assert.equal(dirname(path), join(root, 'src'));
+        const catalog = JSON.parse(await readFile(path, 'utf8'));
+        const observed = catalog.modes.find(mode => mode.mode === 'OBSERVED_LIVE');
+        observed.collect_window_ms = 4000;
+        observed.presentation_hold_ms = 200;
+        return { contents: JSON.stringify(catalog), loader: 'json', resolveDir: dirname(path) };
+      });
       context.onLoad({ filter: /(?:world-do|world-actions|settle|types|index|fixture-purchase-quote|fixture-tempo-receipt|mini-chamber)\.ts$/ }, async ({ path }) => {
         const file = basename(path);
         if (file === 'fixture-purchase-quote.ts' || file === 'fixture-tempo-receipt.ts') {
@@ -293,14 +318,17 @@ async function main() {
   }));
   // Prepare two distinct fills before pinning. The ordinary signed MOVE
   // below checkpoints the pin through normal settlement.
-  await accept(seller, 'HARVEST', 'tempo-stock-source', { entity_id: 'entity.acceptance-source', amount: 2 });
-  await accept(seller, 'TRADE', 'tempo-stock', { phase: 'stock', stall_id: stall, asset: { ...asset, amount: 2 } });
+  await accept(seller, 'HARVEST', 'tempo-stock-source', { entity_id: 'entity.acceptance-source', amount: 3 });
+  await accept(seller, 'TRADE', 'tempo-stock', { phase: 'stock', stall_id: stall, asset: { ...asset, amount: 3 } });
   const tempoListing = async key => (await accept(seller, 'TRADE', key, {
     phase: 'list', stall_id: stall, offer_asset: asset, ask_asset: price, max_fills: 1,
   })).observation.shop_listings;
   const [one] = await tempoListing('tempo-list-one');
   const two = (await tempoListing('tempo-list-two')).find(listing => listing.listing_id !== one.listing_id);
   assert.ok(two);
+  const three = (await tempoListing('tempo-list-three')).find(listing =>
+    listing.listing_id !== one.listing_id && listing.listing_id !== two.listing_id);
+  assert.ok(three);
   const namespace = await runtime.getDurableObjectNamespace('WORLD_DO', 'guarded-purchase');
   const operator = async (args) => {
     const response = await namespace.get(namespace.idFromName(world)).fetch('https://do/admin-tempo', {
@@ -382,16 +410,53 @@ async function main() {
   )).rowCount, 0);
   await delay(Math.max(0, afterQuoteDeadline - Date.now()) + 20);
   await evictGuardedWorld();
-  const stale = await queuedQuote(buyer, two, 'tempo-race');
+  async function awaitSignal(label, condition) {
+    const deadline = Date.now() + 12_000;
+    while (!await condition()) {
+      assert.ok(Date.now() < deadline, `timed out waiting for ${label}`);
+      await delay(50);
+    }
+  }
+  const live = await operator({ action: 'mode', mode: 'OBSERVED_LIVE', reason: 'disposable real alarm fixture' });
+  assert.equal(live.ok, true, JSON.stringify(live));
+  await accept(seller, 'MOVE', 'checkpoint-observed-mode', { direction: 'west' });
+  await awaitSignal('ordinary mode checkpoint', async () => (await head()).revision === closedExpiry.revision + 1);
+  const beforeAlarmBatch = await head();
+  assert.equal(beforeAlarmBatch.state_json.player_tempo.mode, 'OBSERVED_LIVE');
+  const alarmPurchase = await queuedQuote(buyer, two, 'tempo-alarm-fill');
+  const pending = await queue(buyer, alarmPurchase);
+  assert.equal(pending.settled, false, JSON.stringify(pending.error));
+  assert.equal((await head()).revision, beforeAlarmBatch.revision);
+  // No DO or gateway requests can help freeze the batch. Poll PG only.
+  await awaitSignal('alarm batch plus read-only ACK proof', async () =>
+    batchAckProbes === 1 && (await head()).revision === beforeAlarmBatch.revision + 1);
+  const alarmHead = await head();
+  assert.equal(batchCommitAttempts, 1);
+  const alarmReceipt = await slot(buyer, alarmPurchase);
+  assert.equal(alarmReceipt.status, 'found');
+  assert.equal(alarmReceipt.outcome.events.filter(event => event.event_type === 'RESOURCE_TRANSFER').length, 2);
+  assert.equal(alarmHead.state_json.players[buyerId].budgets.energy, beforeAlarmBatch.state_json.players[buyerId].budgets.energy - 1);
+  const afterAlarm = await accept(buyer, 'OBSERVE', 'after-alarm');
+  assert.equal(afterAlarm.observation.sequence, alarmHead.sequence);
+  await evictGuardedWorld();
+  assert.deepEqual(await slot(buyer, alarmPurchase), alarmReceipt);
+  assert.equal(fingerprint(await head()), fingerprint(alarmHead));
+  assert.equal(batchCommitAttempts, 1);
+
+  const stale = await queuedQuote(buyer, three, 'tempo-race');
   assert.equal((await queue(buyer, stale)).settled, false);
   const beforeBatchRace = await head();
   actualBlock = false;
-  await operator({ action: 'step' });
+  await awaitSignal('alarm genesis contention', () =>
+    phases.some(phase => phase.rpc === batchRpc && phase.key === 'tempo-race' && phase.error === 'STALE_GENESIS'));
   assert.equal(actualBlock, true);
-  assert.ok(phases.some(phase => phase.rpc === batchRpc && phase.key === 'tempo-race' && phase.error === 'STALE_GENESIS'));
   assert.equal(fingerprint(await head()), fingerprint({ ...beforeBatchRace, genesis_id: alternate }));
   assert.deepEqual(await slot(2, readyTwo), refusedSlot);
   assert.deepEqual(await slot(buyer, stale), { status: 'unresolved' });
+  console.log('SIGNED_TEMPO_ALARM_ACK_POSTGRES_OK', JSON.stringify({
+    priorRevision: beforeAlarmBatch.revision, alarmRevision: alarmHead.revision,
+    alarmSequence: alarmHead.sequence, batchCommitAttempts, batchAckProbes, staleGenesisBlocked: actualBlock,
+  }));
   console.log('SIGNED_TEMPO_BATCH_POSTGRES_OK', JSON.stringify({
     pinnedRevision: batchBefore.revision, purchaseRevision: batchAfter.revision, purchaseSequence: batchAfter.sequence,
     refusedStatus: refusedSlot.status, allRefusalRevision: closedExpiry.revision, staleGenesisBlocked: actualBlock,

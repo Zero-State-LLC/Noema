@@ -94,10 +94,10 @@
 +      : command?.fixture_purchase_sequence !== undefined ? "fixture_commit_guarded_purchase"
 +        : command ? "noema_commit_command_settlement" : "noema_commit_canonical_settlement";
 +    const requestPayload = JSON.stringify(input.fixture_tempo_batch ? {
-+      p_settlement_id: input.settlement_id,
-+      p_world_id: input.world.world_id,
+       p_settlement_id: input.settlement_id,
+       p_world_id: input.world.world_id,
 +      p_genesis_id: input.genesis_id ?? null,
-+      p_expected_revision: input.expected_revision,
+       p_expected_revision: input.expected_revision,
 +      p_expected_sequence: input.fixture_tempo_batch.sequence,
 +      p_writer_generation: input.writer_generation,
 +      p_state_json: material.state_view,
@@ -109,16 +109,68 @@
 +      p_peers: canonicalPeers,
 +      p_refusals: input.fixture_tempo_batch.refusals,
 +    } : {
-       p_settlement_id: input.settlement_id,
-       p_world_id: input.world.world_id,
-       p_expected_revision: input.expected_revision,
++      p_settlement_id: input.settlement_id,
++      p_world_id: input.world.world_id,
++      p_expected_revision: input.expected_revision,
 +      ...(command?.fixture_purchase_sequence !== undefined ? { p_expected_sequence: command.fixture_purchase_sequence } : {}),
        p_writer_generation: input.writer_generation,
        p_genesis_id: input.genesis_id ?? null,
        p_status: input.status,
-@@ -1058,7 +1136,11 @@
-     const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-     if (!res.ok || !body || body.ok !== true) return { ok: false, code: rpcFailureCode(body, res.status) };
+@@ -1046,7 +1124,7 @@
+       }),
+     });
+     const payloadBytes = new TextEncoder().encode(requestPayload).byteLength;
+-    const res = await fetch(`${rest.url}/rest/v1/rpc/${rpc}`, {
++    const send = (endpoint: string) => fetch(`${rest.url}/rest/v1/rpc/${endpoint}`, {
+       method: "POST",
+       headers: {
+         apikey: rest.key,
+@@ -1055,10 +1133,52 @@
+       },
+       body: requestPayload,
+     });
+-    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+-    if (!res.ok || !body || body.ok !== true) return { ok: false, code: rpcFailureCode(body, res.status) };
++    let response: Response | null = null;
++    let body: Record<string, unknown> | null = null;
++    try {
++      response = await send(rpc);
++      body = await response.json().catch(() => null) as Record<string, unknown> | null;
++    } catch (error) {
++      if (!input.fixture_tempo_batch) throw error;
++    }
++    const matchesBatch = (ack: Record<string, unknown> | null) => ack?.ok === true &&
++      typeof ack.idempotent === "boolean" && ack.revision === input.expected_revision + 1 &&
++      ack.sequence === events.at(-1)?.sequence;
++    if (input.fixture_tempo_batch && (
++      !response || response.status >= 500 || (response.ok && !matchesBatch(body))
++    )) {
++      // Probe the same frozen batch through the read-only function. No resend.
++      response = await send("fixture_lookup_tempo_batch_ack");
++      body = await response.json().catch(() => null) as Record<string, unknown> | null;
++      if (!response.ok || !matchesBatch(body) || body?.idempotent !== true) {
++        return { ok: false, code: "SETTLEMENT_UNCERTAIN" };
++      }
++      const read = await readWorldHead(env, input.world.world_id, { mode: "meta", strict: true });
++      const head = read.ok ? read.head : null;
++      if (!head || head.revision !== body.revision || head.sequence !== body.sequence ||
++        head.genesis_id !== input.genesis_id || head.writer_generation !== input.writer_generation ||
++        head.state_digest !== material.state_digest) {
++        // A historical proof alone cannot authorize reinstalling an older candidate.
++        return { ok: false, code: "SETTLEMENT_UNCERTAIN" };
++      }
++      input.on_committed_head?.({
++        ledger_head_digest: events.at(-1)?.digest ?? null,
++        state_digest: material.state_digest,
++        is_checkpoint: true,
++        payload_bytes: payloadBytes,
++        request_binding_digest: requestBindingDigest,
++        peer_receipts_digest: peerReceiptsDigest,
++      });
++    }
++    if (!response?.ok || !body || body.ok !== true) {
++      return { ok: false, code: rpcFailureCode(body, response?.status ?? 503) };
++    }
      if (command) {
 -      if (body.idempotent !== false) return parseReceipt(body, true);
 +      if (body.idempotent !== false) {
@@ -526,7 +578,17 @@
        on_committed_head: ({ ledger_head_digest, state_digest }: { ledger_head_digest: string | null; state_digest?: string }) => {
          nextTempoDigest = ledger_head_digest;
          if (state_digest) nextTempoStateDigest = state_digest;
-@@ -3637,7 +3832,11 @@
+@@ -3597,6 +3792,9 @@
+     this.meta!.settlement_health = "HEALTHY";
+     this.localLedgerHeadDigest = nextTempoDigest;
+     this.localStateDigest = nextTempoStateDigest;
++    this.forceNextCheckpoint = false;
++    this.meta!.force_next_checkpoint = false;
++    if (nextTempoStateDigest) this.meta!.do_digest = nextTempoStateDigest;
+     this.meta!.ledger_head_digest = nextTempoDigest;
+     this.invalidateWatchCache();
+     await this.state.storage.put("world_meta", this.meta);
+@@ -3637,7 +3835,11 @@
          async () => true,
          now,
          (events, outcomes) => this.commitTempoResolution(events, outcomes),

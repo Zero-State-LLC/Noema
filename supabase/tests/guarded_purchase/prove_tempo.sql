@@ -15,6 +15,7 @@ DECLARE
   rollback_world constant text := 'test.hosted-canonical.fixture-genesis-batch-rollback';
   already_used constant text := 'test.hosted-canonical.fixture-genesis-batch-existing';
   guard_signature constant text := 'fixture_tempo.commit_tempo_batch(text,text,text,bigint,integer,text,jsonb,text,jsonb,jsonb,jsonb,jsonb)';
+  batch_lookup_signature constant text := 'fixture_tempo.lookup_tempo_batch_ack(text,text,text,bigint,integer,text,jsonb,text,jsonb,jsonb,jsonb,jsonb)';
   receipt_signature constant text := 'fixture_tempo.lookup_tempo_slot(text,text,text,text,text,text,text)';
   expected jsonb;
   result jsonb;
@@ -23,6 +24,8 @@ DECLARE
 BEGIN
   IF has_function_privilege('anon',guard_signature,'EXECUTE') OR
      has_function_privilege('authenticated',receipt_signature,'EXECUTE') OR
+     has_function_privilege('authenticated',batch_lookup_signature,'EXECUTE') OR
+     NOT has_function_privilege('service_role',batch_lookup_signature,'EXECUTE') OR
      has_table_privilege('service_role','fixture_tempo.refusals','SELECT') OR
      has_table_privilege('service_role','fixture_tempo.batches','INSERT') OR
      NOT has_function_privilege('service_role',guard_signature,'EXECUTE') OR
@@ -97,6 +100,14 @@ BEGIN
 
   UPDATE public.noema_world_heads SET genesis_id = 'fixture.genesis.b' WHERE world_id IN (mixed,rejected);
   SET LOCAL ROLE service_role;
+  IF pg_temp.tempo_batch(mixed,'mixed','fixture.genesis.a',1,0,'fixture.writer','NOT_FOUND','batch','request.refused',true)
+       IS DISTINCT FROM '{"ok":true,"idempotent":true,"revision":2,"sequence":4}'::jsonb OR
+     pg_temp.tempo_batch(mixed,'mixed','fixture.genesis.a',1,0,'fixture.writer','FORBIDDEN','batch','request.refused',true)
+       IS DISTINCT FROM 'null'::jsonb OR
+     pg_temp.tempo_batch(stale,'mixed','fixture.genesis.a',1,0,'fixture.writer','NOT_FOUND','batch','request.refused',true)
+       IS DISTINCT FROM 'null'::jsonb THEN
+    RAISE EXCEPTION 'Exact read-only batch ACK proof mismatch';
+  END IF;
   IF pg_temp.tempo_batch(mixed,'mixed')->'idempotent' IS DISTINCT FROM 'true'::jsonb OR
      pg_temp.tempo_batch(rejected,'refuse')->'idempotent' IS DISTINCT FROM 'true'::jsonb THEN
     RAISE EXCEPTION 'Exact mixed or refusal batch replay failed';

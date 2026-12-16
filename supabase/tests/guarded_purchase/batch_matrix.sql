@@ -2,7 +2,7 @@ CREATE FUNCTION pg_temp.tempo_batch(
   world text, variant text, genesis text DEFAULT 'fixture.genesis.a',
   expected_rev bigint DEFAULT 1, expected_seq integer DEFAULT 0,
   writer text DEFAULT 'fixture.writer', refused_reason text DEFAULT 'NOT_FOUND',
-  settlement_suffix text DEFAULT 'batch', refused_request text DEFAULT 'request.refused'
+  settlement_suffix text DEFAULT 'batch', refused_request text DEFAULT 'request.refused', probe boolean DEFAULT false
 ) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -40,6 +40,13 @@ BEGIN
   state := jsonb_build_object('world_id',world,'cycle',1,'sequence',seq,
     'buyer_energy',CASE WHEN variant = 'refuse' THEN 9 ELSE 8 END,
     'seller_lot',CASE WHEN variant = 'refuse' THEN 1 ELSE 0 END);
+  IF probe THEN
+    RETURN fixture_tempo.lookup_tempo_batch_ack(
+      world || '.' || settlement_suffix, world, genesis, expected_rev, expected_seq, writer,
+      state, 'sha256:' || encode(sha256(convert_to(state::text,'UTF8')),'hex'), events,
+      primary_slot, peers, refusals
+    );
+  END IF;
   RETURN fixture_tempo.commit_tempo_batch(
     world || '.' || settlement_suffix, world, genesis, expected_rev, expected_seq, writer,
     state, 'sha256:' || encode(sha256(convert_to(state::text,'UTF8')),'hex'), events,

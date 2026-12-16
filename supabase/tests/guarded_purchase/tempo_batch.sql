@@ -21,6 +21,23 @@ CREATE TABLE fixture_tempo.refusals (
 );
 REVOKE ALL ON fixture_tempo.batches, fixture_tempo.refusals FROM PUBLIC, anon, authenticated, service_role;
 
+CREATE FUNCTION fixture_tempo.batch_fingerprint(
+  p_world_id text, p_genesis_id text, p_expected_revision bigint,
+  p_expected_sequence integer, p_writer_generation text, p_state_json jsonb, p_state_digest text,
+  p_events jsonb, p_primary jsonb, p_peers jsonb, p_refusals jsonb
+) RETURNS bytea
+LANGUAGE sql IMMUTABLE
+SET search_path = pg_catalog, pg_temp
+AS $$
+  SELECT sha256(convert_to(jsonb_build_array(
+  p_world_id, p_genesis_id, p_expected_revision, p_expected_sequence, p_writer_generation,
+  p_state_json, p_state_digest, p_events, p_primary, p_peers, p_refusals
+  )::text, 'UTF8'))
+$$;
+
+REVOKE ALL ON FUNCTION fixture_tempo.batch_fingerprint(text,text,bigint,integer,text,jsonb,text,jsonb,jsonb,jsonb,jsonb)
+  FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE FUNCTION fixture_tempo.commit_tempo_batch(
   p_settlement_id text, p_world_id text, p_genesis_id text, p_expected_revision bigint,
   p_expected_sequence integer, p_writer_generation text, p_state_json jsonb, p_state_digest text,
@@ -60,10 +77,10 @@ BEGIN
     RAISE EXCEPTION 'INVALID_GUARDED_BATCH';
   END IF;
 
-  v_batch := sha256(convert_to(jsonb_build_array(
+  v_batch := fixture_tempo.batch_fingerprint(
     p_world_id, p_genesis_id, p_expected_revision, p_expected_sequence, p_writer_generation,
     p_state_json, p_state_digest, p_events, p_primary, p_peers, p_refusals
-  )::text, 'UTF8'));
+  );
 
   PERFORM pg_advisory_xact_lock(hashtextextended(p_world_id, 713249));
   SELECT * INTO v_existing FROM fixture_tempo.batches WHERE settlement_id = p_settlement_id;
@@ -180,3 +197,28 @@ REVOKE ALL ON FUNCTION fixture_tempo.commit_tempo_batch(text,text,text,bigint,in
 REVOKE ALL ON FUNCTION fixture_tempo.lookup_tempo_slot(text,text,text,text,text,text,text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION fixture_tempo.commit_tempo_batch(text,text,text,bigint,integer,text,jsonb,text,jsonb,jsonb,jsonb,jsonb) TO service_role;
 GRANT EXECUTE ON FUNCTION fixture_tempo.lookup_tempo_slot(text,text,text,text,text,text,text) TO service_role;
+
+CREATE FUNCTION fixture_tempo.lookup_tempo_batch_ack(
+  p_settlement_id text, p_world_id text, p_genesis_id text, p_expected_revision bigint,
+  p_expected_sequence integer, p_writer_generation text, p_state_json jsonb, p_state_digest text,
+  p_events jsonb, p_primary jsonb, p_peers jsonb, p_refusals jsonb
+) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+  SELECT COALESCE((
+    SELECT jsonb_build_object('ok', true, 'idempotent', true, 'revision', settlement.revision, 'sequence', settlement.sequence)
+    FROM fixture_tempo.batches AS batch
+    JOIN public.noema_canonical_settlements AS settlement USING (settlement_id)
+    WHERE batch.settlement_id = p_settlement_id AND batch.world_id = p_world_id AND batch.genesis_id = p_genesis_id
+      AND batch.fingerprint = fixture_tempo.batch_fingerprint(
+        p_world_id, p_genesis_id, p_expected_revision, p_expected_sequence, p_writer_generation,
+        p_state_json, p_state_digest, p_events, p_primary, p_peers, p_refusals
+      )
+  ), 'null'::jsonb)
+$$;
+
+REVOKE ALL ON FUNCTION fixture_tempo.lookup_tempo_batch_ack(text,text,text,bigint,integer,text,jsonb,text,jsonb,jsonb,jsonb,jsonb)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION fixture_tempo.lookup_tempo_batch_ack(text,text,text,bigint,integer,text,jsonb,text,jsonb,jsonb,jsonb,jsonb)
+  TO service_role;
