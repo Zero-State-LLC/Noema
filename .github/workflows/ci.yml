@@ -231,6 +231,7 @@ jobs:
         createdb --template=noema_receipt_test noema_receipt_test_orinstaff
         createdb --template=noema_receipt_test noema_receipt_test_orinapplication
         createdb --template=noema_receipt_test noema_receipt_test_artificer
+        createdb --template=noema_receipt_test noema_receipt_test_artificerorders
         NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
           node scripts/command-receipt-verification.mjs 5432 noema_receipt_test
         # Production flag combination: receipts on, bounded replay storage unset.
@@ -348,3 +349,17 @@ jobs:
           node scripts/institution-service-verification.mjs 5432 noema_receipt_test_artificer --artificer-practice \
           | tee "$RUNNER_TEMP/noema-artificer-practice.log"
         grep -F 'ARTIFICER_PRACTICE_HOSTED_OK ' "$RUNNER_TEMP/noema-artificer-practice.log"
+    - name: Earn Artificer practice by fulfilling three signed customer orders
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        orin_pin=391e0c3f4dbebddb43f60f394ceb7a4de34d6061
+        git -C "$RUNNER_TEMP/noema-institution-orin" fetch --quiet --depth=1 https://github.com/Zero-State-LLC/Noema-Orin.git "$orin_pin"
+        git -C "$RUNNER_TEMP/noema-institution-orin" checkout --quiet FETCH_HEAD
+        test "$(git -C "$RUNNER_TEMP/noema-institution-orin" rev-parse HEAD)" = "$orin_pin"
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          PYTHONPATH="$RUNNER_TEMP/noema-client/src:$RUNNER_TEMP/noema-institution-orin/src" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_artificerorders --artificer-orders \
+          | tee "$RUNNER_TEMP/noema-artificer-orders.log"
+        grep -F 'ARTIFICER_PRACTICE_HOSTED_OK ' "$RUNNER_TEMP/noema-artificer-orders.log" \
+          | grep -F '"signedOrdersCompleted":3,"distinctPatrons":3,"makerInfluence":3,"patronEnergy":36'

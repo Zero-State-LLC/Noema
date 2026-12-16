@@ -9,10 +9,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } from 'miniflare';
 import { stageArtificerInputs, verifyArtificerPractice } from './artificer-practice-verification.mjs';
+import { establishArtificerPatrons, trainThroughArtificerOrders } from './artificer-order-verification.mjs';
 
 const [portText, database, mode] = process.argv.slice(2);
 const successionEnabled = mode === '--succession';
-const artificerEnabled = mode === '--artificer-practice';
+const orderedArtificer = mode === '--artificer-orders';
+const artificerEnabled = mode === '--artificer-practice' || orderedArtificer;
 const orinApplicationEnabled = mode === '--orin-application';
 const orinStaffingEnabled = mode === '--orin-staffing' || orinApplicationEnabled;
 const orinSupplyEnabled = mode === '--orin-contribution-supply' || orinStaffingEnabled;
@@ -321,8 +323,8 @@ async function transferQuartermaster({
     treasuryDutySequence: paid.events.at(-1).sequence };
 }
 
-async function runOrinChoice(packet) {
-  const child = spawn('python3', ['-B', '-s', fileURLToPath(new URL('./orin_institution_probe.py', import.meta.url))], {
+async function runOrinChoice(packet, script = './orin_institution_probe.py') {
+  const child = spawn('python3', ['-B', '-s', fileURLToPath(new URL(script, import.meta.url))], {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: { ...process.env, TMPDIR: tmp },
   });
@@ -402,8 +404,10 @@ async function main() {
   }
   await direct(metaProbe);
   const [founder, operator, first, second] = await Promise.all(['founder','operator','first','second'].map(enroll));
-  const actors = [founder, operator, first, second];
-  assert.equal(new Set(actors.map(actor => actor.controller_id)).size, 4);
+  const patrons = orderedArtificer ? [founder, operator, await enroll('third-patron')] : [];
+  const actors = orderedArtificer ? [...patrons, first, second] : [founder, operator, first, second];
+  assert.equal(new Set(actors.map(actor => actor.controller_id)).size, actors.length);
+  assert.equal(new Set(actors.map(actor => actor.player_id)).size, actors.length);
   const command = (actor, verb, key, args = {}) => post('/v1/command', { request_id: key,
     idempotency_key: key, world_id: world, protocol_version: '1', command: verb, arguments: args }, actor.access_token);
   const commit = (actor, operation, key, args) => command(actor,
@@ -420,8 +424,11 @@ async function main() {
   for (const actor of actors) {
     success(await command(actor, 'ENTER_WORLD', 'enter.' + actor.player_id), 'enter');
   }
+  const patronsWithStalls = orderedArtificer ? await establishArtificerPatrons(patrons, settled) : [];
   if (artificerEnabled) {
-    await stageArtificerInputs({ library, head, writer, digest, world, genesis, trained: first, control: second });
+    await stageArtificerInputs({
+      library, head, writer, digest, world, genesis, trained: first, control: second, patrons: patronsWithStalls,
+    });
   } else {
     await stageFixtureStartingConditions(library, founder, first, second);
   }
@@ -485,15 +492,23 @@ async function main() {
   }
 
   async function settled(actor, operation, key, args) {
-    const result = success(await (['MESSAGE', 'MOVE'].includes(operation) ? command(actor, operation, key, args)
+    const result = success(await (['MESSAGE', 'MOVE', 'TRADE'].includes(operation) ? command(actor, operation, key, args)
       : commit(actor, operation, key, args)), operation);
     return verifySettlement(actor, key, result);
   }
 
   if (artificerEnabled) {
+    const cold = async () => { await direct(cacheProbe); await evict(); };
+    const orderScope = { world_id: world, genesis_id: genesis, profile: 'hosted', protocol: 'agent-protocol/v1',
+      controller_id: first.controller_id, player_id: first.player_id };
+    const placeAndTrain = orderedArtificer ? () => trainThroughArtificerOrders({
+      patrons: patronsWithStalls, maker: first, head, counts, cold, settled, verifySettlement, captureWatch, post,
+      writerReads: () => stateReads, scope: orderScope,
+      run: packet => runOrinChoice({ ...packet, url: url.origin, token: first.access_token, seal, scope: orderScope },
+        './orin_artificer_orders_probe.py'),
+    }) : undefined;
     await verifyArtificerPractice({
-      trained: first, control: second, observe, settled, commit, head, counts,
-      cold: async () => { await direct(cacheProbe); await evict(); },
+      trained: first, control: second, observe, settled, commit, head, counts, cold, placeAndTrain,
       writerReads: () => stateReads,
     });
     return;

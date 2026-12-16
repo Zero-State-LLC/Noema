@@ -86,7 +86,8 @@ def fixture_action_key(verb, args, service, beneficiary=None, staffing=None, app
     raise ValueError("fixture cannot dispatch this service action")
 
 
-def fixture_transport(origin, scope, signed_token, seal, execute, transcript, service=None, replay_wire=None, beneficiary=None, staffing=None, application=None):
+def fixture_transport(origin, scope, signed_token, seal, execute, transcript, service=None, replay_wire=None,
+                      beneficiary=None, staffing=None, application=None, action_validator=None):
     def request(method, url, body=None, token=None, headers=None):
         target = urlsplit(url)
         if (target.scheme != "http" or target.netloc != origin.netloc
@@ -110,15 +111,22 @@ def fixture_transport(origin, scope, signed_token, seal, execute, transcript, se
                     raise ValueError("fixture requires one negotiated observation")
                 transcript.append(verb)
             elif execute and transcript[-1:] == ["OBSERVE"]:
-                key = fixture_action_key(verb, args, service, beneficiary, staffing, application)
+                if action_validator is not None:
+                    key, operation = action_validator(verb, args)
+                    record_envelope = True
+                else:
+                    key = fixture_action_key(verb, args, service, beneficiary, staffing, application)
+                    if application is not None:
+                        operation = "MESSAGE"
+                    else:
+                        operation = "RECHARGE" if beneficiary is not None else args["operation"]
+                    record_envelope = (
+                        operation in {"BUILD_CONTRIBUTE", "RECHARGE", "ORG_JOIN", "ORG_OFFICE_ASSIGN", "MESSAGE"}
+                        or (operation == "HARVEST" and service and service.get("contribution_supply") is True)
+                    )
                 if body.get("idempotency_key") != key or body.get("request_id") != key:
                     raise ValueError("fixture request identity does not match")
-                if application is not None:
-                    operation = "MESSAGE"
-                else:
-                    operation = "RECHARGE" if beneficiary is not None else args["operation"]
-                if (operation in {"BUILD_CONTRIBUTE", "RECHARGE", "ORG_JOIN", "ORG_OFFICE_ASSIGN", "MESSAGE"}
-                        or (operation == "HARVEST" and service and service.get("contribution_supply") is True)):
+                if record_envelope:
                     sequence = body.get("client_action_sequence")
                     if replay_wire is None or type(sequence) is not int or sequence < 1:
                         raise ValueError("fixture requires the SDK completion sequence")

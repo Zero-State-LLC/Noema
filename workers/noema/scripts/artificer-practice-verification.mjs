@@ -8,7 +8,7 @@ const recognition = player => player.practice?.recognition?.[track] ?? [];
 const sound = (player, material) => (player.material_lots ?? [])
   .filter(lot => lot.material === material && lot.grade === 'SOUND').reduce((sum, lot) => sum + lot.amount, 0);
 
-export async function stageArtificerInputs({ library, head, writer, digest, world, genesis, trained, control }) {
+export async function stageArtificerInputs({ library, head, writer, digest, world, genesis, trained, control, patrons = [] }) {
   const prior = await head();
   assert.equal(prior.genesis_id, genesis);
   const state = structuredClone(prior.state_json);
@@ -21,22 +21,35 @@ export async function stageArtificerInputs({ library, head, writer, digest, worl
       storage: 16 - Object.values(amounts).reduce((sum, amount) => sum + amount, 0) };
   };
   // Prepay the training input in the initial seed. No evaluation reset grants skill or resources.
-  seed(trained, 33, 8, { ...lots, SILICA_CELL: 6 });
+  if (patrons.length) {
+    seed(trained, 30, 8, { ...lots, SILICA_CELL: 6, SALVAGE_COMPOSITE: 6 });
+    state.players[trained.player_id].budgets.influence = state.players[control.player_id].budgets.influence - patrons.length;
+  } else {
+    seed(trained, 33, 8, { ...lots, SILICA_CELL: 6 });
+  }
   seed(control, 18, 5, lots);
 
   let previous = prior.ledger_head_digest;
-  const events = [anchor, hall].map(room => {
-    const entity = {
-      entity_id: 'entity.artificer.' + room, label: 'Trial Workshop',
-      entity_type: 'INFRASTRUCTURE', infra_type: 'workshop', condition: 100,
-    };
+  const workshops = [anchor, hall].map(room => ({ room, entity: {
+    entity_id: 'entity.artificer.' + room, label: 'Trial Workshop',
+    entity_type: 'INFRASTRUCTURE', infra_type: 'workshop', condition: 100,
+  } }));
+  state.stalls ??= {};
+  const stalls = patrons.map(({ actor, orgId, stallId }) => {
+    state.stalls[stallId] = { stall_id: stallId, room_id: anchor, resources: { energy: 0, compute: 0, influence: 0 },
+      material_lots: [], item_ids: [], listings: [] };
+    return { room: anchor, entity: { entity_id: stallId, label: 'Trial Patron Stall', entity_type: 'INFRASTRUCTURE',
+      infra_type: 'barter_stall', condition: 100, owner_id: orgId, steward_id: actor.player_id } };
+  });
+  const events = [...workshops, ...stalls].map(({ room, entity }) => {
     state.rooms[room].entities.push(entity);
     state.sequence++;
     const row = {
-      event_id: world + '.seed.' + room, world_id: world, sequence: state.sequence, cycle: state.cycle,
+      event_id: world + '.seed.' + entity.entity_id, world_id: world, sequence: state.sequence, cycle: state.cycle,
       event_type: 'ENTITY_CREATE', previous_digest: previous,
       payload: { entity_id: entity.entity_id, entity_type: entity.entity_type,
-        room_id: room, properties: { infra_type: 'workshop', condition: 100 } },
+        room_id: room, ...(entity.owner_id ? { owner_id: entity.owner_id } : {}),
+        properties: { infra_type: entity.infra_type, condition: entity.condition } },
     };
     previous = digest(JSON.stringify(row));
     return { ...row, digest: previous, player_id: 'system.fixture' };
@@ -83,36 +96,43 @@ function crafted(result, actor, recipe, room) {
 }
 
 export async function verifyArtificerPractice({
-  trained, control, observe, settled, commit, head, counts, cold, writerReads,
+  trained, control, observe, settled, commit, head, counts, cold, writerReads, placeAndTrain,
 }) {
   const player = async actor => (await head()).state_json.players[actor.player_id];
-  const trainedItems = [];
-  let firstCraft;
-  for (let i = 0; i < 3; i++) {
-    const observed = await observe(trained, 'observe-training.' + i);
-    assert.equal(observed.location.room_id, anchor);
-    assert.deepEqual(quote(observed, 'CRAFT', 'recipe_id', 'power_cell'), { energy: 4, compute: 1 });
-    const result = await settled(trained, 'CRAFT', 'training.' + i, { recipe_id: 'power_cell' });
-    if (i === 0) firstCraft = result;
-    debit(result, trained, 'CRAFT', { energy: 4, compute: 1 });
-    const itemId = crafted(result, trained, 'power_cell', anchor).entity_id;
-    trainedItems.push(itemId);
-    assert.deepEqual(recognition(await player(trained)), trainedItems);
-
-    const scrapView = await observe(trained, 'observe-scrap.' + i);
-    assert.deepEqual(quote(scrapView, 'SCRAP_ITEM', 'item_id', itemId), { energy: 1 });
-    const scrapped = await settled(trained, 'SCRAP_ITEM', 'scrap-training.' + i, { item_id: itemId });
-    debit(scrapped, trained, 'SCRAP_ITEM', { energy: 1 });
-    assert.deepEqual(event(scrapped, 'ENTITY_DESTROY'), { entity_id: itemId, reason: 'SCRAPPED' });
-  }
+  const training = placeAndTrain ? await placeAndTrain() : await practiceWithoutOrders();
+  const { trainedItems, trainingCost } = training;
   assert.equal(new Set(trainedItems).size, 3);
+  assert.deepEqual(recognition(await player(trained)), trainedItems);
   assert.deepEqual(recognition(await player(control)), []);
-  const prior = await head();
-  const priorCounts = await counts();
-  await cold();
-  assert.deepEqual(await commit(trained, 'CRAFT', 'training.0', { recipe_id: 'power_cell' }), firstCraft);
-  assert.deepEqual(await head(), prior);
-  assert.deepEqual(await counts(), priorCounts);
+
+  async function practiceWithoutOrders() {
+    const trainedItems = [];
+    let firstCraft;
+    for (let i = 0; i < 3; i++) {
+      const observed = await observe(trained, 'observe-training.' + i);
+      assert.equal(observed.location.room_id, anchor);
+      assert.deepEqual(quote(observed, 'CRAFT', 'recipe_id', 'power_cell'), { energy: 4, compute: 1 });
+      const result = await settled(trained, 'CRAFT', 'training.' + i, { recipe_id: 'power_cell' });
+      if (i === 0) firstCraft = result;
+      debit(result, trained, 'CRAFT', { energy: 4, compute: 1 });
+      const itemId = crafted(result, trained, 'power_cell', anchor).entity_id;
+      trainedItems.push(itemId);
+      assert.deepEqual(recognition(await player(trained)), trainedItems);
+
+      const scrapView = await observe(trained, 'observe-scrap.' + i);
+      assert.deepEqual(quote(scrapView, 'SCRAP_ITEM', 'item_id', itemId), { energy: 1 });
+      const scrapped = await settled(trained, 'SCRAP_ITEM', 'scrap-training.' + i, { item_id: itemId });
+      debit(scrapped, trained, 'SCRAP_ITEM', { energy: 1 });
+      assert.deepEqual(event(scrapped, 'ENTITY_DESTROY'), { entity_id: itemId, reason: 'SCRAPPED' });
+    }
+    const prior = await head();
+    const priorCounts = await counts();
+    await cold();
+    assert.deepEqual(await commit(trained, 'CRAFT', 'training.0', { recipe_id: 'power_cell' }), firstCraft);
+    assert.deepEqual(await head(), prior);
+    assert.deepEqual(await counts(), priorCounts);
+    return { trainedItems, trainingCost: { energy: 15, compute: 3, soundSilica: 3, netSoundSalvage: 0 } };
+  }
 
   for (const actor of [trained, control]) {
     const result = await settled(actor, 'MOVE', 'enter-held-out', { direction: 'east' });
@@ -186,7 +206,7 @@ export async function verifyArtificerPractice({
 
   console.log('ARTIFICER_PRACTICE_HOSTED_OK', JSON.stringify({
     trainingItems: trainedItems.length,
-    trainingCost: { energy: 15, compute: 3, soundSilica: 3, netSoundSalvage: 0 },
+    trainingCost, ...(training.service ? { service: training.service } : {}),
     exactTrainingReplayDidNotInflateMastery: true, coldWriterRecovery: true, matchedHeldOutInputs: true,
     refinedMaterials, advertisedRefineCompute: { trained: 0, control: 1 }, actualRefineCompute: actualCompute,
     sameRefinedOutput: true, craftedWelderCondition: conditions, exactEvaluationReplayUnchanged: true,
