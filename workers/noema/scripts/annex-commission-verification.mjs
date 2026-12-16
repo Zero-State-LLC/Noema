@@ -1,6 +1,6 @@
 // Disposable Workerd + PostgreSQL qualification. Invoked by the existing native CI pass.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { cp, mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -55,6 +55,7 @@ let taskAckDropped = false;
 let repairAckDropped = false;
 let repairLookupUnavailable = false;
 let repairCommitAttempts = 0;
+let initiativeReads = 0;
 
 function stableJson(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -128,6 +129,16 @@ async function route(request) {
     }
   }
   const body = JSON.parse(await request.text());
+  if (rpc === 'fixture_read_annex_initiative') {
+    initiativeReads += 1;
+    assert.deepEqual(Object.keys(body).sort(), ['p_actor', 'p_controller', 'p_world']);
+    assert.equal(body.p_world, world);
+    const read = await rpcPool.query(
+      'SELECT fixture_commission.read_initiative($1,$2,$3) AS observation',
+      [body.p_world, body.p_actor, body.p_controller],
+    );
+    return reply(read.rows[0].observation);
+  }
   assert.ok(legacy.has(rpc), 'Unexpected fixture Writer RPC: ' + rpc);
   assert.equal(body.p_world_id, world);
   if (repairLookupUnavailable && rpc === 'noema_get_command_settlement' && body.p_idempotency_key === repairKey) {
@@ -184,21 +195,25 @@ async function checkpointPreHead(owner, beneficiary) {
   state.players[beneficiary].budgets.storage -= 2;
   state.topology_revision = 4;
   state.annex_materials = { ...state.annex_materials, [owner]: { 'resource.steel': 2 } };
-  state.sequence += 1;
+  return stageFixtureCheckpoint(head, state, owner, 'prehead');
+}
+
+async function stageFixtureCheckpoint(head, state, actorId, action) {
+  state.sequence = head.sequence + 1;
   const event = {
-    event_id: world + '.fixture-prehead', world_id: world, sequence: state.sequence, cycle: state.cycle,
+    event_id: world + '.fixture-' + action, world_id: world, sequence: state.sequence, cycle: state.cycle,
     event_type: 'ENTITY_UPDATE', previous_digest: head.ledger_head_digest,
     payload: { entity_id: 'entity.way-lamp', set: { label: 'way-lamp' }, unset: [] },
   };
-  const commandKey = 'fixture-stage-prehead';
+  const commandKey = 'fixture-stage-' + action;
   const sql = 'SELECT public.noema_commit_command_settlement('
     + '$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'
     + ' p_allow_bootstrap := false, p_force_checkpoint := true, p_is_checkpoint := true) AS reply';
   const { rows } = await rpcPool.query(sql, [
-    world + '.lifecycle-prehead', world, head.revision, head.writer_generation, genesis, 'ACTIVE', 'HEALTHY',
+    world + '.fixture-state-' + action, world, head.revision, head.writer_generation, genesis, 'ACTIVE', 'HEALTHY',
     JSON.stringify(state), stableJson(state), digest(state),
     JSON.stringify([{ ...event, digest: digest(event), player_id: 'system.fixture' }]),
-    owner, commandKey, digest({ world, commandKey }), JSON.stringify({ ok: true }),
+    actorId, commandKey, digest({ world, commandKey }), JSON.stringify({ ok: true }),
   ]);
   assert.equal(rows[0].reply.ok, true);
   return readHead();
@@ -261,6 +276,7 @@ async function counts() {
 async function main() {
   await pool.query(await readFile(new URL('./commission-hosted.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./annex-lifecycle.sql', import.meta.url), 'utf8'));
+  await pool.query(await readFile(new URL('./annex-initiative-read.sql', import.meta.url), 'utf8'));
   await pool.query(`
     CREATE FUNCTION fixture_commission.fail_after_writer() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
@@ -282,6 +298,45 @@ async function main() {
   assert.equal(createHash('sha256').update(source).digest('hex'), '2c6bb633a66c96e7b5728634558c16585bced7f8bf67d2c52d98636b22f0113d');
   const retained = JSON.parse(source.toString('utf8'));
   const url = await bootWorker();
+  async function tick(actor, interrupt = false) {
+    const child = spawn('python3', [fileURLToPath(new URL('./orin_initiative_tick.py', import.meta.url))],
+      { stdio: ['pipe', 'pipe', 'pipe'] });
+    let output = '';
+    let diagnostics = '';
+    let tooLarge = false;
+    child.stdout.on('data', part => {
+      if (output.length + part.length > 4096) {
+        tooLarge = true;
+        child.kill();
+      } else {
+        output += part.toString('utf8');
+      }
+    });
+    child.stderr.on('data', part => { diagnostics = (diagnostics + part.toString('ascii').slice(0, 120)).slice(0, 120); });
+    const result = new Promise((resolve, reject) => {
+      child.on('error', reject);
+      child.on('close', resolve);
+      child.stdin.on('error', reject);
+    });
+    const timer = setTimeout(() => child.kill(), 12000);
+    child.stdin.end(JSON.stringify({
+      db: join(tmp, 'orin-' + actor.player_id + '.sqlite'), url: url.toString(),
+      access_token: actor.access_token, seal, interrupt,
+      expected_scope: { world_id: world, genesis_id: genesis, player_id: actor.player_id, controller_id: actor.controller_id },
+    }));
+    let code;
+    try { code = await result; }
+    finally { clearTimeout(timer); }
+    assert.equal(tooLarge, false);
+    assert.ok(!output.includes(seal) && !output.includes(actor.access_token));
+    if (code === 82 && interrupt) {
+      assert.equal(output, '');
+      return { status: 'interrupted' };
+    }
+    const safe = /^[a-zA-Z_ ]{1,100}$/.test(diagnostics.trim()) ? diagnostics.trim() : '';
+    assert.equal(code, 0, 'Initiative process failed ' + safe);
+    return JSON.parse(output);
+  }
   async function post(path, body, token, requestSeal = seal) {
     const response = await runtime.dispatchFetch(new URL(path, url), {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-noema-seal': requestSeal,
@@ -339,71 +394,69 @@ async function main() {
     project_id: projectId, project_revision: head.state_json.projects?.[projectId]?.revision ?? 0,
     topology_revision: 4, idempotency_key: key,
   });
-  const lifecyclePacket = (head, operation, key = 'fixture-' + operation.toLowerCase()) =>
-    ({ ...boundPacket(head, key), operation });
-  const lifecycle = (actor, body) => post('/v1/fixture/annex-lifecycle', body, actor.access_token);
-  async function rejectLifecycle(actor, head, operation, key = 'rejected-' + operation.toLowerCase()) {
+  const initialCounts = await counts();
+  assert.deepEqual(await tick(visitor), { status: 'waiting', reason: 'waiting_for_eligible_proposer' });
+  assert.deepEqual(await tick(owner), { status: 'waiting', reason: 'insufficient_observed_demand' });
+  assert.deepEqual(await readHead(), unplanned);
+  assert.deepEqual(await counts(), initialCounts);
+  const demanded = structuredClone(unplanned.state_json);
+  demanded.annex_work_orders = Object.fromEntries([1, 2].map(id => [
+    'work.order.annex.' + id, { room_id: parentId, service: 'workshop', state: 'PENDING' },
+  ]));
+  const opportunity = await stageFixtureCheckpoint(unplanned, demanded, owner.player_id, 'workshop-demand');
+  const reservation = head => head.state_json.projects[projectId].reservations['reservation.annex.steel'];
+  let progress = opportunity;
+  const operations = [];
+  loseTaskAck = true;
+  for (let turn = 0; turn < 24 && progress.state_json.projects?.[projectId]?.state !== 'VALIDATING'; turn++) {
+    const actor = turn % 2 === 0 ? visitor : owner;
     const oldCounts = await counts();
-    const result = await lifecycle(actor, lifecyclePacket(head, operation, key));
-    assert.ok(result.status >= 400, operation);
-    assert.deepEqual(await readHead(), head);
-    assert.deepEqual(await counts(), oldCounts);
-  }
-  async function advance(actor, head, operation) {
-    const oldCounts = await counts();
-    const request = lifecyclePacket(head, operation);
-    let result = await lifecycle(actor, request);
-    if (operation === 'TASK_COMPLETE') {
-      assert.ok(result.status >= 400);
+    let result = await tick(actor, true);
+    if (result.status === 'waiting') {
+      assert.deepEqual(await readHead(), progress);
+      assert.deepEqual(await counts(), oldCounts);
+      continue;
+    }
+    if (result.status === 'interrupted') {
       assert.equal(taskAckDropped, true, JSON.stringify(commissionTrace));
       const afterLoss = await readHead();
-      await evict();
-      result = await lifecycle(actor, request);
-      assert.equal(result.body.idempotent, true);
+      assert.equal(afterLoss.revision, progress.revision + 1);
+      const readsBeforeRetry = initiativeReads;
+      result = await tick(actor);
+      assert.equal(initiativeReads, readsBeforeRetry, 'pending task replay must precede any fresh observation');
+      assert.equal(result.operation, 'TASK_COMPLETE');
+      assert.equal(result.idempotent, true);
       assert.deepEqual(await readHead(), afterLoss);
+    } else {
+      assert.equal(result.idempotent, false);
     }
-    assert.equal(result.status, 200, JSON.stringify({ op: operation, error: result.body.error?.code, commissionTrace }));
-    assert.equal(result.cache, 'private, no-store');
-    assert.equal(result.body.ok, true);
+    assert.equal(result.status, 'settled', JSON.stringify({ result, commissionTrace }));
     const after = await readHead();
-    assert.equal(after.revision, head.revision + 1, operation);
+    assert.equal(after.revision, progress.revision + 1, result.operation);
     assert.equal(after.checkpoint_revision, after.revision);
-    assert.equal(after.sequence, head.sequence + 1);
+    assert.equal(after.sequence, progress.sequence + 1);
     assert.equal(after.state_json.topology_revision, 4);
-    assert.equal(after.state_json.projects[projectId].revision, request.project_revision + 1);
+    assert.equal(after.state_json.projects[projectId].revision, (progress.state_json.projects?.[projectId]?.revision ?? 0) + 1);
     assert.equal(after.state_json.rooms[annexId], undefined);
     assert.deepEqual(await counts(), { events: oldCounts.events + 1, receipts: oldCounts.receipts + 1, commissions: 0 });
-    return after;
+    const { rows } = await pool.query(
+      'SELECT outcome FROM public.noema_command_settlements WHERE world_id=$1 AND actor_id=$2 AND idempotency_key=$3',
+      [world, actor.player_id, result.idempotency_key],
+    );
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].outcome.operation, result.operation);
+    if (result.operation === 'PROJECT_FUND') {
+      assert.equal(after.state_json.annex_materials[owner.player_id]['resource.steel'], 0);
+      assert.deepEqual(reservation(after), { resource_id: 'resource.steel', reserved: 2, consumed: 0, released: 0, remaining: 2 });
+    }
+    operations.push(result.operation);
+    progress = after;
   }
-
-  await rejectLifecycle(visitor, unplanned, 'PROJECT_PROPOSE');
-  let progress = await advance(owner, unplanned, 'PROJECT_PROPOSE');
-  assert.equal(progress.state_json.projects[projectId].state, 'PROPOSED');
-  await rejectLifecycle(visitor, progress, 'PROJECT_AUTHORIZE');
-  progress = await advance(owner, progress, 'PROJECT_AUTHORIZE');
-  assert.equal(progress.state_json.projects[projectId].state, 'AUTHORIZED');
-  progress = await advance(owner, progress, 'PROJECT_FUND');
-  assert.equal(progress.state_json.annex_materials[owner.player_id]['resource.steel'], 0);
-  const reservation = head => head.state_json.projects[projectId].reservations['reservation.annex.steel'];
-  assert.deepEqual(reservation(progress), { resource_id: 'resource.steel', reserved: 2, consumed: 0, released: 0, remaining: 2 });
-  await rejectLifecycle(owner, progress, 'PROJECT_FUND');
-  const fundedCounts = await counts();
-  const premature = await post('/v1/fixture/annex-commission', boundPacket(progress, 'premature-commission'), owner.access_token);
-  assert.ok(premature.status >= 400);
-  assert.deepEqual(await readHead(), progress);
-  assert.deepEqual(await counts(), fundedCounts);
-  progress = await advance(visitor, progress, 'COLLABORATOR_JOIN');
-  progress = await advance(owner, progress, 'TASK_ASSIGN');
-  await rejectLifecycle(owner, progress, 'TASK_ACCEPT');
-  progress = await advance(visitor, progress, 'TASK_ACCEPT');
-  progress = await advance(visitor, progress, 'TASK_PROGRESS');
-  await rejectLifecycle(owner, progress, 'PROJECT_VALIDATE');
-  loseTaskAck = true;
-  const completed = await advance(visitor, progress, 'TASK_COMPLETE');
-  assert.deepEqual(reservation(completed), { resource_id: 'resource.steel', reserved: 2, consumed: 2, released: 0, remaining: 0 });
-  assert.equal(completed.state_json.projects[projectId].tasks['task.annex.assemble'].assignee_player_id, visitor.player_id);
-  await rejectLifecycle(visitor, completed, 'TASK_COMPLETE');
-  const pre = await advance(owner, completed, 'PROJECT_VALIDATE');
+  assert.deepEqual(operations, ['PROJECT_PROPOSE', 'PROJECT_AUTHORIZE', 'PROJECT_FUND', 'COLLABORATOR_JOIN',
+    'TASK_ASSIGN', 'TASK_ACCEPT', 'TASK_PROGRESS', 'TASK_COMPLETE', 'PROJECT_VALIDATE']);
+  const pre = progress;
+  assert.deepEqual(reservation(pre), { resource_id: 'resource.steel', reserved: 2, consumed: 2, released: 0, remaining: 0 });
+  assert.equal(pre.state_json.projects[projectId].tasks['task.annex.assemble'].assignee_player_id, visitor.player_id);
   assert.equal(pre.state_json.projects[projectId].state, 'VALIDATING');
   assert.equal(pre.state_json.projects[projectId].validation.result, 'PASSED');
   assert.equal(pre.state_json.projects[projectId].revision, 9);
@@ -413,9 +466,9 @@ async function main() {
   assert.equal(waiting.sequence, pre.sequence);
   assert.equal(waiting.rooms.some(room => room.room_id === annexId), false);
   const projectRevision = pre.state_json.projects[projectId].revision;
-  console.log('SIGNED_ANNEX_LIFECYCLE_MATERIALS_OK', JSON.stringify({
-    proposalRevision: unplanned.revision + 1, validatedRevision: pre.revision,
-    projectRevision, steelReserved: 2, steelConsumed: 2, taskAckDropped,
+  console.log('ORIN_HOSTED_ANNEX_INITIATIVE_LIFECYCLE_OK', JSON.stringify({
+    noDemandRevision: unplanned.revision, proposalRevision: opportunity.revision + 1, validatedRevision: pre.revision,
+    projectRevision, operations: operations.length, steelReserved: 2, steelConsumed: 2, taskAckDropped,
   }));
   const before = await counts();
   const packet = boundPacket(pre, 'fixture-commission-annex');
@@ -427,17 +480,19 @@ async function main() {
   assert.deepEqual(await counts(), before);
 
   writeFault = true;
-  const failed = await submit(owner);
+  const failed = await tick(owner);
   writeFault = false;
-  assert.ok(failed.status >= 400);
-  assert.equal(rollbackObserved, true, JSON.stringify({ gateway: failed.body.error?.code, commissionTrace }));
+  assert.equal(failed.status, 'unresolved');
+  assert.equal(failed.operation, 'PROJECT_COMMISSION');
+  assert.equal(rollbackObserved, true, JSON.stringify({ status: failed.status, commissionTrace }));
   assert.deepEqual(await readHead(), pre);
   assert.deepEqual(await counts(), before);
 
   loseAck = true;
-  const uncertain = await submit(owner);
-  assert.ok(uncertain.status >= 400);
-  assert.equal(ackDropped, true, uncertain.body.error?.code);
+  const readsBeforeCommissionRetry = initiativeReads;
+  const uncertain = await tick(owner, true);
+  assert.equal(uncertain.status, 'interrupted');
+  assert.equal(ackDropped, true);
   const installed = await readHead();
   assert.equal(installed.revision, pre.revision + 1);
   assert.equal(installed.sequence, pre.sequence + 1);
@@ -448,14 +503,21 @@ async function main() {
   assert.deepEqual(installed.state_json.annex_materials, pre.state_json.annex_materials);
   assert.deepEqual(await counts(), { events: before.events + 1, receipts: before.receipts + 1, commissions: 1 });
   await evict();
-  const replay = await submit(owner);
-  assert.equal(replay.status, 200, replay.body.error?.code);
-  assert.equal(replay.cache, 'private, no-store');
-  assert.equal(replay.body.ok, true);
-  assert.equal(replay.body.idempotent, true);
-  assert.equal(replay.body.revision, installed.revision);
-  assert.ok((await submit(owner, { ...packet, expected_sequence: packet.expected_sequence + 1 })).status >= 400);
+  const replay = await tick(owner);
+  assert.equal(replay.status, 'settled');
+  assert.equal(replay.operation, 'PROJECT_COMMISSION');
+  assert.equal(replay.idempotent, true);
+  assert.equal(replay.idempotency_key, failed.idempotency_key);
+  assert.equal(replay.revision, installed.revision);
+  assert.equal(initiativeReads, readsBeforeCommissionRetry, 'pending commission replay must precede any fresh observation');
+  assert.ok((await submit(owner, { ...packet, idempotency_key: replay.idempotency_key,
+    expected_sequence: packet.expected_sequence + 1 })).status >= 400);
   assert.deepEqual(await readHead(), installed);
+  const commissionedCounts = await counts();
+  assert.deepEqual(await tick(owner), { status: 'waiting', reason: 'commissioned' });
+  assert.deepEqual(await tick(visitor), { status: 'waiting', reason: 'commissioned' });
+  assert.deepEqual(await readHead(), installed);
+  assert.deepEqual(await counts(), commissionedCounts);
   const { rows: [proof] } = await pool.query('SELECT source_envelope, topology_delta, replay_pair_digest'
     + ' FROM fixture_commission.commission_proof WHERE world_id=$1', [world]);
   assert.deepEqual(proof.source_envelope, retained.event);
@@ -482,7 +544,7 @@ async function main() {
   assert.equal((await counts()).commissions, 1);
   console.log('SIGNED_ANNEX_WRITER_ROUND_TRIP_OK', JSON.stringify({
     preRevision: pre.revision, commissionRevision: installed.revision, finalSequence: final.sequence,
-    rollbackObserved, ackDropped, exactReplay: replay.body.idempotent, visitorEnergySpent: 2,
+    rollbackObserved, ackDropped, exactReplay: replay.idempotent, visitorEnergySpent: 2,
   }));
   const act = async (actor, verb, key, args = {}) => {
     const result = await command(actor, verb, key, args);
