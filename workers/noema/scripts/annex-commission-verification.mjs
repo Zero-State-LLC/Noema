@@ -1,0 +1,349 @@
+// Disposable Workerd + PostgreSQL qualification. Invoked by the existing native CI pass.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { cp, mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { basename, dirname, isAbsolute, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import { build } from 'esbuild';
+import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } from 'miniflare';
+
+const [portText, database] = process.argv.slice(2);
+const port = Number(portText);
+const pgModule = process.env.NOEMA_VERIFY_PG_MODULE ?? '';
+assert.ok(Number.isInteger(port) && port >= 1024 && port <= 65535);
+assert.match(database ?? '', /^noema_receipt_test(?:_[a-z0-9]+)?$/);
+assert.ok(isAbsolute(pgModule));
+const { Pool } = createRequire(import.meta.url)(pgModule);
+const root = fileURLToPath(new URL('../', import.meta.url));
+const world = 'test.hosted-canonical.fixture-commission-' + randomBytes(5).toString('hex');
+const genesis = 'fixture.genesis.annex';
+const adapterTarget = 'annex-fixture.invalid';
+const seal = 'sha256:9b9c211c156a9b49e700fa39e409733099a38df9d95c7f6fb90ca3e9e740a395';
+const options = { host: '127.0.0.1', port, database, user: 'postgres', statement_timeout: 10000 };
+const pool = new Pool(options);
+const rpcPool = new Pool({ ...options, options: '-c role=service_role' });
+const tmp = await mkdtemp(join(tmpdir(), 'noema-annex-'));
+const bundle = join(tmp, 'guarded.mjs');
+const staged = join(tmp, 'workers/noema');
+const projectId = 'project.test.1';
+const parentId = 'room.origin';
+const annexId = 'room.annex.1';
+const outward = 'edge.origin.annex';
+const inward = 'edge.annex.origin';
+const jsonParams = new Set(['p_events', 'p_state_json', 'p_outcome', 'p_delta_patch', 'p_peer_receipts']);
+const meta = 'world_id,sequence,cycle,genesis_id,status,settlement_health,updated_at,revision,ledger_head_event_id,state_digest,writer_generation,ledger_head_digest';
+const projections = new Set([meta, meta + ',state_json', 'revision,writer_generation,sequence,ledger_head_digest']);
+const legacy = new Set(['noema_commit_canonical_settlement', 'noema_commit_command_settlement',
+  'noema_get_command_settlement', 'noema_get_checkpoint_and_deltas']);
+const reply = (value, status = 200) =>
+  new AdapterResponse(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
+let runtime;
+let writeFault = false;
+let loseAck = false;
+let ackDropped = false;
+let rollbackObserved = false;
+
+function stableJson(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return '[' + value.map(stableJson).join(',') + ']';
+  return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + stableJson(value[key])).join(',') + '}';
+}
+const digest = value => 'sha256:' + createHash('sha256').update(stableJson(value)).digest('hex');
+
+async function commission(body) {
+  const names = ['p_world', 'p_genesis', 'p_revision', 'p_sequence', 'p_project_revision',
+    'p_topology_revision', 'p_actor', 'p_controller', 'p_key'];
+  assert.deepEqual(Object.keys(body).sort(), [...names].sort());
+  assert.equal(body.p_world, world);
+  const client = await rpcPool.connect();
+  try {
+    await client.query('BEGIN');
+    if (writeFault) await client.query("SET LOCAL fixture_commission.inject_failure = 'on'");
+    const { rows } = await client.query('SELECT fixture_commission.commit_one($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result',
+      names.map(name => body[name]));
+    await client.query('COMMIT');
+    const result = rows[0].result;
+    if (loseAck && result.ok && !result.idempotent) {
+      loseAck = false;
+      ackDropped = true;
+      return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
+    }
+    return reply(result);
+  } catch (error) {
+    await client.query('ROLLBACK');
+    if (error.message === 'INJECTED_POST_WRITER_FAILURE') rollbackObserved = true;
+    return reply({ code: /^[A-Z_]+$/.test(error.message) ? error.message : 'FIXTURE_WRITE_REJECTED' }, 409);
+  } finally {
+    client.release();
+  }
+}
+
+async function route(request) {
+  const url = new URL(request.url);
+  assert.equal(url.hostname, adapterTarget);
+  if (request.method === 'GET' && url.pathname === '/rest/v1/noema_world_heads') {
+    assert.equal(url.searchParams.get('world_id'), 'eq.' + world);
+    const projection = url.searchParams.get('select');
+    assert.ok(projections.has(projection));
+    const { rows } = await pool.query(
+      'SELECT row_to_json(h) AS head FROM (SELECT ' + projection + ' FROM public.noema_world_heads WHERE world_id=$1) h', [world],
+    );
+    return reply(rows.map(row => row.head));
+  }
+  if (request.method !== 'POST' || !url.pathname.startsWith('/rest/v1/rpc/')) return reply({ code: 'UNSUPPORTED_ROUTE' }, 404);
+  const rpc = url.pathname.slice('/rest/v1/rpc/'.length);
+  const body = await request.json();
+  if (rpc === 'fixture_commit_annex_commission') return commission(body);
+  assert.ok(legacy.has(rpc), 'Unexpected fixture Writer RPC: ' + rpc);
+  assert.equal(body.p_world_id, world);
+  const keys = Object.keys(body);
+  assert.ok(keys.every(key => /^[a-z][a-z0-9_]*$/.test(key)));
+  const args = keys.map(key => jsonParams.has(key) && body[key] !== null ? JSON.stringify(body[key]) : body[key]);
+  const named = keys.map((key, index) => key + ' => $' + (index + 1)).join(',');
+  const { rows } = await rpcPool.query('SELECT public.' + rpc + '(' + named + ') AS reply', args);
+  return reply(rows[0].reply);
+}
+
+async function readHead() {
+  const { rows } = await pool.query('SELECT state_json, genesis_id, revision::integer, checkpoint_revision::integer,'
+    + ' sequence, ledger_head_digest, writer_generation, state_digest FROM public.noema_world_heads WHERE world_id=$1', [world]);
+  assert.equal(rows.length, 1);
+  return rows[0];
+}
+
+async function checkpointPreHead(owner) {
+  const head = await readHead();
+  assert.equal(head.genesis_id, genesis);
+  const state = structuredClone(head.state_json);
+  assert.equal(state.entry_room_id, 'room.anchor');
+  state.rooms[parentId] = { ...state.rooms['room.anchor'], room_id: parentId };
+  delete state.rooms['room.anchor'];
+  state.entry_room_id = parentId;
+  for (const room of Object.values(state.rooms)) {
+    for (const exit of room.exits) if (exit.to_room_id === 'room.anchor') exit.to_room_id = parentId;
+  }
+  for (const player of Object.values(state.players)) {
+    if (player.room_id === 'room.anchor') player.room_id = parentId;
+  }
+  state.topology_revision = 4;
+  state.projects = { ...state.projects, [projectId]: {
+    project_id: projectId, world_id: world, owner_player_id: owner,
+    parent_area_id: 'area.origin', state: 'VALIDATING', revision: 1,
+  } };
+  state.sequence += 1;
+  const event = {
+    event_id: world + '.fixture-prehead', world_id: world, sequence: state.sequence, cycle: state.cycle,
+    event_type: 'ENTITY_UPDATE', previous_digest: head.ledger_head_digest,
+    payload: { entity_id: 'entity.way-lamp', set: { label: 'way-lamp' }, unset: [] },
+  };
+  const commandKey = 'fixture-stage-prehead';
+  const sql = 'SELECT public.noema_commit_command_settlement('
+    + '$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'
+    + ' p_allow_bootstrap := false, p_force_checkpoint := true, p_is_checkpoint := true) AS reply';
+  const { rows } = await rpcPool.query(sql, [
+    world + '.validated-prehead', world, head.revision, head.writer_generation, genesis, 'ACTIVE', 'HEALTHY',
+    JSON.stringify(state), stableJson(state), digest(state),
+    JSON.stringify([{ ...event, digest: digest(event), player_id: 'system.fixture' }]),
+    owner, commandKey, digest({ world, commandKey }), JSON.stringify({ ok: true }),
+  ]);
+  assert.equal(rows[0].reply.ok, true);
+  return readHead();
+}
+
+async function bootWorker() {
+  const overlay = ['actions.ts', 'index.ts', 'types.ts', 'world-actions.ts', 'world-do.ts'];
+  await mkdir(join(staged, 'src'), { recursive: true });
+  await Promise.all(overlay.map(file => cp(join(root, 'src', file), join(staged, 'src', file))));
+  for (const [patch, cwd] of [['fixture-annex-navigation.patch', tmp], ['fixture-annex-route.patch', staged]]) {
+    execFileSync('patch', ['-p1', '--batch', '--forward', '--fuzz=0', '-i', fileURLToPath(new URL('./' + patch, import.meta.url))],
+      { cwd, stdio: 'pipe' });
+  }
+  const original = 'this.meta = stored || { status: "DEMO_SEED", config_frozen: false };';
+  const worldDo = await readFile(join(staged, 'src/world-do.ts'), 'utf8');
+  assert.equal(worldDo.split(original).length, 2);
+  const worldDoFixture = worldDo.replace(original, 'this.meta = stored || { status: "DEMO_SEED", config_frozen: false,'
+    + ' ...(this.env.NOEMA_ENV === "local" && this.env.DEFAULT_WORLD_ID?.startsWith("test.hosted-canonical.fixture-commission-")'
+    + ' ? { genesis_id: "fixture.genesis.annex" } : {}) };');
+  await build({
+    entryPoints: [join(root, 'src/index.ts')], outfile: bundle, format: 'esm', platform: 'node',
+    target: 'es2022', bundle: true, external: ['cloudflare:*'],
+    plugins: [{ name: 'isolated-annex-overlay', setup(context) {
+      context.onResolve({ filter: /^\.\/fixture-annex-commission$/ }, () =>
+        ({ path: fileURLToPath(new URL('./fixture-annex-commission.ts', import.meta.url)) }));
+      context.onLoad({ filter: /(?:actions|world-do|world-actions|types|index|fixture-annex-commission)\.ts$/ }, async ({ path }) => {
+        const file = basename(path);
+        if (file === 'fixture-annex-commission.ts') {
+          return { contents: await readFile(path, 'utf8'), loader: 'ts', resolveDir: join(root, 'src') };
+        }
+        if (dirname(path) !== join(root, 'src') || !overlay.includes(file)) return undefined;
+        return { contents: file === 'world-do.ts' ? worldDoFixture : await readFile(join(staged, 'src', file), 'utf8'),
+          loader: 'ts', resolveDir: dirname(path) };
+      });
+    } }],
+  });
+  runtime = new Miniflare(convertV4MiniflareOptions({
+    name: 'annex-fixture', modules: true, rootPath: tmp, scriptPath: bundle,
+    host: '127.0.0.1', port: 0, cf: false, compatibilityDate: '2026-08-01',
+    compatibilityFlags: ['nodejs_compat'], durableObjects: { WORLD_DO: { className: 'NoemaWorldDO', useSQLite: true } },
+    bindings: {
+      DEFAULT_WORLD_ID: world, NOEMA_ENV: 'local', NOEMA_PROTOCOL_VERSION: '1', NOEMA_COMMAND_RECEIPTS: '1',
+      TOKEN_SIGNING_SECRET: randomBytes(32).toString('hex'), FIXTURE_ANNEX_COMMISSION: '1',
+      SUPABASE_URL: 'https://' + adapterTarget, SUPABASE_SERVICE_ROLE_KEY: 'local-adapter', NOEMA_ALLOW_PROD_BOOTSTRAP: '1',
+    },
+    outboundService: route,
+  }));
+  return runtime.ready;
+}
+
+async function counts() {
+  const { rows } = await pool.query(
+    'SELECT (SELECT count(*)::integer FROM public.noema_settled_events WHERE world_id=$1) events,'
+    + ' (SELECT count(*)::integer FROM public.noema_command_settlements WHERE world_id=$1) receipts,'
+    + ' (SELECT count(*)::integer FROM fixture_commission.commission_proof WHERE world_id=$1) commissions', [world],
+  );
+  return rows[0];
+}
+
+async function main() {
+  await pool.query(await readFile(new URL('./commission-hosted.sql', import.meta.url), 'utf8'));
+  await pool.query(`
+    CREATE FUNCTION fixture_commission.fail_after_writer() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF current_setting('fixture_commission.inject_failure', true) = 'on' THEN
+        IF NOT EXISTS (SELECT 1 FROM public.noema_command_settlements WHERE settlement_id = NEW.settlement_id)
+          OR NOT EXISTS (SELECT 1 FROM public.noema_world_heads WHERE world_id = NEW.world_id
+            AND state_json->'rooms' ? 'room.annex.1') THEN
+          RAISE EXCEPTION 'WRITER_RECEIPT_OR_COMMISSION_NOT_STAGED';
+        END IF;
+        RAISE EXCEPTION 'INJECTED_POST_WRITER_FAILURE';
+      END IF;
+      RETURN NEW;
+    END;
+    $$;
+    CREATE TRIGGER fixture_commission_injected_failure BEFORE INSERT ON fixture_commission.commission_proof
+      FOR EACH ROW EXECUTE FUNCTION fixture_commission.fail_after_writer();
+  `);
+  const source = await readFile(new URL('./valid-commissioned-topology.json', import.meta.url));
+  assert.equal(createHash('sha256').update(source).digest('hex'), '2c6bb633a66c96e7b5728634558c16585bced7f8bf67d2c52d98636b22f0113d');
+  const retained = JSON.parse(source.toString('utf8'));
+  const url = await bootWorker();
+  async function post(path, body, token, requestSeal = seal) {
+    const response = await runtime.dispatchFetch(new URL(path, url), {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-noema-seal': requestSeal,
+        ...(token ? { authorization: 'Bearer ' + token } : {}) },
+      body: JSON.stringify(body),
+    });
+    return { status: response.status, cache: response.headers.get('cache-control'), body: await response.json() };
+  }
+  const resident = async handle => {
+    const { body } = await post('/v1/auth/dev-token', { handle, controller_type: 'agent' });
+    assert.equal(typeof body.access_token, 'string');
+    return body;
+  };
+  const owner = await resident('annex-owner');
+  const visitor = await resident('annex-visitor');
+  async function command(actor, verb, id, args = {}) {
+    const { body } = await post('/v1/command', {
+      world_id: world, request_id: id, idempotency_key: id, protocol_version: '1', command: verb, arguments: args,
+    }, actor.access_token);
+    return body;
+  }
+  const evict = () => runtime.unsafeEvictDurableObject('annex-fixture', 'NoemaWorldDO', { name: world, webSockets: 'close' });
+  const watch = async () => {
+    const response = await runtime.dispatchFetch(new URL('/v1/watch/live', url));
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const enterOwner = await command(owner, 'ENTER_WORLD', 'owner-enter');
+  const enterVisitor = await command(visitor, 'ENTER_WORLD', 'visitor-enter');
+  assert.equal(enterOwner.ok, true, enterOwner.error?.code);
+  assert.equal(enterVisitor.ok, true, enterVisitor.error?.code);
+
+  const pre = await checkpointPreHead(owner.player_id);
+  assert.equal(pre.revision, pre.checkpoint_revision);
+  await pool.query('INSERT INTO fixture_commission.spec_bundle(world_id,genesis_id,actor_id,controller_id,body)'
+    + ' VALUES ($1,$2,$3,$4,$5::jsonb)', [world, genesis, owner.player_id, owner.controller_id, JSON.stringify(retained)]);
+  await evict();
+  assert.equal((await watch()).rooms.some(room => room.room_id === annexId), false);
+  const blocked = await command(visitor, 'MOVE', 'before-commission', { exit_id: outward });
+  assert.equal(blocked.error?.code, 'MOVE_REJECTED');
+  assert.deepEqual(await readHead(), pre);
+  const before = await counts();
+  const packet = {
+    world_id: world, genesis_id: genesis, expected_revision: pre.revision, expected_sequence: pre.sequence,
+    project_id: projectId, project_revision: 1, topology_revision: 4, idempotency_key: 'fixture-commission-annex',
+  };
+  const submit = (actor, body = packet, requestSeal = seal) =>
+    post('/v1/fixture/annex-commission', body, actor.access_token, requestSeal);
+  assert.ok((await submit(owner, packet, 'invalid')).status >= 400);
+  assert.ok((await submit(owner, { ...packet, geometry: {} })).status >= 400);
+  assert.ok((await submit(visitor)).status >= 400);
+  assert.deepEqual(await counts(), before);
+
+  writeFault = true;
+  const failed = await submit(owner);
+  writeFault = false;
+  assert.ok(failed.status >= 400);
+  assert.equal(rollbackObserved, true, failed.body.error?.code);
+  assert.deepEqual(await readHead(), pre);
+  assert.deepEqual(await counts(), before);
+
+  loseAck = true;
+  const uncertain = await submit(owner);
+  assert.ok(uncertain.status >= 400);
+  assert.equal(ackDropped, true, uncertain.body.error?.code);
+  const installed = await readHead();
+  assert.equal(installed.revision, pre.revision + 1);
+  assert.equal(installed.sequence, pre.sequence + 1);
+  assert.equal(installed.state_json.topology_revision, 5);
+  assert.equal(installed.state_json.projects[projectId].state, 'COMMISSIONED');
+  assert.deepEqual(await counts(), { events: before.events + 1, receipts: before.receipts + 1, commissions: 1 });
+  await evict();
+  const replay = await submit(owner);
+  assert.equal(replay.status, 200, replay.body.error?.code);
+  assert.equal(replay.cache, 'private, no-store');
+  assert.equal(replay.body.ok, true);
+  assert.equal(replay.body.idempotent, true);
+  assert.equal(replay.body.revision, installed.revision);
+  assert.ok((await submit(owner, { ...packet, expected_sequence: packet.expected_sequence + 1 })).status >= 400);
+  assert.deepEqual(await readHead(), installed);
+  const { rows: [proof] } = await pool.query('SELECT source_envelope, topology_delta, replay_pair_digest'
+    + ' FROM fixture_commission.commission_proof WHERE world_id=$1', [world]);
+  assert.deepEqual(proof.source_envelope, retained.event);
+  assert.deepEqual(proof.topology_delta, retained.topology_delta);
+  assert.equal(proof.replay_pair_digest, digest({ event: retained.event, topology_delta: retained.topology_delta }));
+
+  const projected = await watch();
+  const parent = projected.rooms.find(room => room.room_id === parentId);
+  assert.deepEqual(parent.exits.filter(exit => exit.direction === 'east').map(exit => exit.to_room_id).sort(),
+    [annexId, 'room.hall'].sort());
+  const entered = await command(visitor, 'MOVE', 'visit-annex', { exit_id: outward });
+  assert.equal(entered.ok, true, entered.error?.code);
+  assert.equal(entered.observation.location.room_id, annexId);
+  await evict();
+  const returned = await command(visitor, 'MOVE', 'return-from-annex', { exit_id: inward });
+  assert.equal(returned.ok, true, returned.error?.code);
+  assert.equal(returned.observation.location.room_id, parentId);
+  const final = await readHead();
+  assert.equal(final.sequence, installed.sequence + 2);
+  assert.equal(final.state_json.players[visitor.player_id].budgets.energy,
+    pre.state_json.players[visitor.player_id].budgets.energy - 2);
+  assert.equal(final.state_json.rooms[annexId].entities.length, 0);
+  assert.equal((await counts()).commissions, 1);
+  console.log('SIGNED_ANNEX_WRITER_ROUND_TRIP_OK', JSON.stringify({
+    preRevision: pre.revision, commissionRevision: installed.revision, finalSequence: final.sequence,
+    rollbackObserved, ackDropped, exactReplay: replay.body.idempotent, visitorEnergySpent: 2,
+  }));
+}
+
+try {
+  await main();
+} finally {
+  await runtime?.dispose();
+  await Promise.all([pool.end(), rpcPool.end()]);
+  await rm(tmp, { recursive: true, force: true });
+}

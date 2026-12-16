@@ -736,3 +736,6 @@ try {
   await Promise.all([pool.end(), rpcPool.end()]);
   await rm(tmp, { recursive: true, force: true });
 }
+
+execFileSync(process.execPath, [fileURLToPath(new URL('./annex-commission-verification.mjs', import.meta.url)), portText, database],
+  { stdio: 'inherit' });
