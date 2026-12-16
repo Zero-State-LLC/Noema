@@ -223,6 +223,7 @@ jobs:
         # Clone just the migrated fixture before any scenario installs its own schemas.
         createdb --template=noema_receipt_test noema_receipt_test_workshop
         createdb --template=noema_receipt_test noema_receipt_test_succession
+        createdb --template=noema_receipt_test noema_receipt_test_orindemand
         NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
           node scripts/command-receipt-verification.mjs 5432 noema_receipt_test
         # Production flag combination: receipts on, bounded replay storage unset.
@@ -248,3 +249,17 @@ jobs:
           node scripts/institution-service-verification.mjs 5432 noema_receipt_test_succession --succession \
           | tee "$RUNNER_TEMP/noema-institution-succession.log"
         grep -F 'INSTITUTION_SUCCESSION_HOSTED_OK ' "$RUNNER_TEMP/noema-institution-succession.log"
+    - name: Settle an Orin-selected institution with the official client
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        orin_pin=8293bb4eb111c5d6ee2c4399ce78209483631338
+        git init --quiet "$RUNNER_TEMP/noema-institution-orin"
+        git -C "$RUNNER_TEMP/noema-institution-orin" fetch --quiet --depth=1 https://github.com/Zero-State-LLC/Noema-Orin.git "$orin_pin"
+        git -C "$RUNNER_TEMP/noema-institution-orin" checkout --quiet FETCH_HEAD
+        test "$(git -C "$RUNNER_TEMP/noema-institution-orin" rev-parse HEAD)" = "$orin_pin"
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          PYTHONPATH="$RUNNER_TEMP/noema-client/src:$RUNNER_TEMP/noema-institution-orin/src" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_orindemand --orin-demand \
+          | tee "$RUNNER_TEMP/noema-orin-institution.log"
+        grep -F 'ORIN_INSTITUTION_DEMAND_HOSTED_OK ' "$RUNNER_TEMP/noema-orin-institution.log"

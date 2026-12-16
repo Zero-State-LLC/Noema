@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
@@ -10,7 +11,8 @@ import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } fro
 
 const [portText, database, mode] = process.argv.slice(2);
 const successionEnabled = mode === '--succession';
-assert.ok(mode === undefined || successionEnabled, 'unknown institution qualification mode');
+const orinDemandEnabled = mode === '--orin-demand';
+assert.ok(mode === undefined || successionEnabled || orinDemandEnabled, 'unknown institution qualification mode');
 const bundleOnly = portText === '--bundle-only';
 const port = Number(portText);
 const pgModule = process.env.NOEMA_VERIFY_PG_MODULE ?? '';
@@ -52,6 +54,7 @@ const fixtureName = 'institution-service';
 const objectClass = 'InstitutionFixtureWorld';
 const cacheProbe = '/__verify/cache-loss';
 const metaProbe = '/__verify/genesis';
+const activateProbe = '/__verify/activate-orin-fixture';
 const stem = join(root, 'src');
 const tmp = await mkdtemp(join(tmpdir(), 'noema-institution-'));
 const bundle = join(tmp, 'institution.mjs');
@@ -109,13 +112,16 @@ async function buildRuntime() {
   await build({ ...options, outfile: bundle, stdin: { resolveDir: stem, loader: 'ts', sourcefile: 'institution-fixture.ts',
     contents: `
       import worker, { NoemaWorldDO as World } from './index';
+      import { readWorldHead } from './settle';
       export default worker;
       export class ${objectClass} extends World {
         private stores: DurableObjectStorage;
         private scope: string | undefined;
+        private fixtureEnv: Env;
         constructor(state, env) {
           super(state, env);
           this.stores = state.storage;
+          this.fixtureEnv = env;
           this.scope = env.NOEMA_ENV === 'local' ? env.DEFAULT_WORLD_ID : undefined;
         }
         async fetch(request) {
@@ -126,6 +132,18 @@ async function buildRuntime() {
               if (await this.stores.get('world_meta')) return new Response(null, { status: 409 });
               await this.stores.put('world_meta', { status: 'DEMO_SEED', settlement_health: 'HEALTHY',
                 config_frozen: false, genesis_id: ${JSON.stringify(genesis)} });
+              return new Response(null, { status: 204 });
+            }
+            if (${orinDemandEnabled} && url.pathname === ${JSON.stringify(activateProbe)}) {
+              const before = await this.stores.get('world_meta');
+              const response = await readWorldHead(this.fixtureEnv, this.scope, { mode: 'meta', strict: true });
+              const head = response.ok ? response.head : null;
+              if (before?.status !== 'DEMO_SEED' || before.genesis_id !== ${JSON.stringify(genesis)}
+                  || head?.world_id !== this.scope || head.genesis_id !== before.genesis_id
+                  || head.status !== 'ACTIVE' || head.settlement_health !== 'HEALTHY') {
+                return new Response(null, { status: 409 });
+              }
+              await this.stores.put('world_meta', { ...before, status: head.status });
               return new Response(null, { status: 204 });
             }
             if (url.pathname === ${JSON.stringify(cacheProbe)}) {
@@ -294,6 +312,40 @@ async function transferQuartermaster({
     treasuryDutySequence: paid.events.at(-1).sequence };
 }
 
+async function runOrinChoice(packet) {
+  const child = spawn('python3', ['-B', '-s', fileURLToPath(new URL('./orin_institution_probe.py', import.meta.url))], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let output = Buffer.alloc(0);
+  let diagnostic = '';
+  child.stdout.on('data', chunk => {
+    if (output.length + chunk.length > 4096) {
+      child.kill();
+      return;
+    }
+    output = Buffer.concat([output, chunk]);
+  });
+  child.stderr.on('data', chunk => {
+    diagnostic = (diagnostic + chunk.toString('ascii')).slice(0, 120);
+  });
+  const completion = new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('close', resolve);
+    child.stdin.on('error', reject);
+  });
+  const timer = setTimeout(() => child.kill(), 20_000);
+  child.stdin.end(JSON.stringify(packet));
+  try {
+    const status = await completion;
+    const safeDiagnostic = /^[a-zA-Z_]{1,80}$/.test(diagnostic.trim()) ? diagnostic.trim() : '';
+    assert.equal(status, 0, 'fixture Orin probe failed ' + safeDiagnostic);
+    assert.ok(!output.includes(packet.token), 'fixture token must not enter probe output');
+    return JSON.parse(output.toString('utf8'));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function main() {
   const provenancePaths = ['index.ts','world-do.ts','world-actions.ts','actions.ts','offices.ts','settle.ts','mini-chamber.ts'];
   const provenance = Object.fromEntries(await Promise.all(provenancePaths.map(async name => [name,
@@ -359,6 +411,13 @@ async function main() {
     success(await command(actor, 'ENTER_WORLD', 'enter.' + actor.player_id), 'enter');
   }
   await stageFixtureStartingConditions(library, founder, first, second);
+  if (orinDemandEnabled) {
+    const activatedHead = await head();
+    const activatedCounts = await counts();
+    await direct(activateProbe);
+    assert.deepEqual(await head(), activatedHead);
+    assert.deepEqual(await counts(), activatedCounts);
+  }
   await direct(cacheProbe);
   await evict();
 
@@ -389,15 +448,14 @@ async function main() {
     return frame;
   }
 
-  async function settled(actor, operation, key, args) {
-    const result = success(await (operation === 'MESSAGE' ? command(actor, operation, key, args)
-      : commit(actor, operation, key, args)), operation);
+  async function verifySettlement(actor, key, suppliedResult) {
     const { rows } = await pool.query(
       'SELECT e.event_id,e.event_type,e.sequence::integer,e.payload,e.player_id,e.controller_id,r.outcome '
         + 'FROM public.noema_settled_events e JOIN public.noema_command_settlements r USING (settlement_id) '
         + 'WHERE r.world_id=$1 AND r.actor_id=$2 AND r.idempotency_key=$3 ORDER BY e.sequence', [world, actor.player_id, key]);
-    assert.equal(rows.length, result.events.length);
     assert.ok(rows.length > 0);
+    const result = success(suppliedResult ?? rows[0].outcome, key);
+    assert.equal(rows.length, result.events.length);
     for (const [index, row] of rows.entries()) {
       const event = result.events[index];
       assert.equal(row.player_id, actor.player_id);
@@ -411,12 +469,36 @@ async function main() {
     return result;
   }
 
+  async function settled(actor, operation, key, args) {
+    const result = success(await (operation === 'MESSAGE' ? command(actor, operation, key, args)
+      : commit(actor, operation, key, args)), operation);
+    return verifySettlement(actor, key, result);
+  }
+
   const before = await observe(first, 'observe-before-service');
   assert.equal(before.budgets.energy, 3);
   assert.ok(!before.affordances.some(a => a.operation === 'RECHARGE' && a.available));
   const beforeOrganization = await captureWatch('before-formation');
   assert.ok(!beforeOrganization.organizations.some(item => item.name === institution));
-  const planned = async phase => formationIntent(await observe(founder, `observe-demand.${phase}`), await captureWatch(null));
+  const planned = async (phase, execute = false) => {
+    if (!orinDemandEnabled) return formationIntent(await observe(founder, `observe-demand.${phase}`), await captureWatch(null));
+    const publicFrame = await captureWatch(null);
+    const before = await head();
+    const beforeCounts = await counts();
+    const choice = await runOrinChoice({
+      url: url.origin, token: founder.access_token, seal, execute, public_frame: publicFrame,
+      scope: { world_id: world, genesis_id: genesis, profile: 'hosted', protocol: 'agent-protocol/v1',
+        controller_id: founder.controller_id, player_id: founder.player_id },
+    });
+    if (execute) {
+      assert.deepEqual(choice, { decision: 'formed', request_id: 'form', wire: ['DISCOVERY', 'OBSERVE', 'ORG_CREATE'] });
+      return verifySettlement(founder, 'form');
+    }
+    assert.deepEqual(choice, { decision: 'abstain', wire: ['DISCOVERY', 'OBSERVE'] });
+    assert.deepEqual(await head(), before);
+    assert.deepEqual(await counts(), beforeCounts);
+    return null;
+  };
   assert.equal(await planned('none'), null);
   const request = async (actor, key) => {
     const args = rechargeRequest(await observe(actor, 'observe-request.' + key), founder.player_id);
@@ -433,9 +515,9 @@ async function main() {
   await request(first, 'duplicate-request-sender');
   assert.equal(await planned('duplicate'), null);
   await request(second, 'request-second');
-  const plan = await planned('two');
+  const plan = await planned('two', orinDemandEnabled);
   assert.ok(plan, 'two distinct signed requests did not establish an eligible formation intent');
-  const formation = await settled(founder, 'ORG_CREATE', 'form', plan);
+  const formation = orinDemandEnabled ? plan : await settled(founder, 'ORG_CREATE', 'form', plan);
   const org = formation.events.find(e => e.event_type === 'ORG_CREATE').payload.org_id;
   const organization = async () => (await head()).state_json.organizations[org];
   assert.equal((await organization()).treasury.storage, 0);
@@ -600,6 +682,13 @@ async function main() {
   console.log('INSTITUTION_SERVICE_HOSTED_OK', JSON.stringify({ postgres: serverVersion, actors: actors.length, events: totals.events,
     receipts: totals.receipts, serviceEnergy: [4,4], generatorCondition: [100,98,96], treasuryBuildUnits: 5,
     coldWriterRecovery: true, exactReplayUnchanged: true, publicProjection: true, provenance }));
+  if (orinDemandEnabled) {
+    console.log('ORIN_INSTITUTION_DEMAND_HOSTED_OK', JSON.stringify({
+      officialSdkNegotiatedReads: true, noDemandAbstained: true, oneSenderAbstained: true,
+      duplicateSenderAbstained: true, distinctSenders: 2, formationSettledByWriter: true,
+      servedAbstained: true, publicDemandTextExcluded: true,
+    }));
+  }
   if (succession) {
     console.log('INSTITUTION_SUCCESSION_HOSTED_OK', JSON.stringify({
       designatedEligibleMember: true, vacancySequence: succession.vacancySequence,
