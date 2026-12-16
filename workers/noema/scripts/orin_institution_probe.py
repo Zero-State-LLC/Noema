@@ -87,7 +87,8 @@ def fixture_action_key(verb, args, service, beneficiary=None, staffing=None, app
 
 
 def fixture_transport(origin, scope, signed_token, seal, execute, transcript, service=None, replay_wire=None,
-                      beneficiary=None, staffing=None, application=None, action_validator=None):
+                      beneficiary=None, staffing=None, application=None, action_validator=None,
+                      replay_before_observe=False):
     def request(method, url, body=None, token=None, headers=None):
         target = urlsplit(url)
         if (target.scheme != "http" or target.netloc != origin.netloc
@@ -110,7 +111,9 @@ def fixture_transport(origin, scope, signed_token, seal, execute, transcript, se
                 if args != {"observation_schema": "noema.hosted-observation/1"} or "OBSERVE" in transcript:
                     raise ValueError("fixture requires one negotiated observation")
                 transcript.append(verb)
-            elif execute and transcript[-1:] == ["OBSERVE"]:
+            elif execute and (transcript[-1:] == ["OBSERVE"] or (
+                replay_before_observe and action_validator is not None and not transcript
+            )):
                 if action_validator is not None:
                     key, operation = action_validator(verb, args)
                     record_envelope = True

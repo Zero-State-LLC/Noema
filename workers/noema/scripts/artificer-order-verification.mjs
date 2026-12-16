@@ -31,32 +31,45 @@ export async function trainThroughArtificerOrders({
   const purchases = [];
   const trainedItems = [];
 
-  async function choice(index, execute, witness) {
+  function validateWire(envelope, key, args) {
+    assert.equal(envelope.command, 'COMMIT');
+    assert.equal(envelope.request_id, key);
+    assert.equal(envelope.idempotency_key, key);
+    assert.equal(envelope.world_id, scope.world_id);
+    assert.ok(Number.isSafeInteger(envelope.client_action_sequence) && envelope.client_action_sequence > 0);
+    assert.deepEqual(envelope.arguments, args);
+  }
+
+  async function choice(index, execute, custodyMode) {
     const publicFrame = await captureWatch(null);
     const before = await head();
     const beforeCounts = await counts();
-    const reply = await run({ public_frame: publicFrame, execute, index, ...(witness ? { witness } : {}) });
-    const operation = witness ? 'CONTRACT_FULFILL' : 'CRAFT';
+    const reply = await run({ public_frame: publicFrame, execute, index }, custodyMode);
     if (!execute) {
       assert.deepEqual(reply, { decision: 'abstain', wire: ['DISCOVERY', 'OBSERVE'] });
       assert.deepEqual(await head(), before);
       assert.deepEqual(await counts(), beforeCounts);
       return;
     }
-    const key = 'trial.order.' + index + (witness ? '.fulfill' : '.craft');
-    const { envelope, ...decision } = reply;
+    const craftKey = 'trial.order.' + index + '.craft';
+    if (custodyMode === 'interrupt_craft') {
+      assert.equal(reply, undefined);
+      const outline = await counts();
+      assert.deepEqual(outline, { events: beforeCounts.events + 2, receipts: beforeCounts.receipts + 1 });
+      return verifySettlement(maker, craftKey);
+    }
+    assert.equal(custodyMode, 'recover_delivery');
+    const key = 'trial.order.' + index + '.fulfill';
+    const { envelope, recovered_craft_envelope: craftEnvelope, ...decision } = reply;
     const selected = contracts.get(decision.contract_id);
     assert.ok(selected, 'chosen contract must be one of the signed open orders');
-    assert.deepEqual(decision, { decision: 'executed', action: operation, contract_id: selected.id,
-      org_id: selected.orgId, request_id: key, wire: ['DISCOVERY', 'OBSERVE', operation] });
-    assert.equal(envelope.command, 'COMMIT');
-    assert.equal(envelope.request_id, key);
-    assert.equal(envelope.idempotency_key, key);
-    assert.equal(envelope.world_id, scope.world_id);
-    assert.ok(Number.isSafeInteger(envelope.client_action_sequence) && envelope.client_action_sequence > 0);
-    assert.deepEqual(envelope.arguments, witness ? { operation, contract_id: witness.contract_id }
-      : { operation, recipe_id: recipe, grade: 'SOUND' });
-    return { selected, envelope, outcome: await verifySettlement(maker, key) };
+    assert.deepEqual(decision, { decision: 'executed', action: 'CONTRACT_FULFILL', contract_id: selected.id,
+      org_id: selected.orgId, request_id: key, wire: ['DISCOVERY', 'OBSERVE', 'CONTRACT_FULFILL'] });
+    validateWire(craftEnvelope, craftKey, { operation: 'CRAFT', recipe_id: recipe, grade: 'SOUND' });
+    validateWire(envelope, key, { operation: 'CONTRACT_FULFILL', contract_id: selected.id });
+    assert.deepEqual(await counts(), { events: beforeCounts.events + 2, receipts: beforeCounts.receipts + 1 },
+      'the restarted process adds only the delivery, with no duplicate craft events or receipt');
+    return { selected, envelope, craftEnvelope, outcome: await verifySettlement(maker, key) };
   }
 
   await choice(1, false);
@@ -85,14 +98,14 @@ export async function trainThroughArtificerOrders({
   let deliveredEnergy = 0;
   for (let index = 1; index <= 3; index++) {
     const initial = await head();
-    const craft = await choice(index, true);
-    const created = one(craft.outcome, 'ENTITY_CREATE');
+    const craft = await choice(index, true, 'interrupt_craft');
+    const created = one(craft, 'ENTITY_CREATE');
     const itemId = created.payload.entity_id;
     assert.equal(created.payload.properties.archetype, recipe);
     assert.equal(created.payload.properties.quality, 'STANDARD');
     assert.equal(created.payload.properties.creator_id, maker.player_id);
     assert.equal(created.payload.properties.origin_room_id, room);
-    assert.deepEqual(one(craft.outcome, 'BUDGET_CONSUMED').payload,
+    assert.deepEqual(one(craft, 'BUDGET_CONSUMED').payload,
       { player_id: maker.player_id, reason: 'CRAFT', cost_paid: { energy: 4, compute: 1 } });
     trainedItems.push(itemId);
     const stage = (await head()).state_json.players[maker.player_id];
@@ -100,9 +113,8 @@ export async function trainThroughArtificerOrders({
 
     const reads = writerReads();
     await cold();
-    const delivery = await choice(index, true, { contract_id: craft.selected.id, event: created });
+    const delivery = await choice(index, true, 'recover_delivery');
     assert.ok(writerReads() > reads, 'pending apprenticeship fulfillment recovered from the Writer');
-    assert.equal(delivery.selected.id, craft.selected.id);
     const { actor, orgId, stallId } = delivery.selected;
     assert.deepEqual(one(delivery.outcome, 'ENTITY_UPDATE').payload, {
       entity_id: itemId,
@@ -118,7 +130,7 @@ export async function trainThroughArtificerOrders({
     assert.equal(completed.contracts[delivery.selected.id].fulfilled_by, maker.player_id);
     assert.deepEqual(completed.stalls[stallId].item_ids, [itemId]);
     assert.equal(completed.players[maker.player_id].budgets.influence - initial.state_json.players[maker.player_id].budgets.influence, 1);
-    purchases.push(craft, delivery);
+    purchases.push({ envelope: delivery.craftEnvelope, outcome: craft }, delivery);
     contracts.delete(delivery.selected.id);
 
     const withdrawal = await settled(actor, 'TRADE', 'withdraw-power.' + index,
@@ -153,6 +165,6 @@ export async function trainThroughArtificerOrders({
     trainedItems,
     trainingCost: { energy: 12, compute: 3, soundSilica: 3, netSoundSalvage: 3 },
     service: { signedOrdersCompleted: 3, distinctPatrons: 3, makerInfluence: 3, patronEnergy: deliveredEnergy,
-      pendingItemRecovered: true, exactCraftAndDeliveryReplay: true },
+      pendingItemRecovered: true, exactCraftAndDeliveryReplay: true, controllerCraftInterruptionsRecovered: 3 },
   };
 }

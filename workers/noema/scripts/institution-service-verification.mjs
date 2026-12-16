@@ -324,7 +324,7 @@ async function transferQuartermaster({
     treasuryDutySequence: paid.events.at(-1).sequence };
 }
 
-async function runOrinChoice(packet, script = './orin_institution_probe.py') {
+async function runOrinChoice(packet, script = './orin_institution_probe.py', interruptAfterCraft = false) {
   const child = spawn('python3', ['-B', '-s', fileURLToPath(new URL(script, import.meta.url))], {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: { ...process.env, TMPDIR: tmp },
@@ -351,6 +351,11 @@ async function runOrinChoice(packet, script = './orin_institution_probe.py') {
   try {
     const status = await completion;
     const safeDiagnostic = /^[a-zA-Z_]{1,80}$/.test(diagnostic.trim()) ? diagnostic.trim() : '';
+    if (interruptAfterCraft) {
+      assert.equal(status, 73, 'fixture Orin process must exit immediately after the craft commits ' + safeDiagnostic);
+      assert.equal(output.length, 0, 'interrupted process must not return a receipt or order witness');
+      return;
+    }
     assert.equal(status, 0, 'fixture Orin probe failed ' + safeDiagnostic);
     assert.ok(!output.includes(packet.token), 'fixture token must not enter probe output');
     return JSON.parse(output.toString('utf8'));
@@ -505,13 +510,16 @@ async function main() {
 
   if (artificerEnabled) {
     const cold = async () => { await direct(cacheProbe); await evict(); };
+    const custodyPath = orderedArtificer ? join(await mkdtemp(join(tmp, 'artificer-controller-')), 'orders.sqlite') : null;
     const orderScope = { world_id: world, genesis_id: genesis, profile: 'hosted', protocol: 'agent-protocol/v1',
       controller_id: first.controller_id, player_id: first.player_id };
     const placeAndTrain = orderedArtificer ? () => trainThroughArtificerOrders({
       patrons: patronsWithStalls, maker: first, head, counts, cold, settled, verifySettlement, captureWatch, post,
       writerReads: () => stateReads, scope: orderScope,
-      run: packet => runOrinChoice({ ...packet, url: url.origin, token: first.access_token, seal, scope: orderScope },
-        './orin_artificer_orders_probe.py'),
+      run: (packet, custodyMode) => runOrinChoice({
+        ...packet, url: url.origin, token: first.access_token, seal, scope: orderScope,
+        ...(custodyMode ? { custody: { mode: custodyMode, path: custodyPath } } : {}),
+      }, './orin_artificer_orders_probe.py', custodyMode === 'interrupt_craft'),
     }) : undefined;
     await verifyArtificerPractice({
       trained: first, control: second, observe, settled, commit, head, counts, cold, placeAndTrain,

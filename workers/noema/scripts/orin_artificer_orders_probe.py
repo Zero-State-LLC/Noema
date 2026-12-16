@@ -1,4 +1,5 @@
 """Trusted bridge for one signed order action in the disposable Artificer trial."""
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -15,10 +16,11 @@ from noema_orin.artificer_orders import (
 )
 from noema_orin.scope import PersistenceScope
 
-from orin_institution_probe import FIXTURE_ADMIN, LIMIT, fixture_transport
+from orin_institution_probe import FIXTURE_ADMIN, ISOLATED_PATH, LIMIT, fixture_transport
 
 FIELDS = {"url", "scope", "token", "seal", "public_frame", "execute", "index"}
 SYNTHETIC_ID = re.compile(r"[a-zA-Z0-9_.:-]{1,128}")
+INTERRUPTED_AFTER_CRAFT = 73
 
 
 class OrderProbeFailure(ValueError):
@@ -31,12 +33,51 @@ def read_order_packet():
     if len(raw) > LIMIT:
         raise ValueError("fixture packet exceeds byte limit")
     packet = json.loads(raw)
-    if not isinstance(packet, dict) or not FIELDS <= set(packet) <= FIELDS | {"witness"}:
+    if not isinstance(packet, dict) or not FIELDS <= set(packet) <= FIELDS | {"witness", "custody"}:
         raise ValueError("unexpected Artificer packet fields")
     return packet
 
 
+def recover_craft(origin, scope, token, seal, custody, index):
+    saved = custody.pending_craft(index)
+    if saved is None:
+        raise OrderProbeFailure("NO_PENDING_CRAFT")
+    expected = saved["envelope"]
+    if not isinstance(expected, dict):
+        raise OrderProbeFailure("INVALID_PENDING_CRAFT")
+    key = f"trial.order.{index}.craft"
+    transcript, replayed = [], {}
+
+    def authorize_wire(verb, args):
+        if verb != "COMMIT" or args != {"operation": "CRAFT", "recipe_id": "power_cell", "grade": "SOUND"}:
+            raise OrderProbeFailure("REPLAY_WIRE_NOT_EXACT")
+        return key, "CRAFT"
+
+    replay = fixture_transport(origin, scope, token, seal, True, transcript, replay_wire=replayed,
+                               action_validator=authorize_wire, replay_before_observe=True)
+    url = origin.geturl().rstrip("/") + ISOLATED_PATH
+    result = replay("POST", url, expected, token, {"x-noema-admin-token": FIXTURE_ADMIN})
+    events = result.get("events")
+    provenance = result.get("provenance")
+    if (transcript != ["CRAFT"] or json.dumps(replayed) != json.dumps(expected)
+            or result.get("ok") is not True or result.get("settled") is not True or result.get("request_id") != key
+            or not isinstance(provenance, dict) or provenance.get("player_id") != scope.player_id
+            or provenance.get("controller_id") != scope.controller_id
+            or not isinstance(events, list) or len(events) != 2
+            or not all(isinstance(event, dict) for event in events)
+            or [event.get("event_type") for event in events] != ["BUDGET_CONSUMED", "ENTITY_CREATE"]
+            or events[0].get("payload") != {"player_id": scope.player_id, "reason": "CRAFT",
+                                            "cost_paid": {"energy": 4, "compute": 1}}):
+        raise OrderProbeFailure("INVALID_RECOVERED_CRAFT_RECEIPT")
+    return VerifiedOrderCraft(scope, saved["contract_id"], events[1]), saved
+
+
 def run(packet):
+    with ExitStack() as stack:
+        return run_scoped(packet, stack)
+
+
+def run_scoped(packet, stack):
     origin = urlsplit(packet["url"])
     if (origin.scheme != "http" or origin.hostname != "127.0.0.1" or origin.port is None
             or origin.netloc != f"127.0.0.1:{origin.port}" or origin.path not in ("", "/")
@@ -52,15 +93,32 @@ def run(packet):
             or not isinstance(seal, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", seal)
             or type(execute) is not bool or type(index) is not int or not 1 <= index <= 3):
         raise ValueError("invalid Artificer trial packet")
+    custody = None
+    mode = None
+    recovered = None
+    custody_packet = packet.get("custody")
+    if custody_packet is not None:
+        if (not execute or "witness" in packet or not isinstance(custody_packet, dict)
+                or set(custody_packet) != {"mode", "path"} or not isinstance(custody_packet["path"], str)
+                or custody_packet["mode"] not in ("interrupt_craft", "recover_delivery")):
+            raise OrderProbeFailure("INVALID_CUSTODY_PHASE")
+        from artificer_custody import OrderCustody
+
+        custody = stack.enter_context(OrderCustody(Path(custody_packet["path"]), scope))
+        mode = custody_packet["mode"]
+
     supplied = packet.get("witness")
     witness = None
     key = f"trial.order.{index}"
-    if supplied is not None:
+    if mode == "recover_delivery":
+        witness, recovered = recover_craft(origin, scope, token, seal, custody, index)
+    elif supplied is not None:
         if (not isinstance(supplied, dict) or set(supplied) != {"contract_id", "event"}
                 or not isinstance(supplied["contract_id"], str) or not SYNTHETIC_ID.fullmatch(supplied["contract_id"])
                 or not isinstance(supplied["event"], dict)):
             raise ValueError("invalid Artificer craft witness")
         witness = VerifiedOrderCraft(scope, supplied["contract_id"], supplied["event"])
+    if witness is not None:
         action = "CONTRACT_FULFILL"
         expected = {"contract_id": witness.contract_id}
         key += ".fulfill"
@@ -83,6 +141,15 @@ def run(packet):
 
     def capture_observation(method, url, body=None, token=None, headers=None):
         nonlocal observed
+        if mode == "interrupt_craft" and isinstance(body, dict) and body.get("command") == "COMMIT":
+            authorize_wire(body["command"], body.get("arguments"))
+            if body.get("request_id") != key or body.get("idempotency_key") != key:
+                raise OrderProbeFailure("CRAFT_CUSTODY_KEY_MISMATCH")
+            custody.remember_craft(index, decision.contract_id, decision.org_id, body)
+            reply = transport(method, url, body, token, headers)
+            if reply.get("ok") is not True or reply.get("settled") is not True or reply.get("request_id") != key:
+                raise OrderProbeFailure("CRAFT_NOT_COMMITTED_BEFORE_EXIT")
+            os._exit(INTERRUPTED_AFTER_CRAFT)
         try:
             reply = transport(method, url, body, token, headers)
         except ValueError as error:
@@ -137,14 +204,22 @@ def run(packet):
             return {"decision": "abstain", "wire": transcript}
         if not execute or decision.proposal.action != action:
             raise ValueError("unexpected Artificer proposal or phase")
+        if recovered is not None and (
+            decision.contract_id, decision.org_id
+        ) != (recovered["contract_id"], recovered["org_id"]):
+            raise OrderProbeFailure("RECOVERED_ORDER_SCOPE_MISMATCH")
         outcome = client.act(decision.proposal, idempotency_key=key, request_id=key)
         if not outcome.ok or outcome.request_id != key or not outcome.settled:
             code = (outcome.error or {}).get("code", "UNSETTLED")
             if not isinstance(code, str) or not re.fullmatch(r"[A-Z_]{1,50}", code):
                 code = "UNSETTLED"
             return {"decision": "refused", "code": code, "wire": transcript}
-        return {"decision": "executed", "action": action, "contract_id": decision.contract_id,
-                "org_id": decision.org_id, "request_id": key, "wire": transcript, "envelope": envelope}
+        result = {"decision": "executed", "action": action, "contract_id": decision.contract_id,
+                  "org_id": decision.org_id, "request_id": key, "wire": transcript, "envelope": envelope}
+        if recovered is not None:
+            custody.complete(index)
+            result["recovered_craft_envelope"] = recovered["envelope"]
+        return result
 
 
 if __name__ == "__main__":
