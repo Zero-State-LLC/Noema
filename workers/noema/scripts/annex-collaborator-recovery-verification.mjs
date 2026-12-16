@@ -132,7 +132,6 @@ export async function verifyCollaboratorRecovery({
   const progress = await act(original, 'TASK_PROGRESS');
   assert.equal(task(progress.after).assignee_player_id, original.player_id);
   assert.equal(task(progress.after).state, 'IN_PROGRESS');
-  await capture('original-working', progress.after, false, progress.after.state_json.players[original.player_id].room_id);
 
   const stillPresent = await view(owner);
   assert.equal(stillPresent.project.recovery, undefined);
@@ -140,6 +139,15 @@ export async function verifyCollaboratorRecovery({
   assert.deepEqual(await tick(owner), { status: 'waiting', reason: 'waiting_for_authorized_work' });
   await refuse(owner, packet(progress.after, 'TASK_REASSIGN', 'active-assignee-control'));
   assert.deepEqual(await readHead(), progress.after);
+
+  // The fixture task write is private. An ordinary signed LOOK witnesses public presence.
+  const survey = await command(original, 'LOOK', 'before-departure-site-look');
+  assert.equal(survey.ok, true, survey.error?.code);
+  assert.equal(survey.settled, true);
+  assert.equal(survey.observation?.in_world, true);
+  const surveyed = await readHead();
+  assert.deepEqual(task(surveyed), task(progress.after));
+  await capture('original-present', surveyed, false, survey.observation.location.room_id);
 
   await changePresence(alternate, 'LEAVE_WORLD', 'departure-from-alternate-controller');
   const falseWitness = await readHead();
