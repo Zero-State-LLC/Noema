@@ -68,7 +68,7 @@ def fixture_action_key(verb, args, service):
     raise ValueError("fixture cannot dispatch this service action")
 
 
-def fixture_transport(origin, scope, signed_token, seal, execute, transcript, service=None):
+def fixture_transport(origin, scope, signed_token, seal, execute, transcript, service=None, completion_wire=None):
     def request(method, url, body=None, token=None, headers=None):
         target = urlsplit(url)
         if (target.scheme != "http" or target.netloc != origin.netloc
@@ -95,6 +95,11 @@ def fixture_transport(origin, scope, signed_token, seal, execute, transcript, se
                 key = fixture_action_key(verb, args, service)
                 if body.get("idempotency_key") != key or body.get("request_id") != key:
                     raise ValueError("fixture request identity does not match")
+                if args["operation"] == "BUILD_CONTRIBUTE":
+                    sequence = body.get("client_action_sequence")
+                    if completion_wire is None or type(sequence) is not int or sequence < 1:
+                        raise ValueError("fixture requires the SDK completion sequence")
+                    completion_wire.update(body)
                 transcript.append(args["operation"])
             else:
                 raise ValueError("fixture command denied")
@@ -177,6 +182,7 @@ def run(packet):
         os.environ.pop(key, None)
 
     transcript = []
+    completion_wire = {}
     with TemporaryDirectory(prefix="noema-typed-institution-") as directory:
         config = Path(directory)
         save_credential(StoredCredential(
@@ -186,7 +192,7 @@ def run(packet):
         client = NoemaClient(
             server=packet["url"], config_home=config, transport="http", world_id=scope.world_id,
             admin_token=FIXTURE_ADMIN, policy=ClientPolicy(allowed_actions=actions),
-            http=fixture_transport(origin, scope, token, seal, execute, transcript, service),
+            http=fixture_transport(origin, scope, token, seal, execute, transcript, service, completion_wire),
         )
         proposal = propose(client, scope, packet["public_frame"], fixture_opt_in=True, **witness_args)
         if proposal is None:
@@ -204,7 +210,10 @@ def run(packet):
             return {"decision": "refused", "code": code, "wire": transcript}
         if service is None:
             return {"decision": "formed", "request_id": key, "wire": transcript}
-        return {"decision": "executed", "action": proposal.action, "request_id": key, "wire": transcript}
+        result = {"decision": "executed", "action": proposal.action, "request_id": key, "wire": transcript}
+        if completion_wire:
+            result["completion_envelope"] = completion_wire
+        return result
 
 
 if __name__ == "__main__":

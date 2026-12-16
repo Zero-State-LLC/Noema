@@ -583,6 +583,7 @@ async function main() {
   assert.equal(await stock(), 12);
   assert.equal((await organization()).treasury.storage, 0);
 
+  let completionEnvelope;
   async function plannedService(action, key, constructionEvent) {
     const publicFrame = await captureWatch(null);
     const before = await head();
@@ -594,7 +595,19 @@ async function main() {
       service: { org_id: org, office_id: office, ...(constructionEvent ? { construction_event: constructionEvent } : {}) },
     });
     if (action) {
-      assert.deepEqual(choice, { decision: 'executed', action, request_id: key, wire: ['DISCOVERY', 'OBSERVE', action] });
+      const { completion_envelope: envelope, ...decision } = choice;
+      assert.deepEqual(decision, { decision: 'executed', action, request_id: key, wire: ['DISCOVERY', 'OBSERVE', action] });
+      if (action === 'BUILD_CONTRIBUTE') {
+        assert.equal(envelope.command, 'BUILD');
+        assert.equal(envelope.request_id, key);
+        assert.equal(envelope.idempotency_key, key);
+        assert.equal(envelope.world_id, world);
+        assert.deepEqual(envelope.arguments, { operation: action, entity_id: constructionEvent.payload.entity_id });
+        assert.ok(Number.isSafeInteger(envelope.client_action_sequence) && envelope.client_action_sequence > 0);
+        completionEnvelope = envelope;
+      } else {
+        assert.equal(envelope, undefined);
+      }
       return verifySettlement(operator, key);
     }
     assert.deepEqual(choice, { decision: 'abstain', wire: ['DISCOVERY', 'OBSERVE'] });
@@ -695,7 +708,7 @@ async function main() {
   await evict();
   assert.deepEqual(await commit(first, 'RECHARGE', 'first-service', args), firstService);
   if (orinCompletionEnabled) {
-    assert.deepEqual(await commit(operator, 'BUILD_CONTRIBUTE', 'commission', args), activated);
+    assert.deepEqual(await post('/v1/command', completionEnvelope, operator.access_token), activated);
   }
   assert.deepEqual(await commit(founder, 'ORG_OFFICE_ASSIGN', 'grant', assigned), grant);
   assert.deepEqual(await commit(founder, 'ORG_OFFICE_ACT', 'publish-charter', publication), charter);
