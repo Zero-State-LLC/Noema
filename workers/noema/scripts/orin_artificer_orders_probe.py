@@ -21,6 +21,7 @@ from orin_institution_probe import FIXTURE_ADMIN, ISOLATED_PATH, LIMIT, fixture_
 FIELDS = {"url", "scope", "token", "seal", "public_frame", "execute", "index"}
 SYNTHETIC_ID = re.compile(r"[a-zA-Z0-9_.:-]{1,128}")
 INTERRUPTED_AFTER_CRAFT = 73
+INTERRUPTED_AFTER_DELIVERY = 74
 
 
 class OrderProbeFailure(ValueError):
@@ -38,38 +39,63 @@ def read_order_packet():
     return packet
 
 
-def recover_craft(origin, scope, token, seal, custody, index):
-    saved = custody.pending_craft(index)
-    if saved is None:
-        raise OrderProbeFailure("NO_PENDING_CRAFT")
-    expected = saved["envelope"]
-    if not isinstance(expected, dict):
-        raise OrderProbeFailure("INVALID_PENDING_CRAFT")
-    key = f"trial.order.{index}.craft"
+def replay_pending(origin, scope, token, seal, envelope, key, operation, arguments):
     transcript, replayed = [], {}
 
     def authorize_wire(verb, args):
-        if verb != "COMMIT" or args != {"operation": "CRAFT", "recipe_id": "power_cell", "grade": "SOUND"}:
+        if verb != "COMMIT" or args != {"operation": operation, **arguments}:
             raise OrderProbeFailure("REPLAY_WIRE_NOT_EXACT")
-        return key, "CRAFT"
+        return key, operation
 
     replay = fixture_transport(origin, scope, token, seal, True, transcript, replay_wire=replayed,
                                action_validator=authorize_wire, replay_before_observe=True)
     url = origin.geturl().rstrip("/") + ISOLATED_PATH
-    result = replay("POST", url, expected, token, {"x-noema-admin-token": FIXTURE_ADMIN})
+    result = replay("POST", url, envelope, token, {"x-noema-admin-token": FIXTURE_ADMIN})
     events = result.get("events")
     provenance = result.get("provenance")
-    if (transcript != ["CRAFT"] or json.dumps(replayed) != json.dumps(expected)
+    if (transcript != [operation] or json.dumps(replayed) != json.dumps(envelope)
             or result.get("ok") is not True or result.get("settled") is not True or result.get("request_id") != key
             or not isinstance(provenance, dict) or provenance.get("player_id") != scope.player_id
             or provenance.get("controller_id") != scope.controller_id
             or not isinstance(events, list) or len(events) != 2
-            or not all(isinstance(event, dict) for event in events)
-            or [event.get("event_type") for event in events] != ["BUDGET_CONSUMED", "ENTITY_CREATE"]
+            or not all(isinstance(event, dict) and isinstance(event.get("payload"), dict) for event in events)):
+        raise OrderProbeFailure("INVALID_RECOVERED_RECEIPT")
+    return events
+
+
+def recover_craft(origin, scope, token, seal, custody, index):
+    saved = custody.pending_craft(index)
+    if saved is None:
+        raise OrderProbeFailure("NO_PENDING_CRAFT")
+    events = replay_pending(origin, scope, token, seal, saved["envelope"], f"trial.order.{index}.craft",
+                            "CRAFT", {"recipe_id": "power_cell", "grade": "SOUND"})
+    if ([event.get("event_type") for event in events] != ["BUDGET_CONSUMED", "ENTITY_CREATE"]
             or events[0].get("payload") != {"player_id": scope.player_id, "reason": "CRAFT",
                                             "cost_paid": {"energy": 4, "compute": 1}}):
         raise OrderProbeFailure("INVALID_RECOVERED_CRAFT_RECEIPT")
     return VerifiedOrderCraft(scope, saved["contract_id"], events[1]), saved
+
+
+def recover_delivery(origin, scope, token, seal, custody, index):
+    saved = custody.pending_delivery(index)
+    craft = custody.pending_craft(index)
+    if saved is None or craft is None:
+        raise OrderProbeFailure("NO_PENDING_DELIVERY")
+    key = f"trial.order.{index}.fulfill"
+    contract, org, item = (saved[field] for field in ("contract_id", "org_id", "item_id"))
+    operation = "CONTRACT_FULFILL"
+    events = replay_pending(origin, scope, token, seal, saved["envelope"], key, operation, {"contract_id": contract})
+    changed, reward = (event["payload"] for event in events)
+    update = changed.get("set")
+    if ([event.get("event_type") for event in events] != ["ENTITY_UPDATE", "RESOURCE_TRANSFER"]
+            or changed.get("entity_id") != item or not isinstance(update, dict)
+            or update.get("owner_id") != org or update.get("steward_id") != org or changed.get("unset") != []
+            or reward != {"transfer_id": f"contract.{contract}", "from_id": org, "to_id": scope.player_id,
+                          "resource": "influence", "amount": 1}):
+        raise OrderProbeFailure("INVALID_RECOVERED_DELIVERY_RECEIPT")
+    custody.complete(index)
+    return {"decision": "recovered", "action": operation, "contract_id": contract, "org_id": org, "request_id": key,
+            "wire": [operation], "envelope": saved["envelope"], "recovered_craft_envelope": craft["envelope"]}
 
 
 def run(packet):
@@ -100,17 +126,19 @@ def run_scoped(packet, stack):
     if custody_packet is not None:
         if (not execute or "witness" in packet or not isinstance(custody_packet, dict)
                 or set(custody_packet) != {"mode", "path"} or not isinstance(custody_packet["path"], str)
-                or custody_packet["mode"] not in ("interrupt_craft", "recover_delivery")):
+                or custody_packet["mode"] not in ("interrupt_craft", "interrupt_delivery", "recover_delivery")):
             raise OrderProbeFailure("INVALID_CUSTODY_PHASE")
         from artificer_custody import OrderCustody
 
         custody = stack.enter_context(OrderCustody(Path(custody_packet["path"]), scope))
         mode = custody_packet["mode"]
+        if mode == "recover_delivery":
+            return recover_delivery(origin, scope, token, seal, custody, index)
 
     supplied = packet.get("witness")
     witness = None
     key = f"trial.order.{index}"
-    if mode == "recover_delivery":
+    if mode == "interrupt_delivery":
         witness, recovered = recover_craft(origin, scope, token, seal, custody, index)
     elif supplied is not None:
         if (not isinstance(supplied, dict) or set(supplied) != {"contract_id", "event"}
@@ -141,15 +169,20 @@ def run_scoped(packet, stack):
 
     def capture_observation(method, url, body=None, token=None, headers=None):
         nonlocal observed
-        if mode == "interrupt_craft" and isinstance(body, dict) and body.get("command") == "COMMIT":
+        if mode is not None and isinstance(body, dict) and body.get("command") == "COMMIT":
             authorize_wire(body["command"], body.get("arguments"))
             if body.get("request_id") != key or body.get("idempotency_key") != key:
-                raise OrderProbeFailure("CRAFT_CUSTODY_KEY_MISMATCH")
-            custody.remember_craft(index, decision.contract_id, decision.org_id, body)
+                raise OrderProbeFailure("CUSTODY_KEY_MISMATCH")
+            if mode == "interrupt_craft":
+                custody.remember_craft(index, decision.contract_id, decision.org_id, body)
+                interruption = INTERRUPTED_AFTER_CRAFT
+            else:
+                custody.remember_delivery(index, witness.event["payload"]["entity_id"], body)
+                interruption = INTERRUPTED_AFTER_DELIVERY
             reply = transport(method, url, body, token, headers)
             if reply.get("ok") is not True or reply.get("settled") is not True or reply.get("request_id") != key:
-                raise OrderProbeFailure("CRAFT_NOT_COMMITTED_BEFORE_EXIT")
-            os._exit(INTERRUPTED_AFTER_CRAFT)
+                raise OrderProbeFailure("COMMAND_NOT_COMMITTED_BEFORE_EXIT")
+            os._exit(interruption)
         try:
             reply = transport(method, url, body, token, headers)
         except ValueError as error:
@@ -214,12 +247,8 @@ def run_scoped(packet, stack):
             if not isinstance(code, str) or not re.fullmatch(r"[A-Z_]{1,50}", code):
                 code = "UNSETTLED"
             return {"decision": "refused", "code": code, "wire": transcript}
-        result = {"decision": "executed", "action": action, "contract_id": decision.contract_id,
-                  "org_id": decision.org_id, "request_id": key, "wire": transcript, "envelope": envelope}
-        if recovered is not None:
-            custody.complete(index)
-            result["recovered_craft_envelope"] = recovered["envelope"]
-        return result
+        return {"decision": "executed", "action": action, "contract_id": decision.contract_id,
+                "org_id": decision.org_id, "request_id": key, "wire": transcript, "envelope": envelope}
 
 
 if __name__ == "__main__":

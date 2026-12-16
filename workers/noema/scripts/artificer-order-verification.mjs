@@ -41,7 +41,7 @@ export async function trainThroughArtificerOrders({
   }
 
   async function choice(index, execute, custodyMode) {
-    const publicFrame = await captureWatch(null);
+    const publicFrame = custodyMode === 'recover_delivery' ? null : await captureWatch(null);
     const before = await head();
     const beforeCounts = await counts();
     const reply = await run({ public_frame: publicFrame, execute, index }, custodyMode);
@@ -52,24 +52,24 @@ export async function trainThroughArtificerOrders({
       return;
     }
     const craftKey = 'trial.order.' + index + '.craft';
-    if (custodyMode === 'interrupt_craft') {
+    const deliveryKey = 'trial.order.' + index + '.fulfill';
+    if (custodyMode === 'interrupt_craft' || custodyMode === 'interrupt_delivery') {
       assert.equal(reply, undefined);
       const outline = await counts();
       assert.deepEqual(outline, { events: beforeCounts.events + 2, receipts: beforeCounts.receipts + 1 });
-      return verifySettlement(maker, craftKey);
+      return verifySettlement(maker, custodyMode === 'interrupt_craft' ? craftKey : deliveryKey);
     }
     assert.equal(custodyMode, 'recover_delivery');
-    const key = 'trial.order.' + index + '.fulfill';
     const { envelope, recovered_craft_envelope: craftEnvelope, ...decision } = reply;
     const selected = contracts.get(decision.contract_id);
     assert.ok(selected, 'chosen contract must be one of the signed open orders');
-    assert.deepEqual(decision, { decision: 'executed', action: 'CONTRACT_FULFILL', contract_id: selected.id,
-      org_id: selected.orgId, request_id: key, wire: ['DISCOVERY', 'OBSERVE', 'CONTRACT_FULFILL'] });
+    assert.deepEqual(decision, { decision: 'recovered', action: 'CONTRACT_FULFILL', contract_id: selected.id,
+      org_id: selected.orgId, request_id: deliveryKey, wire: ['CONTRACT_FULFILL'] });
     validateWire(craftEnvelope, craftKey, { operation: 'CRAFT', recipe_id: recipe, grade: 'SOUND' });
-    validateWire(envelope, key, { operation: 'CONTRACT_FULFILL', contract_id: selected.id });
-    assert.deepEqual(await counts(), { events: beforeCounts.events + 2, receipts: beforeCounts.receipts + 1 },
-      'the restarted process adds only the delivery, with no duplicate craft events or receipt');
-    return { selected, envelope, craftEnvelope, outcome: await verifySettlement(maker, key) };
+    validateWire(envelope, deliveryKey, { operation: 'CONTRACT_FULFILL', contract_id: selected.id });
+    assert.deepEqual(await head(), before, 'the restarted process adds no canonical effects');
+    assert.deepEqual(await counts(), beforeCounts, 'delivery replay adds no events or receipt');
+    return { selected, envelope, craftEnvelope, outcome: await verifySettlement(maker, deliveryKey) };
   }
 
   await choice(1, false);
@@ -113,8 +113,11 @@ export async function trainThroughArtificerOrders({
 
     const reads = writerReads();
     await cold();
-    const delivery = await choice(index, true, 'recover_delivery');
+    const committedDelivery = await choice(index, true, 'interrupt_delivery');
     assert.ok(writerReads() > reads, 'pending apprenticeship fulfillment recovered from the Writer');
+    await cold();
+    const delivery = await choice(index, true, 'recover_delivery');
+    assert.deepEqual(delivery.outcome, committedDelivery);
     const { actor, orgId, stallId } = delivery.selected;
     assert.deepEqual(one(delivery.outcome, 'ENTITY_UPDATE').payload, {
       entity_id: itemId,
@@ -165,6 +168,7 @@ export async function trainThroughArtificerOrders({
     trainedItems,
     trainingCost: { energy: 12, compute: 3, soundSilica: 3, netSoundSalvage: 3 },
     service: { signedOrdersCompleted: 3, distinctPatrons: 3, makerInfluence: 3, patronEnergy: deliveredEnergy,
-      pendingItemRecovered: true, exactCraftAndDeliveryReplay: true, controllerCraftInterruptionsRecovered: 3 },
+      pendingItemRecovered: true, exactCraftAndDeliveryReplay: true, controllerCraftInterruptionsRecovered: 3,
+      controllerDeliveryInterruptionsRecovered: 3 },
   };
 }

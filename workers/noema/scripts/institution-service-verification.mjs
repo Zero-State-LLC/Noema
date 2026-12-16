@@ -324,7 +324,7 @@ async function transferQuartermaster({
     treasuryDutySequence: paid.events.at(-1).sequence };
 }
 
-async function runOrinChoice(packet, script = './orin_institution_probe.py', interruptAfterCraft = false) {
+async function runOrinChoice(packet, script = './orin_institution_probe.py', interruptExit = null) {
   const child = spawn('python3', ['-B', '-s', fileURLToPath(new URL(script, import.meta.url))], {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: { ...process.env, TMPDIR: tmp },
@@ -351,8 +351,8 @@ async function runOrinChoice(packet, script = './orin_institution_probe.py', int
   try {
     const status = await completion;
     const safeDiagnostic = /^[a-zA-Z_]{1,80}$/.test(diagnostic.trim()) ? diagnostic.trim() : '';
-    if (interruptAfterCraft) {
-      assert.equal(status, 73, 'fixture Orin process must exit immediately after the craft commits ' + safeDiagnostic);
+    if (interruptExit !== null) {
+      assert.equal(status, interruptExit, 'fixture Orin process must exit immediately after settlement ' + safeDiagnostic);
       assert.equal(output.length, 0, 'interrupted process must not return a receipt or order witness');
       return;
     }
@@ -519,7 +519,8 @@ async function main() {
       run: (packet, custodyMode) => runOrinChoice({
         ...packet, url: url.origin, token: first.access_token, seal, scope: orderScope,
         ...(custodyMode ? { custody: { mode: custodyMode, path: custodyPath } } : {}),
-      }, './orin_artificer_orders_probe.py', custodyMode === 'interrupt_craft'),
+      }, './orin_artificer_orders_probe.py', custodyMode === 'interrupt_craft' ? 73 :
+        custodyMode === 'interrupt_delivery' ? 74 : null),
     }) : undefined;
     await verifyArtificerPractice({
       trained: first, control: second, observe, settled, commit, head, counts, cold, placeAndTrain,

@@ -1,4 +1,8 @@
-"""Private Controller custody for the disposable three-order Artificer trial."""
+"""Private Controller custody for the disposable three-order Artificer trial.
+
+This fixture opens a fresh version 2 database. Version 1 is rejected and has
+no migration because the two trial runs have separate disposable custody paths.
+"""
 
 from contextlib import contextmanager
 import json
@@ -21,8 +25,12 @@ _SCHEMA = """CREATE TABLE custody (
     contract_id TEXT,
     org_id TEXT,
     envelope TEXT,
+    item_id TEXT,
+    delivery_envelope TEXT,
     CHECK ((contract_id IS NULL AND org_id IS NULL AND envelope IS NULL)
-        OR (next_index < 4 AND contract_id IS NOT NULL AND org_id IS NOT NULL AND envelope IS NOT NULL))
+        OR (next_index < 4 AND contract_id IS NOT NULL AND org_id IS NOT NULL AND envelope IS NOT NULL)),
+    CHECK ((item_id IS NULL AND delivery_envelope IS NULL)
+        OR (envelope IS NOT NULL AND item_id IS NOT NULL AND delivery_envelope IS NOT NULL))
 )"""
 
 
@@ -45,18 +53,16 @@ def _index(index):
         raise ValueError("invalid Artificer order index")
 
 
-def _craft_wire(index, scope, envelope):
-    key = f"trial.order.{index}.craft"
+def _command_wire(index, scope, envelope, suffix, arguments):
+    key = f"trial.order.{index}.{suffix}"
     if type(envelope) is not dict or set(envelope) != {
         "request_id", "idempotency_key", "command", "arguments", "client_action_sequence", "client", "world_id",
     }:
-        raise ValueError("invalid Artificer craft envelope fields")
+        raise ValueError("invalid Artificer order envelope fields")
     if (envelope["command"] != "COMMIT" or envelope["request_id"] != key
             or envelope["idempotency_key"] != key or envelope["world_id"] != scope.world_id
-            or type(envelope["arguments"]) is not dict or envelope["arguments"] != {
-                "operation": "CRAFT", "recipe_id": "power_cell", "grade": "SOUND",
-            }):
-        raise ValueError("invalid Artificer craft envelope")
+            or type(envelope["arguments"]) is not dict or envelope["arguments"] != arguments):
+        raise ValueError("invalid Artificer order envelope")
     sequence = envelope["client_action_sequence"]
     client = envelope["client"]
     if (type(sequence) is not int or not 1 <= sequence <= 2**53 - 1 or type(client) is not dict
@@ -67,6 +73,18 @@ def _craft_wire(index, scope, envelope):
         raise ValueError("invalid Artificer SDK metadata")
     # Match the bridge's json.dumps call, including dict insertion order.
     return json.dumps(envelope)
+
+
+def _craft_wire(index, scope, envelope):
+    return _command_wire(index, scope, envelope, "craft", {
+        "operation": "CRAFT", "recipe_id": "power_cell", "grade": "SOUND",
+    })
+
+
+def _delivery_wire(index, scope, envelope, contract_id):
+    return _command_wire(index, scope, envelope, "fulfill", {
+        "operation": "CONTRACT_FULFILL", "contract_id": contract_id,
+    })
 
 
 def _private_regular(info):
@@ -108,7 +126,7 @@ def _private_file(path):
 
 
 class OrderCustody:
-    """Keep one exact craft pending until its verified order completes."""
+    """Keep one exact craft and its delivery pending through verified completion."""
 
     def __init__(self, path, scope):
         self.path = Path(path)
@@ -130,9 +148,13 @@ class OrderCustody:
                 if (app_id, version, schema) == (0, 0, []):
                     self._db.execute(_SCHEMA)
                     self._db.execute(f"PRAGMA application_id={_APPLICATION_ID}")
-                    self._db.execute("PRAGMA user_version=1")
-                    self._db.execute("INSERT INTO custody VALUES (1, ?, 1, NULL, NULL, NULL)", (self._scope_key,))
-                elif (app_id, version, schema) != (_APPLICATION_ID, 1, [("custody", _SCHEMA)]):
+                    self._db.execute("PRAGMA user_version=2")
+                    self._db.execute(
+                        "INSERT INTO custody (singleton,scope,next_index) VALUES (1, ?, 1)", (self._scope_key,)
+                    )
+                elif (app_id, version) == (_APPLICATION_ID, 1):
+                    raise ValueError("Artificer custody version 1 requires a fresh fixture path")
+                elif (app_id, version, schema) != (_APPLICATION_ID, 2, [("custody", _SCHEMA)]):
                     raise ValueError("invalid Artificer custody schema")
                 self._db.execute("PRAGMA max_page_count=16")
                 self._active_row()
@@ -161,7 +183,8 @@ class OrderCustody:
 
     def _active_row(self, index=None):
         row = self._db.execute(
-            "SELECT scope, next_index, contract_id, org_id, envelope FROM custody WHERE singleton=1"
+            "SELECT scope, next_index, contract_id, org_id, envelope, item_id, delivery_envelope "
+            "FROM custody WHERE singleton=1"
         ).fetchone()
         if row is None or row[0] != self._scope_key:
             raise ValueError("Artificer custody scope conflict")
@@ -185,7 +208,7 @@ class OrderCustody:
     def pending_craft(self, index):
         _index(index)
         with self._transaction():
-            contract_id, org_id, wire = self._active_row(index)
+            contract_id, org_id, wire, _, _ = self._active_row(index)
             if wire is None:
                 return None
             envelope = json.loads(wire)
@@ -194,12 +217,42 @@ class OrderCustody:
                 raise ValueError("invalid stored Artificer craft")
             return {"contract_id": contract_id, "org_id": org_id, "envelope": envelope}
 
+    def remember_delivery(self, index, item_id, envelope):
+        """Record a delivery for the observed item in the caller's verified craft receipt."""
+        _index(index)
+        if not _identifier(item_id, "item.power-cell."):
+            raise ValueError("invalid Artificer delivery item")
+        with self._transaction():
+            contract_id, _, craft, _, existing_delivery = self._active_row(index)
+            if craft is None:
+                raise ValueError("Artificer craft is not pending")
+            if existing_delivery is not None:
+                raise ValueError("Artificer delivery already pending")
+            wire = _delivery_wire(index, self.scope, envelope, contract_id)
+            self._db.execute(
+                "UPDATE custody SET item_id=?, delivery_envelope=? WHERE singleton=1", (item_id, wire)
+            )
+
+    def pending_delivery(self, index):
+        _index(index)
+        with self._transaction():
+            contract_id, org_id, _, item_id, wire = self._active_row(index)
+            if wire is None:
+                return None
+            envelope = json.loads(wire)
+            if (not _identifier(contract_id, "contract.") or not _identifier(org_id, "org.")
+                    or not _identifier(item_id, "item.power-cell.")
+                    or _delivery_wire(index, self.scope, envelope, contract_id) != wire):
+                raise ValueError("invalid stored Artificer delivery")
+            return {"contract_id": contract_id, "org_id": org_id, "item_id": item_id, "envelope": envelope}
+
     def complete(self, index):
         _index(index)
         with self._transaction():
-            if self._active_row(index)[2] is None:
-                raise ValueError("Artificer craft is not pending")
+            if self._active_row(index)[4] is None:
+                raise ValueError("Artificer delivery is not pending")
             self._db.execute(
-                "UPDATE custody SET next_index=next_index+1, contract_id=NULL, org_id=NULL, envelope=NULL "
+                "UPDATE custody SET next_index=next_index+1, contract_id=NULL, org_id=NULL, envelope=NULL, "
+                "item_id=NULL, delivery_envelope=NULL "
                 "WHERE singleton=1"
             )
