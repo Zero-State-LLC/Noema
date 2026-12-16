@@ -236,6 +236,7 @@ jobs:
         createdb --template=noema_receipt_test noema_receipt_test_artificer
         createdb --template=noema_receipt_test noema_receipt_test_artificerorders
         createdb --template=noema_receipt_test noema_receipt_test_artificerscoped
+        createdb --template=noema_receipt_test noema_receipt_test_preparedrunner
         createdb --template=noema_receipt_test noema_receipt_test_scope
         NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
           node scripts/command-receipt-verification.mjs 5432 noema_receipt_test
@@ -399,3 +400,24 @@ jobs:
           | tee "$RUNNER_TEMP/noema-signed-scoped-receipts.log"
         grep -F 'ARTIFICER_PRACTICE_HOSTED_OK ' "$RUNNER_TEMP/noema-signed-scoped-receipts.log" \
           | grep -F '"signedReadOnlyReceiptsRecovered":6,"gatewayScopeControlsPassed":true'
+    - name: Recover an interrupted Orin Runner and deliver its power cell
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        sdk_pin=5763644d781d42594e74c5cde978a2a0605b4f9c
+        orin_pin=192951b190334ee43a2ce4d6ee536d5898b182b4
+        git init --quiet "$RUNNER_TEMP/noema-prepared-sdk"
+        git -C "$RUNNER_TEMP/noema-prepared-sdk" fetch --quiet --depth=1 https://github.com/Zero-State-LLC/noema-client.git "$sdk_pin"
+        git -C "$RUNNER_TEMP/noema-prepared-sdk" checkout --quiet FETCH_HEAD
+        test "$(git -C "$RUNNER_TEMP/noema-prepared-sdk" rev-parse HEAD)" = "$sdk_pin"
+        git init --quiet "$RUNNER_TEMP/noema-prepared-orin"
+        git -C "$RUNNER_TEMP/noema-prepared-orin" fetch --quiet --depth=1 https://github.com/Zero-State-LLC/Noema-Orin.git "$orin_pin"
+        git -C "$RUNNER_TEMP/noema-prepared-orin" checkout --quiet FETCH_HEAD
+        test "$(git -C "$RUNNER_TEMP/noema-prepared-orin" rev-parse HEAD)" = "$orin_pin"
+        psql -X -v ON_ERROR_STOP=1 -d noema_receipt_test_preparedrunner -f scripts/scoped-receipt-writer.sql
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          PYTHONPATH="$RUNNER_TEMP/noema-prepared-sdk/src:$RUNNER_TEMP/noema-prepared-orin/src" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_preparedrunner --artificer-prepared-runner \
+          | tee "$RUNNER_TEMP/noema-prepared-runner.log"
+        grep -F 'PREPARED_RUNNER_HOSTED_OK ' "$RUNNER_TEMP/noema-prepared-runner.log" \
+          | grep -F '"recoveredCraftReceipts":1,"distinctRunnerSettlements":2,"readOnlyRestart":true,"originalAttemptPreserved":true,"recoveredItemDelivered":true,"patronEnergy":12'

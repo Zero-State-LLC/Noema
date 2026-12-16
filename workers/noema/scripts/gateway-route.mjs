@@ -3,7 +3,7 @@
  * qualification. The returned source is interpolated into a fixture Worker
  * entry and compiled with the pinned Worker source as esbuild's resolveDir.
  */
-export function scopedReceiptGatewaySource() {
+export function scopedReceiptGatewaySource({ runner = false } = {}) {
   return String.raw`
 import {
   enforcePrincipalWorldScope as scopedReceiptEnforceWorld,
@@ -28,6 +28,8 @@ const SCOPED_RECEIPT_WORLD_RE = /^test\.hosted-canonical\.receipt-[0-9a-f]{10}$/
 const SCOPED_RECEIPT_BODY_LIMIT = 16 * 1024;
 const SCOPED_RECEIPT_REPLY_LIMIT = 128 * 1024;
 const SCOPED_RECEIPT_NO_STORE = "private, no-store";
+const SCOPED_RUNNER = ${runner === true};
+const SCOPED_RECEIPT_KEY = SCOPED_RUNNER ? /^req\.[0-9a-f]{32}$/ : /^trial\.order\.[1-3]\.(?:craft|fulfill)$/;
 
 function scopedReceiptResponse(response: Response): Response {
   const headers = new Headers(response.headers);
@@ -58,7 +60,7 @@ function scopedReceiptValidEnvelope(value: unknown, worldId: string): value is S
   const envelope = value as Record<string, unknown>;
   if (envelope.world_id !== worldId || envelope.command !== "COMMIT"
       || typeof envelope.request_id !== "string" || envelope.request_id !== envelope.idempotency_key
-      || !/^trial\.order\.[1-3]\.(?:craft|fulfill)$/.test(envelope.request_id)
+      || !SCOPED_RECEIPT_KEY.test(envelope.request_id)
       || !Number.isSafeInteger(envelope.client_action_sequence) || Number(envelope.client_action_sequence) < 1
       || !scopedReceiptExactKeys(envelope.client, ["type", "runtime", "client_version", "client_action_sequence"])) return false;
   const client = envelope.client as Record<string, unknown>;
@@ -67,7 +69,7 @@ function scopedReceiptValidEnvelope(value: unknown, worldId: string): value is S
       || client.client_action_sequence !== envelope.client_action_sequence
       || !scopedReceiptExactKeys(envelope.arguments, ["operation"], ["recipe_id", "grade", "contract_id"])) return false;
   const args = envelope.arguments as Record<string, unknown>;
-  if (envelope.request_id.endsWith(".craft")) {
+  if (SCOPED_RUNNER ? args.operation === "CRAFT" : envelope.request_id.endsWith(".craft")) {
     return args.operation === "CRAFT" && args.recipe_id === "power_cell" && args.grade === "SOUND"
       && Object.keys(args).length === 3;
   }
