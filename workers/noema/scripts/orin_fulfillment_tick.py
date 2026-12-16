@@ -115,7 +115,8 @@ def _database(path):
 
 def _observe(scope, request):
     key = "orin.annex.observe." + uuid4().hex
-    packet = {"command": "OBSERVE", "arguments": {}, "world_id": scope["world_id"],
+    packet = {"command": "OBSERVE", "arguments": {"observation_schema": "noema.hosted-observation/1"},
+              "world_id": scope["world_id"],
               "request_id": key, "protocol_version": "1"}
     reply = request(_json(packet))
     observation = reply.get("observation") if isinstance(reply, dict) and reply.get("ok") is True else None
@@ -230,8 +231,9 @@ def _common_receipt(receipt, packet, witness, scope):
                 or ("world_id" in observation and observation["world_id"] != scope["world_id"])
                 or observation.get("controller_id", scope["controller_id"]) != scope["controller_id"]
                 or ("genesis_id" in observation and observation["genesis_id"] != scope["genesis_id"])
-                or observation.get("identity_schema") != "noema.observation-identity/1"
-                or observation.get("profile") != "hosted" or observation.get("protocol") != "agent-protocol/v1"
+                or observation.get("identity_schema", "noema.observation-identity/1") != "noema.observation-identity/1"
+                or observation.get("profile", "hosted") != "hosted"
+                or observation.get("protocol", "agent-protocol/v1") != "agent-protocol/v1"
                 or observation.get("cycle") != before.get("cycle") or observation.get("in_world") is not True
                 or not isinstance(events, list) or not 1 <= len(events) <= 5):
             return None
