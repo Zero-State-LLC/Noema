@@ -37,6 +37,7 @@ export async function verifyCollaboratorRecovery({
     }
     assert.deepEqual(await readHead(), head);
     assert.deepEqual(await counts(), before);
+    return frame;
   };
   const stage = structuredClone(unplanned.state_json);
   assert.equal(stage.players[owner.player_id].budgets.storage, 16);
@@ -51,14 +52,15 @@ export async function verifyCollaboratorRecovery({
   await evict();
 
   const write = async (actor, packet) => {
-    const reply = await post('/v1/fixture/annex-lifecycle', packet, actor.access_token);
+    const route = Object.hasOwn(packet, 'operation') ? '/v1/fixture/annex-lifecycle' : '/v1/fixture/annex-commission';
+    const reply = await post(route, packet, actor.access_token);
     assert.equal(reply.cache, 'private, no-store');
     return reply;
   };
   const packet = (head, operation, key) => ({
     world_id: world, genesis_id: genesis, expected_revision: head.revision, expected_sequence: head.sequence,
     project_id: projectId, project_revision: project(head).revision, topology_revision: 4,
-    idempotency_key: key, operation,
+    idempotency_key: key, ...(operation === 'PROJECT_COMMISSION' ? {} : { operation }),
   });
   const acts = [];
   const act = async (actor, operation) => {
@@ -222,13 +224,13 @@ export async function verifyCollaboratorRecovery({
   await evict();
   await capture('annex-validated-cold', validated, false);
   const warmCommissionInstance = await probeInstance();
+  const initialCounts = await counts();
   const stream = await openWatchStream();
   let finished;
   try {
-    const initialCounts = await counts();
     const initialFrame = await stream.next();
     assert.equal(initialFrame.sequence, validated.sequence);
-    assert.deepEqual(initialFrame, await watch());
+    assert.deepEqual(initialFrame, await capture(null, validated, false));
     assert.deepEqual(await readHead(), validated);
     assert.deepEqual(await counts(), initialCounts);
 
@@ -237,7 +239,7 @@ export async function verifyCollaboratorRecovery({
     const pushed = await stream.next();
     assert.equal(pushed.sequence, finished.sequence);
     assert.ok(pushed.rooms.some(room => room.room_id === annexId));
-    assert.deepEqual(pushed, await watch());
+    assert.deepEqual(pushed, await capture(null, finished, true));
 
     const afterPush = await counts();
     const replay = await write(owner, commissioned.packet);
