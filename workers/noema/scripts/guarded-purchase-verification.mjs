@@ -180,7 +180,7 @@ async function main() {
   for (const sql of ['guarded_purchase.sql', 'tempo_batch.sql']) {
     await pool.query(await readFile(new URL('../../../supabase/tests/guarded_purchase/' + sql, import.meta.url), 'utf8'));
   }
-  const overlay = ['world-do.ts', 'world-actions.ts', 'settle.ts', 'types.ts', 'index.ts'];
+  const overlay = ['actions.ts', 'mini-chamber.ts', 'world-do.ts', 'world-actions.ts', 'settle.ts', 'types.ts', 'index.ts'];
   await mkdir(join(tmp, 'src'));
   await Promise.all(overlay.map(file => cp(join(root, 'src', file), join(tmp, 'src', file))));
   execFileSync('patch', ['-p1', '--batch', '--forward', '--fuzz=0', '-i', fileURLToPath(new URL('./guarded-purchase-overlay.patch', import.meta.url))],
@@ -199,7 +199,7 @@ async function main() {
         observed.presentation_hold_ms = 200;
         return { contents: JSON.stringify(catalog), loader: 'json', resolveDir: dirname(path) };
       });
-      context.onLoad({ filter: /(?:world-do|world-actions|settle|types|index|fixture-purchase-quote|fixture-tempo-receipt|mini-chamber)\.ts$/ }, async ({ path }) => {
+      context.onLoad({ filter: /(?:actions|world-do|world-actions|settle|types|index|fixture-purchase-quote|fixture-tempo-receipt|mini-chamber)\.ts$/ }, async ({ path }) => {
         const file = basename(path);
         if (file === 'fixture-purchase-quote.ts' || file === 'fixture-tempo-receipt.ts') {
           return { contents: await readFile(path, 'utf8'), loader: 'ts', resolveDir: join(root, 'src') };
@@ -208,10 +208,7 @@ async function main() {
         if (overlay.includes(file)) {
           return { contents: await readFile(join(tmp, 'src', file), 'utf8'), loader: 'ts', resolveDir: dirname(path) };
         }
-        const source = await readFile(path, 'utf8');
-        const stock = 'stock_amount: 2,';
-        assert.equal(source.split(stock).length, 2);
-        return { contents: source.replace(stock, 'stock_amount: 10,'), loader: 'ts', resolveDir: dirname(path) };
+        return undefined;
       });
     } }],
   });
@@ -240,11 +237,12 @@ async function main() {
     }
     return response.json();
   }
-  const tokens = await Promise.all(Array.from({ length: 6 }, async (_, i) => {
+  const credentials = await Promise.all(Array.from({ length: 6 }, async (_, i) => {
     const token = await post('/v1/auth/dev-token', { handle: 'receipt-' + i, controller_type: 'agent' });
     assert.equal(typeof token.access_token, 'string');
-    return token.access_token;
+    return token;
   }));
+  const tokens = credentials.map(credential => credential.access_token);
   const send = (i, command, key, args = {}) => post('/v1/command',
     { request_id: key, idempotency_key: key, command, arguments: args }, tokens[i]);
   const accept = async (...params) => {
@@ -351,6 +349,21 @@ async function main() {
   const four = (await tempoListing('tempo-list-four')).find(listing =>
     ![one, two, three].some(previous => listing.listing_id === previous.listing_id));
   assert.ok(four);
+  const silica = { ...asset, material: 'SILICA_CELL' };
+  await accept(2, 'HARVEST', 'orin-craft-salvage', { entity_id: 'entity.acceptance-source', amount: 1 });
+  for (const actor of [3, 4, 5]) await accept(actor, 'MOVE', 'market-arrival', { direction: 'north' });
+  const suppliers = [];
+  for (const [actor, suffix] of [[3, 'a'], [4, 'b']]) {
+    const id = 'entity.fixture-silica-stall-' + suffix;
+    await accept(actor, 'HARVEST', 'silica-stock', { entity_id: 'entity.fixture-silica-source', amount: 1 });
+    await accept(actor, 'TRADE', 'supplier-stock', { phase: 'stock', stall_id: id, asset: silica });
+    const response = await accept(actor, 'TRADE', 'supplier-listing', {
+      phase: 'list', stall_id: id, offer_asset: silica, ask_asset: price, max_fills: 1,
+    });
+    const offer = response.observation.shop_listings.find(row => row.stall_id === id);
+    assert.equal(offer?.owner_id, credentials[actor].player_id);
+    suppliers.push(offer);
+  }
   const namespace = await runtime.getDurableObjectNamespace('WORLD_DO', 'guarded-purchase');
   const operator = async (args) => {
     const response = await namespace.get(namespace.idFromName(world)).fetch('https://do/admin-tempo', {
@@ -396,12 +409,13 @@ async function main() {
   assert.equal((await queue(2, readyTwo)).settled, false);
   assert.equal((await slot(2, readyTwo)).status, 'unresolved');
   const orinDb = join(tmp, 'orin-refused.sqlite');
-  const orinReceipt = operation => new Promise((resolve, reject) => {
+  const orinReceipt = (operation, purchaseKey) => new Promise((resolve, reject) => {
     // Keep the Node event loop serving the Writer adapter during Python HTTP.
     const child = spawn('python3', [fileURLToPath(new URL('./orin-refusal/tempo-orin-refusal.py', import.meta.url)), operation],
       { stdio: ['pipe', 'pipe', 'pipe'] });
     const output = [];
     let outputBytes = 0;
+    let diagnostic = '';
     child.stdout.on('data', part => {
       outputBytes += part.length;
       if (outputBytes > 4096) {
@@ -411,14 +425,21 @@ async function main() {
       }
       output.push(part);
     });
-    child.stderr.resume();
+    child.stderr.on('data', part => {
+      diagnostic = (diagnostic + part.toString('ascii').slice(0, 200)).slice(0, 200);
+    });
     const timer = setTimeout(() => child.kill(), 12_000);
     child.on('error', error => { clearTimeout(timer); reject(error); });
     child.on('close', code => {
       clearTimeout(timer);
-      if (code !== 0) return reject(new Error(`Python terminal receipt step ${operation} exited ${code}`));
+      if (code !== 0) {
+        const reason = diagnostic.trim();
+        const detail = /^[A-Za-z][A-Za-z ]{0,130}$/.test(reason) ? `: ${reason}` : '';
+        return reject(new Error(`Python terminal receipt step ${operation} exited ${code}${detail}`));
+      }
       const raw = Buffer.concat(output).toString();
-      if ([seal, ...tokens, ...guardedTokens].some(secret => secret && raw.includes(secret))) {
+      if ([seal, ...tokens, ...guardedTokens].some(secret => secret && raw.includes(secret))
+          || /[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/.test(raw)) {
         return reject(new Error('Python terminal receipt output contains private transport material'));
       }
       try { resolve(JSON.parse(raw)); }
@@ -427,10 +448,13 @@ async function main() {
     child.stdin.on('error', error => { clearTimeout(timer); reject(error); });
     child.stdin.end(JSON.stringify({
       db: orinDb, url: url.toString(), access_token: tokens[2], seal,
-      original: readyTwo, sequence: batchBefore.sequence,
+      expected_scope: {
+        player_id: credentials[2].player_id, controller_id: credentials[2].controller_id,
+        world_id: world, genesis_id: genesis,
+      },
+      purchase_key: purchaseKey, foreign_access_token: tokens[buyer],
     }) + '\n');
   });
-  assert.deepEqual(await orinReceipt('seed'), { state: 'unresolved', witness: null });
   const closed = await operator({ action: 'step' });
   assert.equal(closed.ok, true, JSON.stringify({ closed, phases }));
   const batchAfter = await head();
@@ -446,15 +470,57 @@ async function main() {
     status: 'refused', reason: 'NOT_FOUND', revision: batchAfter.revision, sequence: batchAfter.sequence,
   });
   assert.deepEqual(await slot(buyer, readyTwo), { status: 'unresolved' });
-  const terminal = { state: 'refused', reason: 'NOT_FOUND', revision: batchAfter.revision, sequence: batchAfter.sequence };
-  assert.deepEqual(await orinReceipt('recover'), terminal);
-  assert.deepEqual(await orinReceipt('cold'), { ...terminal, purchase_key: readyTwo.idempotency_key });
   assert.equal((await pool.query(
     'SELECT 1 FROM public.noema_command_settlements WHERE world_id=$1 AND idempotency_key=$2', [world, 'tempo-refused'],
   )).rowCount, 0);
   assert.equal(fingerprint(await head()), fingerprint(batchAfter));
+  await accept(2, 'MOVE', 'orin-market-arrival', { direction: 'north' });
+  assert.equal((await operator({ action: 'step' })).ok, true);
+  const firstPlan = await orinReceipt('prepare');
+  const firstSupplier = suppliers.find(supplier => supplier.listing_id === firstPlan.listing_id);
+  assert.ok(firstSupplier);
+  const competing = await queuedQuote(5, firstSupplier, 'tempo-orin-rival');
+  assert.equal((await queue(5, competing)).settled, false);
+  assert.deepEqual(await orinReceipt('submit', firstPlan.purchase_key), { state: 'unresolved', witness: null });
+  assert.equal((await operator({ action: 'step' })).ok, true);
+  const refusedHead = await head();
+  await evictGuardedWorld();
+  const terminal = { state: 'refused', reason: 'NOT_FOUND', revision: refusedHead.revision, sequence: refusedHead.sequence };
+  assert.deepEqual(await orinReceipt('foreign', firstPlan.purchase_key), { status: 'unresolved' });
+  assert.deepEqual(await orinReceipt('recover', firstPlan.purchase_key), terminal);
+  assert.deepEqual(await orinReceipt('cold', firstPlan.purchase_key), { ...terminal, purchase_key: firstPlan.purchase_key });
+  assert.equal((await slot(5, competing)).status, 'found');
+  assert.equal((await pool.query(
+    'SELECT 1 FROM public.noema_command_settlements WHERE world_id=$1 AND idempotency_key=$2', [world, firstPlan.purchase_key],
+  )).rowCount, 0);
+  assert.equal(fingerprint(await head()), fingerprint(refusedHead));
   console.log('ORIN_HOSTED_TERMINAL_REFUSAL_OK', JSON.stringify({
     revision: terminal.revision, sequence: terminal.sequence,
+  }));
+  const secondPlan = await orinReceipt('replan', firstPlan.purchase_key);
+  const secondSupplier = suppliers.find(supplier => supplier.listing_id === secondPlan.listing_id);
+  assert.ok(secondSupplier);
+  assert.notEqual(secondPlan.purchase_key, firstPlan.purchase_key);
+  assert.notEqual(secondSupplier.stall_id, firstSupplier.stall_id);
+  assert.notEqual(secondSupplier.owner_id, firstSupplier.owner_id);
+  assert.deepEqual(await orinReceipt('submit', secondPlan.purchase_key), { state: 'unresolved', witness: null });
+  assert.equal((await operator({ action: 'step' })).ok, true);
+  const replannedHead = await head();
+  assert.equal(replannedHead.revision, refusedHead.revision + 1);
+  await evictGuardedWorld();
+  const replanned = await orinReceipt('prove', secondPlan.purchase_key);
+  assert.equal(replanned.state, 'settled');
+  const { outcome } = (await pool.query(
+    'SELECT outcome FROM public.noema_command_settlements WHERE world_id=$1 AND idempotency_key=$2',
+    [world, secondPlan.purchase_key],
+  )).rows[0];
+  assert.deepEqual(outcome.events.filter(event => event.event_type === 'RESOURCE_TRANSFER')
+    .map(({ payload }) => [payload.from_id, payload.to_id, payload.resource, payload.amount]),
+  [[credentials[2].player_id, secondSupplier.stall_id, 'energy', 1],
+    [secondSupplier.stall_id, credentials[2].player_id, 'storage', 1]]);
+  assert.equal(fingerprint(await head()), fingerprint(replannedHead));
+  console.log('ORIN_HOSTED_AUTONOMOUS_SUPPLIER_RECOVERY_OK', JSON.stringify({
+    refusedRevision: terminal.revision, settledRevision: replannedHead.revision, distinctSuppliers: 2,
   }));
 
   const expiring = await queuedQuote(buyer, two, 'tempo-expiring');
@@ -463,9 +529,9 @@ async function main() {
   const expiredBatch = await operator({ action: 'step', now: afterQuoteDeadline });
   assert.equal(expiredBatch.ok, true, JSON.stringify({ expiredBatch, phases }));
   const closedExpiry = await head();
-  assert.equal(closedExpiry.revision, batchAfter.revision + 1);
-  assert.equal(closedExpiry.sequence, batchAfter.sequence + 1);
-  assert.equal(closedExpiry.state_json.players[buyerId].budgets.energy, batchAfter.state_json.players[buyerId].budgets.energy);
+  assert.equal(closedExpiry.revision, replannedHead.revision + 1);
+  assert.equal(closedExpiry.sequence, replannedHead.sequence + 1);
+  assert.equal(closedExpiry.state_json.players[buyerId].budgets.energy, replannedHead.state_json.players[buyerId].budgets.energy);
   assert.deepEqual(await slot(buyer, expiring), {
     status: 'refused', reason: 'FIXTURE_PURCHASE_RESOLVE_REFUSED', revision: closedExpiry.revision, sequence: closedExpiry.sequence,
   });

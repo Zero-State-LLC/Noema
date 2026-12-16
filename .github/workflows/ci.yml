@@ -195,6 +195,19 @@ jobs:
       run: |
         npm ci --prefix workers/noema
         npm install --prefix "$RUNNER_TEMP/noema-pg" --no-audit --no-fund pg@8.23.1
+    - name: Check out pinned client and Orin planner for the signed fixture
+      run: |
+        set -euo pipefail
+        client_pin=$(python3 -c "import json;print(json.load(open('spec-compat.json'))['client_ci_pin']['commit'])")
+        client_repo=$(python3 -c "import json;print(json.load(open('spec-compat.json'))['client_ci_pin']['repository'])")
+        orin_pin=7331defb6a5749760ac090c7fac154ca510263eb
+        git clone --quiet --filter=blob:none "$client_repo" "$RUNNER_TEMP/noema-client"
+        git -C "$RUNNER_TEMP/noema-client" checkout --quiet "$client_pin"
+        git init --quiet "$RUNNER_TEMP/noema-orin"
+        git -C "$RUNNER_TEMP/noema-orin" fetch --quiet --depth=1 https://github.com/Zero-State-LLC/Noema-Orin.git "$orin_pin"
+        git -C "$RUNNER_TEMP/noema-orin" checkout --quiet FETCH_HEAD
+        test "$(git -C "$RUNNER_TEMP/noema-orin" rev-parse HEAD)" = "$orin_pin"
+        echo "PYTHONPATH=$RUNNER_TEMP/noema-client/src:$RUNNER_TEMP/noema-orin/src" >> "$GITHUB_ENV"
     - name: Verify settlement replay binding and HTTP outcomes
       # Each harness creates and removes its own network-isolated PostgreSQL.
       # postgres:17 is already cached by the service above; retain harness deadlines.
@@ -215,3 +228,4 @@ jobs:
         # A lost settlement race stays out of INCIDENT on the legacy and tempo alarm paths.
         NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
           node scripts/settlement-lost-race-verification.mjs 5432 noema_receipt_test
+

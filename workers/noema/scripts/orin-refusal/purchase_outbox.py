@@ -33,13 +33,18 @@ def refusal_witness(record, route, response):
     return {"state": "refused", "reason": reason, "revision": revision, "sequence": sequence}
 
 
-def successful_witness(record, response):
+def successful_witness(record, route, response):
     if not isinstance(response, dict) or response.get("status") != "found":
         return None
     outcome = response.get("outcome")
     recovered = receipt_witness(record, outcome) if isinstance(outcome, dict) else None
-    return recovered if recovered and response.get("sequence") == recovered["sequence"] else None
-
+    sequence = response.get("sequence")
+    if recovered is None or type(sequence) is not int:
+        return None
+    if route == TEMPO_RECEIPT_ROUTE:
+        # A tempo receipt identifies the enclosing batch head.
+        return recovered if recovered["sequence"] <= sequence <= SQLITE_INT_MAX else None
+    return recovered if sequence == recovered["sequence"] else None
 
 
 def scope(observation):
@@ -140,10 +145,17 @@ def receipt_witness(record, receipt):
         return None
     listing = record["listing"]
     prefix = "fill." + listing["listing_id"] + "."
+    fixture_world = re.fullmatch(
+        r"test\.hosted-canonical\.(transport-boundary|fixture-genesis-[0-9a-f]{10})",
+        record["scope"]["world_id"],
+    )
+    if not fixture_world:
+        return None
+    event_prefix = "evt.tw." + fixture_world[1] + "."
     events = [row for row in rows(receipt.get("events"))
               if type(row.get("sequence")) is int and row["sequence"] > record["sequence"]
               and isinstance(row.get("payload"), dict)
-              and row.get("event_id") == f"evt.tw.transport-boundary.{row['sequence']:06d}"]
+              and row.get("event_id") == f"{event_prefix}{row['sequence']:06d}"]
     accepted = [
         event for event in events
         if event.get("event_type") == "TRADE_ACCEPTED"
@@ -291,7 +303,7 @@ def dispatch(operation, packet, db):
                         conn.execute("UPDATE purchase SET refusal = ? WHERE slot = 1", (json.dumps(offer_refusal),))
                         refusal = offer_refusal
                     else:
-                        recovered = successful_witness(record, response)
+                        recovered = successful_witness(record, packet.get("receipt_route"), response)
                         if recovered is not None:
                             conn.execute("UPDATE purchase SET witness = ? WHERE slot = 1", (json.dumps(recovered),))
                             witness = recovered

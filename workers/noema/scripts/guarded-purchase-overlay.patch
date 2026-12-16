@@ -870,7 +870,15 @@
  import {
    ACCESS_CLASS,
    ACCESS_DURATION_CYCLES,
-@@ -2049,6 +2049,7 @@
+@@ -1425,6 +1425,7 @@
+       successors: a.successors,
+       rule_id: a.rule_id,
+       recipe_id: a.recipe_id,
++      material_deficits: a.material_deficits,
+       item_id: a.item_id,
+       slot: a.slot,
+       material: a.material,
+@@ -2049,6 +2050,7 @@
  
  export type ResolvedTempoOutcome = {
    player_id: string;
@@ -878,7 +886,7 @@
    idempotency_key: string;
    receipt_intent_digest?: string;
    envelope?: CommandEnvelope;
-@@ -2066,6 +2067,12 @@
+@@ -2066,6 +2068,12 @@
    now?: number;
    worldPaused?: boolean;
    receiptIntentDigest?: string;
@@ -891,7 +899,7 @@
    /**
     * Admission mode (see GLOSSARY.md). Absent means "hosted": hosted structured
     * dispatch never reinterprets a command as text. Developer text tooling
-@@ -2324,10 +2331,14 @@
+@@ -2324,10 +2332,14 @@
    now: number,
    commit?: (events: NonNullable<CommandResult["events"]>, outcomes: ResolvedTempoOutcome[]) => Promise<boolean | "SETTLEMENT_RESYNC">,
    /** Admission mode forwarded to every replayed command. Absent means "hosted". */
@@ -907,7 +915,7 @@
    markTempoResolveOpen(w, now, "freeze");
    const allEvents: NonNullable<CommandResult["events"]> = [];
    const failClosed = (message: string): { ok: false; result: CommandResult } => {
-@@ -2344,21 +2355,27 @@
+@@ -2344,21 +2356,27 @@
    };
    try {
      for (const slot of sortAcceptedActions(w.player_tempo?.accepted || [])) {
@@ -950,7 +958,7 @@
        allEvents.push(...(result.events || []));
        const idem = `${slot.principal.player_id}::${slot.idempotency_key}`;
        w.seen_idempotency[idem] = result;
-@@ -2367,6 +2384,7 @@
+@@ -2367,6 +2385,7 @@
          idempotency_key: slot.idempotency_key,
          ...(slot.receipt_intent_digest ? { receipt_intent_digest: slot.receipt_intent_digest } : {}),
          envelope: structuredClone(slot.envelope),
@@ -958,7 +966,7 @@
          result: structuredClone(result),
        });
      }
-@@ -2396,6 +2414,13 @@
+@@ -2396,6 +2415,13 @@
        settleEv,
      );
      recordTradeMemory(w, cycleOpsEvents);
@@ -972,7 +980,7 @@
      markTempoPresent(w, now);
      if (commit) {
        let committed: boolean | "SETTLEMENT_RESYNC" = false;
-@@ -2456,7 +2481,11 @@
+@@ -2456,7 +2482,11 @@
    const now = opts.now ?? Date.now();
    let adv = advanceTempoAdmissionClock(w, now);
    if (adv.should_resolve) {
@@ -985,7 +993,7 @@
      if (!resolved.ok) return resolved.result;
      adv = advanceTempoAdmissionClock(w, now);
    }
-@@ -2477,7 +2506,11 @@
+@@ -2477,7 +2507,11 @@
    const pending = success(w, principal, request_id, [], "Action accepted for this cycle.", false);
    w.seen_idempotency[idem] = pending;
    if (!shouldFreezeTempo(w, now)) return pending;
@@ -998,7 +1006,7 @@
    if (!resolved.ok) return resolved.result;
    const applied = w.seen_idempotency[idem] || pending;
    return { ...applied, events: resolved.events };
-@@ -2518,6 +2551,9 @@
+@@ -2518,6 +2552,9 @@
    opts?: ApplyWorldCommandOptions,
  ): Promise<CommandResult> {
    const request_id = envl.request_id || crypto.randomUUID();
@@ -1008,7 +1016,7 @@
    if (hasPrototypePollutionKey(envl) || hasPrototypePollutionKey(envl.arguments)) {
      return fail(request_id, "INVALID_REQUEST", "prototype-pollution keys are not accepted");
    }
-@@ -4103,6 +4139,20 @@
+@@ -4103,6 +4140,20 @@
        if (!canPay(pl.budgets, { compute: computeFee })) {
          return fail(request_id, "BUDGET_EXCEEDED", `You need compute ${computeFee} to fulfill that listing.`);
        }
@@ -1195,3 +1203,113 @@
 +      : Response.json({ status: "unavailable" }, { status: 503, headers });
 +  });
 +}
+--- a/src/actions.ts
++++ b/src/actions.ts
+@@ -94,6 +94,7 @@
+   REFINE_INPUT_SOUND,
+   carriedItemBulk,
+   effectiveStorageCapacity,
++  equippedItemsMap,
+   equippedOperationalItem,
+   hasRequiredCraftInfra,
+   occupiedCargoExcludingItems,
+@@ -747,6 +748,7 @@
+   rule_id?: string;
+   /** RFC-0139: portable item crafting, refining, equipment, use, and scrap fields. */
+   recipe_id?: string;
++  material_deficits?: Array<{ material: MaterialArchetype; min_grade: LotGrade; amount: number }>;
+   item_id?: string;
+   slot?: EquipSlot;
+   material?: MaterialArchetype;
+@@ -5778,21 +5780,32 @@
+       for (const spec of ITEM_CATALOG) {
+         const infra = hasRequiredCraftInfra(spec, entities);
+         if (!infra.ok) continue;
+-        const canLots = Object.entries(spec.craft_lots).every(
+-          ([mat, qty]) => materialCount(input.materialLots, mat as MaterialArchetype, "WORN") >= (qty || 0),
+-        );
+-        const canBud = canPay(budgets, spec.craft_budgets);
+-        const ok = canLots && canBud;
+-        out.push({
+-          action: "CRAFT",
+-          verb: "COMMIT",
+-          operation: "CRAFT",
+-          label: `Craft ${spec.label}`,
+-          cmd: `craft ${spec.archetype}`,
+-          recipe_id: spec.archetype,
+-          requires: spec.craft_budgets,
+-          available: ok,
+-          reason: ok ? undefined : !canLots ? "You lack the required regional material lots." : "You lack energy or compute to craft.",
++        const minGrade = "WORN";
++        const deficits = MATERIAL_ARCHETYPES.flatMap<NonNullable<Affordance["material_deficits"]>[number]>(material => {
++          const amount = (spec.craft_lots[material] || 0) - materialCount(reconciledMaterialLots, material, minGrade);
++          return amount > 0 ? [{ material, min_grade: minGrade, amount }] : [];
++        });
++        const canLots = deficits.length === 0;
++        const canBud = canPay(budgets, spec.craft_budgets);
++        const consumedUnits = Object.values(spec.craft_lots).reduce((sum, amount) => sum + amount, 0);
++        const freeAfterLots = Math.min(storageCap, Math.max(0, Math.floor(budgets.storage ?? 0)) + consumedUnits);
++        const slotEmpty = Boolean(spec.equip_slot && !equippedItemsMap(input.items, selfId)[spec.equip_slot]);
++        const canCarry = freeAfterLots >= (slotEmpty ? spec.equipped_bulk : spec.bulk);
++        const ok = canLots && canBud && canCarry;
++        out.push({
++          action: "CRAFT",
++          verb: "COMMIT",
++          operation: "CRAFT",
++          label: `Craft ${spec.label}`,
++          cmd: `craft ${spec.archetype}`,
++          recipe_id: spec.archetype,
++          material_deficits: deficits,
++          requires: spec.craft_budgets,
++          available: ok,
++          reason: ok ? undefined
++            : !canLots ? "You lack the required regional material lots."
++            : !canBud ? "You lack energy or compute to craft."
++            : "You do not have enough free storage to carry the crafted item.",
+           kind: "utility",
+         });
+       }
+--- a/src/mini-chamber.ts
++++ b/src/mini-chamber.ts
+@@ -78,6 +78,32 @@
+   for (const room of Object.values(rooms)) {
+     room.entities = room.entities.map((e) => enrichEntity(e));
+   }
++  const hostedSupplyFixture = world_id.startsWith("test.hosted-canonical.fixture-genesis-");
++  if (hostedSupplyFixture) {
++    const marketId = "room.generator-hall";
++    rooms[MINI_ENTRY_ROOM_ID].exits.push({ direction: "north", to_room_id: marketId });
++    rooms[marketId] = {
++      room_id: marketId,
++      name: "Generator Hall",
++      description: "A silica source, workshop and two independent barter stalls. South returns to the Anchor.",
++      exits: [{ direction: "south", to_room_id: MINI_ENTRY_ROOM_ID }],
++      entities: [
++        enrichEntity({
++          entity_id: "entity.fixture-silica-source", label: "silica cache", entity_type: "NODE",
++          condition: 100, stock_resource: "materials", stock_amount: 8, max_stock: 8, regen_rate: 0,
++        }),
++        enrichEntity({
++          entity_id: "entity.fixture-supply-workshop", label: "workshop", entity_type: "INFRASTRUCTURE",
++          infra_type: "workshop", condition: 100,
++        }),
++        ...(["a", "b"] as const).map((suffix, index) => enrichEntity({
++          entity_id: `entity.fixture-silica-stall-${suffix}`, label: `silica stall ${suffix}`,
++          entity_type: "INFRASTRUCTURE", infra_type: "barter_stall", condition: 100,
++          owner_id: `player.receipt-${index + 3}`,
++        })),
++      ],
++    };
++  }
+   // Acceptance (#733 G2 + AC17) seed: one harvest source holding exactly two units of materials (HARVEST
+   // costs energy 2 / compute 1 and fills one unit of hold) and one worn relay. REPAIR costs energy 3 /
+   // compute 2 / 1 unit of cargo (COSTS.REPAIR), so each harvest funds one repair: G2's first repairer, then
+@@ -88,7 +114,7 @@
+       label: "parts-cache",
+       entity_type: "NODE",
+       stock_resource: "materials",
+-      stock_amount: 2,
++      stock_amount: hostedSupplyFixture ? 12 : 2,
+     }),
+     enrichEntity({
+       entity_id: "entity.acceptance-relay",
