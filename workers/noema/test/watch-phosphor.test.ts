@@ -197,6 +197,32 @@ describe("slice 1 — deterministic public topology", () => {
     ]);
   });
 
+  it("uses codepoint order for direction and destination tie-breaks", () => {
+    const destinationOrder = layoutPublicTopology([
+      { room_id: "0", name: "Origin", exits: [
+        { direction: "east", to_room_id: "a" },
+        { direction: "east", to_room_id: "A" },
+      ] },
+      { room_id: "A", name: "Upper", exits: [] },
+      { room_id: "a", name: "Lower", exits: [] },
+    ]);
+    expect(destinationOrder.nodes.map((node) => [node.room_id, node.gx, node.gy])).toEqual([
+      ["0", 0, 0], ["A", 0.5, 0.5], ["a", 2, 0],
+    ]);
+
+    const directionOrder = layoutPublicTopology([
+      { room_id: "0", name: "Origin", exits: [
+        { direction: "east", to_room_id: "A" },
+        { direction: "East", to_room_id: "a" },
+      ] },
+      { room_id: "A", name: "Upper", exits: [] },
+      { room_id: "a", name: "Lower", exits: [] },
+    ]);
+    expect(directionOrder.nodes.map((node) => [node.room_id, node.gx, node.gy])).toEqual([
+      ["0", 0, 0], ["A", 0.5, 0.5], ["a", 2, 0],
+    ]);
+  });
+
   it("hits the nearest public PIXEL node and misses empty space", () => {
     const layout = layoutPublicTopology([
       { room_id: "room.a", name: "Alpha", description: "A", exits: [{ direction: "east", to_room_id: "room.b" }] },
