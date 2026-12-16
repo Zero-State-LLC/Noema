@@ -155,6 +155,19 @@ def main(operation):
         if terminal.get("state") != ("refused" if operation == "recover" else "settled"):
             raise FixtureFailure("Worker did not return the expected terminal disposition")
         return terminal
+    if operation in {"craft", "check-craft-closed"}:
+        proposal = dispatch("continue", authority, db)
+        if operation == "check-craft-closed":
+            return {"ready": proposal is not None}
+        if proposal != {"command": "COMMIT", "arguments": {"operation": "CRAFT", "recipe_id": "power_cell"}}:
+            raise FixtureFailure("Outbox did not propose the acquired ingredient recipe")
+        craft_key = key.replace("supply.fill.", "supply.craft.", 1)
+        result = post(COMMAND_ROUTE, {**proposal, "world_id": expected["world_id"],
+                                     "protocol_version": "1", "request_id": craft_key,
+                                     "idempotency_key": craft_key})
+        if result.get("request_id") != craft_key or result.get("ok") is not True or result.get("settled") is not False:
+            raise FixtureFailure("Worker did not admit the recipe to the tempo queue")
+        return {"craft_key": craft_key}
     if operation == "cold":
         status = dispatch("status", authority, db)
         if status is None or status.get("state") != "refused":

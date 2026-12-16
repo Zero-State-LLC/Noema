@@ -354,6 +354,10 @@ async function main() {
   assert.ok(four);
   const silica = { ...asset, material: 'SILICA_CELL' };
   await accept(2, 'HARVEST', 'orin-craft-salvage', { entity_id: 'entity.acceptance-source', amount: 1 });
+  for (let i = 0; i < 2; i++) {
+    await accept(2, 'MOVE', 'orin-survey-east-' + i, { direction: 'east' });
+    await accept(2, 'MOVE', 'orin-survey-west-' + i, { direction: 'west' });
+  }
   for (const actor of [3, 4, 5]) await accept(actor, 'MOVE', 'market-arrival', { direction: 'north' });
   const suppliers = [];
   for (const [actor, suffix] of [[3, 'a'], [4, 'b']]) {
@@ -526,6 +530,66 @@ async function main() {
   console.log('ORIN_HOSTED_AUTONOMOUS_SUPPLIER_RECOVERY_OK', JSON.stringify({
     refusedRevision: terminal.revision, settledRevision: replannedHead.revision, distinctSuppliers: 2,
   }));
+  const orinPlayer = credentials[2].player_id;
+  const ordinaryReceipt = async key => {
+    const { rows } = await pool.query(
+      'SELECT outcome FROM public.noema_command_settlements WHERE world_id=$1 AND actor_id=$2 AND idempotency_key=$3',
+      [world, orinPlayer, key],
+    );
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].outcome?.ok, true);
+    assert.equal(rows[0].outcome?.settled, true);
+    return rows[0].outcome;
+  };
+  const { craft_key: craftKey } = await orinReceipt('craft', secondPlan.purchase_key);
+  assert.equal((await operator({ action: 'step' })).ok, true);
+  const craftedHead = await head();
+  assert.equal(craftedHead.revision, replannedHead.revision + 1);
+  const craftReceipt = await ordinaryReceipt(craftKey);
+  const crafted = craftReceipt.events.filter(event => event.event_type === 'ENTITY_CREATE'
+    && event.payload.properties?.archetype === 'power_cell');
+  assert.equal(crafted.length, 1);
+  const cellId = crafted[0].payload.entity_id;
+  assert.equal(craftedHead.state_json.items[cellId].archetype, 'power_cell');
+  assert.equal(craftedHead.state_json.items[cellId].owner_id, orinPlayer);
+  const debit = craftReceipt.events.find(event => event.event_type === 'BUDGET_CONSUMED'
+    && event.payload.reason === 'CRAFT');
+  assert.equal(debit?.payload.cost_paid.energy, 4);
+  assert.equal(debit?.payload.cost_paid.compute, 1);
+  const chargedEnergy = craftedHead.state_json.players[orinPlayer].budgets.energy;
+  assert.equal(chargedEnergy, replannedHead.state_json.players[orinPlayer].budgets.energy - 4);
+  assert.ok(chargedEnergy <= 68, 'full discharge must fit under the canonical cap');
+  await evictGuardedWorld();
+  assert.deepEqual(await orinReceipt('check-craft-closed', secondPlan.purchase_key), { ready: false });
+  const exactCommit = (key, args) => ({
+    world_id: world, protocol_version: '1', command: 'COMMIT',
+    request_id: key, idempotency_key: key, arguments: args,
+  });
+  const craftWire = exactCommit(craftKey, { operation: 'CRAFT', recipe_id: 'power_cell' });
+  assert.deepEqual(await queue(2, craftWire), craftReceipt);
+  assert.equal(fingerprint(await head()), fingerprint(craftedHead));
+  const useWire = exactCommit('tempo-orin-discharge', { operation: 'USE_ITEM', item_id: cellId });
+  assert.equal((await queue(2, useWire)).settled, false);
+  assert.equal((await operator({ action: 'step' })).ok, true);
+  const dischargeHead = await head();
+  assert.equal(dischargeHead.revision, craftedHead.revision + 1);
+  const dischargeReceipt = await ordinaryReceipt(useWire.idempotency_key);
+  const depleted = dischargeReceipt.events.filter(event => event.event_type === 'ENTITY_UPDATE'
+    && event.payload.entity_id === cellId);
+  assert.equal(depleted.length, 1);
+  assert.equal(depleted[0].payload.set.archetype, 'depleted_cell');
+  assert.equal(depleted[0].payload.set.condition, 0);
+  assert.equal(dischargeHead.state_json.items[cellId].archetype, 'depleted_cell');
+  assert.equal(dischargeHead.state_json.items[cellId].owner_id, orinPlayer);
+  const energyGain = dischargeHead.state_json.players[orinPlayer].budgets.energy - chargedEnergy;
+  assert.equal(energyGain, 12);
+  await evictGuardedWorld();
+  assert.deepEqual(await queue(2, useWire), dischargeReceipt);
+  assert.deepEqual(await orinReceipt('check-craft-closed', secondPlan.purchase_key), { ready: false });
+  assert.equal(fingerprint(await head()), fingerprint(dischargeHead));
+  console.log('ORIN_HOSTED_POWER_CELL_PRODUCTION_OK', JSON.stringify({
+    craftRevision: craftedHead.revision, dischargeRevision: dischargeHead.revision, energyGain,
+  }));
 
   const expiring = await queuedQuote(buyer, two, 'tempo-expiring');
   assert.equal((await queue(buyer, expiring)).settled, false);
@@ -533,9 +597,9 @@ async function main() {
   const expiredBatch = await operator({ action: 'step', now: afterQuoteDeadline });
   assert.equal(expiredBatch.ok, true, JSON.stringify({ expiredBatch, phases }));
   const closedExpiry = await head();
-  assert.equal(closedExpiry.revision, replannedHead.revision + 1);
-  assert.equal(closedExpiry.sequence, replannedHead.sequence + 1);
-  assert.equal(closedExpiry.state_json.players[buyerId].budgets.energy, replannedHead.state_json.players[buyerId].budgets.energy);
+  assert.equal(closedExpiry.revision, dischargeHead.revision + 1);
+  assert.equal(closedExpiry.sequence, dischargeHead.sequence + 1);
+  assert.equal(closedExpiry.state_json.players[buyerId].budgets.energy, dischargeHead.state_json.players[buyerId].budgets.energy);
   assert.deepEqual(await slot(buyer, expiring), {
     status: 'refused', reason: 'FIXTURE_PURCHASE_RESOLVE_REFUSED', revision: closedExpiry.revision, sequence: closedExpiry.sequence,
   });
