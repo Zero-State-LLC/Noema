@@ -222,7 +222,7 @@ def _produce(view, memory):
     ore, salvage = 2 - totals[ORE], 2 - totals[SALVAGE]
     if room == ANNEX:
         craft = _action_offer(view, "CRAFT", recipe_id=RECIPE)
-        if (ore or salvage or budgets["influence"] >= 100 or not craft or craft.get("material_deficits") != []
+        if (ore or salvage or budgets["influence"] >= 100 or not craft or craft.get("material_deficits", []) != []
                 or craft.get("requires") != {"energy": 4, "compute": 2}
                 or budgets["energy"] < 6 or budgets["compute"] < 2 or not _move(view, ORIGIN, exact=True)):
             return _result("no_usable_annex_recipe", memory)
