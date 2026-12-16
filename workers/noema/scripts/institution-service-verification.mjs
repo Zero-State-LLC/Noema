@@ -357,7 +357,7 @@ async function runOrinChoice(packet) {
 }
 
 async function main() {
-  const provenancePaths = ['index.ts','world-do.ts','world-actions.ts','actions.ts','offices.ts','settle.ts','mini-chamber.ts'];
+  const provenancePaths = ['index.ts','world-do.ts','world-actions.ts','actions.ts','offices.ts','settle.ts','mini-chamber.ts','items.ts','practice.ts'];
   const provenance = Object.fromEntries(await Promise.all(provenancePaths.map(async name => [name,
     digest(await readFile(join(stem, name)))])));
   await buildRuntime();

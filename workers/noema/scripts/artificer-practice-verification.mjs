@@ -145,10 +145,10 @@ export async function verifyArtificerPractice({
   for (const material of refinedMaterials) {
     for (const [name, actor] of [['trained', trained], ['control', control]]) {
       const observation = await observe(actor, 'observe-refine.' + material);
-      assert.deepEqual(quote(observation, 'REFINE', 'material', material), { energy: 2, compute: 1 });
+      const expected = name === 'trained' ? 0 : 1;
+      assert.deepEqual(quote(observation, 'REFINE', 'material', material), { energy: 2, compute: expected });
       const before = await player(actor);
       const result = await settled(actor, 'REFINE', 'evaluate-refine.' + material, { material });
-      const expected = name === 'trained' ? 0 : 1;
       debit(result, actor, 'REFINE', { energy: 2, compute: expected });
       const after = await player(actor);
       assert.equal(before.budgets.compute - after.budgets.compute, expected);
@@ -188,7 +188,7 @@ export async function verifyArtificerPractice({
     trainingItems: trainedItems.length,
     trainingCost: { energy: 15, compute: 3, soundSilica: 3, netSoundSalvage: 0 },
     exactTrainingReplayDidNotInflateMastery: true, coldWriterRecovery: true, matchedHeldOutInputs: true,
-    refinedMaterials, advertisedRefineCompute: 1, actualRefineCompute: actualCompute,
+    refinedMaterials, advertisedRefineCompute: { trained: 0, control: 1 }, actualRefineCompute: actualCompute,
     sameRefinedOutput: true, craftedWelderCondition: conditions, exactEvaluationReplayUnchanged: true,
   }));
 }
