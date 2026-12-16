@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { declareFocusTrack } from "../src/focus";
 import { ARTIFICER_TRACK, MASTERY_CATALOG_ID, type PracticeState } from "../src/practice";
 import { fixtureWorld, harness } from "./agent-http-do-fixture";
 
@@ -7,11 +8,12 @@ const material = "FERROUS_ORE";
 const recognizedItems = ["item.training-a", "item.training-b", "item.training-c"];
 
 it.each([
-  { practice: "maintained", lastWorked: 11, expectedCompute: 0, available: true },
-  { practice: "untrained", lastWorked: null, expectedCompute: 1, available: false },
-  { practice: "latent", lastWorked: 5, expectedCompute: 1, available: false },
+  { practice: "maintained", lastWorked: 11, focus: false, expectedCompute: 0, available: true },
+  { practice: "untrained", lastWorked: null, focus: false, expectedCompute: 1, available: false },
+  { practice: "latent", lastWorked: 5, focus: false, expectedCompute: 1, available: false },
+  { practice: "maintained through focus", lastWorked: 5, focus: true, expectedCompute: 0, available: true },
 ])("matches signed REFINE quotes with settled costs for $practice Artificer practice", async ({
-  lastWorked, expectedCompute, available,
+  lastWorked, focus, expectedCompute, available,
 }) => {
   const initial = fixtureWorld();
   initial.cycle = 17;
@@ -39,6 +41,7 @@ it.each([
     };
     player.practice = practice;
   }
+  if (focus) player.focus = declareFocusTrack(player.focus, "artificer", initial.cycle);
   await h.seedWorld(seed);
 
   const obsResponse = await h.command(token.access_token, "OBSERVE", {
