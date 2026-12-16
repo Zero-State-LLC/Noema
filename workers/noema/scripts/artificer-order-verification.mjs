@@ -24,6 +24,40 @@ export async function establishArtificerPatrons(patrons, settled) {
   return connected;
 }
 
+export async function writerVerifiedArtificerStallMap(patrons, head, anchor, genesis) {
+  const snapshot = await head();
+  const state = snapshot.state_json;
+  const roomEntities = state.rooms?.[anchor]?.entities;
+  assert.equal(snapshot.genesis_id, genesis);
+  assert.equal(snapshot.status, 'ACTIVE');
+  assert.equal(snapshot.settlement_health, 'HEALTHY');
+  assert.ok(Array.isArray(roomEntities));
+  const mapping = {};
+  for (const { actor, orgId, stallId } of patrons) {
+    const organization = state.organizations?.[orgId];
+    assert.ok(organization, 'patron organization must exist in canonical Writer state');
+    assert.equal(organization.creator_id, actor.player_id);
+    const matches = roomEntities.filter(entity => entity.entity_id === stallId);
+    assert.equal(matches.length, 1, 'one canonical stall entity in the anchor room');
+    const [entity] = matches;
+    assert.equal(entity.infra_type, 'barter_stall');
+    assert.equal(entity.owner_id, orgId);
+    assert.equal(entity.in_progress ?? false, false);
+    assert.equal(entity.scar ?? false, false);
+    assert.ok((entity.condition ?? 0) >= 25, 'stall meets Worker operational threshold');
+    const stall = state.stalls?.[stallId];
+    assert.ok(stall, 'canonical stall storage is initialized');
+    assert.equal(stall.stall_id, stallId);
+    assert.equal(stall.room_id, anchor);
+    assert.ok(Array.isArray(stall.item_ids));
+    assert.ok(stall.item_ids.length < 8, 'stall has discrete item capacity');
+    mapping[orgId] = stallId;
+  }
+  assert.equal(Object.keys(mapping).length, patrons.length);
+  assert.equal(new Set(Object.values(mapping)).size, patrons.length);
+  return mapping;
+}
+
 export async function trainThroughArtificerOrders({
   patrons, maker, head, counts, cold, settled, verifySettlement, captureWatch, post, writerReads, scope, run,
 }) {

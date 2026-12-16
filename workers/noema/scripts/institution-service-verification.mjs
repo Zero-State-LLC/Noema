@@ -9,7 +9,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } from 'miniflare';
 import { stageArtificerInputs, verifyArtificerPractice } from './artificer-practice-verification.mjs';
-import { establishArtificerPatrons, trainThroughArtificerOrders } from './artificer-order-verification.mjs';
+import { establishArtificerPatrons, trainThroughArtificerOrders, writerVerifiedArtificerStallMap }
+  from './artificer-order-verification.mjs';
 
 const [portText, database, mode] = process.argv.slice(2);
 const successionEnabled = mode === '--succession';
@@ -438,6 +439,8 @@ async function main() {
   } else {
     await stageFixtureStartingConditions(library, founder, first, second);
   }
+  const writerVerifiedStallMap = orderedArtificer
+    ? await writerVerifiedArtificerStallMap(patronsWithStalls, head, entry, genesis) : null;
   if (activateWatchFixture) {
     const activatedHead = await head();
     const activatedCounts = await counts();
@@ -516,8 +519,9 @@ async function main() {
     const placeAndTrain = orderedArtificer ? () => trainThroughArtificerOrders({
       patrons: patronsWithStalls, maker: first, head, counts, cold, settled, verifySettlement, captureWatch, post,
       writerReads: () => stateReads, scope: orderScope,
-      run: (packet, custodyMode) => runOrinChoice({
+      run: async (packet, custodyMode) => runOrinChoice({
         ...packet, url: url.origin, token: first.access_token, seal, scope: orderScope,
+        ...(custodyMode === 'interrupt_delivery' ? { stall_map: writerVerifiedStallMap } : {}),
         ...(custodyMode ? { custody: { mode: custodyMode, path: custodyPath } } : {}),
       }, './orin_artificer_orders_probe.py', custodyMode === 'interrupt_craft' ? 73 :
         custodyMode === 'interrupt_delivery' ? 74 : null),

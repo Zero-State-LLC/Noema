@@ -19,6 +19,7 @@ from noema_orin.scope import PersistenceScope
 from orin_institution_probe import FIXTURE_ADMIN, ISOLATED_PATH, LIMIT, fixture_transport
 
 FIELDS = {"url", "scope", "token", "seal", "public_frame", "execute", "index"}
+OPTIONAL_FIELDS = {"witness", "custody", "stall_map"}
 SYNTHETIC_ID = re.compile(r"[a-zA-Z0-9_.:-]{1,128}")
 INTERRUPTED_AFTER_CRAFT = 73
 INTERRUPTED_AFTER_DELIVERY = 74
@@ -34,7 +35,7 @@ def read_order_packet():
     if len(raw) > LIMIT:
         raise ValueError("fixture packet exceeds byte limit")
     packet = json.loads(raw)
-    if not isinstance(packet, dict) or not FIELDS <= set(packet) <= FIELDS | {"witness", "custody"}:
+    if not isinstance(packet, dict) or not FIELDS <= set(packet) <= FIELDS | OPTIONAL_FIELDS:
         raise ValueError("unexpected Artificer packet fields")
     return packet
 
@@ -86,10 +87,9 @@ def recover_delivery(origin, scope, token, seal, custody, index):
     operation = "CONTRACT_FULFILL"
     events = replay_pending(origin, scope, token, seal, saved["envelope"], key, operation, {"contract_id": contract})
     changed, reward = (event["payload"] for event in events)
-    update = changed.get("set")
     if ([event.get("event_type") for event in events] != ["ENTITY_UPDATE", "RESOURCE_TRANSFER"]
-            or changed.get("entity_id") != item or not isinstance(update, dict)
-            or update.get("owner_id") != org or update.get("steward_id") != org or changed.get("unset") != []
+            or changed != {"entity_id": item, "set": {"owner_id": org, "steward_id": org,
+                "location": {"kind": "CONTAINER", "container_entity_id": saved["stall_id"]}}, "unset": []}
             or reward != {"transfer_id": f"contract.{contract}", "from_id": org, "to_id": scope.player_id,
                           "resource": "influence", "amount": 1}):
         raise OrderProbeFailure("INVALID_RECOVERED_DELIVERY_RECEIPT")
@@ -127,6 +127,8 @@ def run_scoped(packet, stack):
         if (not execute or "witness" in packet or not isinstance(custody_packet, dict)
                 or set(custody_packet) != {"mode", "path"} or not isinstance(custody_packet["path"], str)
                 or custody_packet["mode"] not in ("interrupt_craft", "interrupt_delivery", "recover_delivery")):
+            raise OrderProbeFailure("INVALID_CUSTODY_PHASE")
+        if ((custody_packet["mode"] == "interrupt_delivery") != ("stall_map" in packet)):
             raise OrderProbeFailure("INVALID_CUSTODY_PHASE")
         from artificer_custody import OrderCustody
 
@@ -177,7 +179,15 @@ def run_scoped(packet, stack):
                 custody.remember_craft(index, decision.contract_id, decision.org_id, body)
                 interruption = INTERRUPTED_AFTER_CRAFT
             else:
-                custody.remember_delivery(index, witness.event["payload"]["entity_id"], body)
+                stall_map = packet["stall_map"]
+                if (type(stall_map) is not dict or not stall_map
+                        or any(not isinstance(org, str) or not SYNTHETIC_ID.fullmatch(org)
+                               or not isinstance(stall, str) or not stall.startswith("entity.apprentice-stall.")
+                               or not SYNTHETIC_ID.fullmatch(stall) for org, stall in stall_map.items())
+                        or stall_map.get(decision.org_id) is None):
+                    raise OrderProbeFailure("INVALID_WRITER_STALL_MAP")
+                custody.remember_delivery(index, witness.event["payload"]["entity_id"],
+                                          stall_map[decision.org_id], body)
                 interruption = INTERRUPTED_AFTER_DELIVERY
             reply = transport(method, url, body, token, headers)
             if reply.get("ok") is not True or reply.get("settled") is not True or reply.get("request_id") != key:

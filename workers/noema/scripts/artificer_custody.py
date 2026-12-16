@@ -1,6 +1,6 @@
 """Private Controller custody for the disposable three-order Artificer trial.
 
-This fixture opens a fresh version 2 database. Version 1 is rejected and has
+This fixture opens a fresh version 3 database. Older versions are rejected and have
 no migration because the two trial runs have separate disposable custody paths.
 """
 
@@ -27,10 +27,12 @@ _SCHEMA = """CREATE TABLE custody (
     envelope TEXT,
     item_id TEXT,
     delivery_envelope TEXT,
+    stall_id TEXT,
     CHECK ((contract_id IS NULL AND org_id IS NULL AND envelope IS NULL)
         OR (next_index < 4 AND contract_id IS NOT NULL AND org_id IS NOT NULL AND envelope IS NOT NULL)),
-    CHECK ((item_id IS NULL AND delivery_envelope IS NULL)
-        OR (envelope IS NOT NULL AND item_id IS NOT NULL AND delivery_envelope IS NOT NULL))
+    CHECK ((item_id IS NULL AND delivery_envelope IS NULL AND stall_id IS NULL)
+        OR (envelope IS NOT NULL AND item_id IS NOT NULL AND delivery_envelope IS NOT NULL
+            AND stall_id IS NOT NULL))
 )"""
 
 
@@ -148,13 +150,13 @@ class OrderCustody:
                 if (app_id, version, schema) == (0, 0, []):
                     self._db.execute(_SCHEMA)
                     self._db.execute(f"PRAGMA application_id={_APPLICATION_ID}")
-                    self._db.execute("PRAGMA user_version=2")
+                    self._db.execute("PRAGMA user_version=3")
                     self._db.execute(
                         "INSERT INTO custody (singleton,scope,next_index) VALUES (1, ?, 1)", (self._scope_key,)
                     )
-                elif (app_id, version) == (_APPLICATION_ID, 1):
-                    raise ValueError("Artificer custody version 1 requires a fresh fixture path")
-                elif (app_id, version, schema) != (_APPLICATION_ID, 2, [("custody", _SCHEMA)]):
+                elif (app_id, version) in ((_APPLICATION_ID, 1), (_APPLICATION_ID, 2)):
+                    raise ValueError("older Artificer custody requires a fresh fixture path")
+                elif (app_id, version, schema) != (_APPLICATION_ID, 3, [("custody", _SCHEMA)]):
                     raise ValueError("invalid Artificer custody schema")
                 self._db.execute("PRAGMA max_page_count=16")
                 self._active_row()
@@ -183,7 +185,7 @@ class OrderCustody:
 
     def _active_row(self, index=None):
         row = self._db.execute(
-            "SELECT scope, next_index, contract_id, org_id, envelope, item_id, delivery_envelope "
+            "SELECT scope, next_index, contract_id, org_id, envelope, item_id, delivery_envelope, stall_id "
             "FROM custody WHERE singleton=1"
         ).fetchone()
         if row is None or row[0] != self._scope_key:
@@ -208,7 +210,7 @@ class OrderCustody:
     def pending_craft(self, index):
         _index(index)
         with self._transaction():
-            contract_id, org_id, wire, _, _ = self._active_row(index)
+            contract_id, org_id, wire, _, _, _ = self._active_row(index)
             if wire is None:
                 return None
             envelope = json.loads(wire)
@@ -217,34 +219,39 @@ class OrderCustody:
                 raise ValueError("invalid stored Artificer craft")
             return {"contract_id": contract_id, "org_id": org_id, "envelope": envelope}
 
-    def remember_delivery(self, index, item_id, envelope):
+    def remember_delivery(self, index, item_id, stall_id, envelope):
         """Record a delivery for the observed item in the caller's verified craft receipt."""
         _index(index)
         if not _identifier(item_id, "item.power-cell."):
             raise ValueError("invalid Artificer delivery item")
+        if not _identifier(stall_id, "entity.apprentice-stall."):
+            raise ValueError("invalid Artificer delivery stall")
         with self._transaction():
-            contract_id, _, craft, _, existing_delivery = self._active_row(index)
+            contract_id, _, craft, _, existing_delivery, existing_stall = self._active_row(index)
             if craft is None:
                 raise ValueError("Artificer craft is not pending")
-            if existing_delivery is not None:
+            if existing_delivery is not None or existing_stall is not None:
                 raise ValueError("Artificer delivery already pending")
             wire = _delivery_wire(index, self.scope, envelope, contract_id)
             self._db.execute(
-                "UPDATE custody SET item_id=?, delivery_envelope=? WHERE singleton=1", (item_id, wire)
+                "UPDATE custody SET item_id=?, delivery_envelope=?, stall_id=? WHERE singleton=1",
+                (item_id, wire, stall_id)
             )
 
     def pending_delivery(self, index):
         _index(index)
         with self._transaction():
-            contract_id, org_id, _, item_id, wire = self._active_row(index)
+            contract_id, org_id, _, item_id, wire, stall_id = self._active_row(index)
             if wire is None:
                 return None
             envelope = json.loads(wire)
             if (not _identifier(contract_id, "contract.") or not _identifier(org_id, "org.")
                     or not _identifier(item_id, "item.power-cell.")
+                    or not _identifier(stall_id, "entity.apprentice-stall.")
                     or _delivery_wire(index, self.scope, envelope, contract_id) != wire):
                 raise ValueError("invalid stored Artificer delivery")
-            return {"contract_id": contract_id, "org_id": org_id, "item_id": item_id, "envelope": envelope}
+            return {"contract_id": contract_id, "org_id": org_id, "item_id": item_id,
+                    "stall_id": stall_id, "envelope": envelope}
 
     def complete(self, index):
         _index(index)
@@ -253,6 +260,6 @@ class OrderCustody:
                 raise ValueError("Artificer delivery is not pending")
             self._db.execute(
                 "UPDATE custody SET next_index=next_index+1, contract_id=NULL, org_id=NULL, envelope=NULL, "
-                "item_id=NULL, delivery_envelope=NULL "
+                "item_id=NULL, delivery_envelope=NULL, stall_id=NULL "
                 "WHERE singleton=1"
             )
