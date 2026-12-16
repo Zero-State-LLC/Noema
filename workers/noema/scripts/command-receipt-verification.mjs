@@ -88,7 +88,7 @@ async function route(request) {
   if (rpc === 'noema_get_command_settlement' && withheldReceiptKey !== undefined
       && body.p_idempotency_key === withheldReceiptKey) {
     backendCalls.push({name:rpc,ok:false,code:'FIXTURE_LOOKUP_UNAVAILABLE'});
-    return reply({code:'FIXTURE_LOOKUP_UNAVAILABLE'},503);
+    return reply({code:'SETTLEMENT_UNCERTAIN'},503);
   }
   const keys = Object.keys(body);
   assert.ok(keys.every(key => sqlNames.test(key)));
@@ -149,7 +149,7 @@ async function main() {
   const provenance = await sourceHashes();
   const serverVersion = (await pool.query('show server_version')).rows[0].server_version;
   const entry = JSON.stringify(join(root,'src/index.ts'));
-  // Increase the existing test cache from two units to five in this bundle only.
+  // Increase the existing test cache from two units to six in this bundle only.
   // Signed commands still perform the harvest, build, sale, and payment.
   const fixtureStock = {
     name:'supply-fixture-stock',
@@ -158,7 +158,7 @@ async function main() {
         const source = await readFile(path,'utf8');
         const original = 'stock_amount: 2,';
         assert.equal(source.split(original).length,2,'confirm the isolated cache seed');
-        return {contents:source.replace(original,'stock_amount: 5,'),loader:'ts',resolveDir:join(root,'src')};
+        return {contents:source.replace(original,'stock_amount: 6,'),loader:'ts',resolveDir:join(root,'src')};
       });
     }
   };
@@ -395,10 +395,10 @@ async function main() {
   const sellerId = 'player.receipt-0';
   const buyerId = 'player.receipt-1';
   const harvested = assertSuccess(await command(seller,'HARVEST','supply-harvest',{
-    entity_id:'entity.acceptance-source',amount:5,
+    entity_id:'entity.acceptance-source',amount:6,
   }),'harvest fixture cargo');
   assert.ok(harvested.observation.material_lots.some(
-    lot=>lot.material==='SALVAGE_COMPOSITE' && lot.grade==='SOUND' && lot.amount===5
+    lot=>lot.material==='SALVAGE_COMPOSITE' && lot.grade==='SOUND' && lot.amount===6
   ));
   const built = assertSuccess(await command(seller,'BUILD','supply-build',{
     operation:'CONSTRUCT',class:'barter_stall',
@@ -406,6 +406,7 @@ async function main() {
   const stall = built.events.find(event=>event.event_type==='ENTITY_CREATE'
     && event.payload?.owner_id===sellerId)?.payload.entity_id;
   assert.equal(typeof stall,'string');
+  // The seller's WAIT may use one of the two units left after construction as fuel.
   for (let i=0;i<tokens.length;i++) assertSuccess(await command(i,'WAIT','supply-commission'),'commissioning vote');
   const stock = {kind:'LOT',material:'SALVAGE_COMPOSITE',grade:'SOUND',amount:1};
   const energy = {kind:'RESOURCE',resource:'energy',amount:1};
