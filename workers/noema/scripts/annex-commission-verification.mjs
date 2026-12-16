@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions, Response as AdapterResponse } from 'miniflare';
+import { prepareSdkBridge, runSdkProbe, stagePreparedSdk } from './sdk-http-bridge.mjs';
 
 const [portText, database] = process.argv.slice(2);
 const port = Number(portText);
@@ -48,6 +49,8 @@ const ferrousLot = (grade, amount) => ({ material: 'FERROUS_ORE', grade, amount,
 const fundingLot = ferrousLot('REFINED', 2);
 const wornItemId = 'item.fixture.annex-service-welder';
 const repairKey = 'annex.service-repair-once';
+const sdkMoveKey = 'annex.sdk.prepared-move';
+const fixtureOperator = randomBytes(32).toString('hex');
 const jsonParams = new Set(['p_events', 'p_state_json', 'p_outcome', 'p_delta_patch', 'p_peer_receipts']);
 const meta = 'world_id,sequence,cycle,genesis_id,status,settlement_health,updated_at,revision,ledger_head_event_id,state_digest,writer_generation,ledger_head_digest';
 const projections = new Set([meta, meta + ',state_json', 'revision,writer_generation,sequence,ledger_head_digest']);
@@ -79,6 +82,7 @@ const fulfillmentCommitAttempts = new Map();
 let fulfillmentStaleKey = null;
 let fulfillmentHeadSeen = null;
 let fulfillmentFixtureScope = null;
+let sdkMoveCommitAttempts = 0;
 
 function stableJson(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -186,6 +190,7 @@ async function route(request) {
   const named = keys.map((key, index) => key + ' => $' + (index + 1)).join(',');
   const isRepairCommit = rpc === 'noema_commit_command_settlement' && body.p_idempotency_key === repairKey;
   if (isRepairCommit) repairCommitAttempts += 1;
+  if (rpc === 'noema_commit_command_settlement' && body.p_idempotency_key === sdkMoveKey) sdkMoveCommitAttempts += 1;
   const isProcurement = rpc === 'noema_commit_command_settlement'
     && /^orin[.]annex[.]procure[.][a-f0-9]{32}$/.test(body.p_idempotency_key ?? '');
   if (isProcurement) {
@@ -379,6 +384,7 @@ async function bootWorker() {
       DEFAULT_WORLD_ID: world, NOEMA_ENV: 'local', NOEMA_PROTOCOL_VERSION: '1', NOEMA_COMMAND_RECEIPTS: '1',
       NOEMA_CHECKPOINT_INTERVAL: '1', FIXTURE_FULFILLMENT_HEAD_WORLD: world,
       TOKEN_SIGNING_SECRET: randomBytes(32).toString('hex'), FIXTURE_ANNEX_COMMISSION: '1',
+      ADMIN_OPERATOR_TOKEN: fixtureOperator,
       SUPABASE_URL: 'https://' + adapterTarget, SUPABASE_SERVICE_ROLE_KEY: 'local-adapter', NOEMA_ALLOW_PROD_BOOTSTRAP: '1',
     },
     outboundService: route,
@@ -862,16 +868,75 @@ async function main() {
   const parent = projected.rooms.find(room => room.room_id === parentId);
   assert.deepEqual(parent.exits.filter(exit => exit.direction === 'east').map(exit => exit.to_room_id).sort(),
     [annexId, 'room.hall'].sort());
-  const entered = await command(visitor, 'MOVE', 'visit-annex', { exit_id: outward });
-  assert.equal(entered.ok, true, entered.error?.code);
-  assert.equal(entered.observation.location.room_id, annexId);
-  await evict();
-  const inside = await watch('annex-after-restart');
-  assert.equal(inside.sequence, installed.sequence + 1);
-  const returned = await command(visitor, 'MOVE', 'return-from-annex', { exit_id: inward });
-  assert.equal(returned.ok, true, returned.error?.code);
-  assert.equal(returned.observation.location.room_id, parentId);
-  const final = await readHead();
+  assert.ok(process.env.RUNNER_TEMP && isAbsolute(process.env.RUNNER_TEMP));
+  const sdk = await stagePreparedSdk({
+    directory: join(tmp, 'sdk-prepared-source'),
+    checkout: join(process.env.RUNNER_TEMP, 'noema-client'),
+    specCompat: new URL('../../../spec-compat.json', import.meta.url),
+  });
+  const mintedAdmin = await post('/v1/admin/session', { admin_token: fixtureOperator });
+  assert.equal(mintedAdmin.status, 200);
+  const bridge = await prepareSdkBridge({
+    dispatch: (...args) => runtime.dispatchFetch(...args), workerUrl: url,
+    actor: visitor, admin: mintedAdmin.body.access_token, world, seal, key: sdkMoveKey,
+  });
+  const probe = {
+    url: bridge.url, config: join(tmp, 'sdk-prepared-config'),
+    destination: annexId, key: sdkMoveKey,
+    admin: mintedAdmin.body.access_token, token: visitor.access_token,
+    scope: { world_id: world, genesis_id: genesis, player_id: visitor.player_id, controller_id: visitor.controller_id },
+  };
+  let final;
+  try {
+    await runSdkProbe({ ...probe, mode: 'initial' }, sdk);
+    assert.deepEqual(bridge.faults, []);
+    assert.deepEqual(bridge.transcript.map(row => row.envelope.command), ['OBSERVE', 'MOVE']);
+    const [observed, move] = bridge.transcript;
+    assert.equal(observed.envelope.client_action_sequence, 1);
+    assert.equal(observed.outcome.observation.location.room_id, parentId);
+    assert.ok(observed.outcome.observation.location.exits.some(route => route.exit_id === outward));
+    assert.deepEqual(move.envelope.arguments, { exit_id: outward });
+    assert.equal(move.envelope.client_action_sequence, 2);
+    assert.equal(move.envelope.client.client_action_sequence, 2);
+    assert.equal(move.outcome.observation.location.room_id, annexId);
+    const enteredHead = await readHead();
+    assert.equal(enteredHead.revision, installed.revision + 1);
+    assert.equal(enteredHead.state_json.players[visitor.player_id].room_id, annexId);
+    const { rows } = await pool.query(
+      'SELECT intent_digest, outcome FROM public.noema_command_settlements WHERE world_id=$1 AND actor_id=$2 AND idempotency_key=$3',
+      [world, visitor.player_id, sdkMoveKey],
+    );
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].intent_digest, digest({
+      command: 'MOVE', arguments: { exit_id: outward }, client_action_sequence: 2, protocol_version: '1',
+    }));
+    assert.deepEqual(rows[0].outcome, move.outcome);
+    await evict();
+    const inside = await watch('annex-after-restart');
+    assert.equal(inside.sequence, installed.sequence + 1);
+    const returned = await command(visitor, 'MOVE', 'return-from-annex', { exit_id: inward });
+    assert.equal(returned.ok, true, returned.error?.code);
+    assert.equal(returned.observation.location.room_id, parentId);
+    final = await readHead();
+    assert.ok(final.revision > enteredHead.revision);
+    const beforeColdReplay = await counts();
+    await evict();
+    await runSdkProbe({ ...probe, mode: 'replay' }, sdk);
+    assert.deepEqual(bridge.faults, []);
+    assert.deepEqual(bridge.transcript.map(row => row.envelope.command), ['OBSERVE', 'MOVE', 'MOVE']);
+    const replay = bridge.transcript[2];
+    assert.deepEqual(replay.bytes, move.bytes);
+    assert.deepEqual(replay.outcome, rows[0].outcome);
+    assert.equal(sdkMoveCommitAttempts, 1);
+    assert.deepEqual(await readHead(), final);
+    assert.deepEqual(await counts(), beforeColdReplay);
+    console.log('SDK_PREPARED_HTTP_EXACT_MOVE_RECEIPT_OK', JSON.stringify({
+      originalRevision: enteredHead.revision, laterRevision: final.revision,
+      actionSequence: 2, sameWire: true, sameCanonicalReceipt: true, writerCommits: sdkMoveCommitAttempts,
+    }));
+  } finally {
+    await bridge.close();
+  }
   assert.equal(final.sequence, installed.sequence + 2);
   assert.equal((await watch('returned')).sequence, final.sequence);
   assert.equal(final.state_json.players[visitor.player_id].budgets.energy,
