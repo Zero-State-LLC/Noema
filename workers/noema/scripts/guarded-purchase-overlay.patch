@@ -144,7 +144,7 @@
        return this.applyCommandOnce(principal, envl);
      }
      const key = JSON.stringify([this.world!.world_id, this.meta!.genesis_id ?? null, principal.player_id, replayKey]);
-@@ -2955,9 +2979,62 @@
+@@ -2955,9 +2979,64 @@
      }
    }
  
@@ -170,14 +170,16 @@
 +  private async observeFixturePurchaseQuote(principal: PlayerPrincipal, command: CommandEnvelope): Promise<CommandResult> {
 +    const secret = this.fixturePurchaseSecret();
 +    if (!secret || command.command !== "OBSERVE" || command.player_id && command.player_id !== principal.player_id ||
-+        !principal.scopes.includes("noema.action.submit") || !this.world!.players[principal.player_id]?.entered) {
++        !principal.scopes.includes("noema.action.submit") || !principal.scopes.includes("noema.world.observe") ||
++        !this.world!.players[principal.player_id]?.entered) {
 +      return this.receiptError(command, "INVALID_REQUEST");
 +    }
 +    const read = await readWorldHead(this.env, this.world!.world_id, { mode: "state", strict: true });
 +    if (!read.ok || !this.fixturePurchaseHeadMatches(read.head)) {
 +      return this.receiptError(command, "FIXTURE_PURCHASE_HEAD_REFUSED");
 +    }
-+    const view = cloneWorldForCandidate(this.world!);
++    const view = cloneWorldForCandidate(read.head.state_json);
++    view.seen_idempotency = {};
 +    const observed = await applyWorldCommand(view, principal, command, async () => true, {
 +      holdTempoAdmission: true,
 +      admission: "hosted",
@@ -207,7 +209,7 @@
      let receipt: CommandReceiptBinding | undefined;
      let firstHead: WorldHead | null = null;
      let usedWarmHead = false;
-@@ -2974,11 +3051,14 @@
+@@ -2974,11 +3053,14 @@
        const existing = await getCommandReceipt(this.env, worldId, receipt);
        if (!existing.ok) return this.receiptError(envl, existing.code);
        if ("outcome" in existing) return this.replayCommandReceipt(principal, envl, receipt, existing);
@@ -223,7 +225,7 @@
          const headRead = await getCommandHead(this.env, worldId);
          if (!headRead.ok) return this.receiptError(envl, headRead.code);
          const h = headRead.head;
-@@ -3019,6 +3099,13 @@
+@@ -3019,6 +3101,13 @@
          const read = await readWorldHead(this.env, worldId, { mode: "state", strict: true });
          if (!read.ok) return this.receiptError(envl, read.code);
          firstHead = read.head;
@@ -237,7 +239,7 @@
          if (!firstHead && (!this.allowCanonicalBootstrap && this.env.NOEMA_ALLOW_PROD_BOOTSTRAP !== "1")) {
            return this.receiptError(envl, "MISSING_HEAD");
          }
-@@ -3197,6 +3284,7 @@
+@@ -3197,6 +3286,7 @@
          holdTempoAdmission: !mutating && this.meta!.status === "INCIDENT",
          admission: "hosted",
          receiptIntentDigest: receipt?.intent_digest,
@@ -245,7 +247,7 @@
          onTempoResolved: (outcomes) => resolvedTempoOutcomes.push(...outcomes),
        });
      } catch (e) {
-@@ -3232,6 +3320,9 @@
+@@ -3232,6 +3322,9 @@
          principal, envl, w, result, receipt, firstHead, ledgerEvents, resolvedTempoOutcomes, usedWarmHead,
        );
      }
@@ -312,6 +314,21 @@
    request_id: string;
    observation?: Observation;
    events?: Array<{ event_id: string; event_type: string; sequence: number; payload?: Record<string, unknown> }>;
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -1355,7 +1355,11 @@
+         const envelope = (await request.json()) as CommandEnvelope;
+         const doRes = await applyPlayerCommand(env, request, principal, envelope, routeToWorld);
+         const data = await doRes.json();
+-        return cors(json(data, doRes.status));
++        const response = json(data, doRes.status);
++        if (doRes.headers.get("Cache-Control") === "private, no-store") {
++          response.headers.set("Cache-Control", "private, no-store");
++        }
++        return cors(response);
+       }
+ 
+       if (request.method === "POST" && path === "/v1/operator/player/public-activity") {
 --- /dev/null
 +++ b/src/fixture-purchase-quote.ts
 @@ -0,0 +1,62 @@

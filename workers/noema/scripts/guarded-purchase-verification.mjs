@@ -131,7 +131,7 @@ async function route(request) {
 
 async function main() {
   await pool.query(await readFile(new URL('../../../supabase/tests/guarded_purchase/guarded_purchase.sql', import.meta.url), 'utf8'));
-  const overlay = ['world-do.ts', 'world-actions.ts', 'settle.ts', 'types.ts'];
+  const overlay = ['world-do.ts', 'world-actions.ts', 'settle.ts', 'types.ts', 'index.ts'];
   await mkdir(join(tmp, 'src'));
   await Promise.all(overlay.map(file => cp(join(root, 'src', file), join(tmp, 'src', file))));
   execFileSync('patch', ['-p1', '--batch', '--forward', '--fuzz=0', '-i', fileURLToPath(new URL('./guarded-purchase-overlay.patch', import.meta.url))],
@@ -141,11 +141,12 @@ async function main() {
     target: 'es2022', bundle: true, external: ['cloudflare:*'],
     plugins: [{ name: 'isolated-guard-overlay', setup(context) {
       context.onResolve({ filter: /^\.\/fixture-purchase-quote$/ }, () => ({ path: join(tmp, 'src/fixture-purchase-quote.ts') }));
-      context.onLoad({ filter: /(?:world-do|world-actions|settle|types|fixture-purchase-quote|mini-chamber)\.ts$/ }, async ({ path }) => {
+      context.onLoad({ filter: /(?:world-do|world-actions|settle|types|index|fixture-purchase-quote|mini-chamber)\.ts$/ }, async ({ path }) => {
         const file = basename(path);
         if (file === 'fixture-purchase-quote.ts') {
           return { contents: await readFile(path, 'utf8'), loader: 'ts', resolveDir: join(root, 'src') };
         }
+        if (dirname(path) !== join(root, "src")) return undefined;
         if (overlay.includes(file)) {
           return { contents: await readFile(join(tmp, 'src', file), 'utf8'), loader: 'ts', resolveDir: dirname(path) };
         }
@@ -176,6 +177,9 @@ async function main() {
         ...(token ? { authorization: 'Bearer ' + token } : {}) },
       body: JSON.stringify(body),
     });
+    if (path === '/v1/command' && body.arguments?.fixture_quote_request !== undefined) {
+      assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    }
     return response.json();
   }
   const tokens = await Promise.all(Array.from({ length: 6 }, async (_, i) => {
