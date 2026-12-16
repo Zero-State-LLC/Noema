@@ -476,6 +476,21 @@ async function main() {
   const opportunity = await readHead();
   assert.equal(opportunity.revision, opportunity.checkpoint_revision);
   assert.deepEqual(ownerLots(opportunity), [fundingLot]);
+  const { rows: [readiness] } = await pool.query(
+    "SELECT fixture_commission.ferrous_lots_available(state_json, $2) AS eligible,"
+      + " fixture_commission.digest(state_json) = state_digest AS digest_matches"
+      + " FROM public.noema_world_heads WHERE world_id=$1",
+    [world, owner.player_id],
+  );
+  assert.equal(readiness.digest_matches, true, 'Worker and fixture Writer disagree on acquired checkpoint digest');
+  assert.equal(readiness.eligible, 2, JSON.stringify({
+    storage: ownerAt(opportunity).budgets.storage, lots: ownerLots(opportunity),
+    carriedItems: Object.values(opportunity.state_json.items ?? {})
+      .filter(item => item.location?.container_entity_id === owner.player_id).length,
+    tradeStateType: Array.isArray(opportunity.state_json.trades) ? 'array' : typeof opportunity.state_json.trades,
+  }));
+  assert.equal(Object.keys(opportunity.state_json.annex_work_orders ?? {}).length, 2,
+    'Signed procurement must retain the committed demand checkpoint');
   const reservation = head => head.state_json.projects[projectId].reservations['reservation.annex.ferrous'];
   let progress = opportunity;
   const operations = [];
@@ -488,6 +503,9 @@ async function main() {
     if (result.status === 'waiting') {
       assert.deepEqual(await readHead(), progress);
       assert.deepEqual(await counts(), oldCounts);
+      if (actor === owner && operations.length === 0) {
+        assert.fail('Eligible owner declined annex proposal: ' + result.reason);
+      }
       continue;
     }
     if (result.status === 'interrupted') {
