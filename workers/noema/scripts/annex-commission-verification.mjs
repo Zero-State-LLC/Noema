@@ -34,6 +34,9 @@ const parentId = 'room.origin';
 const annexId = 'room.annex.1';
 const outward = 'edge.origin.annex';
 const inward = 'edge.annex.origin';
+const sourceId = 'entity.acceptance-source';
+const wornItemId = 'item.fixture.annex-service-welder';
+const repairKey = 'annex.service-repair-once';
 const jsonParams = new Set(['p_events', 'p_state_json', 'p_outcome', 'p_delta_patch', 'p_peer_receipts']);
 const meta = 'world_id,sequence,cycle,genesis_id,status,settlement_health,updated_at,revision,ledger_head_event_id,state_digest,writer_generation,ledger_head_digest';
 const projections = new Set([meta, meta + ',state_json', 'revision,writer_generation,sequence,ledger_head_digest']);
@@ -49,6 +52,9 @@ let rollbackObserved = false;
 const commissionTrace = [];
 let loseTaskAck = false;
 let taskAckDropped = false;
+let repairAckDropped = false;
+let repairLookupUnavailable = false;
+let repairCommitAttempts = 0;
 
 function stableJson(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -124,11 +130,23 @@ async function route(request) {
   const body = JSON.parse(await request.text());
   assert.ok(legacy.has(rpc), 'Unexpected fixture Writer RPC: ' + rpc);
   assert.equal(body.p_world_id, world);
+  if (repairLookupUnavailable && rpc === 'noema_get_command_settlement' && body.p_idempotency_key === repairKey) {
+    return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
+  }
   const keys = Object.keys(body);
   assert.ok(keys.every(key => /^[a-z][a-z0-9_]*$/.test(key)));
   const args = keys.map(key => jsonParams.has(key) && body[key] !== null ? JSON.stringify(body[key]) : body[key]);
   const named = keys.map((key, index) => key + ' => $' + (index + 1)).join(',');
+  const isRepairCommit = rpc === 'noema_commit_command_settlement' && body.p_idempotency_key === repairKey;
+  if (isRepairCommit) repairCommitAttempts += 1;
   const { rows } = await rpcPool.query('SELECT public.' + rpc + '(' + named + ') AS reply', args);
+  if (isRepairCommit
+      && rows[0].reply.ok && !rows[0].reply.idempotent) {
+    assert.equal(repairAckDropped, false);
+    repairAckDropped = true;
+    repairLookupUnavailable = true;
+    return reply({ code: 'SETTLEMENT_UNCERTAIN' }, 503);
+  }
   return reply(rows[0].reply);
 }
 
@@ -139,7 +157,7 @@ async function readHead() {
   return rows[0];
 }
 
-async function checkpointPreHead(owner) {
+async function checkpointPreHead(owner, beneficiary) {
   const head = await readHead();
   assert.equal(head.genesis_id, genesis);
   const state = structuredClone(head.state_json);
@@ -153,6 +171,17 @@ async function checkpointPreHead(owner) {
   for (const player of Object.values(state.players)) {
     if (player.room_id === 'room.anchor') player.room_id = parentId;
   }
+  const source = state.rooms[parentId].entities.find(entity => entity.entity_id === sourceId);
+  assert.ok(source);
+  Object.assign(source, { stock_amount: 6, max_stock: 6, regen_rate: 0 });
+  state.items = { ...state.items, [wornItemId]: {
+    item_id: wornItemId, archetype: 'arc_welder', label: 'Arc Welder', category: 'TOOL', equip_slot: 'TOOL_SLOT',
+    quality: 'STANDARD', condition: 60, max_condition: 100, bulk: 2, equipped_bulk: 1,
+    location: { kind: 'CONTAINER', container_entity_id: beneficiary }, owner_id: beneficiary,
+    creator_id: beneficiary, forged_cycle: state.cycle,
+  } };
+  assert.ok(state.players[beneficiary].budgets.storage >= 2);
+  state.players[beneficiary].budgets.storage -= 2;
   state.topology_revision = 4;
   state.annex_materials = { ...state.annex_materials, [owner]: { 'resource.steel': 2 } };
   state.sequence += 1;
@@ -268,6 +297,7 @@ async function main() {
   };
   const owner = await resident('annex-owner');
   const visitor = await resident('annex-visitor');
+  const beneficiary = await resident('annex-beneficiary');
   async function command(actor, verb, id, args = {}) {
     const { body } = await post('/v1/command', {
       world_id: world, request_id: id, idempotency_key: id, protocol_version: '1', command: verb, arguments: args,
@@ -282,10 +312,12 @@ async function main() {
   };
   const enterOwner = await command(owner, 'ENTER_WORLD', 'owner-enter');
   const enterVisitor = await command(visitor, 'ENTER_WORLD', 'visitor-enter');
+  const enterBeneficiary = await command(beneficiary, 'ENTER_WORLD', 'beneficiary-enter');
   assert.equal(enterOwner.ok, true, enterOwner.error?.code);
   assert.equal(enterVisitor.ok, true, enterVisitor.error?.code);
+  assert.equal(enterBeneficiary.ok, true, enterBeneficiary.error?.code);
 
-  const unplanned = await checkpointPreHead(owner.player_id);
+  const unplanned = await checkpointPreHead(owner.player_id, beneficiary.player_id);
   assert.equal(unplanned.revision, unplanned.checkpoint_revision);
   assert.equal(unplanned.state_json.projects?.[projectId], undefined);
   assert.equal(unplanned.state_json.annex_materials[owner.player_id]['resource.steel'], 2);
@@ -451,6 +483,113 @@ async function main() {
   console.log('SIGNED_ANNEX_WRITER_ROUND_TRIP_OK', JSON.stringify({
     preRevision: pre.revision, commissionRevision: installed.revision, finalSequence: final.sequence,
     rollbackObserved, ackDropped, exactReplay: replay.body.idempotent, visitorEnergySpent: 2,
+  }));
+  const act = async (actor, verb, key, args = {}) => {
+    const result = await command(actor, verb, key, args);
+    assert.equal(result.ok, true, JSON.stringify({ verb, key, error: result.error?.code }));
+    return result;
+  };
+  const missingWorkshop = async key => {
+    const head = await readHead();
+    const before = await counts();
+    const result = await command(beneficiary, 'COMMIT', key, { operation: 'REPAIR', entity_id: wornItemId });
+    assert.equal(result.error?.code, 'FORBIDDEN');
+    assert.equal(result.error?.message, 'Repairing portable items requires an operational workshop here.');
+    assert.deepEqual(await readHead(), head);
+    assert.deepEqual(await counts(), before);
+  };
+  const heldLots = actor => actor.material_lots ?? [];
+  const repairArgs = { operation: 'REPAIR', entity_id: wornItemId };
+  await act(owner, 'HARVEST', 'annex-workshop-salvage', { entity_id: sourceId, amount: 5 });
+  await act(owner, 'MOVE', 'annex-builder-enter', { exit_id: outward });
+  await act(beneficiary, 'MOVE', 'annex-beneficiary-enter', { exit_id: outward });
+  await missingWorkshop('repair-in-empty-shell');
+  const materialHead = await readHead();
+  assert.equal(heldLots(materialHead.state_json.players[owner.player_id])
+    .filter(lot => lot.material === 'SALVAGE_COMPOSITE').reduce((sum, lot) => sum + lot.amount, 0), 5);
+  const built = await act(owner, 'BUILD', 'annex-workshop-build', { operation: 'CONSTRUCT', class: 'workshop' });
+  assert.deepEqual(built.events.map(event => event.event_type), ['BUDGET_CONSUMED', 'ENTITY_CREATE']);
+  const workshopId = built.events[1].payload.entity_id;
+  const construction = await readHead();
+  const workshop = head => head.state_json.rooms[annexId].entities.find(entity => entity.entity_id === workshopId);
+  assert.equal(workshop(construction)?.infra_type, 'workshop');
+  assert.equal(workshop(construction)?.owner_id, owner.player_id);
+  assert.equal(workshop(construction)?.in_progress, true);
+  assert.notEqual(workshopId, retained.facility.facility_id);
+  assert.equal(heldLots(construction.state_json.players[owner.player_id]).length, 0);
+  await missingWorkshop('repair-before-workshop-promotion');
+  const quorum = [owner, beneficiary, visitor];
+  for (const [i, actor] of quorum.entries()) {
+    // LOOK refreshes actor presence on the live DO.
+    // The fast read-only OBSERVE works on a clone.
+    await act(actor, 'LOOK', 'workshop-quorum-presence-' + i);
+  }
+  const waitingHead = await readHead();
+  const waits = [];
+  for (const [i, actor] of quorum.entries()) {
+    const waited = await act(actor, 'WAIT', 'annex-workshop-wait-' + i);
+    waits.push(waited);
+    const vote = waited.events.find(event => event.event_type === 'WAIT');
+    assert.equal(vote?.payload.cycle_committed, i === quorum.length - 1);
+    if (i < quorum.length - 1) assert.deepEqual(await readHead(), waitingHead);
+  }
+  const promotions = waits.flatMap(outcome => outcome.events ?? []).filter(event => event.event_type === 'ENTITY_UPDATE'
+    && event.payload?.operation === 'PROMOTE' && event.payload?.entity_id === workshopId);
+  assert.equal(promotions.length, 1);
+  assert.equal(promotions[0].payload.set.in_progress, false);
+  const ready = await readHead();
+  assert.equal(ready.state_json.cycle, construction.state_json.cycle + 1);
+  assert.ok(workshop(ready));
+  assert.equal(workshop(ready).in_progress, undefined);
+  assert.equal(ready.state_json.topology.facilities[retained.facility.facility_id].capability_mode, 'NONFUNCTIONAL');
+  const available = await act(beneficiary, 'OBSERVE', 'annex-observe-ready-workshop');
+  assert.ok(available.observation.affordances.some(affordance => affordance.operation === 'REPAIR'
+    && affordance.target_id === wornItemId && affordance.available));
+  assert.equal((await command(owner, 'COMMIT', 'annex-deny-foreign-repair', repairArgs)).error?.code, 'NOT_FOUND');
+  assert.deepEqual(await readHead(), ready);
+
+  await act(beneficiary, 'MOVE', 'annex-find-repair-material', { exit_id: inward });
+  await act(beneficiary, 'HARVEST', 'annex-repair-material', { entity_id: sourceId, amount: 1 });
+  await act(beneficiary, 'MOVE', 'annex-repair-return', { exit_id: outward });
+  const beforeRepair = await readHead();
+  const beforeBudget = beforeRepair.state_json.players[beneficiary.player_id].budgets;
+  assert.deepEqual(heldLots(beforeRepair.state_json.players[beneficiary.player_id]).map(({ material, amount }) => [material, amount]),
+    [['SALVAGE_COMPOSITE', 1]]);
+  assert.equal(beforeRepair.state_json.items[wornItemId].condition, 60);
+  const lostRepair = await command(beneficiary, 'COMMIT', repairKey, repairArgs);
+  assert.equal(repairAckDropped, true, lostRepair.error?.code);
+  assert.equal(lostRepair.error?.code, 'SETTLEMENT_UNCERTAIN');
+  const afterRepair = await readHead();
+  assert.equal(afterRepair.revision, beforeRepair.revision + 1);
+  assert.equal(afterRepair.sequence, beforeRepair.sequence + 2);
+  assert.equal(afterRepair.state_json.items[wornItemId].condition, 95);
+  assert.equal(afterRepair.state_json.items[wornItemId].owner_id, beneficiary.player_id);
+  const afterBudget = afterRepair.state_json.players[beneficiary.player_id].budgets;
+  assert.equal(afterBudget.energy, beforeBudget.energy - 2);
+  assert.equal(afterBudget.compute, beforeBudget.compute - 1);
+  assert.equal(afterBudget.storage, beforeBudget.storage + 1);
+  assert.equal(heldLots(afterRepair.state_json.players[beneficiary.player_id]).length, 0);
+  const { rows: [repairReceipt] } = await pool.query(
+    'SELECT outcome FROM public.noema_command_settlements WHERE world_id=$1 AND actor_id=$2 AND idempotency_key=$3',
+    [world, beneficiary.player_id, repairKey],
+  );
+  assert.deepEqual(repairReceipt.outcome.events.map(event => event.event_type), ['BUDGET_CONSUMED', 'ENTITY_UPDATE']);
+  assert.deepEqual(repairReceipt.outcome.events[0].payload.cost_paid, { energy: 2, compute: 1, storage: 1 });
+  assert.equal(repairReceipt.outcome.events[1].payload.entity_id, wornItemId);
+  assert.equal(repairReceipt.outcome.events[1].payload.set.condition, 95);
+  await evict();
+  repairLookupUnavailable = false;
+  assert.deepEqual(await act(beneficiary, 'COMMIT', repairKey, repairArgs), repairReceipt.outcome);
+  assert.equal(repairCommitAttempts, 1);
+  assert.deepEqual(await readHead(), afterRepair);
+  assert.equal((await command(beneficiary, 'COMMIT', 'annex-deny-empty-cargo', repairArgs)).error?.code, 'BUDGET_EXCEEDED');
+  assert.deepEqual(await readHead(), afterRepair);
+  const afterWatch = await watch();
+  assert.ok(afterWatch.rooms.find(room => room.room_id === annexId)?.entities
+    .some(entity => entity.entity_type === 'INFRASTRUCTURE' && /^workshop$/i.test(entity.label) && !entity.in_progress));
+  console.log('SIGNED_ANNEX_LEGACY_WORKSHOP_REPAIR_OK', JSON.stringify({
+    workshopCycle: ready.state_json.cycle, repairRevision: afterRepair.revision,
+    conditionBefore: 60, conditionAfter: 95, energySpent: 2, computeSpent: 1, cargoSpent: 1, repairAckDropped,
   }));
 }
 
