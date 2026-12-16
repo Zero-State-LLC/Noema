@@ -253,7 +253,7 @@ jobs:
       working-directory: workers/noema
       run: |
         set -euo pipefail
-        orin_pin=8293bb4eb111c5d6ee2c4399ce78209483631338
+        orin_pin=20163a54b7d0d3aa3d19cd6b4a1c63959e490a86
         git init --quiet "$RUNNER_TEMP/noema-institution-orin"
         git -C "$RUNNER_TEMP/noema-institution-orin" fetch --quiet --depth=1 https://github.com/Zero-State-LLC/Noema-Orin.git "$orin_pin"
         git -C "$RUNNER_TEMP/noema-institution-orin" checkout --quiet FETCH_HEAD

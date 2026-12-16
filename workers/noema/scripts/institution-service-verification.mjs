@@ -315,6 +315,7 @@ async function transferQuartermaster({
 async function runOrinChoice(packet) {
   const child = spawn('python3', ['-B', '-s', fileURLToPath(new URL('./orin_institution_probe.py', import.meta.url))], {
     stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, TMPDIR: tmp },
   });
   let output = Buffer.alloc(0);
   let diagnostic = '';
@@ -331,7 +332,7 @@ async function runOrinChoice(packet) {
   const completion = new Promise((resolve, reject) => {
     child.on('error', reject);
     child.on('close', resolve);
-    child.stdin.on('error', reject);
+    child.stdin.on('error', () => child.kill());
   });
   const timer = setTimeout(() => child.kill(), 20_000);
   child.stdin.end(JSON.stringify(packet));
