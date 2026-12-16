@@ -21,13 +21,16 @@ REVOKE ALL ON ALL TABLES IN SCHEMA fixture_fulfillment FROM PUBLIC, anon, authen
 CREATE FUNCTION public.fixture_get_fulfillment_receipt(
   p_world_id text, p_genesis_id text, p_actor_id text, p_controller_id text,
   p_expected_revision bigint, p_expected_sequence integer,
-  p_idempotency_key text, p_intent_digest text, p_request_id text
+  p_idempotency_key text, p_intent_digest text, p_request_id text,
+  p_resolve_stale boolean DEFAULT false
 ) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
   v_outcome jsonb;
+  v_revision bigint;
+  v_sequence integer;
 BEGIN
   IF p_expected_revision IS NULL OR p_expected_revision < 1 OR p_expected_sequence IS NULL OR p_expected_sequence < 0
      OR nullif(p_idempotency_key, '') IS NULL OR nullif(p_request_id, '') IS NULL OR
@@ -40,12 +43,19 @@ BEGIN
   -- Serialize with both ordinary and guarded mutations. A replay can cross revision
   -- changes within this genesis, but cannot disclose a receipt from a replaced genesis.
   PERFORM pg_advisory_xact_lock(hashtextextended(p_world_id, 713249));
-  IF NOT EXISTS (SELECT 1 FROM public.noema_world_heads
-                 WHERE world_id = p_world_id AND genesis_id = p_genesis_id) THEN
-    RAISE EXCEPTION 'FIXTURE_FULFILLMENT_SCOPE_REFUSED';
-  END IF;
+  SELECT revision, sequence INTO v_revision, v_sequence FROM public.noema_world_heads
+  WHERE world_id = p_world_id AND genesis_id = p_genesis_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'FIXTURE_FULFILLMENT_SCOPE_REFUSED'; END IF;
   v_outcome := public.noema_get_command_settlement(p_world_id, p_actor_id, p_idempotency_key, p_intent_digest);
-  IF v_outcome = 'null'::jsonb THEN RETURN v_outcome; END IF;
+  IF v_outcome = 'null'::jsonb THEN
+    -- Return a terminal refusal only when the same lock proves strict scoped
+    -- receipt absence and fences all future commits based on these coordinates.
+    IF p_resolve_stale IS TRUE AND
+       (v_revision > p_expected_revision OR v_sequence > p_expected_sequence) THEN
+      RETURN '{"status":"stale_head"}'::jsonb;
+    END IF;
+    RETURN v_outcome;
+  END IF;
 
   IF NOT EXISTS (
     SELECT 1 FROM fixture_fulfillment.origin o
@@ -127,13 +137,13 @@ END;
 $$;
 
 REVOKE ALL ON FUNCTION public.fixture_get_fulfillment_receipt(
-  text,text,text,text,bigint,integer,text,text,text
+  text,text,text,text,bigint,integer,text,text,text,boolean
 ) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.fixture_commit_fulfillment(
   text,text,bigint,integer,text,text,text,text,jsonb,text,text,jsonb,text,text,text,text,jsonb,boolean,boolean,boolean,jsonb,jsonb
 ) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.fixture_get_fulfillment_receipt(
-  text,text,text,text,bigint,integer,text,text,text
+  text,text,text,text,bigint,integer,text,text,text,boolean
 ) TO service_role;
 GRANT EXECUTE ON FUNCTION public.fixture_commit_fulfillment(
   text,text,bigint,integer,text,text,text,text,jsonb,text,text,jsonb,text,text,text,text,jsonb,boolean,boolean,boolean,jsonb,jsonb

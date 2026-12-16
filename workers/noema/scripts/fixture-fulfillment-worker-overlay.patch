@@ -20,11 +20,11 @@
  import type { CommandEnvelope, CommandResult, Env, PlayerPrincipal } from "./types";
  import { withoutReceiptBinding } from "./types";
  import type { ResolvedTempoOutcome, UnsettledEvent, WorldRuntime } from "./world-actions";
-@@ -723,14 +724,23 @@
+@@ -723,17 +724,33 @@
  
  export async function getCommandReceipt(
    env: Env, worldId: string, receipt: CommandReceiptBinding,
-+  guard?: { head: FulfillmentHead; request_id: string },
++  guard?: { head: FulfillmentHead; request_id: string; resolve_stale?: true },
  ): Promise<CommandReceiptLookup> {
    const rest = restBase(env);
    if (!rest) return { ok: false, code: "SETTLEMENT_UNCONFIGURED" };
@@ -41,12 +41,23 @@
 +          p_genesis_id: guard.head.genesis_id, p_controller_id: guard.head.controller_id,
 +          p_expected_revision: guard.head.revision, p_expected_sequence: guard.head.sequence,
 +          p_request_id: guard.request_id,
++          ...(guard.resolve_stale && { p_resolve_stale: true }),
 +        }),
 +      }),
      });
      const body = await response.json() as Record<string, unknown> | null;
-     if (!response.ok) return { ok: false, code: rpcFailureCode(body, response.status) };
-@@ -937,6 +947,7 @@
+-    if (!response.ok) return { ok: false, code: rpcFailureCode(body, response.status) };
++    if (!response.ok) {
++      const code = rpcFailureCode(body, response.status);
++      return { ok: false, code: guard && code === "FIXTURE_FULFILLMENT_HEAD_REFUSED" ? "SETTLEMENT_UNCERTAIN" : code };
++    }
++    if (guard?.resolve_stale && body?.status === "stale_head" && Object.keys(body).length === 1) {
++      return { ok: false, code: "FIXTURE_FULFILLMENT_HEAD_REFUSED" };
++    }
+     return body === null ? { ok: true, missing: true } : parseReceipt(body, true);
+   } catch {
+     return { ok: false, code: "SETTLEMENT_UNCERTAIN" };
+@@ -937,6 +954,7 @@
  type CanonicalCommandReceiptArg = {
    binding: CommandReceiptBinding;
    outcome: CommandResult;
@@ -54,7 +65,7 @@
    peer_receipts?: PeerCommandReceipt[];
  };
  
-@@ -1014,7 +1025,9 @@
+@@ -1014,7 +1032,9 @@
        events,
        peer_receipts: canonicalPeers,
      });
@@ -65,7 +76,7 @@
      const requestPayload = JSON.stringify({
        p_settlement_id: input.settlement_id,
        p_world_id: input.world.world_id,
-@@ -1031,6 +1044,9 @@
+@@ -1031,6 +1051,9 @@
        ...(command && {
          ...receiptArgs(command.binding),
          p_outcome: command.outcome,
@@ -165,34 +176,44 @@
      // The SQL receipt alone proves the outcome. While head reads are failing,
      // skip the full repair read and leave the projection for a later check.
      if (this.commandVerificationBackingOff()) {
-@@ -2818,8 +2843,10 @@
+@@ -2810,6 +2835,17 @@
+       await this.finishReceiptProjections(principal, envelope, durable.outcome, receipt);
+     }
+     return durable.outcome;
++  }
++
++  private async resolveFixtureFulfillmentHead(
++    principal: PlayerPrincipal, envelope: CommandEnvelope, receipt: CommandReceiptBinding, head: FulfillmentHead,
++  ): Promise<CommandResult> {
++    const resolved = await getCommandReceipt(this.env, head.world_id, receipt, {
++      head, request_id: envelope.request_id, resolve_stale: true,
++    });
++    if (!resolved.ok) return this.receiptError(envelope, resolved.code);
++    if ("outcome" in resolved) return this.replayCommandReceipt(principal, envelope, receipt, resolved);
++    return this.receiptError(envelope, "SETTLEMENT_UNCERTAIN");
+   }
+ 
+   private async commitCommandReceipt(
+@@ -2818,6 +2854,7 @@
      ledgerEvents: NonNullable<CommandResult["events"]>,
      resolvedTempoOutcomes: ResolvedTempoOutcome[] = [],
      skipHeadRecheck = false,
 +    fulfillmentHead?: FulfillmentHead,
    ): Promise<CommandResult> {
      const meta = this.meta!;
-+    const lookupGuard = fulfillmentHead && { head: fulfillmentHead, request_id: envelope.request_id };
      let head: Pick<WorldHead, "revision" | "writer_generation" | "sequence" | "ledger_head_digest"> | null;
-     if (skipHeadRecheck) {
-       head = firstHead;
-@@ -2837,12 +2864,13 @@
+@@ -2836,6 +2873,10 @@
+       (head?.sequence ?? null) !== (firstHead?.sequence ?? null) ||
        (head?.ledger_head_digest ?? null) !== (firstHead?.ledger_head_digest ?? null)
      ) {
++      if (fulfillmentHead) {
++        this.commandCacheNeedsRepair = true;
++        return this.resolveFixtureFulfillmentHead(principal, envelope, receipt, fulfillmentHead);
++      }
        // A peer can settle this very intent between the first and second reads.
--      const existing = await getCommandReceipt(this.env, world.world_id, receipt);
-+      const existing = await getCommandReceipt(this.env, world.world_id, receipt, lookupGuard);
+       const existing = await getCommandReceipt(this.env, world.world_id, receipt);
        if (existing.ok && "outcome" in existing) {
-         return this.replayCommandReceipt(principal, envelope, receipt, existing);
-       }
-       this.commandCacheNeedsRepair = true;
--      return this.receiptError(envelope, existing.ok ? "SETTLEMENT_RESYNC" : existing.code);
-+      const refused = fulfillmentHead ? "FIXTURE_FULFILLMENT_HEAD_REFUSED" : "SETTLEMENT_RESYNC";
-+      return this.receiptError(envelope, existing.ok ? refused : existing.code);
-     }
-     const bootstrap = !head && (
-       this.allowCanonicalBootstrap || this.env.NOEMA_ALLOW_PROD_BOOTSTRAP === "1"
-@@ -2876,6 +2904,7 @@
+@@ -2876,11 +2917,16 @@
      }, {
        binding: receipt,
        outcome: result,
@@ -200,16 +221,16 @@
        ...(peerReceipts.length ? { peer_receipts: peerReceipts } : {}),
      });
  
-@@ -2883,7 +2912,7 @@
+     if (!committed.ok) {
        if (committed.code === "IDEMPOTENCY_CONFLICT") return this.receiptError(envelope, committed.code);
++      if (fulfillmentHead) {
++        this.commandCacheNeedsRepair = true;
++        return this.resolveFixtureFulfillmentHead(principal, envelope, receipt, fulfillmentHead);
++      }
        // Transport failure can occur after Postgres commits. Prove the exact
        // outcome using the independent receipt before returning any success.
--      const existing = await getCommandReceipt(this.env, world.world_id, receipt);
-+      const existing = await getCommandReceipt(this.env, world.world_id, receipt, lookupGuard);
-       if (existing.ok && "outcome" in existing) {
-         return this.replayCommandReceipt(principal, envelope, receipt, existing);
-       }
-@@ -2922,7 +2951,7 @@
+       const existing = await getCommandReceipt(this.env, world.world_id, receipt);
+@@ -2922,7 +2968,7 @@
      await this.load();
      const replayKey = envl.idempotency_key || envl.request_id;
      const canonical = this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -218,7 +239,7 @@
        return this.applyCommandOnce(principal, envl);
      }
      const key = JSON.stringify([this.world!.world_id, this.meta!.genesis_id ?? null, principal.player_id, replayKey]);
-@@ -2955,9 +2984,76 @@
+@@ -2955,9 +3001,76 @@
      }
    }
  
@@ -261,7 +282,7 @@
 +    }
 +    this.installCommandHead(head);
 +    if (!this.fixtureCanonicalHeadMatches(head)) {
-+      return this.receiptError(envelope, "FIXTURE_FULFILLMENT_HEAD_REFUSED");
++      return this.receiptError(envelope, "SETTLEMENT_UNCERTAIN");
 +    }
 +    const view = cloneWorldForCandidate(head.state_json);
 +    const player = view.players[principal.player_id];
@@ -295,7 +316,7 @@
      let receipt: CommandReceiptBinding | undefined;
      let firstHead: WorldHead | null = null;
      let usedWarmHead = false;
-@@ -2971,14 +3067,14 @@
+@@ -2971,14 +3084,14 @@
        }
        const worldId = this.world!.world_id;
        receipt = await commandReceiptBinding(worldId, principal.player_id, envl);
@@ -312,29 +333,30 @@
          const headRead = await getCommandHead(this.env, worldId);
          if (!headRead.ok) return this.receiptError(envl, headRead.code);
          const h = headRead.head;
-@@ -3019,6 +3115,11 @@
+@@ -3019,6 +3132,11 @@
          const read = await readWorldHead(this.env, worldId, { mode: "state", strict: true });
          if (!read.ok) return this.receiptError(envl, read.code);
          firstHead = read.head;
 +        if (fulfillmentHead && (!firstHead || firstHead.revision !== fulfillmentHead.revision ||
 +          firstHead.sequence !== fulfillmentHead.sequence || firstHead.genesis_id !== fulfillmentHead.genesis_id ||
 +          firstHead.status !== "ACTIVE" || firstHead.settlement_health !== "HEALTHY")) {
-+          return this.receiptError(envl, "FIXTURE_FULFILLMENT_HEAD_REFUSED");
++          return this.resolveFixtureFulfillmentHead(principal, envl, receipt, fulfillmentHead);
 +        }
          if (!firstHead && (!this.allowCanonicalBootstrap && this.env.NOEMA_ALLOW_PROD_BOOTSTRAP !== "1")) {
            return this.receiptError(envl, "MISSING_HEAD");
          }
-@@ -3032,6 +3133,9 @@
+@@ -3032,6 +3150,10 @@
          else {
            this.localLedgerHeadDigest = null;
            this.meta!.ledger_head_digest = null;
 +        }
 +        if (fulfillmentHead && !this.fixtureCanonicalHeadMatches(firstHead)) {
-+          return this.receiptError(envl, "FIXTURE_FULFILLMENT_HEAD_REFUSED");
++          this.commandCacheNeedsRepair = true;
++          return this.receiptError(envl, "SETTLEMENT_UNCERTAIN");
          }
          this.commandCacheVerified = true;
        }
-@@ -3049,6 +3153,9 @@
+@@ -3049,6 +3171,9 @@
          if (bound.intent_digest !== receipt.intent_digest) return this.receiptError(envl, "IDEMPOTENCY_CONFLICT");
        }
        const cached = this.world!.seen_idempotency?.[`${principal.player_id}::${receipt.idempotency_key}`];
@@ -344,7 +366,7 @@
        if (cached && !pending) {
          const completedTempoSlot = tempo?.last_accepted_snapshot.find((slot) =>
            slot.player_id === principal.player_id && slot.idempotency_key === receipt!.idempotency_key);
-@@ -3113,6 +3220,7 @@
+@@ -3113,6 +3238,7 @@
        ? JSON.stringify([w.world_id, this.meta!.genesis_id ?? null, principal.player_id, replayKey])
        : null;
      const committedOutcome = actionReplayId ? this.committedActionOutcomes.get(actionReplayId) : undefined;
@@ -352,7 +374,7 @@
      if (receipt && committedOutcome) {
        // A co-resolved tempo slot settled inside another actor's receipt commit. Its
        // outcome is already canonical: replay it, never re-commit its events.
-@@ -3129,6 +3237,7 @@
+@@ -3129,6 +3255,7 @@
      }
      if (receipt && actionReplayId && envl.idempotency_key) {
        const obsCached = this.readObserveCache.get(actionReplayId);
@@ -360,7 +382,7 @@
        if (obsCached) {
          return obsCached.intent_digest === receipt.intent_digest
            ? withoutReceiptBinding(structuredClone(obsCached.result))
-@@ -3230,7 +3339,11 @@
+@@ -3230,7 +3357,11 @@
        this.finalizeCommandState(w, principal, result);
        return this.commitCommandReceipt(
          principal, envl, w, result, receipt, firstHead, ledgerEvents, resolvedTempoOutcomes, usedWarmHead,
