@@ -46,6 +46,7 @@ let writeFault = false;
 let loseAck = false;
 let ackDropped = false;
 let rollbackObserved = false;
+const commissionTrace = [];
 
 function stableJson(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -55,6 +56,7 @@ function stableJson(value) {
 const digest = value => 'sha256:' + createHash('sha256').update(stableJson(value)).digest('hex');
 
 async function commission(body) {
+  commissionTrace.push('adapter');
   const names = ['p_world', 'p_genesis', 'p_revision', 'p_sequence', 'p_project_revision',
     'p_topology_revision', 'p_actor', 'p_controller', 'p_key'];
   assert.deepEqual(Object.keys(body).sort(), [...names].sort());
@@ -75,6 +77,7 @@ async function commission(body) {
     return reply(result);
   } catch (error) {
     await client.query('ROLLBACK');
+    commissionTrace.push(/^[A-Z_]+$/.test(error.message) ? error.message : String(error.code ?? 'WRITER_ERROR'));
     if (error.message === 'INJECTED_POST_WRITER_FAILURE') rollbackObserved = true;
     return reply({ code: /^[A-Z_]+$/.test(error.message) ? error.message : 'FIXTURE_WRITE_REJECTED' }, 409);
   } finally {
@@ -96,7 +99,7 @@ async function route(request) {
   }
   if (request.method !== 'POST' || !url.pathname.startsWith('/rest/v1/rpc/')) return reply({ code: 'UNSUPPORTED_ROUTE' }, 404);
   const rpc = url.pathname.slice('/rest/v1/rpc/'.length);
-  const body = await request.json();
+  const body = JSON.parse(await request.text());
   if (rpc === 'fixture_commit_annex_commission') return commission(body);
   assert.ok(legacy.has(rpc), 'Unexpected fixture Writer RPC: ' + rpc);
   assert.equal(body.p_world_id, world);
@@ -288,7 +291,7 @@ async function main() {
   const failed = await submit(owner);
   writeFault = false;
   assert.ok(failed.status >= 400);
-  assert.equal(rollbackObserved, true, failed.body.error?.code);
+  assert.equal(rollbackObserved, true, JSON.stringify({ gateway: failed.body.error?.code, commissionTrace }));
   assert.deepEqual(await readHead(), pre);
   assert.deepEqual(await counts(), before);
 

@@ -99,7 +99,7 @@ export async function fixtureAnnexCommission(request: Request, env: FixtureEnv):
       return refusal(503, "FIXTURE_ANNEX_WRITER_UNAVAILABLE");
     }
     try {
-      const writer = await fetch(new URL("/rest/v1/rpc/fixture_commit_annex_commission", url), {
+      const writer = await fetch(new URL("/rest/v1/rpc/fixture_commit_annex_commission", url).href, {
         method: "POST", redirect: "error",
         headers: {
           apikey: serviceKey, Authorization: `Bearer ${serviceKey}`,
