@@ -39,7 +39,8 @@
  * is invented.
  */
 
-import { allowThrottled, SlidingWindowThrottle } from "./rate-limit";
+import { RATE_LIMIT_DO_NAME, type DonationReceiptRecord } from "./rate-limit";
+import { sha256Hex } from "./genesis";
 import { resolvePrincipal } from "./auth";
 import type { Env, Principal } from "./types";
 
@@ -110,11 +111,11 @@ export const FACILITATOR_TIMEOUT_MS = 8_000;
 export const FACILITATOR_RETRY_AFTER = "5";
 
 /**
- * How long a settled donation claim is remembered. Long enough that a client
- * retrying a "lost" response cannot get a second settlement attempt; the row is
- * swept by the rate limiter's existing alarm, so it costs no new storage scheme.
+ * How long a confirmed settlement receipt is remembered, so a client retrying a "lost"
+ * response gets the same receipt back instead of a second settlement attempt. The row
+ * is swept by the rate limiter's existing alarm, so it costs no new storage scheme.
  */
-export const DONATE_CLAIM_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const DONATE_RECEIPT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export type X402Config = {
   enabled: boolean;
@@ -141,7 +142,7 @@ export type X402Env = {
   X402_NETWORK?: string;
   X402_DONATE_AMOUNT_ATOMIC?: string;
   X402_FACILITATOR_URL?: string;
-  /** Only for the idempotency interlock; see `claimDonation`. */
+  /** Only for the settlement-receipt record; see `recordDonationReceipt`. */
   WORLD_DO?: DurableObjectNamespace;
 };
 
@@ -462,24 +463,70 @@ export async function callFacilitator(
   return { kind: "unavailable", reason: `facilitator_${response.status}` };
 }
 
-// ——— Idempotency interlock ———
+// ——— Settlement receipts ———
 
-/** Isolate-local half of the claim, reset by test/setup.ts like the throttles. */
-export const donateClaimThrottle = new SlidingWindowThrottle(1, DONATE_CLAIM_WINDOW_MS);
+/** Isolate-local half of the receipt store, reset by test/setup.ts like the throttles. */
+class ReceiptStore {
+  private rows = new Map<string, { receipt: DonationReceiptRecord; expiresAt: number }>();
+  get(key: string, now: number): DonationReceiptRecord | null {
+    const row = this.rows.get(key);
+    if (!row) return null;
+    if (row.expiresAt <= now) {
+      this.rows.delete(key);
+      return null;
+    }
+    return row.receipt;
+  }
+  put(key: string, receipt: DonationReceiptRecord, now: number): void {
+    this.rows.set(key, { receipt, expiresAt: now + DONATE_RECEIPT_WINDOW_MS });
+  }
+  reset(): void {
+    this.rows.clear();
+  }
+}
+export const donateReceiptStore = new ReceiptStore();
+
+async function receiptDo(env: X402Env, payload: Record<string, unknown>): Promise<Record<string, unknown> | null> {
+  const ns = (env as { WORLD_DO?: DurableObjectNamespace }).WORLD_DO;
+  if (!ns?.idFromName) return null;
+  try {
+    const stub = ns.get(ns.idFromName(RATE_LIMIT_DO_NAME));
+    const res = await stub.fetch("https://do/x402-receipt", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) return null;
+    return asRecord(await res.json());
+  } catch {
+    return null;
+  }
+}
 
 /**
- * Take the single-use claim on a settled payment. This is `allowThrottled` with
- * limit 1 over a day — the same isolate-local-then-WORLD_DO path the command
- * throttle uses, the same `rl:` hashed row storage, and the same sweep alarm — so
- * a replayed payment cannot get a second settlement attempt without this route
- * standing up a second ledger scheme next to the existing one. The donation itself
- * has no world effect to double, so "no double-charge" is the whole requirement.
- *
- * A gateway with no WORLD_DO binding degrades to the isolate-local map, matching
- * `allowThrottled`'s documented behaviour when no durable backend answers.
+ * The recorded settlement for this payment, or null. Null is the only answer when the
+ * store is unreachable or answers in a shape this route does not recognise: the route
+ * never infers a settlement it has not been shown.
  */
-export async function claimDonation(env: X402Env, claimKey: string, now = Date.now()): Promise<boolean> {
-  return allowThrottled(donateClaimThrottle, env, `x402-donate:${claimKey}`, 1, DONATE_CLAIM_WINDOW_MS, now);
+export async function readDonationReceipt(env: X402Env, claimKey: string, now = Date.now()): Promise<DonationReceiptRecord | null> {
+  const local = donateReceiptStore.get(claimKey, now);
+  if (local) return local;
+  const answer = await receiptDo(env, { op: "get", key: claimKey, now });
+  const r = asRecord(answer?.receipt);
+  if (!r || typeof r.transaction !== "string" || !r.transaction) return null;
+  if (typeof r.payer !== "string" || typeof r.sig !== "string" || !r.sig) return null;
+  return { transaction: r.transaction, payer: r.payer, sig: r.sig };
+}
+
+/**
+ * Record a settlement the facilitator CONFIRMED (`success: true` with a transaction). Never
+ * called for a verify-only result, an outage, or a rejection. Best effort: the donation
+ * has already settled by now, so a failed write must not turn the first response into an
+ * error — it only means a later retry cannot be served from the record.
+ */
+export async function recordDonationReceipt(env: X402Env, claimKey: string, receipt: DonationReceiptRecord, now = Date.now()): Promise<void> {
+  donateReceiptStore.put(claimKey, receipt, now);
+  await receiptDo(env, { op: "put", key: claimKey, receipt, ttlMs: DONATE_RECEIPT_WINDOW_MS, now });
 }
 
 // ——— Route ———
@@ -589,6 +636,23 @@ export async function handleDonateRoute(
     return challengeResponse(cfg, resourceUrl, payment.message || "PAYMENT-SIGNATURE header is required", status);
   }
 
+  // Replay: a retry of a payment this route has already seen settle is answered from the
+  // recorded settlement, and only from it. This runs BEFORE verify on purpose: once a payment
+  // has settled its EIP-3009 nonce is spent, so a later verify would reject it. The signature
+  // must match the recorded one, so a header that merely reuses someone's payer and nonce
+  // does not read their receipt. Verification alone never produces a 200 here.
+  const sig = await sha256Hex(payment.signature.toLowerCase());
+  const recorded = await readDonationReceipt(env, payment.claimKey, deps.now?.());
+  if (recorded && recorded.sig === sig) {
+    return json(receiptBody(cfg, recorded, true), 200, settlementHeaders({
+      success: true,
+      transaction: recorded.transaction,
+      network: cfg.network,
+      payer: recorded.payer || String(payment.authorization.from || ""),
+      replayed: true,
+    }));
+  }
+
   const verifyBody = { paymentPayload: payment.facilitatorPayload, paymentRequirements: payment.requirement };
   const verify = await callFacilitator("verify", cfg, verifyBody, deps.fetchImpl);
   if (verify.kind === "unavailable") {
@@ -602,28 +666,19 @@ export async function handleDonateRoute(
     return challengeResponse(cfg, resourceUrl, `payment rejected: ${verify.reason}`, 402);
   }
 
-  // Verified. Take the claim before settling, so a client that retries because it
-  // lost the response gets the receipt again instead of a second settlement. The
-  // claim is taken after verification on purpose: a facilitator outage must not
-  // burn the claim and strand a payment that was never attempted.
-  const first = await claimDonation(env, payment.claimKey, deps.now?.());
-  if (!first) {
-    return json(receiptBody(cfg, verify.body, true), 200, settlementHeaders({
-      success: true,
-      transaction: typeof verify.body.transaction === "string" ? verify.body.transaction : "",
-      network: cfg.network,
-      payer: typeof verify.body.payer === "string" ? verify.body.payer : String(payment.authorization.from || ""),
-      replayed: true,
-    }));
-  }
-
+  // Verified is not settled. There is deliberately no claim taken here: the signed
+  // authorization's nonce is single-use on the USDC contract, so a second settle of the
+  // same payment cannot move funds twice (it reverts, and the facilitator reports it as
+  // rejected). What a retry may NOT do is report a donation as received without a
+  // confirmed settlement — see the receipt record above.
   const settle = await callFacilitator("settle", cfg, verifyBody, deps.fetchImpl);
   if (settle.kind === "unavailable") {
-    // Fail closed. The claim stays taken: a retry must not double-settle, and the
-    // EIP-3009 nonce is single-use on-chain, so the gift is recoverable but not
-    // re-chargable. Log the claim only — no wallet-derived data beyond the hash.
+    // Outcome unknown: the facilitator may or may not have submitted the transfer. Say so
+    // and acknowledge nothing. A retry of the same payment is safe — if it did settle, the
+    // spent nonce makes the retry reject rather than charge again; if it did not, the retry
+    // can settle. Either way no receipt exists yet, so no retry is answered as received.
     return json(
-      { ok: false, error: { code: "PAYMENT_UNAVAILABLE", message: "settlement is unavailable; retry" } },
+      { ok: false, error: { code: "PAYMENT_UNAVAILABLE", message: "settlement could not be confirmed; the donation has not been acknowledged. Retry the same payment." } },
       503,
       { "Retry-After": FACILITATOR_RETRY_AFTER },
     );
@@ -632,10 +687,21 @@ export async function handleDonateRoute(
     return challengeResponse(cfg, resourceUrl, `settlement failed: ${settle.reason}`, 402);
   }
 
+  const transaction = typeof settle.body.transaction === "string" ? settle.body.transaction : "";
+  const payer = typeof settle.body.payer === "string" ? settle.body.payer : String(payment.authorization.from || "");
+  // Durably record the confirmed settlement. Without a transaction there is nothing a
+  // later retry could truthfully be shown, so nothing is recorded.
+  if (transaction) {
+    try {
+      await recordDonationReceipt(env, payment.claimKey, { transaction, payer, sig }, deps.now?.());
+    } catch {
+      // The settlement happened; failing to remember it must not fail this response.
+    }
+  }
   return json(receiptBody(cfg, settle.body, false), 200, settlementHeaders({
     success: true,
-    transaction: typeof settle.body.transaction === "string" ? settle.body.transaction : "",
+    transaction,
     network: cfg.network,
-    payer: typeof settle.body.payer === "string" ? settle.body.payer : String(payment.authorization.from || ""),
+    payer,
   }));
 }

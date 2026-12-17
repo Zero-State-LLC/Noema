@@ -129,6 +129,8 @@ import { withoutReceiptBinding } from "./types";
 import {
   armRateLimitSweep,
   durableRateLimitHit,
+  durableReceiptGet,
+  durableReceiptPut,
   RATE_LIMIT_SWEEP_MARKER,
   sweepRateLimitRows,
 } from "./rate-limit";
@@ -1213,6 +1215,38 @@ export class NoemaWorldDO {
         }
       }
       return Response.json({ allowed });
+    }
+
+    if (path.endsWith("/x402-receipt") || path === "/x402-receipt") {
+      if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
+      const body = (await request.json().catch(() => ({}))) as {
+        op?: string;
+        key?: string;
+        receipt?: { transaction?: unknown; payer?: unknown; sig?: unknown };
+        ttlMs?: number;
+        now?: number;
+      };
+      const key = String(body.key || "");
+      const now = Number(body.now) || Date.now();
+      if (!key) return Response.json({ error: "invalid receipt key" }, { status: 400 });
+      if (body.op === "get") {
+        return Response.json({ receipt: await durableReceiptGet(this.state.storage, key, now) });
+      }
+      const r = body.receipt;
+      const ttlMs = Number(body.ttlMs);
+      if (body.op !== "put" || !r || typeof r.transaction !== "string" || !r.transaction || typeof r.payer !== "string" || typeof r.sig !== "string" || !r.sig || !Number.isFinite(ttlMs) || ttlMs < 1) {
+        return Response.json({ error: "invalid receipt" }, { status: 400 });
+      }
+      await durableReceiptPut(this.state.storage, key, { transaction: r.transaction, payer: r.payer, sig: r.sig }, ttlMs, now);
+      if (!this.rateLimitSweepArmed) {
+        try {
+          await armRateLimitSweep(this.state.storage, Date.now());
+          this.rateLimitSweepArmed = true;
+        } catch {
+          // Cleanup is best-effort and never changes the answer; the next write retries.
+        }
+      }
+      return Response.json({ stored: true });
     }
 
     if (path.endsWith("/enroll") || path === "/enroll") {

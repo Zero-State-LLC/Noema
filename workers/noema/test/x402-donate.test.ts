@@ -30,7 +30,7 @@ import { manifestoHtml } from "../src/manifesto";
 import { privacyHtml } from "../src/privacy";
 import { studyHtml } from "../src/study";
 import { watchHtml } from "../src/watch";
-import { donateClaimThrottle } from "../src/x402";
+import { donateReceiptStore, readDonationReceipt } from "../src/x402";
 import {
   DONATE_ASSET,
   DONATE_CHAIN_ID,
@@ -60,8 +60,13 @@ const BASE_SEPOLIA_USDC = USDC_BY_NETWORK["base-sepolia"];
 /** A WORLD_DO that answers the two internal paths this route can reach. */
 function worldDo() {
   const claims = new Set<string>();
+  // Mirrors the limiter DO's `/x402-receipt` contract: `get` answers `{ receipt }` (null when
+  // absent), `put` stores and answers `{ stored: true }`. Rows here are what a later isolate
+  // would see, so tests that reset the isolate-local store still find a durable record.
+  const receipts = new Map<string, Record<string, unknown>>();
   return {
     claims,
+    receipts,
     namespace: {
       idFromName: (name: string) => name,
       get: () => ({
@@ -76,6 +81,15 @@ function worldDo() {
             if (claims.has(key)) return Response.json({ allowed: false });
             claims.add(key);
             return Response.json({ allowed: true });
+          }
+          if (url.pathname === "/x402-receipt") {
+            const body = JSON.parse(String(init?.body || "{}")) as { op?: string; key?: string; receipt?: Record<string, unknown> };
+            if (body.op === "get") return Response.json({ receipt: receipts.get(String(body.key)) ?? null });
+            if (body.op === "put" && body.receipt) {
+              receipts.set(String(body.key), body.receipt);
+              return Response.json({ stored: true });
+            }
+            return Response.json({ error: "invalid receipt" }, { status: 400 });
           }
           return new Response("not found", { status: 404 });
         },
@@ -93,6 +107,7 @@ function envOf(overrides: Record<string, unknown> = {}): Env {
     TOKEN_SIGNING_SECRET: SECRET,
     WORLD_DO: doStub.namespace,
     __claims: doStub.claims,
+    __receipts: doStub.receipts,
     ...overrides,
   } as unknown as Env;
 }
@@ -195,7 +210,7 @@ function donateRequest(env: Env, init: { token?: string; payment?: string; metho
 }
 
 beforeEach(() => {
-  donateClaimThrottle.reset();
+  donateReceiptStore.reset();
   vi.unstubAllGlobals();
 });
 
@@ -211,7 +226,7 @@ describe("X402_ENABLED defaults off", () => {
 
   it("treats anything but the exact string \"true\" as off", async () => {
     for (const flag of [undefined, "", "false", "FALSE", "1", "yes", "on "]) {
-      donateClaimThrottle.reset();
+      donateReceiptStore.reset();
       const env = envOf(flag === undefined ? {} : { X402_ENABLED: flag });
       const res = await worker.fetch(donateRequest(env), env);
       expect(res.status, String(flag)).toBe(404);
@@ -402,9 +417,41 @@ describe("paid machine donation", () => {
     const replay = (await second.json()) as Record<string, Record<string, unknown>>;
     expect(replay.donation.status).toBe("already_received");
     expect(replay.donation.replayed).toBe(true);
-    // The claim goes through the gateway's existing limiter DO path, not a new ledger.
-    expect((env as unknown as { __claims: Set<string> }).__claims.size).toBe(1);
-    expect([...(env as unknown as { __claims: Set<string> }).__claims][0]).toMatch(/^x402-donate:0x1111[0-9a-f]*:0xee/);
+    // The replay is answered from the recorded settlement: the facilitator is not asked again.
+    expect(stub.calls.map((c) => c.path)).toEqual(["verify", "settle"]);
+    expect(replay.donation.transaction).toBe("0x5eed".padEnd(66, "0"));
+    // And the record is durable, in the gateway's existing limiter DO, not only isolate-local.
+    const rows = (env as unknown as { __receipts: Map<string, Record<string, unknown>> }).__receipts;
+    expect(rows.size).toBe(1);
+    expect([...rows.keys()][0]).toMatch(/^0x1111[0-9a-f]*:0xee/);
+    expect([...rows.values()][0]).toMatchObject({ transaction: "0x5eed".padEnd(66, "0"), payer: "0x1111111111111111111111111111111111111111" });
+  });
+
+  it("serves the replay from the durable record when the isolate-local copy is gone", async () => {
+    const env = envOf(ENABLED);
+    const token = await agentBearer(env);
+    const payment = paymentHeader({ nonce: `0x${"ef".repeat(32)}` });
+    const stub = facilitator("ok");
+    vi.stubGlobal("fetch", stub.fetch);
+    expect((await worker.fetch(donateRequest(env, { token, payment }), env)).status).toBe(200);
+    donateReceiptStore.reset(); // a different isolate
+    const again = await worker.fetch(donateRequest(env, { token, payment }), env);
+    expect(again.status).toBe(200);
+    expect(((await again.json()) as { donation: { status: string } }).donation.status).toBe("already_received");
+    expect(stub.calls.map((c) => c.path)).toEqual(["verify", "settle"]);
+  });
+
+  it("does not hand a recorded receipt to a header that only reuses the payer and nonce", async () => {
+    const env = envOf(ENABLED);
+    const token = await agentBearer(env);
+    const nonce = `0x${"f0".repeat(32)}`;
+    const stub = facilitator("ok");
+    vi.stubGlobal("fetch", stub.fetch);
+    expect((await worker.fetch(donateRequest(env, { token, payment: paymentHeader({ nonce }) }), env)).status).toBe(200);
+    // Same payer + nonce, different signature: not the recorded payment, so it is verified afresh.
+    const forged = await worker.fetch(donateRequest(env, { token, payment: paymentHeader({ nonce, signature: `0x${"ab".repeat(65)}` }) }), env);
+    expect(stub.calls.map((c) => c.path)).toEqual(["verify", "settle", "verify", "settle"]);
+    expect(((await forged.json()) as { donation?: { replayed?: boolean } }).donation?.replayed).not.toBe(true);
   });
 
   it("takes a fresh claim for a different nonce", async () => {
@@ -505,7 +552,7 @@ describe("principal classification", () => {
       ["a token this gateway cannot read", "not.a.jwt"],
       ["a bearer of the wrong shape", "Basic Zm9vOmJhcg=="],
     ] as const) {
-      donateClaimThrottle.reset();
+      donateReceiptStore.reset();
       const res = await worker.fetch(donateRequest(env, { token }), env);
       expect(res.status, label).toBe(200);
       expect(res.headers.get("PAYMENT-REQUIRED"), label).toBeNull();
@@ -588,19 +635,102 @@ describe("facilitator outage fails closed", () => {
     expect(((await res.json()) as { error: { message: string } }).error.message).toContain("insufficient_funds");
   });
 
-  it("503s if settlement is unreachable, and holds the claim so a retry cannot double-charge", async () => {
+  it("503s if settlement is unreachable, and a retry is never answered as received while it stays unconfirmed", async () => {
     const env = envOf(ENABLED);
     const token = await agentBearer(env);
+    const payment = paymentHeader({ nonce: `0x${"d6".repeat(32)}` });
     const stub = facilitator("ok", "down");
     vi.stubGlobal("fetch", stub.fetch);
-    const res = await worker.fetch(donateRequest(env, { token, payment: paymentHeader({ nonce: `0x${"d6".repeat(32)}` }) }), env);
+    const res = await worker.fetch(donateRequest(env, { token, payment }), env);
     expect(res.status).toBe(503);
     expect(res.headers.get("retry-after")).toBe("5");
     expect(stub.calls.map((c) => c.path)).toEqual(["verify", "settle"]);
-    const retry = await worker.fetch(donateRequest(env, { token, payment: paymentHeader({ nonce: `0x${"d6".repeat(32)}` }) }), env);
-    expect(retry.status).toBe(200);
-    expect(((await retry.json()) as { donation: { replayed: unknown } }).donation.replayed).toBe(true);
-    expect(stub.calls.filter((c) => c.path === "settle")).toHaveLength(1);
+    // Verification succeeded earlier; that is not a settlement, so the retry must not claim one.
+    const retry = await worker.fetch(donateRequest(env, { token, payment }), env);
+    expect(retry.status).toBe(503);
+    const body = (await retry.json()) as { ok?: boolean; donation?: unknown };
+    expect(body.ok).toBe(false);
+    expect(body.donation).toBeUndefined();
+    expect(retry.headers.get("PAYMENT-RESPONSE")).toBeNull();
+    expect((env as unknown as { __receipts: Map<string, unknown> }).__receipts.size).toBe(0);
+    expect(await readDonationReceipt(env as never, `0x${"11".repeat(20)}:${`0x${"d6".repeat(32)}`}`)).toBeNull();
+  });
+
+  it("settles a payment whose first settlement was unreachable once the facilitator answers, then replays the confirmed receipt", async () => {
+    const env = envOf(ENABLED);
+    const token = await agentBearer(env);
+    const payment = paymentHeader({ nonce: `0x${"d8".repeat(32)}` });
+    const down = facilitator("ok", "down");
+    vi.stubGlobal("fetch", down.fetch);
+    expect((await worker.fetch(donateRequest(env, { token, payment }), env)).status).toBe(503);
+    const up = facilitator("ok");
+    vi.stubGlobal("fetch", up.fetch);
+    const settled = await worker.fetch(donateRequest(env, { token, payment }), env);
+    expect(settled.status).toBe(200);
+    const first = (await settled.json()) as { donation: { status: string; replayed: boolean; transaction: string } };
+    expect(first.donation).toMatchObject({ status: "received", replayed: false });
+    expect(first.donation.transaction).toBe("0x5eed".padEnd(66, "0"));
+    const replay = await worker.fetch(donateRequest(env, { token, payment }), env);
+    expect(((await replay.json()) as { donation: { status: string } }).donation.status).toBe("already_received");
+    expect(up.calls.filter((c) => c.path === "settle")).toHaveLength(1);
+  });
+
+  it("402s a rejected settlement and a retry of it is not answered as received", async () => {
+    const env = envOf(ENABLED);
+    const token = await agentBearer(env);
+    const payment = paymentHeader({ nonce: `0x${"d9".repeat(32)}` });
+    const stub = facilitator("ok", "reject");
+    vi.stubGlobal("fetch", stub.fetch);
+    expect((await worker.fetch(donateRequest(env, { token, payment }), env)).status).toBe(402);
+    const retry = await worker.fetch(donateRequest(env, { token, payment }), env);
+    expect(retry.status).toBe(402);
+    expect(retry.headers.get("PAYMENT-RESPONSE")).toBeNull();
+    expect((env as unknown as { __receipts: Map<string, unknown> }).__receipts.size).toBe(0);
+  });
+
+  it("cannot be charged twice when the first settlement landed but its answer was lost", async () => {
+    // A facilitator that really moved the money and then dropped the response. The nonce is
+    // spent on the (simulated) USDC contract, so the retry's verify rejects it. The route
+    // must neither acknowledge a donation it has no confirmation of, nor settle again.
+    const env = envOf(ENABLED);
+    const token = await agentBearer(env);
+    const payment = paymentHeader({ nonce: `0x${"da".repeat(32)}` });
+    const spent = new Set<string>();
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      const path = String(input).split("/").pop() || "";
+      calls.push(path);
+      const nonce = String(((JSON.parse(String(init?.body)) as { paymentPayload: { payload: { authorization: { nonce: string } } } }).paymentPayload.payload.authorization.nonce));
+      if (path === "verify") {
+        return spent.has(nonce)
+          ? Response.json({ isValid: false, invalidReason: "invalid_exact_evm_authorization_used" })
+          : Response.json({ isValid: true, payer: "0x1111111111111111111111111111111111111111" });
+      }
+      spent.add(nonce); // the transfer lands on chain...
+      throw new TypeError("fetch failed"); // ...and the answer is lost
+    });
+    expect((await worker.fetch(donateRequest(env, { token, payment }), env)).status).toBe(503);
+    const retry = await worker.fetch(donateRequest(env, { token, payment }), env);
+    expect(retry.status).toBe(402);
+    expect(retry.headers.get("PAYMENT-RESPONSE")).toBeNull();
+    expect(calls).toEqual(["verify", "settle", "verify"]);
+  });
+
+  it("records no receipt when the facilitator confirms settlement without a transaction", async () => {
+    const env = envOf(ENABLED);
+    const token = await agentBearer(env);
+    const payment = paymentHeader({ nonce: `0x${"db".repeat(32)}` });
+    let settles = 0;
+    vi.stubGlobal("fetch", async (input: string) => {
+      const path = String(input).split("/").pop() || "";
+      if (path === "verify") return Response.json({ isValid: true, payer: "0x1111111111111111111111111111111111111111" });
+      settles += 1;
+      return Response.json({ success: true, network: "base-sepolia", payer: "0x1111111111111111111111111111111111111111" });
+    });
+    expect((await worker.fetch(donateRequest(env, { token, payment }), env)).status).toBe(200);
+    expect((env as unknown as { __receipts: Map<string, unknown> }).__receipts.size).toBe(0);
+    await worker.fetch(donateRequest(env, { token, payment }), env);
+    expect(settles).toBe(2); // nothing recorded, so nothing is replayed; the chain's nonce is the guard
   });
 
   it("keeps the 402/503 copy free of facilitator internals", async () => {
