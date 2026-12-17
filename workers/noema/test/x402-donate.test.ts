@@ -361,7 +361,9 @@ describe("unpaid machine donation", () => {
     expect(cfg.eip712).toEqual({ name: "USD Coin", version: "2" });
     // x402.org/facilitator does not list eip155:8453; the shipped config must not rely on it.
     expect(cfg.facilitatorUrl).not.toContain("x402.org");
-    expect(pick("X402_ENABLED")).toBe("false");
+    // The route was enabled on 2026-12-17; X402_ENABLED is the kill switch, so pin the
+    // shipped value rather than assuming dark. Reverting it to "false" must update this.
+    expect(pick("X402_ENABLED")).toBe("true");
   });
 
   it("keeps the code's own fallbacks in agreement with the shipped config", () => {
