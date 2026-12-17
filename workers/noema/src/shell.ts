@@ -419,6 +419,7 @@ ${opts.body}
     <a href="https://zer0state.com">Zero State</a>
     <a href="mailto:zer0state@zer0state.com">zer0state@zer0state.com</a>
     <a href="/whitepaper">Whitepaper</a>
+    <a href="/donate">Donate</a>
     <a href="/privacy">Privacy</a>
     <span>·</span>
     <a class="foot-operator" href="/admin/login">operator</a>
