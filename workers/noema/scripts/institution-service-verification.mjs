@@ -90,12 +90,14 @@ let runtime;
 let stateReads = 0;
 let receiptLookups = 0;
 let scopedWrites = 0;
+let writerSubmissions = 0;
 let scopedMaker;
 const runnerKeys = [];
 const firstSendFences = new Map();
 const fenceAttempts = [];
 
 const jsonArgs = new Set(['p_events','p_state_json','p_outcome','p_delta_patch','p_peer_receipts']);
+const readRpcs = new Set(['noema_get_command_settlement','noema_get_checkpoint_and_deltas','receipt_fixture_resolve']);
 const rpcs = new Set(['noema_commit_canonical_settlement','noema_commit_command_settlement',
   'noema_get_command_settlement','noema_get_checkpoint_and_deltas']);
 if (scopedReceiptQualification) rpcs.add('receipt_fixture_resolve');
@@ -132,6 +134,9 @@ async function outbound(request) {
       [world]);
     return reply(rows.map(row => row.head));
   }
+  // Count every non-read Writer request before any assertion can reject it.
+  const requested = url.pathname.startsWith('/rest/v1/rpc/') ? url.pathname.slice('/rest/v1/rpc/'.length) : null;
+  if (!readRpcs.has(requested)) writerSubmissions++;
   assert.equal(request.method, 'POST');
   assert.ok(url.pathname.startsWith('/rest/v1/rpc/'));
   let rpc = url.pathname.slice('/rest/v1/rpc/'.length);
@@ -637,7 +642,7 @@ async function main() {
         url: url.origin, temporaryRoot: tmp, runOrinChoice, head, scopedCounts, settled, verifySettlement,
         observe, commandReceiptBinding: library.commandReceiptBinding, requestScopedReceipt,
         post, pool, installSuccessor: async () => { await direct(successorProbe); await evict(); },
-        firstSendFences, fenceAttempts, scopedFixtureCredential,
+        firstSendFences, fenceAttempts, scopedFixtureCredential, commitRequests: () => writerSubmissions,
       });
       return;
     }

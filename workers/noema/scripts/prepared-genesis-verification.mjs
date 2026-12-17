@@ -11,11 +11,32 @@ function singleEvent(result, type) {
   return matches[0].payload;
 }
 
+// Row identity, not only counts, for every canonical table a command commit can touch.
+// The head row, including state, is compared separately through head().
+async function canonicalRows(pool, world) {
+  const { rows } = await pool.query(
+    'WITH captured AS ('
+      + " SELECT 'settlements' AS name, to_jsonb(c)::text AS row FROM public.noema_canonical_settlements c WHERE c.world_id=$1"
+      + " UNION ALL SELECT 'events', to_jsonb(e)::text FROM public.noema_settled_events e WHERE e.world_id=$1"
+      + " UNION ALL SELECT 'receipts', to_jsonb(r)::text FROM public.noema_command_settlements r WHERE r.world_id=$1"
+      + " UNION ALL SELECT 'checkpoints', to_jsonb(k)::text FROM public.noema_world_checkpoints k WHERE k.world_id=$1"
+      + " UNION ALL SELECT 'scopes', to_jsonb(s)::text FROM public.receipt_fixture_scope s"
+      + '   JOIN public.noema_command_settlements o USING (command_identity) WHERE o.world_id=$1)'
+      + ' SELECT n.name, count(c.row)::integer AS rows,'
+      + " encode(sha256(convert_to(coalesce(string_agg(c.row, E'\\n' ORDER BY c.row), ''), 'UTF8')), 'hex') AS sha256"
+      + " FROM unnest(ARRAY['settlements','events','receipts','checkpoints','scopes']) AS n(name)"
+      + ' LEFT JOIN captured c ON c.name = n.name GROUP BY n.name ORDER BY n.name',
+    [world]);
+  assert.equal(rows.length, 5);
+  return Object.fromEntries(rows.map(row => [row.name, { rows: row.rows, sha256: row.sha256 }]));
+}
+
 export async function verifyPreparedGenesisFence({
   maker, patron, world, genesis, successorGenesis, seal, url, temporaryRoot, runOrinChoice, head,
   scopedCounts, settled, verifySettlement, observe, commandReceiptBinding, requestScopedReceipt,
-  post, pool, installSuccessor, firstSendFences, fenceAttempts, scopedFixtureCredential,
+  post, pool, installSuccessor, firstSendFences, fenceAttempts, scopedFixtureCredential, commitRequests,
 }) {
+  assert.equal(typeof commitRequests, 'function');
   const order = await settled(patron.actor, 'CONTRACT_POST', 'genesis-fence-order', {
     org_id: patron.orgId, contract_kind: 'CRAFT_ITEM', target_item_archetype: 'power_cell',
     reward_resource: 'influence', reward_amount: 1,
@@ -31,7 +52,9 @@ export async function verifyPreparedGenesisFence({
     };
     const beforeHead = await head();
     const beforeCounts = await scopedCounts();
+    const beforeRows = await canonicalRows(pool, world);
     const beforeAttempts = fenceAttempts.length;
+    const beforeCommits = commitRequests();
     const observation = await observe(actor(), 'verify-prepare.' + label, expected);
     assert.equal(observation.sequence, beforeHead.sequence);
     await runOrinChoice({
@@ -39,7 +62,10 @@ export async function verifyPreparedGenesisFence({
     }, './orin_prepared_runner_probe.py', 74);
     assert.deepEqual(await head(), beforeHead);
     assert.deepEqual(await scopedCounts(), beforeCounts);
+    assert.deepEqual(await canonicalRows(pool, world), beforeRows, 'preparation wrote no canonical row');
     assert.equal(fenceAttempts.length, beforeAttempts);
+    // Counted at the Writer transport before any fixture assertion, so an early send cannot hide.
+    assert.equal(commitRequests(), beforeCommits, 'the prepared command never reached the Writer transport');
 
     const ns = ['noema.persistence.v1', world, expected, scope.profile, scope.protocol];
     const journalPath = join(root, 'scoped', 'v1', digest(ns), 'private',
@@ -87,6 +113,7 @@ export async function verifyPreparedGenesisFence({
   const stale = await prepare(genesis, 'origin');
   const originalHead = await head();
   const originalCounts = await scopedCounts();
+  const originalRows = await canonicalRows(pool, world);
 
   // This disposable pointer transition is a controlled fixture stimulus.
   const successor = await pool.connect();
@@ -111,19 +138,27 @@ export async function verifyPreparedGenesisFence({
   await installSuccessor();
   const verifiedSuccessor = await observe(actor(), 'verify-successor-cold', successorGenesis);
   assert.equal(verifiedSuccessor.sequence, successorHead.sequence);
+  // The pointer switch changes only the head's genesis; every other canonical row is untouched.
+  const successorRows = await canonicalRows(pool, world);
+  assert.deepEqual(successorRows, originalRows);
 
+  const commitsBeforeStale = commitRequests();
   const staleResult = await post('/v1/command', stale.envelope, actor().access_token);
   assert.equal(staleResult.ok, false);
   assert.deepEqual(fenceAttempts, [{
     key: stale.key, candidate: successorGenesis, expected: genesis, failure: 'FIXTURE_PREPARED_GENESIS_MISMATCH',
   }]);
+  assert.equal(commitRequests(), commitsBeforeStale + 1, 'the stale first send made exactly one Writer attempt');
   assert.deepEqual(await head(), successorHead);
   assert.deepEqual(await scopedCounts(), originalCounts);
+  assert.deepEqual(await canonicalRows(pool, world), successorRows, 'refusal preserved every successor row');
   const staleRead = await requestScopedReceipt({ world_id: world, genesis_id: genesis, envelope: stale.envelope },
     actor().access_token);
   assert.equal(staleRead.status, 200);
   assert.equal(staleRead.cacheControl, 'private, no-store');
   assert.deepEqual(staleRead.body, { status: 'UNRESOLVED' });
+  assert.deepEqual(await head(), successorHead);
+  assert.deepEqual(await canonicalRows(pool, world), successorRows, 'the stale receipt read wrote nothing');
 
   // A separate disposable journal root tests a fresh command with the same actor and affordance.
   const fresh = await prepare(successorGenesis, 'successor');
@@ -159,5 +194,6 @@ export async function verifyPreparedGenesisFence({
   console.log('PREPARED_FIRST_SEND_GENESIS_HOSTED_OK', JSON.stringify({
     oldPreparationStayedUnsent: true, successorCandidateReachedWriter: true, refusedUnderWriterLock: true,
     preservedSuccessorState: true, freshSuccessorSettlement: true, canonicalFreshEffects: 2,
+    identicalSuccessorRows: true,
   }));
 }

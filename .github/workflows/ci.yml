@@ -433,4 +433,4 @@ jobs:
           node scripts/institution-service-verification.mjs 5432 noema_receipt_test_preparedgenesis --artificer-runner-genesis \
           | tee "$RUNNER_TEMP/noema-prepared-genesis.log"
         grep -F 'PREPARED_FIRST_SEND_GENESIS_HOSTED_OK ' "$RUNNER_TEMP/noema-prepared-genesis.log" \
-          | grep -F '"oldPreparationStayedUnsent":true,"successorCandidateReachedWriter":true,"refusedUnderWriterLock":true,"preservedSuccessorState":true,"freshSuccessorSettlement":true,"canonicalFreshEffects":2'
+          | grep -F '"oldPreparationStayedUnsent":true,"successorCandidateReachedWriter":true,"refusedUnderWriterLock":true,"preservedSuccessorState":true,"freshSuccessorSettlement":true,"canonicalFreshEffects":2,"identicalSuccessorRows":true}'
