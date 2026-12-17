@@ -48,8 +48,14 @@ DEFAULT_WORLD_ID = "world.perihelion-reach-3"
 # ERC-4337 v1) covers both networks, so there is deliberately no per-network payTo.
 X402_ENABLED = "false"
 X402_PAY_TO = "0xA7E95738bCC917A65F14cBC6e7638E686FBAab05"
-# Phase 0 is base-sepolia. Flip to "base" (and re-check the asset) with the plan.
-X402_NETWORK = "base-sepolia"
+# "base" = Base mainnet (eip155:8453, USDC 0x8335...2913): the same chain the human /donate QR codes
+# encode, so a human donation and an agent payment land on one chain. "base-sepolia" is the
+# testnet; test/x402-donate.test.ts fails if this var and the QR chain drift apart again.
+X402_NETWORK = "base"
+# x402.org/facilitator serves v2 exact on eip155:84532 only, not 8453 (/supported, 2026-12-17), and
+# the code default points there. This one lists v2 exact for eip155:8453 (same date), so mainnet
+# needs it set explicitly. The route stays off until a human flips X402_ENABLED.
+X402_FACILITATOR_URL = "https://facilitator.payai.network"
 # $1.00 in atomic USDC units (6 decimals). Config-derived, never client input.
 X402_DONATE_AMOUNT_ATOMIC = "1000000"
 # STUDY_ADMIN_UI_ENABLED: unset by default (fail-closed; set to "true" to enable StudyAdminDO).

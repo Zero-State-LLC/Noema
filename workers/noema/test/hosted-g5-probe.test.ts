@@ -19,7 +19,8 @@ const cleanEnv: NodeJS.ProcessEnv = {
   // same required-Env shape CI generates without turning the x402 route on.
   X402_ENABLED: "false",
   X402_PAY_TO: "0xA7E95738bCC917A65F14cBC6e7638E686FBAab05",
-  X402_NETWORK: "base-sepolia",
+  X402_NETWORK: "base",
+  X402_FACILITATOR_URL: "https://facilitator.payai.network",
   X402_DONATE_AMOUNT_ATOMIC: "1000000",
   BASE: "http://127.0.0.1:1",
   WORLD_ID: world_id,
@@ -63,7 +64,7 @@ describe("#777 G5 admission and raw observations, not hosted proof", () => {
   it("real CLI refuses absent configuration without terminating test worker", () => {
     const result = spawnSync(process.execPath, ["scripts/hosted-g5-probe.mjs"], {
       cwd: root,
-      env: { PATH: cleanEnv.PATH, NOEMA_ENV: cleanEnv.NOEMA_ENV, NOEMA_PROTOCOL_VERSION: cleanEnv.NOEMA_PROTOCOL_VERSION, NOEMA_COMMAND_RECEIPTS: cleanEnv.NOEMA_COMMAND_RECEIPTS, DEFAULT_WORLD_ID: cleanEnv.DEFAULT_WORLD_ID, X402_ENABLED: cleanEnv.X402_ENABLED, X402_PAY_TO: cleanEnv.X402_PAY_TO, X402_NETWORK: cleanEnv.X402_NETWORK, X402_DONATE_AMOUNT_ATOMIC: cleanEnv.X402_DONATE_AMOUNT_ATOMIC },
+      env: { PATH: cleanEnv.PATH, NOEMA_ENV: cleanEnv.NOEMA_ENV, NOEMA_PROTOCOL_VERSION: cleanEnv.NOEMA_PROTOCOL_VERSION, NOEMA_COMMAND_RECEIPTS: cleanEnv.NOEMA_COMMAND_RECEIPTS, DEFAULT_WORLD_ID: cleanEnv.DEFAULT_WORLD_ID, X402_ENABLED: cleanEnv.X402_ENABLED, X402_PAY_TO: cleanEnv.X402_PAY_TO, X402_NETWORK: cleanEnv.X402_NETWORK, X402_FACILITATOR_URL: cleanEnv.X402_FACILITATOR_URL, X402_DONATE_AMOUNT_ATOMIC: cleanEnv.X402_DONATE_AMOUNT_ATOMIC },
       encoding: "utf8", timeout: 8000,
     });
     expect(result.status).toBe(2);

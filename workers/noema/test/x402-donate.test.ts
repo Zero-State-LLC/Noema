@@ -311,6 +311,26 @@ describe("unpaid machine donation", () => {
     expect(cfg.payTo).toBe(NOEMA_PAY_TO);
   });
 
+  it("ships wrangler.toml on the same chain, asset and payTo as the human donate QR codes", () => {
+    // The human page encodes Base mainnet (DONATE_CHAIN_ID, DONATE_ASSET). If the machine
+    // route's committed config named another chain, a QR donation and an agent payment would
+    // settle on different chains. Read the shipped var, not a test-local copy of it.
+    const toml = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "wrangler.toml"), "utf8");
+    const pick = (name: string): string => {
+      const m = toml.match(new RegExp(`^${name}\\s*=\\s*"([^"]*)"`, "m"));
+      expect(m, `${name} missing from wrangler.toml`).toBeTruthy();
+      return m![1];
+    };
+    const cfg = x402Config({ X402_ENABLED: "true", X402_NETWORK: pick("X402_NETWORK"), X402_PAY_TO: pick("X402_PAY_TO"), X402_FACILITATOR_URL: pick("X402_FACILITATOR_URL") });
+    expect(cfg.caip2Network).toBe(`eip155:${DONATE_CHAIN_ID}`);
+    expect(cfg.asset).toBe(DONATE_ASSET);
+    expect(cfg.payTo).toBe(NOEMA_PAY_TO);
+    expect(cfg.eip712).toEqual({ name: "USD Coin", version: "2" });
+    // x402.org/facilitator does not list eip155:8453; the shipped config must not rely on it.
+    expect(cfg.facilitatorUrl).not.toContain("x402.org");
+    expect(pick("X402_ENABLED")).toBe("false");
+  });
+
   it("refuses a method other than POST", async () => {
     const env = envOf(ENABLED);
     const res = await worker.fetch(donateRequest(env, { method: "GET" }), env);
