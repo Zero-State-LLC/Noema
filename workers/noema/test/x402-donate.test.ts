@@ -41,6 +41,7 @@ import {
   eip681Uri,
 } from "../src/donate";
 import {
+  FACILITATOR_URL,
   NOEMA_PAY_TO,
   USDC_BY_NETWORK,
   classifyPrincipal,
@@ -261,15 +262,16 @@ describe("unpaid machine donation", () => {
     expect(accepts).toHaveLength(1);
     expect(accepts[0]).toMatchObject({
       scheme: "exact",
-      network: "eip155:84532",
+      network: "eip155:8453",
       amount: "1000000",
-      asset: BASE_SEPOLIA_USDC,
+      asset: DONATE_ASSET,
       payTo: NOEMA_PAY_TO,
     });
     expect(typeof accepts[0].maxTimeoutSeconds).toBe("number");
     // `extra` is the token's EIP-712 signing domain, not the ticker: it is what a
-    // client hashes for the EIP-3009 signature. Read off the Base Sepolia contract.
-    expect(accepts[0].extra).toEqual({ assetTransferMethod: "eip3009", name: "USDC", version: "2" });
+    // client hashes for the EIP-3009 signature. Read off the Base mainnet contract —
+    // the deployment the QR codes on the donate page already charge.
+    expect(accepts[0].extra).toEqual({ assetTransferMethod: "eip3009", name: "USD Coin", version: "2" });
 
     // v2 removed v1's X-PAYMENT / X-PAYMENT-RESPONSE, so the X-* spellings must be
     // absent: a client that implements the published v2 transport is enough, and a
@@ -296,34 +298,50 @@ describe("unpaid machine donation", () => {
   it("prices from config, never from the request body", async () => {
     const env = envOf(ENABLED);
     const token = await agentBearer(env);
-    const res = await worker.fetch(donateRequest(env, { token, body: JSON.stringify({ amount_usd: 500, network: "base" }) }), env);
+    const res = await worker.fetch(donateRequest(env, { token, body: JSON.stringify({ amount_usd: 500, network: "base-sepolia" }) }), env);
     const v2 = decode64Json(res.headers.get("PAYMENT-REQUIRED") || "");
     expect((v2?.accepts as Record<string, unknown>[])[0].amount).toBe("1000000");
-    expect((v2?.accepts as Record<string, unknown>[])[0].network).toBe("eip155:84532");
+    expect((v2?.accepts as Record<string, unknown>[])[0].network).toBe("eip155:8453");
   });
 
   it("follows X402_NETWORK and X402_DONATE_AMOUNT_ATOMIC when the plan flips them", async () => {
-    const env = envOf({ ...ENABLED, X402_NETWORK: "base", X402_DONATE_AMOUNT_ATOMIC: "5000000" });
+    // Sepolia is passed explicitly: the per-network EIP-712 domain table must keep
+    // yielding "USDC" there even though the shipped default is now mainnet.
+    const env = envOf({ ...ENABLED, X402_NETWORK: "base-sepolia", X402_DONATE_AMOUNT_ATOMIC: "5000000" });
     const token = await agentBearer(env);
     const res = await worker.fetch(donateRequest(env, { token }), env);
     const accepts = (decode64Json(res.headers.get("PAYMENT-REQUIRED") || "")?.accepts as Record<string, unknown>[]);
     expect(accepts[0]).toMatchObject({
-      network: "eip155:8453",
+      network: "eip155:84532",
       amount: "5000000",
-      asset: DONATE_ASSET,
-      // Mainnet USDC answers name() == "USD Coin" while the Sepolia deployment
-      // answers "USDC". A client that signed the wrong domain would produce a
+      asset: BASE_SEPOLIA_USDC,
+      // The Sepolia deployment answers name() == "USDC" while mainnet answers
+      // "USD Coin". A client that signed the wrong domain would produce a
       // signature the token rejects, so the flip has to move `extra` too.
-      extra: { name: "USD Coin", version: "2" },
+      extra: { name: "USDC", version: "2" },
     });
   });
 
-  it("falls back to the testnet and to $1 rather than to a nonsense network or price", () => {
+  it("falls back to mainnet and to $1 rather than to a nonsense network or price", () => {
     const cfg = x402Config({ X402_ENABLED: "true", X402_NETWORK: "ethereum-mainnet", X402_DONATE_AMOUNT_ATOMIC: "0", X402_PAY_TO: "not-an-address" });
-    expect(cfg.network).toBe("base-sepolia");
-    expect(cfg.asset).toBe(BASE_SEPOLIA_USDC);
+    // An unknown network falls toward the chain the donate page's QR codes charge,
+    // not toward a network the payer never agreed to.
+    expect(cfg.network).toBe("base");
+    expect(cfg.asset).toBe(DONATE_ASSET);
+    expect(cfg.caip2Network).toBe("eip155:8453");
+    expect(cfg.facilitatorUrl).toBe("https://facilitator.payai.network");
     expect(cfg.amountAtomic).toBe("1000000");
     expect(cfg.payTo).toBe(NOEMA_PAY_TO);
+  });
+
+  it("defaults to mainnet when X402_NETWORK is unset", () => {
+    // Both halves of "unset": no var at all, and an empty/whitespace one.
+    for (const network of [undefined, "", "   "]) {
+      const cfg = x402Config({ X402_ENABLED: "true", ...(network === undefined ? {} : { X402_NETWORK: network }) });
+      expect(cfg.network).toBe("base");
+      expect(cfg.caip2Network).toBe("eip155:8453");
+      expect(cfg.eip712).toEqual({ name: "USD Coin", version: "2" });
+    }
   });
 
   it("ships wrangler.toml on the same chain, asset and payTo as the human donate QR codes", () => {
@@ -344,6 +362,40 @@ describe("unpaid machine donation", () => {
     // x402.org/facilitator does not list eip155:8453; the shipped config must not rely on it.
     expect(cfg.facilitatorUrl).not.toContain("x402.org");
     expect(pick("X402_ENABLED")).toBe("false");
+  });
+
+  it("keeps the code's own fallbacks in agreement with the shipped config", () => {
+    const toml = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "wrangler.toml"), "utf8");
+    const pick = (name: string): string | undefined => toml.match(new RegExp(`^${name}\\s*=\\s*"([^"]*)"`, "m"))?.[1];
+    // If FACILITATOR_URL or the x402Config default network drift from the vars,
+    // an unset var in one environment silently re-introduces the mismatch the
+    // wrangler.toml guard above cannot see.
+    expect(FACILITATOR_URL).toBe(pick("X402_FACILITATOR_URL"));
+    expect(x402Config({ X402_ENABLED: "true" }).network).toBe(pick("X402_NETWORK"));
+  });
+
+  it("keeps every QR manifest payload on mainnet USDC at the three advertised prices", () => {
+    // USDC has 6 decimals: $20 is 20000000 atomic, not 2000000 (that is $2). The
+    // manifest is what the committed PNGs encode, so this is the QR half of the
+    // reconciliation: it must name the same chain/asset/amounts the route charges.
+    const mainnetUsdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+    const expected = new Map([
+      [1, "1000000"],
+      [5, "5000000"],
+      [20, "20000000"],
+    ]);
+    const manifest = JSON.parse(readFileSync(join(PUBLIC, "assets", "donate", "manifest.json"), "utf8")) as Array<{
+      file: string;
+      amount_usd: number | null;
+      payload: string;
+    }>;
+    const priced = manifest.filter((row): row is { file: string; amount_usd: number; payload: string } => row.amount_usd !== null);
+    expect(priced.map((r) => r.amount_usd).sort((a, b) => a - b)).toEqual([1, 5, 20]);
+    for (const row of priced) {
+      const atomic = expected.get(row.amount_usd);
+      expect(atomic, `no expected atomic amount for $${row.amount_usd}`).toBeTruthy();
+      expect(row.payload).toBe(`ethereum:${mainnetUsdc}@8453/transfer?address=${NOEMA_PAY_TO}&uint256=${atomic}`);
+    }
   });
 
   it("refuses a method other than POST", async () => {
@@ -367,7 +419,7 @@ describe("paid machine donation", () => {
     expect(stub.calls.map((c) => c.path)).toEqual(["verify", "settle"]);
 
     const settlement = decode64Json(res.headers.get("PAYMENT-RESPONSE") || "");
-    expect(settlement).toMatchObject({ success: true, network: "base-sepolia" });
+    expect(settlement).toMatchObject({ success: true, network: "base" });
     expect(String(settlement?.transaction)).toMatch(/^0x[0-9a-f]{64}$/);
     // v2 has one receipt header, not two.
     expect(res.headers.get("X-PAYMENT-RESPONSE")).toBeNull();
@@ -380,7 +432,7 @@ describe("paid machine donation", () => {
     // The facilitator is called with the v1 body shape it actually registers.
     const verify = stub.calls[0].body;
     expect((verify.paymentPayload as Record<string, unknown>).x402Version).toBe(1);
-    expect((verify.paymentPayload as Record<string, unknown>).network).toBe("base-sepolia");
+    expect((verify.paymentPayload as Record<string, unknown>).network).toBe("base");
     expect((verify.paymentRequirements as Record<string, unknown>).maxAmountRequired).toBe("1000000");
   });
 

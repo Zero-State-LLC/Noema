@@ -26,17 +26,19 @@
  * Wire format. The plan and the Cloudflare docs (developers.cloudflare.com/agents/
  * tools/payments/x402/) name the v2 headers, so this server emits
  * `PAYMENT-REQUIRED` / accepts `PAYMENT-SIGNATURE` / answers `PAYMENT-RESPONSE`.
- * The public Coinbase facilitator deployed at https://x402.org/facilitator still
- * only registers the v1 scheme handlers: probing it on 2026-12-16 with an
- * `x402Version: 2` payload answered
- * `No facilitator registered for scheme: exact and network: base-sepolia`, while
- * the same body at `x402Version: 1` reached signature recovery and answered
- * `invalid_exact_evm_signature`. So both spellings are carried on every response
- * and either header is accepted on the retry — the v2 names for the plan and for
- * Cloudflare-native clients, the v1 names for the facilitator and for today's
- * `@x402/fetch` clients. The x402 HTTP transport asks for exactly this
- * ("name the v1 spellings too, if it still serves v1 clients"), and neither name
- * is invented.
+ * Both header spellings are carried on every response and either header is
+ * accepted on the retry — the v2 names for the plan and for Cloudflare-native
+ * clients, the v1 names for older `@x402/fetch` clients. The x402 HTTP transport
+ * asks for exactly this ("name the v1 spellings too, if it still serves v1
+ * clients"), and neither name is invented.
+ *
+ * Facilitator. The default is https://facilitator.payai.network: it registers the
+ * v2 `exact` handler for Base mainnet (probed 2026-12-16: it answers
+ * `{"x402Version":2,"scheme":"exact","network":"eip155:8453"}`). Coinbase's public
+ * facilitator at https://x402.org/facilitator does NOT serve mainnet — probing it
+ * with an `x402Version: 2` payload answered HTTP 500
+ * `No facilitator registered for scheme: exact and network: eip155:8453` — so it
+ * would fail closed on every mainnet charge and must not be the fallback.
  */
 
 import { RATE_LIMIT_DO_NAME, type DonationReceiptRecord } from "./rate-limit";
@@ -101,8 +103,8 @@ export const DONATION_TIERS_USD = [1, 5, 20] as const;
 /** $1.00 in USDC atomic units — the machine route's single advertised price. */
 export const DEFAULT_DONATE_AMOUNT_ATOMIC = "1000000";
 
-/** Coinbase's public facilitator, the one every Cloudflare x402 example uses. */
-export const FACILITATOR_URL = "https://x402.org/facilitator";
+/** Serves v2 `exact` on Base mainnet; Coinbase's public facilitator does not. */
+export const FACILITATOR_URL = "https://facilitator.payai.network";
 
 /** Ceiling on a facilitator call before the route gives up and fails closed. */
 export const FACILITATOR_TIMEOUT_MS = 8_000;
@@ -119,7 +121,7 @@ export const DONATE_RECEIPT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export type X402Config = {
   enabled: boolean;
-  /** Facilitator network id: `base-sepolia` | `base`. */
+  /** Facilitator network id: `base` (default) | `base-sepolia`. */
   network: string;
   /** CAIP-2 form of `network`, for the v2 `accepts[]` object. */
   caip2Network: string;
@@ -168,13 +170,14 @@ function atomicToUsd(atomic: string): string {
 /**
  * Price, network and merchant come from signed config (`[vars]`), never from the
  * request body — the plan lists client-supplied pricing as a correctness
- * requirement. An unknown network name falls back to the Phase 0 testnet rather
- * than to an unpriced pass, and a bad amount falls back to $1 for the same reason:
- * a typo in a var must not silently make the route free or off-mainnet-USDC.
+ * requirement. An unknown network name falls back to Base mainnet rather than to
+ * an unpriced pass, and a bad amount falls back to $1 for the same reason:
+ * a typo in a var must not silently make the route free or point it at a network
+ * the donate page's QR codes are not asking payers for.
  */
 export function x402Config(env: X402Env): X402Config {
-  const requested = String(env.X402_NETWORK || "base-sepolia").trim().toLowerCase();
-  const network = USDC_BY_NETWORK[requested] ? requested : "base-sepolia";
+  const requested = String(env.X402_NETWORK || "base").trim().toLowerCase();
+  const network = USDC_BY_NETWORK[requested] ? requested : "base";
   const amountAtomic = safeAmount(env.X402_DONATE_AMOUNT_ATOMIC);
   const declared = String(env.X402_PAY_TO || "").trim();
   // Same reasoning as the network: a malformed merchant address would route the
