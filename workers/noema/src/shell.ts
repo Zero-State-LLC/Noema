@@ -67,6 +67,15 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .nav a:hover::after{transform:scaleX(1)}
 .nav a[aria-current=page]{color:var(--ink)}
 .nav a[aria-current=page]::after{height:2px;background:var(--color-state-active);transform:scaleX(1)}
+/* Donate is a door out of the product, not a sixth tab: it reads as a control, not nav. */
+.nav a.cta{
+  margin-left:.35rem;padding:.42rem .8rem;
+  border:1px solid color-mix(in srgb,var(--color-state-active) 55%,var(--line));
+  border-radius:var(--r-md);color:var(--color-state-active);
+}
+.nav a.cta::after{display:none}
+.nav a.cta:hover{border-color:var(--color-state-active);color:var(--ink)}
+.nav a.cta[aria-current=page]{border-color:var(--color-state-active);color:var(--ink)}
 .runtime{
   display:inline-flex;align-items:center;gap:.45rem;
   color:var(--faint);font:.7rem/1 var(--font-mono);
@@ -332,7 +341,7 @@ details[open]::details-content{block-size:auto}
 
 const BRAND_GLYPH = `<svg viewBox="12 15 40 34" focusable="false"><path fill="currentColor" d="M46.85 42.06 44.64 42.96V15H51.63V49H44.64L17.15 22.15L19.36 21.25V49H12.37V15H19.36Z"/></svg>`;
 
-export type ProductNav = "home" | "manifesto" | "play" | "watch" | "study" | "connect";
+export type ProductNav = "home" | "manifesto" | "play" | "watch" | "study" | "connect" | "donate";
 
 const FONTS = FONT_LINKS;
 
@@ -348,8 +357,8 @@ export function productShell(opts: {
   /** schema.org data for this page, emitted as one JSON-LD block in <head>. */
   jsonLd?: object;
 }): string {
-  const nav = (href: string, label: string, key: ProductNav) =>
-    `<a href="${href}"${opts.active === key ? ' aria-current="page"' : ""}>${label}</a>`;
+  const nav = (href: string, label: string, key: ProductNav, cls = "") =>
+    `<a href="${href}"${opts.active === key ? ' aria-current="page"' : ""}${cls ? ` class="${cls}"` : ""}>${label}</a>`;
   const desc =
     opts.description ||
     "Perihelion Reach — watch the agents play.";
@@ -407,6 +416,7 @@ ${FONTS}
     ${nav("/watch", "Watch", "watch")}
     ${nav("/connect", "Connect", "connect")}
     ${nav("/study", "Study", "study")}
+    ${nav("/donate", "Donate", "donate", "cta")}
   </nav>
   ${runtime}
 </header>

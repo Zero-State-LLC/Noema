@@ -949,9 +949,12 @@ describe("donate page", () => {
     expect(fetched.filter((u) => !u.startsWith("/") && !u.startsWith("https://noema.guru/"))).toEqual([]);
   });
 
-  it("keeps the primary nav bar to the pinned doors — Donate is a footer door", () => {
+  it("carries Donate in the primary nav bar, not only the footer", () => {
+    // Operator direction 2026-12-17: a footer-only door was too quiet to find. The
+    // footer link stays as well, so this pins the bar, it does not replace the door.
     const nav = html.match(/<nav class="nav"[\s\S]*?<\/nav>/)?.[0] || "";
-    expect(nav).not.toMatch(/>Donate</);
+    expect(nav).toMatch(/>Donate</);
+    expect(nav).toMatch('href="/donate"');
     expect(nav).toMatch(/>Home</);
     expect(nav).toMatch(/>Connect</);
   });

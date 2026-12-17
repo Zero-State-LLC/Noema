@@ -9,14 +9,15 @@ import { buildWatchLive } from "../src/watch-live";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const world_id = "test.hosted-canonical.g5-control";
 // Explicit nonsecret environment, also satisfying the Worker's required Env fields.
-const cleanEnv: NodeJS.ProcessEnv = {
+// Asserted rather than annotated on purpose: CI regenerates worker-configuration.d.ts
+// from wrangler.toml, where the shipped X402_ENABLED now types as the literal "true",
+// and this probe must still exercise the off path.
+const cleanEnv = {
   PATH: process.env.PATH || "",
   NOEMA_ENV: "production",
   NOEMA_PROTOCOL_VERSION: "1",
   NOEMA_COMMAND_RECEIPTS: "1",
   DEFAULT_WORLD_ID: "world.perihelion-reach-3",
-  // Donation vars: real values from wrangler.toml, off, so the probe exercises the
-  // same required-Env shape CI generates without turning the x402 route on.
   X402_ENABLED: "false",
   X402_PAY_TO: "0xA7E95738bCC917A65F14cBC6e7638E686FBAab05",
   X402_NETWORK: "base",
@@ -28,7 +29,7 @@ const cleanEnv: NodeJS.ProcessEnv = {
   ADMIN_TOKEN: "synthetic-admin",
   SEAL: "synthetic-seal",
   G5_WAIT_MS: "0",
-};
+} as unknown as NodeJS.ProcessEnv;
 const live = { world_id, freshness: "live", watch_live: "watch-live/1.0", sequence: 1, cycle: 0 };
 const pin = { ok: true, world_id, player_tempo: {} };
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });

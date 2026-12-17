@@ -47,13 +47,14 @@ function firstReadHaystack(html: string): string {
 
 describe("product chrome", () => {
   const shell = productShell({ title: "T", active: "home", body: "x" });
-  it("home nav is Home · Manifesto · Watch · Connect · Study", () => {
+  it("home nav is Home · Manifesto · Watch · Connect · Study · Donate", () => {
     const n = navOf(shell);
     expect(n).toMatch(/>Home</);
     expect(n).toMatch(/>Manifesto</);
     expect(n).toMatch(/>Watch</);
     expect(n).toMatch(/>Connect</);
     expect(n).toMatch(/>Study</);
+    expect(n).toMatch(/>Donate</);
     expect(n).not.toMatch(/>Play</);
     const connect = navOf(productShell({ title: "T", active: "connect", body: "x" }));
     expect(connect).toMatch(/>Connect</);

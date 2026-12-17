@@ -264,6 +264,7 @@ ${fallbackLinks}
 
   return productShell({
     title: "Donate",
+    active: "donate",
     canonicalPath: "/donate",
     body,
     extraCss: EXTRA,
