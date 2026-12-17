@@ -14,10 +14,12 @@ import { establishArtificerPatrons, trainThroughArtificerOrders, writerVerifiedA
 import { scopedReceiptGatewaySource } from './gateway-route.mjs';
 import { verifyScopedGatewayReceipts } from './gateway-receipt-checks.mjs';
 import { verifyHostedPreparedRunner } from './prepared-runner-verification.mjs';
+import { verifyPreparedGenesisFence } from './prepared-genesis-verification.mjs';
 
 const [portText, database, mode] = process.argv.slice(2);
 const successionEnabled = mode === '--succession';
-const runnerQualification = mode === '--artificer-prepared-runner';
+const runnerGenesisQualification = mode === '--artificer-runner-genesis';
+const runnerQualification = mode === '--artificer-prepared-runner' || runnerGenesisQualification;
 const scopedReceiptQualification = mode === '--artificer-scoped-receipts' || runnerQualification;
 const orderedArtificer = mode === '--artificer-orders' || scopedReceiptQualification;
 const artificerEnabled = mode === '--artificer-practice' || orderedArtificer;
@@ -41,6 +43,7 @@ if (!bundleOnly) {
 const root = process.env.NOEMA_FIXTURE_WORKER_ROOT ?? fileURLToPath(new URL('../', import.meta.url));
 const world = 'test.hosted-canonical.receipt-' + randomBytes(5).toString('hex');
 const genesis = artificerEnabled ? 'fixture.genesis.artificer-d' : 'fixture.genesis.institution-e';
+const successorGenesis = 'fixture.genesis.artificer-successor';
 const adapterTarget = 'noema-institution-writer.invalid';
 const signingSecret = randomBytes(32).toString('hex');
 const seal = 'sha256:9b9c211c156a9b49e700fa39e409733099a38df9d95c7f6fb90ca3e9e740a395';
@@ -73,6 +76,7 @@ const fixtureName = 'institution-service';
 const objectClass = 'InstitutionFixtureWorld';
 const cacheProbe = '/__verify/cache-loss';
 const metaProbe = '/__verify/genesis';
+const successorProbe = '/__verify/successor-genesis';
 const activateProbe = '/__verify/activate-orin-fixture';
 const stem = join(root, 'src');
 const tmp = await mkdtemp(join(tmpdir(), 'noema-institution-'));
@@ -88,6 +92,8 @@ let receiptLookups = 0;
 let scopedWrites = 0;
 let scopedMaker;
 const runnerKeys = [];
+const firstSendFences = new Map();
+const fenceAttempts = [];
 
 const jsonArgs = new Set(['p_events','p_state_json','p_outcome','p_delta_patch','p_peer_receipts']);
 const rpcs = new Set(['noema_commit_canonical_settlement','noema_commit_command_settlement',
@@ -133,11 +139,12 @@ async function outbound(request) {
   const body = JSON.parse(await request.text());
   assert.equal(body.p_world_id, world);
   if (rpc === 'receipt_fixture_resolve') receiptLookups++;
+  let fenceAttempt;
   const fixtureKey = runnerQualification ? /^req\.[0-9a-f]{32}$/ : /^trial\.order\.[1-3]\.(craft|fulfill)$/;
   if (scopedReceiptQualification && rpc === 'noema_commit_command_settlement'
       && fixtureKey.test(body.p_idempotency_key ?? '')) {
     assert.equal(body.p_actor_id, scopedMaker.player_id);
-    assert.equal(body.p_genesis_id, genesis);
+    assert.equal(body.p_genesis_id, runnerGenesisQualification ? successorGenesis : genesis);
     assert.equal(body.p_outcome.provenance.player_id, scopedMaker.player_id);
     assert.equal(body.p_outcome.provenance.controller_id, scopedMaker.controller_id);
     assert.equal((body.p_peer_receipts ?? []).length, 0);
@@ -147,6 +154,17 @@ async function outbound(request) {
     body.p_peer_receipts ??= [];
     body.p_scope_controller_id = scopedMaker.controller_id;
     rpc = 'receipt_fixture_commit_primary';
+    if (runnerGenesisQualification) {
+      const fence = firstSendFences.get(body.p_idempotency_key);
+      assert.ok(fence, 'Writer candidate must match a frozen preparation');
+      assert.equal(body.p_actor_id, fence.actor);
+      assert.equal(body.p_scope_controller_id, fence.controller);
+      assert.equal(body.p_intent_digest, fence.intentDigest);
+      body.p_expected_prepared_genesis_id = fence.genesis;
+      rpc = 'receipt_fixture_commit_prepared';
+      fenceAttempt = { key: body.p_idempotency_key, candidate: body.p_genesis_id, expected: fence.genesis };
+      fenceAttempts.push(fenceAttempt);
+    }
     scopedWrites++;
     if (runnerQualification) runnerKeys.push(body.p_idempotency_key);
   }
@@ -156,6 +174,7 @@ async function outbound(request) {
   const args = keys.map(key => jsonArgs.has(key) && body[key] !== null ? JSON.stringify(body[key]) : body[key]);
   try {
     const { rows } = await writer.query('SELECT public.' + rpc + '(' + named + ') AS reply', args);
+    if (fenceAttempt) fenceAttempt.committed = rows[0].reply.ok === true && rows[0].reply.idempotent === false;
     if (rpc === 'receipt_fixture_resolve' && receiptLookups === 1 && rows[0].reply?.status !== 'COMMITTED') {
       const expected = await pool.query(
         'SELECT r.intent_digest = $4 AS intent_matches, s.controller_id = $5 AS controller_matches,'
@@ -176,6 +195,7 @@ async function outbound(request) {
     return reply(rows[0].reply);
   } catch (error) {
     const code = /^[A-Z_]+$/.test(error.message) ? error.message : error.code;
+    if (fenceAttempt) fenceAttempt.failure = code;
     if (rpc === 'receipt_fixture_commit_primary' || rpc === 'receipt_fixture_resolve') {
       console.error('Scoped fixture Writer rejected ' + rpc + ' (' + code + ')');
     }
@@ -228,13 +248,26 @@ async function buildRuntime() {
             if (url.pathname === ${JSON.stringify(cacheProbe)}) {
               return new Response(null, { status: await this.stores.delete('world') ? 204 : 409 });
             }
+            if (${runnerGenesisQualification} && url.pathname === ${JSON.stringify(successorProbe)}) {
+              const before = await this.stores.get('world_meta');
+              const response = await readWorldHead(this.fixtureEnv, this.scope, { mode: 'meta', strict: true });
+              const head = response.ok ? response.head : null;
+              if (before?.genesis_id !== ${JSON.stringify(genesis)}
+                  || head?.genesis_id !== ${JSON.stringify(successorGenesis)}
+                  || head.world_id !== this.scope || head.status !== 'ACTIVE' || head.settlement_health !== 'HEALTHY') {
+                return new Response(null, { status: 409 });
+              }
+              await this.stores.put('world_meta', { ...before, genesis_id: head.genesis_id, status: head.status });
+              await this.stores.delete('world');
+              return new Response(null, { status: 204 });
+            }
           }
           return super.fetch(request);
         }
       }
     ` } });
   await build({ ...options, outfile: libraryBundle, stdin: { resolveDir: stem, contents:
-    "export { canonicalStateDigestView } from './canonical-state';" } });
+    "export { canonicalStateDigestView } from './canonical-state'; export { commandReceiptBinding } from './settle';" } });
 }
 
 async function head() {
@@ -504,12 +537,12 @@ async function main() {
     idempotency_key: key, world_id: world, protocol_version: '1', command: verb, arguments: args }, actor.access_token);
   const commit = (actor, operation, key, args) => command(actor,
     ['CONSTRUCT','BUILD_CONTRIBUTE'].includes(operation) ? 'BUILD' : 'COMMIT', key, { operation, ...args });
-  const observe = async (actor, key) => {
+  const observe = async (actor, key, expectedGenesis = genesis) => {
     const result = success(await command(actor, 'OBSERVE', key,
       { observation_schema: 'noema.hosted-observation/1' }), key);
     for (const [field, value] of Object.entries({
       identity_schema: 'noema.observation-identity/1', player_id: actor.player_id, controller_id: actor.controller_id,
-      world_id: world, genesis_id: genesis,
+      world_id: world, genesis_id: expectedGenesis,
     })) assert.equal(result.observation[field], value, field);
     return result.observation;
   };
@@ -598,6 +631,16 @@ async function main() {
 
   if (artificerEnabled) {
     const cold = async () => { await direct(cacheProbe); await evict(); };
+    if (runnerGenesisQualification) {
+      await verifyPreparedGenesisFence({
+        maker: first, patron: patronsWithStalls[0], world, genesis, successorGenesis, seal,
+        url: url.origin, temporaryRoot: tmp, runOrinChoice, head, scopedCounts, settled, verifySettlement,
+        observe, commandReceiptBinding: library.commandReceiptBinding, requestScopedReceipt,
+        post, pool, installSuccessor: async () => { await direct(successorProbe); await evict(); },
+        firstSendFences, fenceAttempts, scopedFixtureCredential,
+      });
+      return;
+    }
     if (runnerQualification) {
       await verifyHostedPreparedRunner({
         maker: first, patron: patronsWithStalls[0], world, genesis, seal,

@@ -38,11 +38,11 @@ class SignedRunnerFixture:
               and self.origin.path in ("", "/") and not (self.origin.query or self.origin.fragment), "UNSAFE_ORIGIN")
         self.scope = PersistenceScope(**packet["scope"])
         check(re.fullmatch(r"test\.hosted-canonical\.receipt-[a-f0-9]{10}", self.scope.world_id)
-              and self.scope.genesis_id == "fixture.genesis.artificer-d", "UNSAFE_SCOPE")
+              and self.scope.genesis_id in ("fixture.genesis.artificer-d", "fixture.genesis.artificer-successor"), "UNSAFE_SCOPE")
         self.token, self.seal, self.mode = (packet[key] for key in ("token", "seal", "mode"))
         check(isinstance(self.token, str) and 0 < len(self.token) <= 4096
               and re.fullmatch(r"sha256:[a-f0-9]{64}", self.seal), "INVALID_AUTH_INPUT")
-        check(self.mode in ("interrupt_craft", "recover", "deliver"), "INVALID_MODE")
+        check(self.mode in ("prepare_craft", "interrupt_craft", "recover", "deliver"), "INVALID_MODE")
         self.root = Path(packet["journal_root"])
         check(self.root.is_absolute() and self.root.is_dir() and not self.root.is_symlink(), "INVALID_JOURNAL_ROOT")
         self.contract = packet["contract"]
@@ -89,7 +89,7 @@ class SignedRunnerFixture:
             check(body.get("arguments") == {"observation_schema": "noema.hosted-observation/1"}, "OBSERVATION_SCHEMA")
             self.trace.append("OBSERVE")
         else:
-            expected = {"operation": "CRAFT", "recipe_id": "power_cell", "grade": "SOUND"} if self.mode == "interrupt_craft" else {
+            expected = {"operation": "CRAFT", "recipe_id": "power_cell", "grade": "SOUND"} if self.mode != "deliver" else {
                 "operation": "CONTRACT_FULFILL", "contract_id": self.contract,
             }
             check(self.mode != "recover" and body.get("command") == "COMMIT" and body.get("arguments") == expected
@@ -99,6 +99,9 @@ class SignedRunnerFixture:
             path = self.scope.private_path(self.root) / "outcome-journal.json"
             row = json.loads(path.read_text())["pending"][-1]
             check(json.loads(row["prepared_action"])["envelope"] == body, "WIRE_NOT_DURABLE")
+            if self.mode == "prepare_craft":
+                check(self.trace == ["DISCOVERY", "OBSERVE"], "UNEXPECTED_PREPARE_ACTIVITY")
+                os._exit(74)
             self.trace.append("COMMIT")
         # The isolated SDK's local admission header stays in the fixture adapter.
         # The real Worker receives only the signed Controller request for its pinned default world.
@@ -141,7 +144,7 @@ class OrderAdapter(OrinAdapter):
               and orders[0].get("kind") == "CRAFT_ITEM" and orders[0].get("room_id") == "room.anchor",
               "NO_LIVE_POWER_ORDER")
         offers = current.get("affordances", [])
-        if self.fixture.mode == "interrupt_craft":
+        if self.fixture.mode in ("interrupt_craft", "prepare_craft"):
             matches = [offer for offer in offers if offer.get("operation") == "CRAFT"
                        and offer.get("recipe_id") == "power_cell" and offer.get("available") is True]
             check(len(matches) == 1 and matches[0].get("requires") == {"energy": 4, "compute": 1}, "NO_CRAFT_OFFER")
@@ -176,7 +179,7 @@ def run(packet):
             report = client.play(enter=False, adapter=paced, max_actions=1, cooldown=0, prepared_journal=hooks)
             if not report.succeeded and isinstance(report.detail, str) and re.fullmatch(r"[A-Z_]{1,40}", report.detail):
                 raise FixtureRejected("RUNNER_" + report.detail)
-            if fixture.mode == "interrupt_craft":
+            if fixture.mode in ("interrupt_craft", "prepare_craft"):
                 raise FixtureRejected("EXPECTED_PROCESS_EXIT")
             check(report.succeeded == 1 and report.attempted == 1 and len(hooks.journal.rows) == 1
                   and not hooks.journal.prepared_pending, "RUNNER_DELIVERY_NOT_SETTLED")

@@ -237,6 +237,7 @@ jobs:
         createdb --template=noema_receipt_test noema_receipt_test_artificerorders
         createdb --template=noema_receipt_test noema_receipt_test_artificerscoped
         createdb --template=noema_receipt_test noema_receipt_test_preparedrunner
+        createdb --template=noema_receipt_test noema_receipt_test_preparedgenesis
         createdb --template=noema_receipt_test noema_receipt_test_scope
         NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
           node scripts/command-receipt-verification.mjs 5432 noema_receipt_test
@@ -421,3 +422,15 @@ jobs:
           | tee "$RUNNER_TEMP/noema-prepared-runner.log"
         grep -F 'PREPARED_RUNNER_HOSTED_OK ' "$RUNNER_TEMP/noema-prepared-runner.log" \
           | grep -F '"recoveredCraftReceipts":1,"distinctRunnerSettlements":2,"readOnlyRestart":true,"originalAttemptPreserved":true,"recoveredItemDelivered":true,"patronEnergy":12'
+    - name: Fence a prepared first send across a disposable genesis change
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        psql -X -v ON_ERROR_STOP=1 -d noema_receipt_test_preparedgenesis -f scripts/scoped-receipt-writer.sql
+        psql -X -v ON_ERROR_STOP=1 -d noema_receipt_test_preparedgenesis -f scripts/prepared-genesis-fence.sql
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          PYTHONPATH="$RUNNER_TEMP/noema-prepared-sdk/src:$RUNNER_TEMP/noema-prepared-orin/src" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_preparedgenesis --artificer-runner-genesis \
+          | tee "$RUNNER_TEMP/noema-prepared-genesis.log"
+        grep -F 'PREPARED_FIRST_SEND_GENESIS_HOSTED_OK ' "$RUNNER_TEMP/noema-prepared-genesis.log" \
+          | grep -F '"oldPreparationStayedUnsent":true,"successorCandidateReachedWriter":true,"refusedUnderWriterLock":true,"preservedSuccessorState":true,"freshSuccessorSettlement":true,"canonicalFreshEffects":2'
