@@ -361,7 +361,9 @@ describe("unpaid machine donation", () => {
     expect(cfg.eip712).toEqual({ name: "USD Coin", version: "2" });
     // x402.org/facilitator does not list eip155:8453; the shipped config must not rely on it.
     expect(cfg.facilitatorUrl).not.toContain("x402.org");
-    expect(pick("X402_ENABLED")).toBe("false");
+    // The route was enabled on 2026-12-17; X402_ENABLED is the kill switch, so pin the
+    // shipped value rather than assuming dark. Reverting it to "false" must update this.
+    expect(pick("X402_ENABLED")).toBe("true");
   });
 
   it("keeps the code's own fallbacks in agreement with the shipped config", () => {
@@ -947,9 +949,12 @@ describe("donate page", () => {
     expect(fetched.filter((u) => !u.startsWith("/") && !u.startsWith("https://noema.guru/"))).toEqual([]);
   });
 
-  it("keeps the primary nav bar to the pinned doors — Donate is a footer door", () => {
+  it("carries Donate in the primary nav bar, not only the footer", () => {
+    // Operator direction 2026-12-17: a footer-only door was too quiet to find. The
+    // footer link stays as well, so this pins the bar, it does not replace the door.
     const nav = html.match(/<nav class="nav"[\s\S]*?<\/nav>/)?.[0] || "";
-    expect(nav).not.toMatch(/>Donate</);
+    expect(nav).toMatch(/>Donate</);
+    expect(nav).toMatch('href="/donate"');
     expect(nav).toMatch(/>Home</);
     expect(nav).toMatch(/>Connect</);
   });

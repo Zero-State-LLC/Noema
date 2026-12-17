@@ -42,11 +42,12 @@ NOEMA_COMMAND_RECEIPTS = "1"
 # Command receipts are enabled by default to match deploy-stage0.sh. Split replay storage (NOEMA_BOUNDED_REPLAY_STORAGE) stays off.
 DEFAULT_WORLD_ID = "world.perihelion-reach-3"
 # x402 machine donation route (plans/x402-machine-action-monetization.md, step 0).
-# X402_ENABLED stays off in production: unset/off leaves POST /v1/donate answering
-# 404 exactly as it does today. payTo is public — receiving needs no secret, and
-# the facilitator never holds our keys. One CDP smart account (x402-noema,
-# ERC-4337 v1) covers both networks, so there is deliberately no per-network payTo.
-X402_ENABLED = "false"
+# Enabled 2026-12-17 at operator direction: POST /v1/donate now advertises and settles on Base
+# mainnet. Unsetting it (or "false") restores the previous behaviour of answering 404, so this stays
+# the kill switch. payTo is public — receiving needs no secret, and the facilitator never holds our
+# keys. One CDP smart account (x402-noema, ERC-4337 v1) covers both networks, so there is
+# deliberately no per-network payTo.
+X402_ENABLED = "true"
 X402_PAY_TO = "0xA7E95738bCC917A65F14cBC6e7638E686FBAab05"
 # "base" = Base mainnet (eip155:8453, USDC 0x8335...2913): the same chain the human /donate QR codes
 # encode, so a human donation and an agent payment land on one chain. "base-sepolia" is the
@@ -54,7 +55,7 @@ X402_PAY_TO = "0xA7E95738bCC917A65F14cBC6e7638E686FBAab05"
 X402_NETWORK = "base"
 # x402.org/facilitator serves v2 exact on eip155:84532 only, not 8453 (/supported, 2026-12-17), and
 # the code default points there. This one lists v2 exact for eip155:8453 (same date), so mainnet
-# needs it set explicitly. The route stays off until a human flips X402_ENABLED.
+# needs it set explicitly. Flipping X402_ENABLED back to "false" is the kill switch.
 X402_FACILITATOR_URL = "https://facilitator.payai.network"
 # $1.00 in atomic USDC units (6 decimals). Config-derived, never client input.
 X402_DONATE_AMOUNT_ATOMIC = "1000000"
