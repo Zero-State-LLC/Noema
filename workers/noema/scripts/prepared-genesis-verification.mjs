@@ -11,12 +11,22 @@ function singleEvent(result, type) {
   return matches[0].payload;
 }
 
-// Row identity, not only counts, for every canonical table a command commit can touch.
-// The head row, including state, is compared separately through head().
+// Every column of the world head row, including the ones head() does not project.
+async function fullHead(pool, world) {
+  const { rows } = await pool.query(
+    'SELECT to_jsonb(h) AS head FROM public.noema_world_heads h WHERE h.world_id=$1', [world]);
+  assert.equal(rows.length, 1);
+  return rows[0].head;
+}
+
+// Row identity, not only counts, for every canonical table a command commit can touch:
+// the head upsert, settlement insert and fingerprint update, events, command receipts,
+// checkpoint insert and prune, and the fixture's scope rows.
 async function canonicalRows(pool, world) {
   const { rows } = await pool.query(
     'WITH captured AS ('
-      + " SELECT 'settlements' AS name, to_jsonb(c)::text AS row FROM public.noema_canonical_settlements c WHERE c.world_id=$1"
+      + " SELECT 'head' AS name, to_jsonb(h)::text AS row FROM public.noema_world_heads h WHERE h.world_id=$1"
+      + " UNION ALL SELECT 'settlements', to_jsonb(c)::text FROM public.noema_canonical_settlements c WHERE c.world_id=$1"
       + " UNION ALL SELECT 'events', to_jsonb(e)::text FROM public.noema_settled_events e WHERE e.world_id=$1"
       + " UNION ALL SELECT 'receipts', to_jsonb(r)::text FROM public.noema_command_settlements r WHERE r.world_id=$1"
       + " UNION ALL SELECT 'checkpoints', to_jsonb(k)::text FROM public.noema_world_checkpoints k WHERE k.world_id=$1"
@@ -24,10 +34,10 @@ async function canonicalRows(pool, world) {
       + '   JOIN public.noema_command_settlements o USING (command_identity) WHERE o.world_id=$1)'
       + ' SELECT n.name, count(c.row)::integer AS rows,'
       + " encode(sha256(convert_to(coalesce(string_agg(c.row, E'\\n' ORDER BY c.row), ''), 'UTF8')), 'hex') AS sha256"
-      + " FROM unnest(ARRAY['settlements','events','receipts','checkpoints','scopes']) AS n(name)"
+      + " FROM unnest(ARRAY['head','settlements','events','receipts','checkpoints','scopes']) AS n(name)"
       + ' LEFT JOIN captured c ON c.name = n.name GROUP BY n.name ORDER BY n.name',
     [world]);
-  assert.equal(rows.length, 5);
+  assert.equal(rows.length, 6);
   return Object.fromEntries(rows.map(row => [row.name, { rows: row.rows, sha256: row.sha256 }]));
 }
 
@@ -107,11 +117,14 @@ export async function verifyPreparedGenesisFence({
     const binding = await commandReceiptBinding(world, maker.player_id, envelope);
     firstSendFences.set(key, { actor: maker.player_id, controller: maker.controller_id,
       genesis: expected, intentDigest: binding.intent_digest });
-    return { envelope, key };
+    // Carry the count verified at probe exit, so the counter is never re-baselined before first send.
+    assert.equal(commitRequests(), beforeCommits, 'nothing reached the Writer transport during preparation');
+    return { envelope, key, commits: beforeCommits };
   }
 
   const stale = await prepare(genesis, 'origin');
   const originalHead = await head();
+  const originalFullHead = await fullHead(pool, world);
   const originalCounts = await scopedCounts();
   const originalRows = await canonicalRows(pool, world);
 
@@ -138,11 +151,16 @@ export async function verifyPreparedGenesisFence({
   await installSuccessor();
   const verifiedSuccessor = await observe(actor(), 'verify-successor-cold', successorGenesis);
   assert.equal(verifiedSuccessor.sequence, successorHead.sequence);
-  // The pointer switch changes only the head's genesis; every other canonical row is untouched.
+  // The pointer switch changes only the head's genesis; every other column and row is untouched.
+  assert.deepEqual(await fullHead(pool, world), { ...originalFullHead, genesis_id: successorGenesis });
   const successorRows = await canonicalRows(pool, world);
-  assert.deepEqual(successorRows, originalRows);
+  const { head: originalHeadDigest, ...originalTables } = originalRows;
+  const { head: successorHeadDigest, ...successorTables } = successorRows;
+  assert.notDeepEqual(successorHeadDigest, originalHeadDigest);
+  assert.deepEqual(successorTables, originalTables);
 
   const commitsBeforeStale = commitRequests();
+  assert.equal(commitsBeforeStale, stale.commits, 'nothing reached the Writer transport after preparation');
   const staleResult = await post('/v1/command', stale.envelope, actor().access_token);
   assert.equal(staleResult.ok, false);
   assert.deepEqual(fenceAttempts, [{
@@ -164,6 +182,7 @@ export async function verifyPreparedGenesisFence({
   const fresh = await prepare(successorGenesis, 'successor');
   assert.notEqual(fresh.key, stale.key);
   assert.deepEqual(fresh.envelope.arguments, stale.envelope.arguments);
+  assert.equal(commitRequests(), fresh.commits, 'the successor command was unsent until its explicit post');
   const result = await post('/v1/command', fresh.envelope, actor().access_token);
   assert.equal(result.ok, true);
   assert.deepEqual(fenceAttempts[1], {
