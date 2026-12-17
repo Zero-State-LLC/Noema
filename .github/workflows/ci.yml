@@ -253,13 +253,22 @@ jobs:
         set -euo pipefail
         db=noema_receipt_test_scope
         fixture=scripts/scoped-receipt-qualification.sql
-        awk '/^-- BEGIN BASELINE$/{printing=1; next} /^-- BEGIN SCOPED$/{printing=0} printing' "$fixture" \
-          | psql -X -v ON_ERROR_STOP=1 -d "$db"
+        sections="$RUNNER_TEMP/noema-scoped-receipt-sections"
+        mkdir -p "$sections"
+        # Each marker must appear exactly once and each section must hold SQL, so no stage runs vacuously.
+        for marker in BASELINE SCOPED REOPEN; do
+          test "$(grep -cx -- "-- BEGIN $marker" "$fixture")" -eq 1
+        done
+        awk '/^-- BEGIN BASELINE$/{printing=1; next} /^-- BEGIN SCOPED$/{printing=0} printing' "$fixture" > "$sections/baseline.sql"
+        awk '/^-- BEGIN SCOPED$/{printing=1; next} /^-- BEGIN REOPEN$/{printing=0} printing' "$fixture" > "$sections/scoped.sql"
+        awk '/^-- BEGIN REOPEN$/{printing=1; next} printing' "$fixture" > "$sections/reopen.sql"
+        for section in baseline scoped reopen; do
+          grep -Eqi '^[[:space:]]*(SELECT|DO|BEGIN|INSERT|CREATE|UPDATE)' "$sections/$section.sql"
+        done
+        psql -X -v ON_ERROR_STOP=1 -d "$db" -f "$sections/baseline.sql"
         psql -X -v ON_ERROR_STOP=1 -d "$db" -f scripts/scoped-receipt-writer.sql
-        awk '/^-- BEGIN SCOPED$/{printing=1; next} /^-- BEGIN REOPEN$/{printing=0} printing' "$fixture" \
-          | psql -X -v ON_ERROR_STOP=1 -d "$db"
-        awk '/^-- BEGIN REOPEN$/{printing=1; next} printing' "$fixture" \
-          | psql -X -v ON_ERROR_STOP=1 -d "$db"
+        psql -X -v ON_ERROR_STOP=1 -d "$db" -f "$sections/scoped.sql"
+        psql -X -v ON_ERROR_STOP=1 -d "$db" -f "$sections/reopen.sql"
         NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" node scripts/scoped-receipt-concurrency.mjs \
           | tee "$RUNNER_TEMP/noema-scoped-receipt-concurrency.log"
         grep -F 'SCOPED_PRIMARY_VISIBILITY_HOSTED_OK ' "$RUNNER_TEMP/noema-scoped-receipt-concurrency.log"
