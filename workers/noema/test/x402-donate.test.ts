@@ -716,7 +716,13 @@ describe("facilitator outage fails closed", () => {
     expect(calls).toEqual(["verify", "settle", "verify"]);
   });
 
-  it("records no receipt when the facilitator confirms settlement without a transaction", async () => {
+  it.each([
+    ["omits the transaction", {}],
+    ["returns an empty transaction", { transaction: "" }],
+    ["returns a non-string transaction", { transaction: 7 }],
+    ["returns something that is not a transaction hash", { transaction: "pending" }],
+    ["returns a truncated hash", { transaction: "0x5eed" }],
+  ])("acknowledges nothing and records nothing when the facilitator says success but %s", async (_label, extra) => {
     const env = envOf(ENABLED);
     const token = await agentBearer(env);
     const payment = paymentHeader({ nonce: `0x${"db".repeat(32)}` });
@@ -725,12 +731,35 @@ describe("facilitator outage fails closed", () => {
       const path = String(input).split("/").pop() || "";
       if (path === "verify") return Response.json({ isValid: true, payer: "0x1111111111111111111111111111111111111111" });
       settles += 1;
-      return Response.json({ success: true, network: "base-sepolia", payer: "0x1111111111111111111111111111111111111111" });
+      return Response.json({ success: true, network: "base-sepolia", payer: "0x1111111111111111111111111111111111111111", ...extra });
     });
-    expect((await worker.fetch(donateRequest(env, { token, payment }), env)).status).toBe(200);
+    for (const attempt of [1, 2]) {
+      const res = await worker.fetch(donateRequest(env, { token, payment }), env);
+      expect(res.status, `attempt ${attempt}`).toBe(503);
+      expect(res.headers.get("PAYMENT-RESPONSE"), `attempt ${attempt}`).toBeNull();
+      const body = (await res.json()) as { ok?: boolean; donation?: unknown };
+      expect(body.ok).toBe(false);
+      expect(body.donation).toBeUndefined();
+    }
     expect((env as unknown as { __receipts: Map<string, unknown> }).__receipts.size).toBe(0);
-    await worker.fetch(donateRequest(env, { token, payment }), env);
     expect(settles).toBe(2); // nothing recorded, so nothing is replayed; the chain's nonce is the guard
+  });
+
+  it("acknowledges a settlement only with a 32-byte transaction hash, and records exactly that", async () => {
+    const env = envOf(ENABLED);
+    const token = await agentBearer(env);
+    const hash = `0x${"ab".repeat(32)}`;
+    vi.stubGlobal("fetch", async (input: string) => {
+      const path = String(input).split("/").pop() || "";
+      if (path === "verify") return Response.json({ isValid: true, payer: "0x1111111111111111111111111111111111111111" });
+      return Response.json({ success: true, network: "base-sepolia", transaction: hash, payer: "0x1111111111111111111111111111111111111111" });
+    });
+    const res = await worker.fetch(donateRequest(env, { token, payment: paymentHeader({ nonce: `0x${"dc".repeat(32)}` }) }), env);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { donation: { transaction: string } }).donation.transaction).toBe(hash);
+    expect(decode64Json(res.headers.get("PAYMENT-RESPONSE") || "")).toMatchObject({ success: true, transaction: hash });
+    const rows = [...(env as unknown as { __receipts: Map<string, { transaction: string }> }).__receipts.values()];
+    expect(rows.map((r) => r.transaction)).toEqual([hash]);
   });
 
   it("keeps the 402/503 copy free of facilitator internals", async () => {

@@ -406,6 +406,9 @@ export function readPayment(request: Request, cfg: X402Config): AcceptedPayment 
 
 // ——— Facilitator ———
 
+/** A 32-byte EVM transaction hash: the only thing that substantiates a settlement. */
+const EVM_TX_HASH = /^0x[0-9a-fA-F]{64}$/;
+
 export type FacilitatorResult =
   | { kind: "ok"; body: Record<string, unknown> }
   /** Fail closed on this: outage, timeout, or a 5xx. Never fall back to free. */
@@ -458,7 +461,15 @@ export async function callFacilitator(
       body,
     };
   }
-  if (response.ok && body.success === true) return { kind: "ok", body };
+  if (response.ok && body.success === true) {
+    // A settlement is confirmed by the transfer it names. `success: true` with no EVM
+    // transaction hash is an answer this route cannot substantiate, so it is treated like an
+    // outage (outcome unknown): nothing is acknowledged and nothing is recorded.
+    if (typeof body.transaction !== "string" || !EVM_TX_HASH.test(body.transaction)) {
+      return { kind: "unavailable", reason: "settle_without_transaction" };
+    }
+    return { kind: "ok", body };
+  }
   if (response.ok) return { kind: "rejected", reason: String(body.errorReason || "settlement_failed"), body };
   return { kind: "unavailable", reason: `facilitator_${response.status}` };
 }
@@ -687,16 +698,14 @@ export async function handleDonateRoute(
     return challengeResponse(cfg, resourceUrl, `settlement failed: ${settle.reason}`, 402);
   }
 
-  const transaction = typeof settle.body.transaction === "string" ? settle.body.transaction : "";
+  // `callFacilitator` only returns `ok` for a settle that names a transaction hash, so every
+  // 200 below is backed by one. Record it so a retry can be shown the same receipt.
+  const transaction = String(settle.body.transaction);
   const payer = typeof settle.body.payer === "string" ? settle.body.payer : String(payment.authorization.from || "");
-  // Durably record the confirmed settlement. Without a transaction there is nothing a
-  // later retry could truthfully be shown, so nothing is recorded.
-  if (transaction) {
-    try {
-      await recordDonationReceipt(env, payment.claimKey, { transaction, payer, sig }, deps.now?.());
-    } catch {
-      // The settlement happened; failing to remember it must not fail this response.
-    }
+  try {
+    await recordDonationReceipt(env, payment.claimKey, { transaction, payer, sig }, deps.now?.());
+  } catch {
+    // The settlement happened; failing to remember it must not fail this response.
   }
   return json(receiptBody(cfg, settle.body, false), 200, settlementHeaders({
     success: true,
