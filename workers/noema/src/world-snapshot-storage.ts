@@ -1,3 +1,4 @@
+import { immutableReplay } from "./immutable-replay";
 import { saveDigestInTransaction } from "./digest-storage";
 import type { CommandResult } from "./types";
 import type { WorldRuntime } from "./world-actions";
@@ -29,6 +30,9 @@ type SnapshotPointer = {
 };
 type StoredWorld = WorldRuntime | SnapshotPointer;
 type PreparedBlob = { ref: BlobRef; json: string; size: number; bytes?: Uint8Array };
+// Identity reuse is valid only for a detached immutable receipt and
+// its own prepared entry. A renamed key changes the JSON and its digest.
+const preparedReceipts = new WeakMap<CommandResult, PreparedBlob>();
 type Player = WorldRuntime["players"][string];
 type Presence = Record<string, Pick<Player, "last_seen_ms" | "controlling_session_id">>;
 type Snapshot = {
@@ -383,7 +387,11 @@ export class WorldSnapshotStorage {
     let size = snapshot.size + presenceBlob.size;
     const entries: PreparedBlob[] = [];
     for (const entry of replay) {
-      const prepared = await prepare(entry, cached?.replay.get(entry[0]));
+      const previous = cached?.replay.get(entry[0]);
+      const stable = immutableReplay(entry[1]);
+      const prepared = previous && stable && preparedReceipts.get(entry[1]) === previous
+        ? previous : await prepare(entry, previous);
+      if (stable) preparedReceipts.set(entry[1], prepared);
       size += prepared.size;
       if (size > MAX_BYTES) throw new Error("TOOBIG world snapshot and replay");
       entries.push(prepared);
