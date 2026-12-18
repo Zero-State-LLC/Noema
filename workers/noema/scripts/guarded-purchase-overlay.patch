@@ -1,6 +1,6 @@
 --- a/src/actions.ts
 +++ b/src/actions.ts
-@@ -80,6 +80,7 @@
+@@ -81,6 +81,7 @@
    REFINE_INPUT_SOUND,
    carriedItemBulk,
    effectiveStorageCapacity,
@@ -8,10 +8,10 @@
    equippedOperationalItem,
    hasRequiredCraftInfra,
    occupiedCargoExcludingItems,
-@@ -1903,11 +1904,18 @@
-       for (const spec of ITEM_CATALOG) {
-         const infra = hasRequiredCraftInfra(spec, entities);
-         if (!infra.ok) continue;
+@@ -1936,11 +1937,18 @@
+           const requiredUnits = Object.values(spec.craft_lots).reduce((n, count) => n + count, 0);
+           if (!canConsumeCargo(budgets.storage, requiredUnits, reserved, storageCap, playerItemBulk)) continue;
+         }
 -        const canLots = Object.entries(spec.craft_lots).every(
 -          ([mat, qty]) => materialCount(input.materialLots, mat as MaterialArchetype, "WORN") >= (qty || 0),
 -        );
@@ -31,10 +31,10 @@
          out.push({
            action: "CRAFT",
            verb: "COMMIT",
-@@ -1915,9 +1923,13 @@
-           label: `Craft ${spec.label}`,
+@@ -1949,9 +1957,13 @@
            cmd: `craft ${spec.archetype}`,
            recipe_id: spec.archetype,
+           ...(input.foundryTrial && { craft_lots: { ...spec.craft_lots } }),
 +          material_deficits: deficits,
            requires: spec.craft_budgets,
            available: ok,
@@ -121,7 +121,7 @@
        entity_id: "entity.acceptance-relay",
 --- a/src/settle.ts
 +++ b/src/settle.ts
-@@ -904,9 +904,108 @@
+@@ -906,9 +906,108 @@
    return canonicalizePeerReceipts(peers);
  }
 
@@ -230,7 +230,7 @@
    writer_generation: string;
    genesis_id?: string | null;
    status: string;
-@@ -936,6 +1035,7 @@
+@@ -938,6 +1037,7 @@
 
  type CanonicalCommandReceiptArg = {
    binding: CommandReceiptBinding;
@@ -238,8 +238,8 @@
    outcome: CommandResult;
    peer_receipts?: PeerCommandReceipt[];
  };
-@@ -953,6 +1053,9 @@
- ): Promise<CanonicalCommit | ReceiptFound> {
+@@ -959,6 +1059,9 @@
+   }
    const rest = restBase(env);
    if (!rest) return { ok: false, code: "SETTLEMENT_UNCONFIGURED" };
 +  if (input.world.player_tempo?.accepted.some(slot => slot.envelope.arguments?.fixture_purchase_guard !== undefined)) {
@@ -248,7 +248,7 @@
    try {
      const checkpointInterval = resolveCheckpointInterval(env.NOEMA_CHECKPOINT_INTERVAL);
      const persistStateCheckpoint = shouldPersistCheckpoint({
-@@ -1014,11 +1117,29 @@
+@@ -1020,11 +1123,29 @@
        events,
        peer_receipts: canonicalPeers,
      });
@@ -280,7 +280,7 @@
        p_writer_generation: input.writer_generation,
        p_genesis_id: input.genesis_id ?? null,
        p_status: input.status,
-@@ -1046,7 +1167,7 @@
+@@ -1052,7 +1173,7 @@
        }),
      });
      const payloadBytes = new TextEncoder().encode(requestPayload).byteLength;
@@ -289,7 +289,7 @@
        method: "POST",
        headers: {
          apikey: rest.key,
-@@ -1055,10 +1176,63 @@
+@@ -1061,10 +1182,63 @@
        },
        body: requestPayload,
      });
@@ -366,15 +366,15 @@
    /** Legacy Supabase JWT secret (HS256). Optional when the project signs with ES256 JWKS. */
    SUPABASE_JWT_SECRET?: string;
    /** Project URL — used for ES256 JWKS at /auth/v1/.well-known/jwks.json */
-@@ -251,6 +252,7 @@
-   rule_id?: string;
+@@ -252,6 +253,7 @@
    /** RFC-0139: portable items, crafting, refining, equipment. */
    recipe_id?: string;
+   craft_lots?: Partial<Record<import("./lots").MaterialArchetype, number>>;
 +  material_deficits?: import("./actions").Affordance["material_deficits"];
    item_id?: string;
    slot?: string;
    material?: string;
-@@ -529,6 +531,7 @@
+@@ -530,6 +532,7 @@
 
  export interface CommandResult {
    ok: boolean;
@@ -416,16 +416,16 @@
      const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
 --- a/src/world-actions.ts
 +++ b/src/world-actions.ts
-@@ -31,7 +31,7 @@
+@@ -34,7 +34,7 @@
    sortAcceptedActions,
    type TempoErrorDetail,
  } from "./player-tempo";
--import { HEAD_READ_RESYNC_MESSAGE } from "./settle";
-+import { canonicalEventsForCommit, HEAD_READ_RESYNC_MESSAGE } from "./settle";
+-import { commandReceiptBinding, HEAD_READ_RESYNC_MESSAGE } from "./settle";
++import { commandReceiptBinding, canonicalEventsForCommit, HEAD_READ_RESYNC_MESSAGE } from "./settle";
  import { applyLockoutRest } from "./resource-production";
  import { inspectAttentionCost, lookAttentionCost } from "./practice";
  import { orgCreateExtraInfluence } from "./deep-time";
-@@ -125,6 +125,7 @@
+@@ -128,6 +128,7 @@
 
  export type ResolvedTempoOutcome = {
    player_id: string;
@@ -433,7 +433,7 @@
    idempotency_key: string;
    receipt_intent_digest?: string;
    envelope?: CommandEnvelope;
-@@ -142,6 +143,12 @@
+@@ -145,6 +146,12 @@
    now?: number;
    worldPaused?: boolean;
    receiptIntentDigest?: string;
@@ -446,7 +446,7 @@
    /**
     * Admission mode (see GLOSSARY.md). Absent means "hosted": hosted structured
     * dispatch never reinterprets a command as text. Developer text tooling
-@@ -178,10 +185,14 @@
+@@ -181,10 +188,14 @@
    now: number,
    commit?: (events: NonNullable<CommandResult["events"]>, outcomes: ResolvedTempoOutcome[]) => Promise<boolean | "SETTLEMENT_RESYNC">,
    /** Admission mode forwarded to every replayed command. Absent means "hosted". */
@@ -462,7 +462,7 @@
    markTempoResolveOpen(w, now, "freeze");
    const allEvents: NonNullable<CommandResult["events"]> = [];
    const failClosed = (message: string): { ok: false; result: CommandResult } => {
-@@ -207,13 +218,19 @@
+@@ -210,13 +221,19 @@
        return true;
      };
      for (const slot of sortAcceptedActions(w.player_tempo?.accepted || [])) {
@@ -489,7 +489,7 @@
        allEvents.push(...(result.events || []));
        const idem = `${slot.principal.player_id}::${slot.idempotency_key}`;
        w.seen_idempotency[idem] = result;
-@@ -222,6 +239,7 @@
+@@ -225,6 +242,7 @@
          idempotency_key: slot.idempotency_key,
          ...(slot.receipt_intent_digest ? { receipt_intent_digest: slot.receipt_intent_digest } : {}),
          envelope: structuredClone(slot.envelope),
@@ -497,7 +497,7 @@
          result: structuredClone(result),
        });
      }
-@@ -237,6 +255,13 @@
+@@ -240,6 +258,13 @@
        settleEv,
      );
      recordTradeMemory(w, cycleOpsEvents);
@@ -511,7 +511,7 @@
      markTempoPresent(w, now);
      if (commit) {
        let committed: boolean | "SETTLEMENT_RESYNC" = false;
-@@ -297,7 +322,11 @@
+@@ -300,7 +325,11 @@
    const now = opts.now ?? Date.now();
    let adv = advanceTempoAdmissionClock(w, now);
    if (adv.should_resolve) {
@@ -524,7 +524,7 @@
      if (!resolved.ok) return resolved.result;
      adv = advanceTempoAdmissionClock(w, now);
    }
-@@ -318,7 +347,11 @@
+@@ -321,7 +350,11 @@
    const pending = success(w, principal, request_id, [], "Action accepted for this cycle.", false);
    w.seen_idempotency[idem] = pending;
    if (!shouldFreezeTempo(w, now)) return pending;
@@ -537,7 +537,7 @@
    if (!resolved.ok) return resolved.result;
    const applied = w.seen_idempotency[idem] || pending;
    return { ...applied, events: resolved.events };
-@@ -359,6 +392,9 @@
+@@ -391,6 +424,9 @@
    opts?: ApplyWorldCommandOptions,
  ): Promise<CommandResult> {
    const request_id = envl.request_id || crypto.randomUUID();
@@ -547,7 +547,7 @@
    if (hasPrototypePollutionKey(envl) || hasPrototypePollutionKey(envl.arguments)) {
      return fail(request_id, "INVALID_REQUEST", "prototype-pollution keys are not accepted");
    }
-@@ -1086,7 +1122,7 @@
+@@ -1121,7 +1157,7 @@
      return result;
    }
 
@@ -1182,10 +1182,10 @@
 
 --- a/src/actions/model.ts
 +++ b/src/actions/model.ts
-@@ -598,6 +598,7 @@
-   rule_id?: string;
+@@ -602,6 +602,7 @@
    /** RFC-0139: portable item crafting, refining, equipment, use, and scrap fields. */
    recipe_id?: string;
+   craft_lots?: Partial<Record<MaterialArchetype, number>>;
 +  material_deficits?: Array<{ material: MaterialArchetype; min_grade: LotGrade; amount: number }>;
    item_id?: string;
    slot?: EquipSlot;
@@ -1202,10 +1202,10 @@
    request_id: string;
 --- a/src/world-actions/observation.ts
 +++ b/src/world-actions/observation.ts
-@@ -470,6 +470,7 @@
-       successors: a.successors,
+@@ -499,6 +499,7 @@
        rule_id: a.rule_id,
        recipe_id: a.recipe_id,
+       ...(a.craft_lots && { craft_lots: { ...a.craft_lots } }),
 +      material_deficits: a.material_deficits,
        item_id: a.item_id,
        slot: a.slot,
