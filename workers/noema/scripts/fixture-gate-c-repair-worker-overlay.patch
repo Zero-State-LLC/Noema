@@ -13,7 +13,7 @@
 @@ -3,6 +3,10 @@
  import { isIndustryTrial } from "./annex";
  import { fieldParticipant } from "./participant";
- import { gridTrial, foundryTrial, consumeMaintenanceCargo, cooperativeService } from "./world-actions/trials";
+ import { fieldRepairCargo, fieldToolCare, gridTrial, foundryTrial, consumeMaintenanceCargo, cooperativeService } from "./world-actions/trials";
 +import { fixtureRepairFacilityId, hasPinnedFixtureRepairSite, repairCandidate } from "./fixture-pinned-repair";
 +import { REPAIR_MATERIAL_EVENT, REPAIR_MATERIAL_SCHEMA, repairProvenancePins, repairStateDigest,
 +  spendSoundRepairOre, type RepairMaterialEvidence } from "./fixture-repair-provenance";
@@ -30,7 +30,7 @@
    const { events, pushEvent, settleEv } = batch;
    // RFC-0139: CRAFT portable item at workshop / generator.
    if (action.arguments.operation === "CRAFT") {
-@@ -530,28 +534,49 @@
+@@ -530,30 +534,51 @@
          if (item.condition >= item.max_condition) {
            return fail(request_id, "FORBIDDEN", `${item.label} is already at full condition.`);
          }
@@ -55,9 +55,10 @@
          }
          const storageCap = effectiveStorageCapacity(w.items, principal.player_id);
          const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
--        if (occCargo - reservedCargoFor(w, principal.player_id) < ITEM_REPAIR_WORKSHOP.lot_cost) {
 +        const reservedLots = reservedCargoFor(w, principal.player_id);
-+        if (occCargo - reservedLots < lotCost) {
+         if (fieldToolCare(w) ? !fieldRepairCargo(w, principal.player_id)
+-          : occCargo - reservedCargoFor(w, principal.player_id) < ITEM_REPAIR_WORKSHOP.lot_cost) {
++          : occCargo - reservedLots < lotCost) {
            return fail(request_id, "BUDGET_EXCEEDED", "You need 1 cargo lot in hold to repair an item.");
          }
 -        const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
@@ -78,6 +79,7 @@
 -        pl.budgets.storage = Math.min(storageCap, Math.max(0, Math.floor(pl.budgets.storage ?? 0)) + ITEM_REPAIR_WORKSHOP.lot_cost);
 +        pl.material_lots = lotsAfterRepair;
 +        pl.budgets.storage = Math.min(storageCap, Math.max(0, Math.floor(pl.budgets.storage ?? 0)) + lotCost);
+         if (fieldToolCare(w)) refreshCargoSummary(pl);
          const before = item.condition;
 -        item.condition = Math.min(item.max_condition, before + ITEM_REPAIR_WORKSHOP.condition_delta);
 +        const restoration = pinnedRepair ? repairCandidate.effect.condition_delta : ITEM_REPAIR_WORKSHOP.condition_delta;
@@ -89,7 +91,7 @@
            reason: "REPAIR_ITEM",
          });
          const ev = pushEvent(
-@@ -559,6 +584,16 @@
+@@ -561,6 +586,16 @@
            itemEntityUpdatePayload(item.item_id, { condition: item.condition }),
          );
          await settleEv(ev);

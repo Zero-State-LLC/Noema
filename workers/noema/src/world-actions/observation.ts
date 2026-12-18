@@ -1,7 +1,7 @@
 import { serviceOffer } from "../field-service";
 import { yardSite, yardProject, nextYard } from "../yard";
 import { counterDetails, fieldParticipant, fieldOffer, fieldClaim } from "../participant";
-import { gridTrial, foundryTrial, cooperativeService } from "../world-actions/trials";
+import { fieldRepairCargo, fieldToolCare, gridTrial, foundryTrial, cooperativeService } from "../world-actions/trials";
 import { isIndustryTrial, nextAnnex, gantry, site, prices } from "../annex";
 import { canPay } from "../actions";
 import { canConsumeCargo } from "../cargo";
@@ -202,6 +202,7 @@ export function buildObservation(
     industryTrial: isIndustryTrial(w),
     foundryTrial: foundryTrial(w),
     gridTrial: gridTrial(w),
+    fieldRepairCargo: fieldToolCare(w) ? fieldRepairCargo(w, principal.player_id) : undefined,
     orgCreateExtraInfluence: orgCreateExtraInfluence(w),
     selfId: principal.player_id,
     cautionToward,

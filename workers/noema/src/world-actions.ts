@@ -6,7 +6,7 @@ import { reconcileMaterialLots, totalMaterialLots } from "./lots";
 import { spendPersonalCargoLots } from "./trade-materials";
 import { isIndustryTrial, gantry } from "./annex";
 import { counterOpen, fieldParticipant, fieldCommand, fieldClaim } from "./participant";
-import { gridTrial, foundryTrial, cooperativeService } from "./world-actions/trials";
+import { fieldRepairCargo, fieldToolCare, gridTrial, foundryTrial, cooperativeService } from "./world-actions/trials";
 export { installPaths, validatePaths } from "./paths";
 export { installFoundry } from "./world-actions/trials";
 /** Hosted command admission, tempo resolution and public world action API. */
@@ -774,6 +774,7 @@ async function applyWorldCommandOnce(
         industryTrial: isIndustryTrial(w),
         foundryTrial: foundryTrial(w),
         gridTrial: gridTrial(w),
+        fieldRepairCargo: fieldToolCare(w) ? fieldRepairCargo(w, principal.player_id) : undefined,
         last_recharge_cycle: gridTrial(w) ? pl.last_recharge_cycle : undefined,
         ...(foundryTrial(w) && { items: w.items, materialLots: pl.material_lots }),
         legacyMaterialGrade: isIndustryTrial(w) ? pl.lot_grades?.storage : undefined,

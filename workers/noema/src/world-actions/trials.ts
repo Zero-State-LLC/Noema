@@ -1,9 +1,10 @@
 import { type PlayerRuntime } from "../actions";
 import { isHiddenRoom } from "../construction";
-import { occupiedCargoExcludingItems } from "../items";
-import { spendOrigin, spendLot, consumeGenericCargoLots, reconcileMaterialLots } from "../lots";
+import { ITEM_REPAIR_WORKSHOP, occupiedCargoExcludingItems } from "../items";
+import { spendOrigin, spendLot, consumeGenericCargoLots, reconcileMaterialLots, totalMaterialLots } from "../lots";
 import { spendPersonalCargoLots } from "../trade-materials";
 import { consumeCargo } from "../cargo";
+import { reservedCargoFor } from "../world-action-trade";
 import { isIndustryTrial } from "../annex";
 import { type RoomState, type WorldRuntime } from "./runtime";
 export function cooperativeService(w: WorldRuntime): boolean {
@@ -60,4 +61,21 @@ export function installFoundry(w: WorldRuntime): boolean {
 
 export function gridTrial(w: WorldRuntime) {
   return foundryTrial(w) && w.grid_version === "grid/1";
+}
+
+export function fieldToolCare(w: WorldRuntime) {
+  return w.participation_version === "field/1" && foundryTrial(w);
+}
+
+// In this trial typed lots already exist. Never turn untracked occupancy
+// (or a worn tool's own bulk) into a repair payment via legacy reconciliation.
+export function fieldRepairCargo(w: WorldRuntime, id: string) {
+  const actor = w.players[id];
+  if (!actor?.entered || (actor.disabled_until_cycle ?? 0) > w.cycle || !actor.room_id ||
+      w.rooms[actor.room_id]?.room_id !== actor.room_id ||
+      ![actor.budgets.storage, actor.budgets.compute, actor.budgets.energy].every(n => Number.isSafeInteger(n) && n >= 0))
+    return false;
+  const units = occupiedCargoExcludingItems(actor.budgets.storage, w.items, id);
+  return totalMaterialLots(actor.material_lots) === units &&
+    units - reservedCargoFor(w, id) >= ITEM_REPAIR_WORKSHOP.lot_cost;
 }

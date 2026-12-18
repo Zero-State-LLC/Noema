@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { previewGenesis } from "../src/genesis";
-import { cycle0ToWorld } from "../src/world-do";
+import { cycle0ToWorld, NoemaWorldDO, localField } from "../src/world-do";
 import { applyWorldCommand, buildObservation, installFoundry, type WorldRuntime } from "../src/world-actions";
 import { buildWatchLive } from "../src/watch-live";
-import type { PlayerPrincipal } from "../src/types";
+import type { Env, PlayerPrincipal } from "../src/types";
 
 const world_id = "test.hosted-canonical.ewm-cutover";
 const foundry = "room.foundry-corridor";
@@ -196,6 +196,176 @@ describe("Foundry production", () => {
     });
     expect((await run(smith, "equipped", "COMMIT", harvest)).events).toEqual(work.events);
     expect(w.items![item_id].condition).toBe(97);
+  });
+
+  it("quotes and settles paid field repairs for an equipped cutter at a completed workshop", async () => {
+    const { w, run, obs, move } = await provision();
+    await run(smith, "craft", "COMMIT", recipe);
+    const item_id = obs().equipment!.TOOL_SLOT!.item_id;
+    const command = { command: "COMMIT", request_id: "maintain", arguments: { operation: "REPAIR", entity_id: item_id } };
+    const actor = w.players[smith.player_id];
+    const item = w.items![item_id];
+    item.condition = 49;
+    const workshop = w.rooms[actor.room_id].entities.find(e => e.infra_type === "workshop")!;
+    workshop.unclaimed = true; // An ownership lapse does not remove a completed workshop.
+    const quote = () => obs().affordances!.find(a => a.operation === "REPAIR" && a.item_id === item_id);
+    expect(quote()?.requires).toEqual({ energy: 2, compute: 1 }); // non-field quote remains compatible
+    w.participation_version = "field/1";
+    const price = { energy: 2, compute: 1, storage: 1 };
+    const reject = async () => {
+      const before = structuredClone({ item, budgets: actor.budgets, lots: actor.material_lots, sequence: w.sequence });
+      const result = await applyWorldCommand(w, smith, command, async () => { throw Error("unexpected payment"); });
+      expect(result.ok).toBe(false);
+      expect({ item, budgets: actor.budgets, lots: actor.material_lots, sequence: w.sequence }).toEqual(before);
+    };
+    expect(quote()).toMatchObject({ action: "REPAIR", verb: "COMMIT", target_id: item_id,
+      item_id, available: false, requires: price });
+    await reject(); // equipped bulk does not count as cargo
+    await move("down");
+    await run(smith, "fuel", "COMMIT", { operation: "HARVEST", entity_id: "entity.production-node-ewm", amount: 1 });
+    expect(quote()).toBeUndefined();
+    await reject();
+    await move("up", "return");
+    const room = w.rooms[actor.room_id];
+    const bench = () => room.entities.find(e => e.infra_type === "workshop")!;
+    expect(bench().unclaimed).toBe(true);
+    actor.disabled_until_cycle = w.cycle + 1;
+    expect(quote()?.available).toBe(false);
+    await reject();
+    delete actor.disabled_until_cycle;
+    bench().in_progress = true;
+    expect(quote()).toBeUndefined();
+    await reject();
+    delete bench().in_progress;
+    w.trades.pending = { trade_id: "pending", proposer_id: smith.player_id, counterparty_id: helper.player_id,
+      offered: { storage: 3 }, requested: { energy: 1 }, status: "OPEN", reserved: { storage: 3 } };
+    expect(quote()?.available).toBe(false);
+    await reject();
+    delete w.trades.pending;
+    const lots = actor.material_lots;
+    actor.material_lots = [];
+    expect(quote()?.available).toBe(false);
+    await reject();
+    actor.material_lots = lots;
+    const before = { ...actor.budgets };
+    actor.budgets.energy = 1;
+    expect(quote()?.available).toBe(false);
+    await reject();
+    actor.budgets.energy = before.energy;
+    expect(quote()).toMatchObject({ item_id, target_id: item_id, available: true, requires: price });
+    const declined = await applyWorldCommand(structuredClone(w), smith, command, async () => false);
+    expect(declined.settled).toBe(false);
+    const payment = await applyWorldCommand(w, smith, command, async () => true);
+    expect(payment).toMatchObject({ ok: true, settled: true, events: [
+      { event_type: "BUDGET_CONSUMED", payload: { player_id: smith.player_id, reason: "REPAIR_ITEM", cost_paid: price } },
+      { event_type: "ENTITY_UPDATE", payload: { entity_id: item_id, set: { condition: 81 }, unset: [] } },
+    ] });
+    expect(obs()).toMatchObject({
+      material_lots: [{ amount: 2, grade: "REFINED" }],
+      equipment: { TOOL_SLOT: { item_id, condition: 81 } },
+      budgets: { energy: before.energy - 2, compute: before.compute - 1, storage: before.storage + 1 },
+    });
+    expect((await applyWorldCommand(w, smith, command, async () => { throw Error("double charge"); })).events)
+      .toEqual(payment.events);
+    expect(item.condition).toBe(81);
+    await run(smith, "cap", "COMMIT", command.arguments);
+    expect(obs().equipment!.TOOL_SLOT!.condition).toBe(100);
+    expect(quote()).toBeUndefined();
+  });
+
+  it("shows only verified current-cycle equipment jobs at the commissioned annex", async () => {
+    const { w, run, move, obs } = await provision();
+    await run(smith, "craft", "COMMIT", recipe);
+    const item_id = obs().equipment!.TOOL_SLOT!.item_id;
+    await move("down");
+    await run(smith, "pull", "COMMIT", { operation: "HARVEST", entity_id: "entity.production-node-ewm", amount: 1 });
+    await move("up", "return");
+    const room = w.entry_room_id + ".annex";
+    w.rooms[room].entities[0].unclaimed = true;
+    Object.assign(w, { participation_version:"field/1", grid_version:"grid/1", counter_version:"counter/1",
+      paths_version:"paths/1", rambler_version:"rambler/1", commons_version:"commons/1",
+      yard_version:"yard/1", handover_version:"handover/1" });
+    const rows = new Map<string, unknown>([["world", structuredClone(w)]]);
+    const state = {
+      storage: {
+        async get(key: string) { return structuredClone(rows.get(key)); },
+        async put(key: string | Record<string, unknown>, value?: unknown) {
+          for (const [k, v] of Object.entries(typeof key === "string" ? { [key]: value } : key)) rows.set(k, structuredClone(v));
+        },
+        async deleteAlarm() {},
+      },
+      getWebSockets() { return []; },
+    } as unknown as DurableObjectState;
+    const env = { NOEMA_ENV: "test", DEFAULT_WORLD_ID: "local-unused",
+      ISOLATED_WATCH_WORLD_ID: world_id, [localField]: true } as unknown as Env;
+    const service = new NoemaWorldDO(state, env);
+    const args = { operation: "REPAIR", entity_id: item_id };
+    const request_id = "private-refit";
+    const payment = await run(smith, request_id, "COMMIT", args);
+    const key = smith.player_id + "::" + request_id;
+    const input = {
+      world_id, industry_version: w.industry_version, foundry_version: w.foundry_version,
+      cycle: w.cycle, sequence: w.sequence, rooms: w.rooms, players: [], settlement_pending: false,
+      events: payment.events!.map(e => ({ ...e, cycle: w.cycle, player_id: smith.player_id, handle:"SecretSmith" })),
+      field_repairs: { [key]: payment },
+    };
+    const summary = { cycle: w.cycle, sequence: w.sequence, completed: 1 };
+    type Input = Parameters<typeof buildWatchLive>[0];
+    const jobs = (source: Input) => {
+      const frame = buildWatchLive(source);
+      expect(JSON.stringify(frame)).not.toMatch(/SecretSmith|player\.Lumen|cost_paid|REPAIR_ITEM|private-refit|plasma_cutter|item\.plasma/i);
+      return (frame.rooms as { entities: { service_job?: unknown }[] }[]).flatMap(r =>
+        r.entities.flatMap(e => e.service_job ? [e.service_job] : []));
+    };
+    expect(jobs(input)).toEqual([summary]);
+    const corruptions: Array<(x: Input) => void> = [
+      x => delete x.field_repairs,
+      x => x.world_id = "prod",
+      x => x.cycle++,
+      x => x.sequence--,
+      x => x.settlement_pending = true,
+      x => x.field_repairs![key].settled = false,
+      x => x.field_repairs![key].observation!.location!.room_id = foundry,
+      x => x.field_repairs![key].observation!.equipment!.TOOL_SLOT!.condition--,
+      x => x.events[0].payload!.cost_paid = { energy: 2, compute: 1 },
+      x => x.events[1].payload!.set = { condition: 90 },
+      x => x.events[1].payload!.visibility = "PRIVATE",
+      x => x.events[1].player_id = maker.player_id,
+      x => x.events[0].sequence--,
+      x => {
+        for (let i = 0; i < 79; i++) x.events.push({ event_type: "OTHER", sequence: ++x.sequence });
+      },
+      x => x.events.reverse(),
+      x => x.events.shift(),
+      x => x.events.push(x.events[1]),
+      x => x.rooms[room].entities[0].in_progress = true,
+      x => x.rooms[room].entities[0].scar = true,
+      x => x.rooms[room].exits = [],
+      x => x.rooms[room].entities.push({ ...x.rooms[room].entities[0] }),
+    ];
+    for (const corrupt of corruptions) {
+      const changed = structuredClone(input);
+      corrupt(changed);
+      expect(jobs(changed)).toEqual([]);
+    }
+    const submit = () => service.fetch(new Request("https://local.invalid/do/command", { method: "POST",
+      body:JSON.stringify({ world_id, principal: smith, envelope: {command:"COMMIT", request_id, arguments:args} }) }));
+    const watch = async (object: NoemaWorldDO, suffix = "") => {
+      const response = await object.fetch(new Request("https://local.invalid/do/watch" + suffix,
+        { headers: { "x-noema-world-id": world_id } }));
+      expect(response.status).toBe(200);
+      const text = await response.text();
+      expect(text).not.toMatch(/REPAIR_ITEM|item\.plasma|private-refit|cost_paid/);
+      return text;
+    };
+    expect(await (await submit()).json()).toMatchObject({ ok: true, settled: true });
+    const served = expect.arrayContaining([expect.objectContaining({ entities: expect.arrayContaining([
+      expect.objectContaining({ label: "workshop", unclaimed: true, service_job: summary }),
+    ]) })]);
+    expect(JSON.parse(await watch(service)).rooms).toEqual(served);
+    expect(await (await submit()).json()).toMatchObject({ ok: true, settled: true });
+    expect(JSON.parse(await watch(new NoemaWorldDO(state, env))).rooms).toEqual(served);
+    expect(await watch(service, "?before_sequence=10000")).not.toContain("service_job");
   });
 
   it("reserves the last slot for a broken tool and detects a declined wear receipt", async () => {

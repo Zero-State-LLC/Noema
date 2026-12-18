@@ -2,7 +2,7 @@ import { noteGuestCharge } from "./field-service";
 import { creditPersonalCargoLot, refreshCargoSummary, planPersonalCargoTrade } from "./trade-materials";
 import { isIndustryTrial } from "./annex";
 import { fieldParticipant } from "./participant";
-import { gridTrial, foundryTrial, consumeMaintenanceCargo, cooperativeService } from "./world-actions/trials";
+import { fieldRepairCargo, fieldToolCare, gridTrial, foundryTrial, consumeMaintenanceCargo, cooperativeService } from "./world-actions/trials";
 import {
   activeGenerator,
   rechargeCap,
@@ -539,7 +539,8 @@ export async function applyResourceCommand(
         }
         const storageCap = effectiveStorageCapacity(w.items, principal.player_id);
         const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
-        if (occCargo - reservedCargoFor(w, principal.player_id) < ITEM_REPAIR_WORKSHOP.lot_cost) {
+        if (fieldToolCare(w) ? !fieldRepairCargo(w, principal.player_id)
+          : occCargo - reservedCargoFor(w, principal.player_id) < ITEM_REPAIR_WORKSHOP.lot_cost) {
           return fail(request_id, "BUDGET_EXCEEDED", "You need 1 cargo lot in hold to repair an item.");
         }
         const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
@@ -547,6 +548,7 @@ export async function applyResourceCommand(
         debit(pl.budgets, repairFuel);
         pl.material_lots = spent.lots;
         pl.budgets.storage = Math.min(storageCap, Math.max(0, Math.floor(pl.budgets.storage ?? 0)) + ITEM_REPAIR_WORKSHOP.lot_cost);
+        if (fieldToolCare(w)) refreshCargoSummary(pl);
         const before = item.condition;
         item.condition = Math.min(item.max_condition, before + ITEM_REPAIR_WORKSHOP.condition_delta);
         pushEvent("BUDGET_CONSUMED", {
