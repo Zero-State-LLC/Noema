@@ -12,7 +12,7 @@
  * recursive zero-secret guards.
  */
 
-import { enrichEntity } from "./actions";
+import { preparePsr2Checkpoint } from "./psr2-checkpoint";
 import { canonicalStateMaterial } from "./canonical-state";
 import { stableStringify } from "./genesis";
 import {
@@ -23,7 +23,6 @@ import {
   type SerializedLabController,
 } from "./psr2-ts-lab-runner";
 import {
-  createResearchCheckpoint,
   createScriptedController,
   minimizeBehavioralWitness,
   runCounterfactualTrial,
@@ -32,13 +31,11 @@ import {
   type LabController,
   type LabIntervention,
   type LabTrajectoryMetrics,
-  type ResearchCheckpoint,
   type WitnessCandidate,
   type WitnessCandidateInput,
   type WitnessMinimizationTraceEntry,
 } from "./research-lab";
-import type { Checkpoint } from "./types";
-import { resumeFromCheckpoint, type ApplyWorldCommandOptions, type WorldRuntime } from "./world-actions";
+import type { ApplyWorldCommandOptions, WorldRuntime } from "./world-actions";
 import { isPlainObject } from "./guards";
 
 export interface DeclarativeBehaviorPredicateSpec {
@@ -104,22 +101,6 @@ export interface CanonicalTsReplayWitness {
   trace: WitnessMinimizationTraceEntry[];
   subset_verdicts: Record<string, "PRESERVED" | "NOT_PRESERVED">;
   witness_digest: string;
-}
-
-function hydrateWorldEntities(world: WorldRuntime): WorldRuntime {
-  const cloned = structuredClone(world);
-  if (isPlainObject(cloned.rooms)) {
-    for (const room of Object.values(cloned.rooms)) {
-      if (!room || !Array.isArray(room.entities)) continue;
-      room.entities = room.entities.map((ent) => {
-        if (ent && typeof ent === "object" && !("affordances" in ent && Array.isArray(ent.affordances))) {
-          return enrichEntity(ent);
-        }
-        return ent;
-      });
-    }
-  }
-  return cloned;
 }
 
 function resolveControllers(inputs: LabControllerInput[]): LabController[] {
@@ -291,58 +272,8 @@ export async function evaluateCanonicalTsReplayWitness(
       ? spec.max_oracle_calls
       : 256;
 
-  let checkpoint: ResearchCheckpoint;
-  let originalWorldRef: WorldRuntime | null = null;
-  let originalWorldBeforeDigest: string | null = null;
-
-  async function preserveSuppliedCheckpoint(
-    suppliedCp: Checkpoint,
-    baseWorld: WorldRuntime,
-  ): Promise<ResearchCheckpoint> {
-    const preservedCp = structuredClone(suppliedCp);
-    const hydratedWorld = hydrateWorldEntities(baseWorld);
-    const previewWorld = structuredClone(hydratedWorld);
-    resumeFromCheckpoint(previewWorld, preservedCp);
-    const { state_digest: restoredStateDigest } = await canonicalStateMaterial(previewWorld);
-    return {
-      checkpoint: preservedCp,
-      world: hydratedWorld,
-      source_state_digest: restoredStateDigest,
-    };
-  }
-
-  if (spec.checkpoint) {
-    if ("world" in spec.checkpoint && "checkpoint" in spec.checkpoint && spec.checkpoint.world) {
-      originalWorldRef = spec.checkpoint.world;
-      originalWorldBeforeDigest = (await canonicalStateMaterial(originalWorldRef)).state_digest;
-      checkpoint = await preserveSuppliedCheckpoint(spec.checkpoint.checkpoint, spec.checkpoint.world);
-    } else if ("rooms" in spec.checkpoint && "players" in spec.checkpoint) {
-      originalWorldRef = spec.checkpoint as WorldRuntime;
-      originalWorldBeforeDigest = (await canonicalStateMaterial(originalWorldRef)).state_digest;
-      checkpoint = await createResearchCheckpoint(
-        hydrateWorldEntities(originalWorldRef),
-        "psr2-ts-compiler-checkpoint",
-      );
-    } else {
-      const cp = spec.checkpoint as Checkpoint & { world_state?: WorldRuntime };
-      const ws = cp.world_state ?? spec.world_state;
-      if (!ws) {
-        throw new Error("Canonical TS compiler replay requires world_state or ResearchCheckpoint.");
-      }
-      originalWorldRef = ws;
-      originalWorldBeforeDigest = (await canonicalStateMaterial(ws)).state_digest;
-      checkpoint = await preserveSuppliedCheckpoint(cp, ws);
-    }
-  } else if (spec.world_state) {
-    originalWorldRef = spec.world_state;
-    originalWorldBeforeDigest = (await canonicalStateMaterial(spec.world_state)).state_digest;
-    checkpoint = await createResearchCheckpoint(
-      hydrateWorldEntities(spec.world_state),
-      "psr2-ts-compiler-checkpoint",
-    );
-  } else {
-    throw new Error("Canonical TS compiler replay requires either `checkpoint` or `world_state`.");
-  }
+  const { checkpoint, originalWorldRef, originalWorldBeforeDigest } =
+    await preparePsr2Checkpoint(spec, "compiler");
 
   const candidatesInput: WitnessCandidateInput[] =
     Array.isArray(spec.witness_candidates) && spec.witness_candidates.length > 0
