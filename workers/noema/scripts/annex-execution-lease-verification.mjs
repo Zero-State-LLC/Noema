@@ -100,6 +100,9 @@ export async function verifyExecutionLease({
     granted_cycle: initialCycle, expires_cycle: initialCycle + duration, renewals: 0,
   });
   assert.equal(reservation(head).consumed, 0);
+  const working = await view(original);
+  assert.equal(working.project.task.lease_status, 'ACTIVE');
+  assert.ok(working.capabilities.includes('TASK_COMPLETE'));
   await capture('lease-original-working', head);
 
   // Elapsed service time and passive WATCH do not advance the authoritative clock or expire work.
@@ -140,6 +143,12 @@ export async function verifyExecutionLease({
   assert.equal(head.state_json.cycle, initialCycle + 3);
   assert.equal(head.state_json.players[original.player_id].entered, true);
   const expiredHead = head;
+  const expired = await view(original);
+  assert.equal(expired.project.task.lease_status, 'EXPIRED');
+  // The original collaborator loses completion without losing unrelated capabilities.
+  assert.deepEqual(expired.capabilities, ['COLLABORATOR_JOIN', 'TASK_ACCEPT', 'TASK_PROGRESS']);
+  assert.ok((await view(standby)).capabilities.includes('TASK_READY'));
+  assert.deepEqual(await readHead(), expiredHead);
   const late = await write(original, expiredHead, 'TASK_COMPLETE', 'late-first-completion');
   assert.equal(late.reply.status, 409);
   assert.deepEqual(await readHead(), expiredHead);

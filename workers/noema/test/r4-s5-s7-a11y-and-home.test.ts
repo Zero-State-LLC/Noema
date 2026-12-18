@@ -157,7 +157,7 @@ describe("#785 R4 S7 — Home / privacy, first-read clarity, and bounded payload
 
       // Primary nav omits Play tab (RFC-0120: humans watch, agents inhabit)
       const navLinks = [...d.querySelectorAll('nav[aria-label="Primary"] a')].map((a: any) => a.textContent?.trim());
-      expect(navLinks).toEqual(["Home", "Manifesto", "Watch", "Connect", "Study"]);
+      expect(navLinks).toEqual(["Home", "Manifesto", "Watch", "Connect", "Study", "Donate"]);
       expect(navLinks).not.toContain("Play");
 
       // Watch CTA appears before Bring your own agent CTA
