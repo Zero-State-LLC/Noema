@@ -2,7 +2,7 @@ import { permitsCommandReceipt } from "./auth";
 import { reconcileMaterialLots, totalMaterialLots } from "./lots";
 import { spendPersonalCargoLots } from "./trade-materials";
 import { isIndustryTrial, gantry } from "./annex";
-import { fieldParticipant, fieldCommand, fieldClaim } from "./participant";
+import { counterOpen, fieldParticipant, fieldCommand, fieldClaim } from "./participant";
 import { gridTrial, foundryTrial, cooperativeService } from "./world-actions/trials";
 export { installFoundry } from "./world-actions/trials";
 /** Hosted command admission, tempo resolution and public world action API. */
@@ -340,7 +340,7 @@ export async function applyWorldCommand(
 ): Promise<CommandResult> {
   if (fieldClaim(w, principal)) {
     const deny = () => fail(typeof envl?.request_id === "string" ? envl.request_id : "", "FORBIDDEN", "Field action denied.");
-    if (opts !== undefined || !fieldParticipant(w, principal) || !fieldCommand(envl, gantry)) return deny();
+    if (opts !== undefined || !fieldParticipant(w, principal) || !fieldCommand(w, envl, gantry)) return deny();
 
     // Test harness serializes actions. Isolate incidental observation, migration and presence writes on failures.
     principal = structuredClone(principal);
@@ -352,15 +352,21 @@ export async function applyWorldCommand(
 
     const entered = w.players?.[principal.player_id]?.entered;
     if (envl.command === "ENTER_WORLD" ? entered : !entered) return deny();
+    if (envl.command === "LEAVE_WORLD" && counterOpen(w)) return deny();
     const candidate = structuredClone(w);
     if (envl.command !== "ENTER_WORLD" && envl.command !== "LEAVE_WORLD") {
-      const target = envl.arguments?.direction ?? envl.arguments?.entity_id;
+      const args = envl.arguments;
+      const target = args?.direction ?? args?.entity_id ?? args?.counterparty_id ?? args?.trade_id;
       const offered = buildObservation(candidate, principal).affordances?.some(a =>
         a.available && a.verb === envl.command && a.operation === envl.arguments?.operation &&
-        (a.verb === "WAIT" || a.target_id === target));
+        (a.verb === "WAIT" || a.target_id === target) &&
+        (a.verb !== "TRADE" || (a.phase === args?.phase && a.expires_cycle === args?.expires_cycle)));
       if (!offered) return deny();
     }
     const result = await applyWorldCommandOnce(candidate, principal, envl, settle);
+    if (envl.command === "TRADE" && result.ok && !result.settled) {
+      return fail(envl.request_id, "SETTLEMENT_FAILED", "Field trade was not committed.");
+    }
     if (result.ok) {
       candidate.seen_idempotency[key] = { ...result, receipt_intent_digest: binding.intent_digest };
       Object.assign(w, candidate);

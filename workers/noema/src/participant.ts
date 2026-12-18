@@ -1,5 +1,7 @@
 // Local fixture only. The hosted gateway never issues this principal.
 import type { CommandEnvelope, ObservationAffordance, PlayerPrincipal } from "./types";
+import { infraClassOf, isHiddenEntity, isHiddenRoom } from "./construction";
+import { carriedItemBulk, effectiveStorageCapacity } from "./items";
 import type { WorldRuntime } from "./world-actions";
 
 const guest = {
@@ -29,12 +31,75 @@ export function fieldParticipant(w: WorldRuntime, p: PlayerPrincipal) {
       existing.lifecycle_status === "ACTIVE"));
 }
 
+// This is an additional capability on the isolated field principal only.
+// Use retained trades to enforce one lifetime proposal, including cancellations.
+function counterEnabled(w: WorldRuntime) {
+  return w.counter_version === "counter/1" && w.grid_version === "grid/1" &&
+    w.foundry_version === "foundry/1" && w.industry_version === "industry/1";
+}
+
+export function counterOpen(w: WorldRuntime) {
+  return Object.values(w.trades || {}).some(t => t.proposer_id === guest.player_id && t.status === "OPEN");
+}
+
+function terms(a: Record<string, unknown>) {
+  return exact(a.offered, ["energy"]) && a.offered.energy === 1 &&
+    exact(a.requested, ["storage"]) && a.requested.storage === 3;
+}
+
+function counterOffer(w: WorldRuntime, a: ObservationAffordance, name?: string) {
+  const id = a.target_id;
+  if (!counterEnabled(w) || !id) return false;
+  if (a.action === "TRADE_CANCEL") {
+    const t = w.trades[id];
+    // Cancellation must survive expiry, depleted budgets and seller departure.
+    return t?.status === "OPEN" && t.trade_id === id && t.proposer_id === guest.player_id &&
+      !t.acting_for && !t.office_id && terms(t) && exact(t.reserved, ["energy"]) && t.reserved.energy === 1;
+  }
+  if (a.action !== "TRADE" || !name || a.target_label !== name || id === guest.player_id ||
+      !/^player\.[A-Za-z0-9_.-]{1,121}$/.test(id) || a.requires?.compute !== 1 ||
+      Object.values(w.trades).some(t => t.proposer_id === guest.player_id)) return false;
+  const buyer = w.players[guest.player_id];
+  const seller = w.players[id];
+  const room = w.rooms[w.entry_room_id];
+  if (w.entry_room_id !== "room.civic-exchange" || room?.room_id !== w.entry_room_id || isHiddenRoom(room) ||
+      !seller?.entered || seller.lifecycle_status !== "ACTIVE" || seller.controller_type !== "agent" ||
+      seller.actor_kind !== "live" || seller.room_id !== room.room_id || buyer.room_id !== room.room_id ||
+      (seller.disabled_until_cycle ?? 0) > w.cycle || (buyer.disabled_until_cycle ?? 0) > w.cycle) return false;
+  const generators = room.entities.filter(e => infraClassOf(e) === "generator");
+  const g = generators[0];
+  if (generators.length !== 1 || !g.entity_id || g.unclaimed !== true || g.in_progress || g.scar ||
+      isHiddenEntity(g) || Object.values(w.rooms).some(r =>
+        r.entities.some(e => e !== g && e.entity_id === g.entity_id))) return false;
+  const { energy, compute, storage } = buyer.budgets;
+  return Number.isSafeInteger(energy) && energy >= 13 && energy <= 75 &&
+    Number.isSafeInteger(compute) && compute >= 1 && Number.isSafeInteger(storage) && storage >= 3 &&
+    !buyer.material_lots?.length &&
+    storage + carriedItemBulk(w.items, guest.player_id) === effectiveStorageCapacity(w.items, guest.player_id);
+}
+
+export function counterDetails(w: WorldRuntime, a: ObservationAffordance) {
+  if (a.action === "TRADE_CANCEL") return { phase: "cancel" };
+  return {
+    phase: "propose", offered: { energy: 1 }, requested: { storage: 3 }, expires_cycle: w.cycle + 3,
+    label: `Offer 1 energy for 3 cargo from ${a.target_label}`,
+    cmd: `trade ${a.target_label} offer=energy:1 want=storage:3`,
+  };
+}
+
 // Check syntax before replay. Current availability applies to new actions only.
-export function fieldCommand(e: CommandEnvelope, gantry: string) {
+export function fieldCommand(w: WorldRuntime, e: CommandEnvelope, gantry: string) {
   if (!exact(e, ["request_id", "command"]) && !exact(e, ["request_id", "command", "arguments"])) return false;
   if (typeof e.request_id !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(e.request_id)) return false;
   const a = e.arguments;
   switch (e.command) {
+    case "TRADE":
+      if (!counterEnabled(w)) return false;
+      if (a?.phase === "cancel") return exact(a, ["phase", "trade_id"]) &&
+        typeof a.trade_id === "string" && /^trade\.[0-9]+$/.test(a.trade_id);
+      return exact(a, ["phase", "counterparty_id", "offered", "requested", "expires_cycle"]) &&
+        a.phase === "propose" && typeof a.counterparty_id === "string" && terms(a) &&
+        Number.isSafeInteger(a.expires_cycle);
     case "ENTER_WORLD":
     case "LEAVE_WORLD":
     case "WAIT":
@@ -51,9 +116,11 @@ export function fieldCommand(e: CommandEnvelope, gantry: string) {
   }
 }
 
-export function fieldOffer(w: WorldRuntime, a: ObservationAffordance, gantry: string) {
+export function fieldOffer(w: WorldRuntime, a: ObservationAffordance, gantry: string, name?: string) {
   const actor = w.players[guest.player_id];
   if (!actor?.entered) return false;
+  if (a.verb === "TRADE") return counterOffer(w, a, name);
+  if (counterOpen(w)) return a.verb === "WAIT";
   const origin = w.entry_room_id;
   const annex = origin + ".annex";
   switch (a.verb) {

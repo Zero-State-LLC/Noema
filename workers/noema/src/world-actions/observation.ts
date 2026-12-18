@@ -1,4 +1,4 @@
-import { fieldParticipant, fieldOffer, fieldClaim } from "../participant";
+import { counterDetails, fieldParticipant, fieldOffer, fieldClaim } from "../participant";
 import { gridTrial, foundryTrial, cooperativeService } from "../world-actions/trials";
 import { isIndustryTrial, nextAnnex, gantry, site, prices } from "../annex";
 import { canPay } from "../actions";
@@ -252,7 +252,7 @@ export function buildObservation(
   const field = fieldClaim(w, principal);
   const participant = field && fieldParticipant(w, principal);
   const affordances = rawAffordances
-    .filter(a => !field || (participant && fieldOffer(w, a, gantry)))
+    .filter(a => !field || (participant && fieldOffer(w, a, gantry, playerNames[a.target_id || ""])))
     .filter(a => a.target_id !== gantry || step === "BUILD_CONTRIBUTE" && a.operation === step)
     .map(a => a.target_id === gantry ? { ...a, direction: "up", player_id: w.annex?.surveyor_id } : a)
     .filter((a) => !isAdvisoryRuleDecisionAffordance(a))
@@ -505,6 +505,7 @@ export function buildObservation(
       material: a.material,
       grade: a.grade,
       phase: a.phase,
+      ...(participant && a.verb === "TRADE" && counterDetails(w, a)),
       stall_id: a.stall_id,
       listing_id: a.listing_id,
       listing_kind: a.listing_kind,
