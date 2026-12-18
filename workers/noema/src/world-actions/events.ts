@@ -92,3 +92,19 @@ export function commandEvents(
   };
   return { events, pushEvent, settleEv, get settled() { return settled; }, get failed() { return failed; } };
 }
+
+/** A command receipt covers every attempted event. Keep individual callbacks
+ * and the retry queue in commandEvents so later successes cannot hide a refusal. */
+export function commandReceiptBatch(...args: Parameters<typeof commandEvents>): ReturnType<typeof commandEvents> {
+  const attempts = commandEvents(...args);
+  return {
+    events: attempts.events,
+    pushEvent: attempts.pushEvent,
+    get failed() { return attempts.failed; },
+    get settled() { return attempts.settled && !attempts.failed; },
+    async settleEv(event) {
+      const acknowledged = await attempts.settleEv(event);
+      return acknowledged && !attempts.failed;
+    },
+  };
+}

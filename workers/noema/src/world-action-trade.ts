@@ -1385,7 +1385,7 @@ export async function applyTrade(
       principal,
       request_id,
       events,
-      `Trade ${trade.trade_id} settled.`,
+      batch.settled ? `Trade ${trade.trade_id} settled.` : `Trade ${trade.trade_id} settlement pending.`,
       batch.settled,
     );
     w.seen_idempotency[idem] = result;

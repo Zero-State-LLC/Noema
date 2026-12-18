@@ -99,7 +99,7 @@ import {
   type SettleFn,
   type CommandContext,
   appendCommittedEvent,
-  commandEvents,
+  commandReceiptBatch,
 } from "./world-actions/events";
 import { applyCommit } from "./world-action-commit";
 import { applyBuild } from "./world-action-build";
@@ -805,7 +805,7 @@ async function applyWorldCommandOnce(
     );
     if (gated) return gated;
   }
-  const batch = commandEvents(w, principal, settle);
+  const batch = commandReceiptBatch(w, principal, settle);
   const { events, pushEvent, settleEv } = batch;
   const entry = w.entry_room_id || "room.relay-quarter";
 
@@ -982,7 +982,7 @@ async function applyWorldCommandOnce(
           player_id: principal.player_id, reason: "WAIT_FUEL", cost_paid: { storage: spent },
           energy_gained: pl.budgets.energy - energyBeforeFuel,
         }));
-        fuelSettled = !batch.failed;
+        fuelSettled = batch.settled;
       }
     }
     const spoilNote = (pl.spoil_lines || []).join(" ");

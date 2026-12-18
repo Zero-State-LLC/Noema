@@ -253,7 +253,7 @@ export async function applyReconstructCommand(
       set: { reconstruction_status: "SUPERSEDED", superseded_by: reconstruction_id },
       unset: [],
     });
-    settled = Boolean(await settleEv(upd)) || settled;
+    settled = Boolean(await settleEv(upd));
   }
   const result = success(
     w,

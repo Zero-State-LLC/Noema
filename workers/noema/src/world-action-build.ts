@@ -178,12 +178,11 @@ export async function applyBuild(
     const commissioned = completed && target.entity_id === gantry
       ? recordFrontierReceipt(w, events, "ROOM_COMMISSIONED", commissionAnnex(w, principal.player_id)) : undefined;
     await settleEv(ev);
-    const updated = batch.settled;
-    const opened = commissioned ? await settleEv(commissioned) : true;
+    if (commissioned) await settleEv(commissioned);
     const line = completed
       ? `Contributed to ${titleCaseLabel(target.label)} and completed construction.`
       : `Contributed to ${titleCaseLabel(target.label)} construction.`;
-    const result = success(w, principal, request_id, events, line, Boolean(updated && opened), "build", line);
+    const result = success(w, principal, request_id, events, line, batch.settled, "build", line);
     w.seen_idempotency[idem] = result;
     return result;
   }

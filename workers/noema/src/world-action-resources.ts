@@ -989,7 +989,7 @@ export async function applyResourceCommand(
       request_id,
       events,
       harvestConsequence,
-      batch.settled && (!foundryTrial(w) || !batch.failed),
+      batch.settled,
       "harvest",
       harvestConsequence,
     );
