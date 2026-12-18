@@ -1,3 +1,4 @@
+import { hasLocalFrontier, isFrontierReceipt } from "./world-action-frontier";
 import type { CommandEnvelope, CommandResult, Env, PlayerPrincipal } from "./types";
 import { withoutReceiptBinding } from "./types";
 import type { ResolvedTempoOutcome, UnsettledEvent, WorldRuntime } from "./world-actions";
@@ -228,6 +229,7 @@ function restBase(env: Env): { url: string; key: string } | null {
  * Idempotent on event_id when a unique constraint exists.
  */
 export async function settleEvent(env: Env, principal: PlayerPrincipal, ev: SettlementEvent): Promise<boolean> {
+  if (isFrontierReceipt(ev.event_type)) return false;
   const rest = restBase(env);
   if (!rest) return false;
   const { url, key } = rest;
@@ -951,6 +953,10 @@ export function commitCanonicalSettlement(
 export async function commitCanonicalSettlement(
   env: Env, input: CanonicalCommitInput, command?: CanonicalCommandReceiptArg,
 ): Promise<CanonicalCommit | ReceiptFound> {
+  if (hasLocalFrontier(input.world) || (input.before_world && hasLocalFrontier(input.before_world)) ||
+      input.events.some(event => isFrontierReceipt(event.event_type))) {
+    return { ok: false, code: "LOCAL_FRONTIER_ONLY" };
+  }
   const rest = restBase(env);
   if (!rest) return { ok: false, code: "SETTLEMENT_UNCONFIGURED" };
   try {
@@ -1112,6 +1118,7 @@ export async function commitAdoptedLiveHead(
     world: WorldRuntime;
   },
 ): Promise<CanonicalCommit> {
+  if (hasLocalFrontier(input.world)) return { ok: false, code: "LOCAL_FRONTIER_ONLY" };
   const rest = restBase(env);
   if (!rest) return { ok: false, code: "SETTLEMENT_UNCONFIGURED" };
   const existing = await readWorldHead(env, input.world.world_id, { mode: "meta" });
