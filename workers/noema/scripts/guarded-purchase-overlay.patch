@@ -1,0 +1,1326 @@
+--- a/src/actions.ts
++++ b/src/actions.ts
+@@ -81,6 +81,7 @@
+   REFINE_INPUT_SOUND,
+   carriedItemBulk,
+   effectiveStorageCapacity,
++  equippedItemsMap,
+   equippedOperationalItem,
+   hasRequiredCraftInfra,
+   occupiedCargoExcludingItems,
+@@ -1936,11 +1937,18 @@
+           const requiredUnits = Object.values(spec.craft_lots).reduce((n, count) => n + count, 0);
+           if (!canConsumeCargo(budgets.storage, requiredUnits, reserved, storageCap, playerItemBulk)) continue;
+         }
+-        const canLots = Object.entries(spec.craft_lots).every(
+-          ([mat, qty]) => materialCount(input.materialLots, mat as MaterialArchetype, "WORN") >= (qty || 0),
+-        );
++        const minGrade = "WORN";
++        const deficits = MATERIAL_ARCHETYPES.flatMap<NonNullable<Affordance["material_deficits"]>[number]>(material => {
++          const amount = (spec.craft_lots[material] || 0) - materialCount(reconciledMaterialLots, material, minGrade);
++          return amount > 0 ? [{ material, min_grade: minGrade, amount }] : [];
++        });
++        const canLots = deficits.length === 0;
+         const canBud = canPay(budgets, spec.craft_budgets);
+-        const ok = canLots && canBud;
++        const consumedUnits = Object.values(spec.craft_lots).reduce((sum, amount) => sum + amount, 0);
++        const freeAfterLots = Math.min(storageCap, Math.max(0, Math.floor(budgets.storage ?? 0)) + consumedUnits);
++        const slotEmpty = Boolean(spec.equip_slot && !equippedItemsMap(input.items, selfId)[spec.equip_slot]);
++        const canCarry = freeAfterLots >= (slotEmpty ? spec.equipped_bulk : spec.bulk);
++        const ok = canLots && canBud && canCarry;
+         out.push({
+           action: "CRAFT",
+           verb: "COMMIT",
+@@ -1949,9 +1957,13 @@
+           cmd: `craft ${spec.archetype}`,
+           recipe_id: spec.archetype,
+           ...(input.foundryTrial && { craft_lots: { ...spec.craft_lots } }),
++          material_deficits: deficits,
+           requires: spec.craft_budgets,
+           available: ok,
+-          reason: ok ? undefined : !canLots ? "You lack the required regional material lots." : "You lack energy or compute to craft.",
++          reason: ok ? undefined
++            : !canLots ? "You lack the required regional material lots."
++            : !canBud ? "You lack energy or compute to craft."
++            : "You do not have enough free storage to carry the crafted item.",
+           kind: "utility",
+         });
+       }
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -1,3 +1,4 @@
++import { fixtureTempoReceipt } from "./fixture-tempo-receipt";
+ /**
+  * Noema Stage 0 Agent Gateway (Cloudflare Worker).
+  * Spec: Noema-Specs docs/PLATFORM.md · AGENT-GATEWAY.md · GENESIS.md
+@@ -357,6 +358,8 @@
+     }
+
+     try {
++      const fixtureReceipt = await fixtureTempoReceipt(request, env);
++      if (fixtureReceipt) return cors(fixtureReceipt);
+       if (path === "/admin/studies" || path.startsWith("/study-admin/invites/")) {
+         const uiRes = handleStudyAdminUiRequest(request, env.STUDY_ADMIN_UI_ENABLED);
+         if (uiRes) {
+@@ -1372,7 +1375,11 @@
+         const envelope = (await request.json()) as CommandEnvelope;
+         const doRes = await applyPlayerCommand(env, request, principal, envelope, routeToWorld);
+         const data = await doRes.json();
+-        return cors(json(data, doRes.status));
++        const response = json(data, doRes.status);
++        if (doRes.headers.get("Cache-Control") === "private, no-store") {
++          response.headers.set("Cache-Control", "private, no-store");
++        }
++        return cors(response);
+       }
+
+       if (request.method === "POST" && path === "/v1/operator/player/public-activity") {
+--- a/src/mini-chamber.ts
++++ b/src/mini-chamber.ts
+@@ -78,6 +78,32 @@
+   for (const room of Object.values(rooms)) {
+     room.entities = room.entities.map((e) => enrichEntity(e));
+   }
++  const hostedSupplyFixture = world_id.startsWith("test.hosted-canonical.fixture-genesis-");
++  if (hostedSupplyFixture) {
++    const marketId = "room.generator-hall";
++    rooms[MINI_ENTRY_ROOM_ID].exits.push({ direction: "north", to_room_id: marketId });
++    rooms[marketId] = {
++      room_id: marketId,
++      name: "Generator Hall",
++      description: "A silica source, workshop and two independent barter stalls. South returns to the Anchor.",
++      exits: [{ direction: "south", to_room_id: MINI_ENTRY_ROOM_ID }],
++      entities: [
++        enrichEntity({
++          entity_id: "entity.fixture-silica-source", label: "silica cache", entity_type: "NODE",
++          condition: 100, stock_resource: "materials", stock_amount: 8, max_stock: 8, regen_rate: 0,
++        }),
++        enrichEntity({
++          entity_id: "entity.fixture-supply-workshop", label: "workshop", entity_type: "INFRASTRUCTURE",
++          infra_type: "workshop", condition: 100,
++        }),
++        ...(["a", "b"] as const).map((suffix, index) => enrichEntity({
++          entity_id: `entity.fixture-silica-stall-${suffix}`, label: `silica stall ${suffix}`,
++          entity_type: "INFRASTRUCTURE", infra_type: "barter_stall", condition: 100,
++          owner_id: `player.receipt-${index + 3}`,
++        })),
++      ],
++    };
++  }
+   // Acceptance (#733 G2 + AC17) seed: one harvest source holding exactly two units of materials (HARVEST
+   // costs energy 2 / compute 1 and fills one unit of hold) and one worn relay. REPAIR costs energy 3 /
+   // compute 2 / 1 unit of cargo (COSTS.REPAIR), so each harvest funds one repair: G2's first repairer, then
+@@ -88,7 +114,7 @@
+       label: "parts-cache",
+       entity_type: "NODE",
+       stock_resource: "materials",
+-      stock_amount: 2,
++      stock_amount: hostedSupplyFixture ? 12 : 2,
+     }),
+     enrichEntity({
+       entity_id: "entity.acceptance-relay",
+--- a/src/settle.ts
++++ b/src/settle.ts
+@@ -906,9 +906,108 @@
+   return canonicalizePeerReceipts(peers);
+ }
+
++const fixtureRefusalCodes = new Set([
++  "FIXTURE_PURCHASE_RESOLVE_REFUSED", "FIXTURE_PURCHASE_TERMS_REFUSED", "NOT_FOUND", "FORBIDDEN", "BUDGET_EXCEEDED",
++]);
++
++export function fixtureTempoBatch(sequence: number | undefined, outcomes: ResolvedTempoOutcome[]) {
++  const guards = outcomes.filter(entry => entry.envelope?.arguments?.fixture_purchase_guard !== undefined);
++  if (!guards.length) return undefined;
++  return {
++    sequence,
++    refusals: guards.filter(entry => !entry.result.ok).map(entry => ({
++      actor_id: entry.player_id,
++      controller_id: entry.fixture_controller_id,
++      idempotency_key: entry.idempotency_key,
++      request_id: entry.result.request_id,
++      intent_digest: entry.receipt_intent_digest,
++      // Unclassified errors fail the fixture SQL validation instead of
++      // advancing the batch with a guessed terminal outcome.
++      reason: entry.result.error?.code,
++    })),
++  };
++}
++
++type FixtureSlotLookup = { status: "unresolved" }
++  | { status: "refused"; reason: string; revision: number; sequence: number }
++  | { status: "found"; outcome: CommandResult; revision: number; sequence: number };
++
++export async function getFixtureTempoSlot(
++  env: Env, worldId: string, genesisId: string, principal: PlayerPrincipal,
++  envelope: CommandEnvelope, binding: CommandReceiptBinding,
++): Promise<FixtureSlotLookup | null> {
++  const rest = restBase(env);
++  if (!rest) return null;
++  try {
++    const response = await fetch(`${rest.url}/rest/v1/rpc/fixture_lookup_tempo_slot`, {
++      method: "POST", headers: { apikey: rest.key, Authorization: `Bearer ${rest.key}`, "Content-Type": "application/json" },
++      body: JSON.stringify({
++        p_world_id: worldId, p_genesis_id: genesisId, p_actor_id: principal.player_id,
++        p_controller_id: principal.controller_id, p_request_id: envelope.request_id,
++        p_key: binding.idempotency_key, p_digest: binding.intent_digest,
++      }),
++    });
++    if (!response.ok) return null;
++    const entry = await response.json() as FixtureSlotLookup | null;
++    if (!entry || entry.status === "unresolved") return entry;
++    if (!Number.isSafeInteger(entry.revision) || !Number.isSafeInteger(entry.sequence)) return null;
++    if (entry.status === "refused" && fixtureRefusalCodes.has(entry.reason)) return entry;
++    if (entry.status === "found" && entry.outcome?.ok === true && entry.outcome.request_id === envelope.request_id &&
++      entry.outcome.provenance?.controller_id === principal.controller_id &&
++      entry.outcome.provenance?.player_id === principal.player_id) return entry;
++    return null;
++  } catch {
++    return null;
++  }
++}
++
++const fixturePrecommitRejections = new Set([
++  "STALE_GENESIS", "STALE_HEAD", "STALE_FENCE", "MISSING_CANONICAL_HEAD",
++  "INVALID_GUARDED_BATCH", "INVALID_GUARDED_REFUSAL", "INVALID_GUARDED_ORIGIN",
++  "GUARDED_BATCH_CONFLICT", "GUARDED_SLOT_CONFLICT", "IDEMPOTENCY_CONFLICT",
++]);
++
++export function isDefinitiveFixtureBatchRejection(code: string): boolean {
++  return fixturePrecommitRejections.has(code);
++}
++
++export type FixturePendingBatch = {
++  worldId: string;
++  genesisId: string;
++  writerGeneration: string;
++  revision: number;
++  sequence: number;
++  stateDigest: string;
++  ledgerDigest: string;
++  payload: string;
++};
++
++export type FixtureRecoveryHead = { revision: number; sequence: number; state_digest: string; ledger_head_digest: string };
++
++export async function probeFixtureBatch(env: Env, pending: FixturePendingBatch): Promise<FixtureRecoveryHead | null> {
++  const rest = restBase(env);
++  if (!rest) return null;
++  try {
++    const response = await fetch(`${rest.url}/rest/v1/rpc/fixture_lookup_tempo_batch_recovery`, {
++      method: "POST",
++      headers: { apikey: rest.key, Authorization: `Bearer ${rest.key}`, "Content-Type": "application/json" },
++      body: pending.payload,
++    });
++    if (!response.ok) return null;
++    const head = await response.json() as FixtureRecoveryHead | null;
++    return head && Number.isSafeInteger(head.revision) && head.revision >= pending.revision &&
++      Number.isSafeInteger(head.sequence) && head.sequence >= pending.sequence &&
++      typeof head.state_digest === "string" && typeof head.ledger_head_digest === "string" ? head : null;
++  } catch {
++    return null;
++  }
++}
++
+ type CanonicalCommitInput = {
+   settlement_id: string;
+   expected_revision: number;
++  fixture_tempo_batch?: ReturnType<typeof fixtureTempoBatch>;
++  prepare_fixture_batch?: (batch: FixturePendingBatch) => Promise<void>;
+   writer_generation: string;
+   genesis_id?: string | null;
+   status: string;
+@@ -938,6 +1037,7 @@
+
+ type CanonicalCommandReceiptArg = {
+   binding: CommandReceiptBinding;
++  fixture_purchase_sequence?: number;
+   outcome: CommandResult;
+   peer_receipts?: PeerCommandReceipt[];
+ };
+@@ -959,6 +1059,9 @@
+   }
+   const rest = restBase(env);
+   if (!rest) return { ok: false, code: "SETTLEMENT_UNCONFIGURED" };
++  if (input.world.player_tempo?.accepted.some(slot => slot.envelope.arguments?.fixture_purchase_guard !== undefined)) {
++    return { ok: false, code: "SETTLEMENT_RESYNC" };
++  }
+   try {
+     const checkpointInterval = resolveCheckpointInterval(env.NOEMA_CHECKPOINT_INTERVAL);
+     const persistStateCheckpoint = shouldPersistCheckpoint({
+@@ -1020,11 +1123,29 @@
+       events,
+       peer_receipts: canonicalPeers,
+     });
+-    const rpc = command ? "noema_commit_command_settlement" : "noema_commit_canonical_settlement";
+-    const requestPayload = JSON.stringify({
++    const rpc = input.fixture_tempo_batch ? "fixture_commit_tempo_batch"
++      : command?.fixture_purchase_sequence !== undefined ? "fixture_commit_guarded_purchase"
++        : command ? "noema_commit_command_settlement" : "noema_commit_canonical_settlement";
++    const requestPayload = JSON.stringify(input.fixture_tempo_batch ? {
++      p_settlement_id: input.settlement_id,
++      p_world_id: input.world.world_id,
++      p_genesis_id: input.genesis_id ?? null,
++      p_expected_revision: input.expected_revision,
++      p_expected_sequence: input.fixture_tempo_batch.sequence,
++      p_writer_generation: input.writer_generation,
++      p_state_json: material.state_view,
++      p_state_digest: material.state_digest,
++      p_events: events,
++      p_primary: command ? { outcome: command.outcome,
++        actor_id: command.binding.actor_id, idempotency_key: command.binding.idempotency_key,
++        intent_digest: command.binding.intent_digest } : null,
++      p_peers: canonicalPeers,
++      p_refusals: input.fixture_tempo_batch.refusals,
++    } : {
+       p_settlement_id: input.settlement_id,
+       p_world_id: input.world.world_id,
+       p_expected_revision: input.expected_revision,
++      ...(command?.fixture_purchase_sequence !== undefined ? { p_expected_sequence: command.fixture_purchase_sequence } : {}),
+       p_writer_generation: input.writer_generation,
+       p_genesis_id: input.genesis_id ?? null,
+       p_status: input.status,
+@@ -1052,7 +1173,7 @@
+       }),
+     });
+     const payloadBytes = new TextEncoder().encode(requestPayload).byteLength;
+-    const res = await fetch(`${rest.url}/rest/v1/rpc/${rpc}`, {
++    const send = (endpoint: string) => fetch(`${rest.url}/rest/v1/rpc/${endpoint}`, {
+       method: "POST",
+       headers: {
+         apikey: rest.key,
+@@ -1061,10 +1182,63 @@
+       },
+       body: requestPayload,
+     });
+-    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+-    if (!res.ok || !body || body.ok !== true) return { ok: false, code: rpcFailureCode(body, res.status) };
++    const finalEvent = events.at(-1);
++    if (input.fixture_tempo_batch && input.prepare_fixture_batch && finalEvent && input.genesis_id) {
++      await input.prepare_fixture_batch({
++        worldId: input.world.world_id, genesisId: input.genesis_id, writerGeneration: input.writer_generation,
++        revision: input.expected_revision + 1, sequence: finalEvent.sequence, stateDigest: material.state_digest,
++        ledgerDigest: finalEvent.digest, payload: requestPayload,
++      });
++    }
++    let response: Response | null = null;
++    let body: Record<string, unknown> | null = null;
++    try {
++      response = await send(rpc);
++      body = await response.json().catch(() => null) as Record<string, unknown> | null;
++    } catch (error) {
++      if (!input.fixture_tempo_batch) throw error;
++    }
++    const matchesBatch = (ack: Record<string, unknown> | null) => ack?.ok === true &&
++      typeof ack.idempotent === "boolean" && ack.revision === input.expected_revision + 1 &&
++      ack.sequence === finalEvent?.sequence;
++    const definitelyRejected = response?.status === 409 && body?.code === "P0001" &&
++      typeof body.message === "string" && isDefinitiveFixtureBatchRejection(body.message);
++    if (input.fixture_tempo_batch && !definitelyRejected && (!response?.ok || !matchesBatch(body))) {
++      // Probe the same frozen batch through the read-only function. No resend.
++      response = await send("fixture_lookup_tempo_batch_ack");
++      body = await response.json().catch(() => null) as Record<string, unknown> | null;
++      if (!response.ok || !matchesBatch(body) || body?.idempotent !== true) {
++        return { ok: false, code: "SETTLEMENT_UNCERTAIN" };
++      }
++    }
++    if (input.fixture_tempo_batch && response?.ok && body?.idempotent === true) {
++      if (!matchesBatch(body)) return { ok: false, code: "SETTLEMENT_UNCERTAIN" };
++      const read = await readWorldHead(env, input.world.world_id, { mode: "meta", strict: true });
++      const head = read.ok ? read.head : null;
++      if (!head || head.revision !== body.revision || head.sequence !== body.sequence ||
++        head.genesis_id !== input.genesis_id || head.writer_generation !== input.writer_generation ||
++        head.state_digest !== material.state_digest || head.ledger_head_digest !== events.at(-1)?.digest) {
++        // A historical proof alone cannot authorize reinstalling an older candidate.
++        return { ok: false, code: "SETTLEMENT_UNCERTAIN" };
++      }
++      input.on_committed_head?.({
++        ledger_head_digest: events.at(-1)?.digest ?? null,
++        state_digest: material.state_digest,
++        is_checkpoint: true,
++        payload_bytes: payloadBytes,
++        request_binding_digest: requestBindingDigest,
++        peer_receipts_digest: peerReceiptsDigest,
++      });
++    }
++    if (!response?.ok || !body || body.ok !== true) {
++      return { ok: false, code: rpcFailureCode(body, response?.status ?? 503) };
++    }
+     if (command) {
+-      if (body.idempotent !== false) return parseReceipt(body, true);
++      if (body.idempotent !== false) {
++        if (!input.fixture_tempo_batch) return parseReceipt(body, true);
++        const stored = await getCommandReceipt(env, input.world.world_id, command.binding);
++        return stored.ok && "outcome" in stored ? stored : { ok: false, code: "SETTLEMENT_UNCERTAIN" };
++      }
+       if (
+         body.revision !== input.expected_revision + 1 ||
+         body.sequence !== events.at(-1)?.sequence
+--- a/src/types.ts
++++ b/src/types.ts
+@@ -16,6 +16,7 @@
+   ASSETS: Fetcher;
+   /** Shared with Python IdentityService for controller access tokens. */
+   TOKEN_SIGNING_SECRET?: string;
++  FIXTURE_PURCHASE_QUOTE_SECRET?: string;
+   /** Legacy Supabase JWT secret (HS256). Optional when the project signs with ES256 JWKS. */
+   SUPABASE_JWT_SECRET?: string;
+   /** Project URL — used for ES256 JWKS at /auth/v1/.well-known/jwks.json */
+@@ -252,6 +253,7 @@
+   /** RFC-0139: portable items, crafting, refining, equipment. */
+   recipe_id?: string;
+   craft_lots?: Partial<Record<import("./lots").MaterialArchetype, number>>;
++  material_deficits?: import("./actions").Affordance["material_deficits"];
+   item_id?: string;
+   slot?: string;
+   material?: string;
+@@ -530,6 +532,7 @@
+
+ export interface CommandResult {
+   ok: boolean;
++  fixture_purchase_quote?: string;
+   request_id: string;
+   observation?: Observation;
+   events?: Array<{ event_id: string; event_type: string; sequence: number; payload?: Record<string, unknown> }>;
+--- a/src/world-action-trade.ts
++++ b/src/world-action-trade.ts
+@@ -217,7 +217,7 @@
+   ctx: CommandContext,
+   action: Extract<CanonicalAction, { verb: "TRADE" }>,
+ ): Promise<CommandResult> {
+-  const { w, principal, request_id, idem, pl, batch } = ctx;
++  const { w, principal, request_id, idem, pl, batch, opts } = ctx;
+   const { events, pushEvent, settleEv } = batch;
+   const phase = action.arguments.phase;
+
+@@ -667,6 +667,20 @@
+     if (!canPay(pl.budgets, { compute: computeFee })) {
+       return fail(request_id, "BUDGET_EXCEEDED", `You need compute ${computeFee} to fulfill that listing.`);
+     }
++    const guard = opts?.fixturePurchaseGuard;
++    if (guard && (
++      room.room_id !== guard.room_id || stall.stall_id !== guard.stall_id || sellerId !== guard.seller_id ||
++      listing.offer_asset.kind !== "LOT" || listing.offer_asset.material !== guard.material ||
++      listing.offer_asset.grade !== guard.grade || listing.offer_asset.amount !== guard.quantity ||
++      listing.ask_asset.kind !== "RESOURCE" || listing.ask_asset.resource !== "energy" ||
++      listing.ask_asset.amount !== guard.price ||
++      typeof guard.energy_floor !== "number" || !Number.isSafeInteger(guard.energy_floor) || guard.energy_floor < 0 ||
++      typeof guard.compute_floor !== "number" || !Number.isSafeInteger(guard.compute_floor) || guard.compute_floor < 0 ||
++      pl.budgets.energy - listing.ask_asset.amount < guard.energy_floor ||
++      pl.budgets.compute - computeFee < guard.compute_floor
++    )) {
++      return fail(request_id, "FIXTURE_PURCHASE_TERMS_REFUSED", "The live terms or post-fill reserves do not match the purchase guard.");
++    }
+
+     const storageCap = effectiveStorageCapacity(w.items, principal.player_id);
+     const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
+--- a/src/world-actions.ts
++++ b/src/world-actions.ts
+@@ -41,7 +41,7 @@
+   sortAcceptedActions,
+   type TempoErrorDetail,
+ } from "./player-tempo";
+-import { commandReceiptBinding, HEAD_READ_RESYNC_MESSAGE } from "./settle";
++import { commandReceiptBinding, canonicalEventsForCommit, HEAD_READ_RESYNC_MESSAGE } from "./settle";
+ import { applyLockoutRest } from "./resource-production";
+ import { inspectAttentionCost, lookAttentionCost } from "./practice";
+ import { orgCreateExtraInfluence } from "./deep-time";
+@@ -135,6 +135,7 @@
+
+ export type ResolvedTempoOutcome = {
+   player_id: string;
++  fixture_controller_id?: string;
+   idempotency_key: string;
+   receipt_intent_digest?: string;
+   envelope?: CommandEnvelope;
+@@ -152,6 +153,12 @@
+   now?: number;
+   worldPaused?: boolean;
+   receiptIntentDigest?: string;
++  fixturePurchaseGuard?: Record<string, unknown>;
++  verifyFixtureTempoHead?: (batch: WorldRuntime) => Promise<boolean>;
++  verifyFixtureTempoPurchase?: (
++    principal: PlayerPrincipal, envelope: CommandEnvelope, intent: string | undefined,
++    batch: { cycle: number; sequence: number }, now: number,
++  ) => Promise<Record<string, unknown> | null>;
+   /**
+    * Admission mode (see GLOSSARY.md). Absent means "hosted": hosted structured
+    * dispatch never reinterprets a command as text. Developer text tooling
+@@ -188,10 +195,14 @@
+   now: number,
+   commit?: (events: NonNullable<CommandResult["events"]>, outcomes: ResolvedTempoOutcome[]) => Promise<boolean | "SETTLEMENT_RESYNC">,
+   /** Admission mode forwarded to every replayed command. Absent means "hosted". */
+-  opts: Pick<ApplyWorldCommandOptions, "admission" | "onTempoResolved"> = {},
++  opts: Pick<ApplyWorldCommandOptions, "admission" | "onTempoResolved" | "verifyFixtureTempoHead" | "verifyFixtureTempoPurchase"> = {},
+ ): Promise<{ ok: true; events: NonNullable<CommandResult["events"]> } | { ok: false; result: CommandResult }> {
+   const outcomes: ResolvedTempoOutcome[] = [];
+   const snapshot = structuredClone(w);
++  const guardedBatch = snapshot.player_tempo?.accepted.some(slot => slot.envelope.arguments?.fixture_purchase_guard !== undefined);
++  if (guardedBatch && !await opts.verifyFixtureTempoHead?.(snapshot)) {
++    return { ok: false, result: fail("tempo.resolve", "SETTLEMENT_RESYNC", HEAD_READ_RESYNC_MESSAGE) };
++  }
+   markTempoResolveOpen(w, now, "freeze");
+   const allEvents: NonNullable<CommandResult["events"]> = [];
+   const failClosed = (message: string): { ok: false; result: CommandResult } => {
+@@ -217,13 +228,19 @@
+       return true;
+     };
+     for (const slot of sortAcceptedActions(w.player_tempo?.accepted || [])) {
+-      const result = await applyWorldCommand(
+-        w,
+-        slot.principal,
+-        slot.envelope,
+-        settleEv,
+-        { tempoResolve: true, now, admission: opts.admission ?? "hosted" },
+-      );
++      const guarded = slot.envelope.arguments?.fixture_purchase_guard !== undefined;
++      const proof = guarded
++        ? await opts.verifyFixtureTempoPurchase?.(slot.principal, slot.envelope, slot.receipt_intent_digest, snapshot, now)
++        : undefined;
++      const result = guarded && !proof
++        ? fail(slot.envelope.request_id, "FIXTURE_PURCHASE_RESOLVE_REFUSED", "The queued purchase quote is no longer executable.")
++        : await applyWorldCommand(
++            w,
++            slot.principal,
++            slot.envelope,
++            settleEv,
++            { tempoResolve: true, now, admission: opts.admission ?? "hosted", fixturePurchaseGuard: proof ?? undefined },
++          );
+       allEvents.push(...(result.events || []));
+       const idem = `${slot.principal.player_id}::${slot.idempotency_key}`;
+       w.seen_idempotency[idem] = result;
+@@ -232,6 +249,7 @@
+         idempotency_key: slot.idempotency_key,
+         ...(slot.receipt_intent_digest ? { receipt_intent_digest: slot.receipt_intent_digest } : {}),
+         envelope: structuredClone(slot.envelope),
++        ...(guarded ? { fixture_controller_id: slot.principal.controller_id } : {}),
+         result: structuredClone(result),
+       });
+     }
+@@ -247,6 +265,13 @@
+       settleEv,
+     );
+     recordTradeMemory(w, cycleOpsEvents);
++    if (guardedBatch && !canonicalEventsForCommit(allEvents).length) {
++      // Hold the fixture's canonical clock to the same transaction boundary.
++      const advanced = appendCommittedEvent(w, allEvents, "FIXTURE_TEMPO_BATCH_ADVANCED", {
++        prior_cycle: snapshot.cycle, cycle: w.cycle,
++      });
++      await settleEv(advanced);
++    }
+     markTempoPresent(w, now);
+     if (commit) {
+       let committed: boolean | "SETTLEMENT_RESYNC" = false;
+@@ -307,7 +332,11 @@
+   const now = opts.now ?? Date.now();
+   let adv = advanceTempoAdmissionClock(w, now);
+   if (adv.should_resolve) {
+-    const resolved = await runPinnedTempoResolve(w, settle, now, undefined, { admission: opts.admission, onTempoResolved: opts.onTempoResolved });
++    const resolved = await runPinnedTempoResolve(w, settle, now, undefined, {
++      admission: opts.admission, onTempoResolved: opts.onTempoResolved,
++      verifyFixtureTempoHead: opts.verifyFixtureTempoHead,
++      verifyFixtureTempoPurchase: opts.verifyFixtureTempoPurchase,
++    });
+     if (!resolved.ok) return resolved.result;
+     adv = advanceTempoAdmissionClock(w, now);
+   }
+@@ -328,7 +357,11 @@
+   const pending = success(w, principal, request_id, [], "Action accepted for this cycle.", false);
+   w.seen_idempotency[idem] = pending;
+   if (!shouldFreezeTempo(w, now)) return pending;
+-  const resolved = await runPinnedTempoResolve(w, settle, now, undefined, { admission: opts.admission, onTempoResolved: opts.onTempoResolved });
++  const resolved = await runPinnedTempoResolve(w, settle, now, undefined, {
++    admission: opts.admission, onTempoResolved: opts.onTempoResolved,
++    verifyFixtureTempoHead: opts.verifyFixtureTempoHead,
++    verifyFixtureTempoPurchase: opts.verifyFixtureTempoPurchase,
++  });
+   if (!resolved.ok) return resolved.result;
+   const applied = w.seen_idempotency[idem] || pending;
+   return { ...applied, events: resolved.events };
+@@ -447,6 +480,9 @@
+   opts?: ApplyWorldCommandOptions,
+ ): Promise<CommandResult> {
+   const request_id = envl.request_id || crypto.randomUUID();
++  if (envl.arguments?.fixture_purchase_guard !== undefined && !opts?.fixturePurchaseGuard) {
++    return fail(request_id, "FIXTURE_PURCHASE_RESOLVE_REFUSED", "A verified purchase guard is required.");
++  }
+   if (hasPrototypePollutionKey(envl) || hasPrototypePollutionKey(envl.arguments)) {
+     return fail(request_id, "INVALID_REQUEST", "prototype-pollution keys are not accepted");
+   }
+@@ -1205,7 +1241,7 @@
+     return result;
+   }
+
+-  const ctx: CommandContext = { w, principal, request_id, idem, pl, batch, envl };
++  const ctx: CommandContext = { w, principal, request_id, idem, pl, batch, envl, opts };
+   switch (action.verb) {
+     case "MESSAGE": return applyMessage(ctx, action);
+     case "TRADE": return applyTrade(ctx, action);
+--- a/src/world-do.ts
++++ b/src/world-do.ts
+@@ -2,13 +2,14 @@
+ import { fieldClaim, fieldParticipant, guest as fieldGuest, handoverEnabled } from "./field-profile";
+ import { fieldCommand } from "./participant";
+ import { loadDigest, saveDigestInTransaction } from "./digest-storage";
++import { issueFixturePurchaseQuote, verifyFixturePurchaseQuote } from "./fixture-purchase-quote";
+ import { RESIDENT_IDS, isResidentAgent, isWatchResidentId, type WatchResidentBinding } from "./watch-resident";
+ import { publishObservationIdentity } from "./observation-identity";
+ import { normalizeStructuredCommand } from "./actions";
+ import { isHiddenRoom } from "./construction";
+ import { bootstrapWorldState, cycle0ToWorld, demoState } from "./world-bootstrap";
+ import { locateInstitutionWatchPulse, resolveDigestEventPlayerId, toWatchSourceEvents } from "./world-projections";
+-import type { GenesisResult } from "./genesis";
++import { stableStringify, type GenesisResult } from "./genesis";
+ import {
+   MAX_WATCH_HISTORY_LIMIT,
+   buildWatchLive,
+@@ -84,6 +85,11 @@
+   canonicalEventsForCommit,
+   commandResultHttpStatus,
+   buildPeerCommandReceipts,
++  fixtureTempoBatch,
++  getFixtureTempoSlot,
++  probeFixtureBatch,
++  isDefinitiveFixtureBatchRejection,
++  type FixturePendingBatch,
+   commandReceiptBinding,
+   getCommandHead,
+   getCommandReceipt,
+@@ -105,7 +111,7 @@
+   worldAfterHeadRead,
+   worldFromHead,
+ } from "./settle";
+-import { canonicalStateDigestView } from "./canonical-state";
++import { canonicalStateDigestView, canonicalWorldView } from "./canonical-state";
+ import {
+   buildCompactionReceipt,
+   COMPACTION_RECEIPTS_STORAGE_KEY,
+@@ -816,7 +822,8 @@
+     } | null;
+     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+     const { principal, envelope: command, world_id, allow_bootstrap } = raw;
+-    if (!principal?.player_id || !command || command.command !== "OBSERVE" || allow_bootstrap === true) {
++    if (!principal?.player_id || !command || command.command !== "OBSERVE" || allow_bootstrap === true ||
++      command.arguments?.fixture_quote_request !== undefined) {
+       return null;
+     }
+     const headerWorld = url.searchParams.get("world_id") || request.headers.get("x-noema-world-id");
+@@ -954,6 +961,8 @@
+           return this.handleRequest(request);
+         });
+       }
++      // The isolated journal also fences projections that can repair/write the DO.
++      if (this.isRecoveryFixture()) return await this.serializeCommand(() => this.handleRequest(request));
+       if (request.method === "POST" && this.serializesWorldWrites()) {
+         const url = new URL(request.url);
+         if (url.pathname === "/do/command") {
+@@ -975,9 +984,99 @@
+     }
+   }
+
++  private readonly fixtureBatchKey = "fixture_guarded_batch_proof";
++  private confirmedAlarmBatch = false;
++
++  private isRecoveryFixture(): boolean {
++    return this.env.NOEMA_ENV === "local" &&
++      this.env.DEFAULT_WORLD_ID?.startsWith("test.hosted-canonical.fixture-genesis-") === true;
++  }
++
++  private async pendingFixtureBatch(): Promise<FixturePendingBatch | undefined> {
++    return this.isRecoveryFixture()
++      ? this.state.storage.get<FixturePendingBatch>(this.fixtureBatchKey)
++      : undefined;
++  }
++
++  private async stageFixtureBatch(batch: FixturePendingBatch): Promise<void> {
++    await this.state.storage.transaction(async txn => {
++      if (await txn.get(this.fixtureBatchKey)) throw new Error("A guarded batch already awaits proof");
++      await txn.put(this.fixtureBatchKey, batch);
++      await txn.setAlarm(Date.now() + 1_000);
++    });
++  }
++
++  private async reconcileFixtureAlarm(batch: FixturePendingBatch): Promise<void> {
++    // Arm first. An eviction during the network reads must leave a wakeup.
++    await this.state.storage.setAlarm(Date.now() + 1_000);
++    if (batch.worldId !== this.env.DEFAULT_WORLD_ID) return;
++    const proof = await probeFixtureBatch(this.env, batch);
++    if (!proof) return;
++    const read = await readWorldHead(this.env, batch.worldId, { mode: "state", strict: true });
++    const head = read.ok ? read.head : null;
++    if (!head?.state_json?.rooms || head.world_id !== batch.worldId ||
++      head.genesis_id !== batch.genesisId || head.writer_generation !== batch.writerGeneration ||
++      head.revision !== proof.revision || head.sequence !== proof.sequence ||
++      head.state_digest !== proof.state_digest || head.ledger_head_digest !== proof.ledger_head_digest ||
++      head.state_json.world_id !== head.world_id || head.state_json.sequence !== head.sequence ||
++      head.state_json.cycle !== head.cycle || head.state_json.player_tempo?.accepted.length ||
++      head.settlement_health !== "HEALTHY" || !["ACTIVE", "PAUSED", "DEMO_SEED"].includes(head.status)) return;
++    if (head.revision === batch.revision && (head.sequence !== batch.sequence ||
++      head.state_digest !== batch.stateDigest || head.ledger_head_digest !== batch.ledgerDigest)) return;
++    const checked = await canonicalStateDigestView(head.state_json);
++    if (checked.state_digest !== head.state_digest) return;
++
++    await this.loadMeta();
++    const meta = this.meta!;
++    const candidate = head.state_json;
++    const recoveredMeta: WorldMeta = {
++      ...meta,
++      status: head.status as WorldMeta["status"],
++      genesis_id: batch.genesisId,
++      revision: head.revision,
++      writer_generation: batch.writerGeneration,
++      settlement_ok: true,
++      settlement_health: "HEALTHY",
++      do_digest: head.state_digest,
++      ledger_head_digest: head.ledger_head_digest,
++      force_next_checkpoint: false,
++    };
++    // Save before deleting. A restart in between runs only read-only proof again.
++    await this.snapshotStorage.save(candidate, recoveredMeta);
++    await this.state.storage.transaction(async txn => {
++      const current = await txn.get<FixturePendingBatch>(this.fixtureBatchKey);
++      if (current?.payload === batch.payload) await txn.delete(this.fixtureBatchKey);
++    });
++    this.world = candidate;
++    this.meta = recoveredMeta;
++    this.localLedgerHeadDigest = head.ledger_head_digest;
++    this.localStateDigest = head.state_digest;
++    this.forceNextCheckpoint = false;
++    this.commandCacheVerified = false;
++    this.commandCacheNeedsRepair = false;
++    this.readObserveCache.clear();
++    this.committedActionOutcomes.clear();
++    this.invalidateWatchCache();
++    await this.scheduleTempoAlarm(Date.now(), "rearm");
++  }
++
+   private async handleRequest(request: Request): Promise<Response> {
+     const url = new URL(request.url);
+     const path = url.pathname;
++
++    if (request.method === "GET" && path === "/__fixture/recovery-state" && this.isRecoveryFixture()) {
++      const stored = await this.snapshotStorage.load();
++      const meta = await this.state.storage.get<WorldMeta>("world_meta");
++      return Response.json({
++        pending: Boolean(await this.pendingFixtureBatch()),
++        revision: meta?.revision, state_digest: meta?.do_digest, ledger_head_digest: meta?.ledger_head_digest,
++        world_name: stored?.world_name, sequence: stored?.sequence,
++      });
++    }
++
++    if (await this.pendingFixtureBatch()) {
++      return Response.json({ ok: false, error: { code: "SETTLEMENT_UNCERTAIN" } }, { status: 503 });
++    }
+
+     if (request.method === "POST" && (path === "/isolated-instance/probe" || path === "/isolated-instance/evict")) {
+       const requested = request.headers.get("x-noema-world-id") || "";
+@@ -1838,7 +1937,11 @@
+             async () => true,
+             now,
+             (events, outcomes) => this.commitTempoResolution(events, outcomes),
+-            { admission: "hosted" },
++            {
++              admission: "hosted",
++              verifyFixtureTempoHead: this.verifyFixtureTempoHead.bind(this),
++              verifyFixtureTempoPurchase: this.verifyQueuedFixturePurchase.bind(this),
++            },
+           );
+           if (!resolved.ok) {
+             this.afterTempoContention(now);
+@@ -2274,13 +2377,19 @@
+         }, { status: 403 });
+       }
+
+-      const applied = await this.applyCommand(agent, body.envelope);
++      const quoteRequested = command.arguments?.fixture_quote_request !== undefined;
++      const applied = quoteRequested
++        ? await this.observeFixturePurchaseQuote(agent, command)
++        : await this.applyCommand(agent, body.envelope);
+       // The closed legacy wire contract is unchanged unless the caller explicitly
+       // selects the proposed hosted schema for this read-only OBSERVE request.
+       const result = selectedObservation
+         ? publishObservationIdentity(applied, agent, this.world, this.meta)
+         : applied;
+-      return Response.json(result, { status: receiptMutation && result.error?.code === "PLAYER_UNAVAILABLE" ? 403 : commandResultHttpStatus(result) });
++      return Response.json(result, {
++        status: receiptMutation && result.error?.code === "PLAYER_UNAVAILABLE" ? 403 : commandResultHttpStatus(result),
++        ...(quoteRequested ? { headers: { "Cache-Control": "private, no-store" } } : {}),
++      });
+     } catch (e) {
+       if (e instanceof WorldHeadUnavailableError) {
+         return Response.json(settlementResyncResult(body.envelope?.request_id), { status: 200 });
+@@ -2320,7 +2429,12 @@
+   private async loadMeta(): Promise<void> {
+     if (this.meta) return;
+     const stored = await this.state.storage.get<WorldMeta>("world_meta");
+-    this.meta = stored || { status: "DEMO_SEED", config_frozen: false };
++    this.meta = stored || {
++      status: "DEMO_SEED", config_frozen: false,
++      ...(this.env.NOEMA_ENV === "local" &&
++        this.env.DEFAULT_WORLD_ID?.startsWith("test.hosted-canonical.fixture-genesis-")
++        ? { genesis_id: "fixture.genesis.a" } : {}),
++    };
+     if (this.meta.force_next_checkpoint === true) {
+       this.forceNextCheckpoint = true;
+     }
+@@ -2693,6 +2807,13 @@
+     principal: PlayerPrincipal, envelope: CommandEnvelope, receipt: CommandReceiptBinding,
+     durable: { revision: number; outcome: CommandResult },
+   ): Promise<CommandResult> {
++    if (envelope.arguments?.fixture_purchase_guard !== undefined && (
++      durable.outcome.request_id !== envelope.request_id ||
++      durable.outcome.provenance?.player_id !== principal.player_id ||
++      durable.outcome.provenance?.controller_id !== principal.controller_id
++    )) {
++      return this.receiptError(envelope, "FIXTURE_PURCHASE_RECEIPT_UNRESOLVED");
++    }
+     // The SQL receipt alone proves the outcome. While head reads are failing,
+     // skip the full repair read and leave the projection for a later check.
+     if (this.commandVerificationBackingOff()) {
+@@ -2715,6 +2836,10 @@
+     skipHeadRecheck = false,
+   ): Promise<CommandResult> {
+     const meta = this.meta!;
++    if (resolvedTempoOutcomes.some(outcome => outcome.envelope?.arguments?.fixture_purchase_guard !== undefined) &&
++      !await this.verifyFixtureTempoHead(this.world!)) {
++      return settlementResyncResult(envelope.request_id);
++    }
+     let head: Pick<WorldHead, "revision" | "writer_generation" | "sequence" | "ledger_head_digest"> | null;
+     if (skipHeadRecheck) {
+       head = firstHead;
+@@ -2749,6 +2874,10 @@
+     let nextStateDigest: string | null = this.localStateDigest;
+     const beforeCycle = this.world?.cycle ?? world.cycle;
+     const peerReceipts = await buildPeerCommandReceipts(world.world_id, receipt, resolvedTempoOutcomes);
++    const batch = fixtureTempoBatch(head?.sequence, resolvedTempoOutcomes);
++    const guardedSequence = !batch && envelope.arguments?.fixture_purchase_guard !== undefined
++      ? firstHead!.sequence
++      : undefined;
+     const committed = await commitCanonicalSettlement(this.env, {
+       settlement_id: receipt.settlement_id,
+       expected_revision: head?.revision ?? 0,
+@@ -2763,7 +2892,8 @@
+       events: bootstrap ? withIsolatedBootstrapEvent(ledgerEvents, world.world_id, meta.genesis_id) : ledgerEvents,
+       previous_digest: head?.ledger_head_digest ?? null,
+       allow_bootstrap: bootstrap,
+-      force_checkpoint: bootstrap || world.cycle > beforeCycle || this.forceNextCheckpoint,
++      force_checkpoint: batch !== undefined || guardedSequence !== undefined || bootstrap || world.cycle > beforeCycle || this.forceNextCheckpoint,
++      fixture_tempo_batch: batch,
+       on_committed_head: ({ ledger_head_digest, state_digest }) => {
+         nextLedgerDigest = ledger_head_digest;
+         if (state_digest) nextStateDigest = state_digest;
+@@ -2771,10 +2901,16 @@
+     }, {
+       binding: receipt,
+       outcome: result,
++      fixture_purchase_sequence: guardedSequence,
+       ...(peerReceipts.length ? { peer_receipts: peerReceipts } : {}),
+     });
+
+     if (!committed.ok) {
++      if (batch) {
++        this.commandCacheNeedsRepair = true;
++        if (committed.code === "SETTLEMENT_UNCERTAIN") await this.holdUnprovenFixtureBatch();
++        return this.receiptError(envelope, committed.code);
++      }
+       if (committed.code === "IDEMPOTENCY_CONFLICT") return this.receiptError(envelope, committed.code);
+       // Transport failure can occur after Postgres commits. Prove the exact
+       // outcome using the independent receipt before returning any success.
+@@ -2821,7 +2957,7 @@
+     }
+     const replayKey = envl.idempotency_key || envl.request_id;
+     const canonical = this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY;
+-    if (!canonical || !replayKey) {
++    if (!canonical || !replayKey || envl.arguments?.fixture_purchase_guard !== undefined) {
+       // A cold local OBSERVE can target a prior mutation. Check its scope
+       // before the reducer can persist incidental hydration changes.
+       const cached = replayKey && this.localTestStore()
+@@ -2863,9 +2999,104 @@
+     }
+   }
+
++  private fixturePurchaseSecret(): string | undefined {
++    const secret = this.env.FIXTURE_PURCHASE_QUOTE_SECRET;
++    if (this.env.NOEMA_ENV === "local" && this.world?.world_id === this.env.DEFAULT_WORLD_ID &&
++      this.world?.world_id.startsWith("test.hosted-canonical.fixture-genesis-") && this.meta?.genesis_id === "fixture.genesis.a" && this.commandReceiptsEnabled() &&
++      secret && secret !== this.env.TOKEN_SIGNING_SECRET) return secret;
++    return undefined;
++  }
++
++  private fixturePurchaseHeadMatches(head: WorldHead | null, local = this.world!): head is WorldHead & { revision: number } {
++    if (!head?.state_json || typeof head.revision !== "number" ||
++      head.world_id !== local.world_id || head.state_json.world_id !== head.world_id ||
++      head.genesis_id !== this.meta!.genesis_id || head.state_json.sequence !== head.sequence ||
++      head.writer_generation !== (this.meta!.writer_generation || "do.1") ||
++      (this.meta!.revision ?? 0) !== head.revision) return false;
++    const localTempo = local.player_tempo;
++    const durableTempo = head.state_json.player_tempo;
++    const eitherPinned = Boolean(localTempo || durableTempo);
++    if (eitherPinned && (!localTempo || !durableTempo || localTempo.settlement_failed || durableTempo.settlement_failed ||
++      localTempo.phase === "RESOLVE" || durableTempo.phase === "RESOLVE" ||
++      (localTempo.phase === "PRESENT" && durableTempo.phase === "COLLECT") ||
++      durableTempo.accepted.length !== 0)) return false;
++    if ((this.forceNextCheckpoint || this.meta!.force_next_checkpoint) && !localTempo?.accepted.length) return false;
++    // Admission and presentation timing can change without an economic event.
++    // Keep cycle, mode, policy, history and the complete economic state in the comparison.
++    const canonicalAdmissionWorld = (world: WorldState) => {
++      const view = canonicalWorldView(world);
++      if (!world.player_tempo) return view;
++      const {
++        accepted, last_used_sequence, phase, phase_open, phase_close, operator_close, active_participant_ids,
++        presentation_not_before_ms, collect_deadline_ms, ...settledTempo
++      } = world.player_tempo;
++      return { ...view, player_tempo: settledTempo };
++    };
++    return stableStringify(canonicalAdmissionWorld(local)) === stableStringify(canonicalAdmissionWorld(head.state_json));
++  }
++
++  private async verifyFixtureTempoHead(batch: WorldState): Promise<boolean> {
++    const read = await readWorldHead(this.env, batch.world_id, { mode: "state", strict: true });
++    return read.ok && this.fixturePurchaseHeadMatches(read.head, batch) &&
++      read.head.sequence === batch.sequence && read.head.cycle === batch.cycle;
++  }
++
++  private async verifyQueuedFixturePurchase(
++    principal: PlayerPrincipal, envelope: CommandEnvelope, intent: string | undefined,
++    batch: { cycle: number; sequence: number }, now: number,
++  ): Promise<Record<string, unknown> | null> {
++    const secret = this.fixturePurchaseSecret();
++    if (!secret || !intent || envelope.command !== "TRADE" || envelope.arguments?.phase !== "fulfill" ||
++      envelope.arguments?.swap_id || envelope.arguments?.line !== undefined) return null;
++    const binding = await commandReceiptBinding(this.world!.world_id, principal.player_id, envelope);
++    if (binding.intent_digest !== intent) return null;
++    const proof = await verifyFixturePurchaseQuote(
++      envelope.arguments?.fixture_purchase_guard, secret, principal, this.world!.world_id,
++      this.meta!.genesis_id!, envelope.arguments?.listing_id, envelope.request_id, envelope.idempotency_key,
++    );
++    return proof && proof.cycle === batch.cycle && proof.sequence === batch.sequence &&
++      proof.revision === (this.meta!.revision ?? 0) && proof.valid_before_ms > now ? proof : null;
++  }
++
++  private async observeFixturePurchaseQuote(principal: PlayerPrincipal, command: CommandEnvelope): Promise<CommandResult> {
++    const secret = this.fixturePurchaseSecret();
++    if (!secret || command.command !== "OBSERVE" || command.player_id && command.player_id !== principal.player_id ||
++        !principal.scopes.includes("noema.action.submit") || !principal.scopes.includes("noema.world.observe") ||
++        !this.world!.players[principal.player_id]?.entered) {
++      return this.receiptError(command, "INVALID_REQUEST");
++    }
++    const read = await readWorldHead(this.env, this.world!.world_id, { mode: "state", strict: true });
++    if (!read.ok || !this.fixturePurchaseHeadMatches(read.head)) {
++      return this.receiptError(command, "FIXTURE_PURCHASE_HEAD_REFUSED");
++    }
++    const view = cloneWorldForCandidate(read.head.state_json);
++    view.seen_idempotency = {};
++    const observed = await applyWorldCommand(view, principal, command, async () => true, {
++      holdTempoAdmission: true,
++      admission: "hosted",
++    });
++    if (!observed.ok || !observed.observation) return observed;
++    const token = await issueFixturePurchaseQuote(
++      secret, principal, read.head, observed.observation, command.arguments?.fixture_quote_request,
++    );
++    return token
++      ? { ...observed, fixture_purchase_quote: token }
++      : this.receiptError(command, "FIXTURE_PURCHASE_TERMS_REFUSED");
++  }
++
+   private async applyCommandOnce(principal: PlayerPrincipal, envl: CommandEnvelope, field?: typeof localField): Promise<CommandResult> {
+     await this.load();
+     const mutating = isMutatingCommand(commandForOps(envl.command, envl.arguments));
++    // Isolated experiment only. The envelope argument is part of the receipt intent hash.
++    const rawGuard = envl.arguments?.fixture_purchase_guard;
++    const guarded = rawGuard !== undefined;
++    const secret = guarded ? this.fixturePurchaseSecret() : undefined;
++    const guard = secret && mutating && envl.command === "TRADE" && envl.arguments?.phase === "fulfill" &&
++      !envl.arguments.swap_id && envl.arguments.line === undefined
++      ? await verifyFixturePurchaseQuote(rawGuard, secret, principal, this.world!.world_id,
++        this.meta!.genesis_id!, envl.arguments.listing_id, envl.request_id, envl.idempotency_key)
++      : null;
++    if (guarded && !guard) return this.receiptError(envl, "FIXTURE_PURCHASE_QUOTE_INVALID");
+     let receipt: CommandReceiptBinding | undefined;
+     let firstHead: WorldHead | null = null;
+     let usedWarmHead = false;
+@@ -2879,14 +3110,31 @@
+       }
+       const worldId = this.world!.world_id;
+       receipt = await commandReceiptBinding(worldId, principal.player_id, envl);
++      if (guard && this.world!.player_tempo) {
++        const durable = await getFixtureTempoSlot(this.env, worldId, this.meta!.genesis_id!, principal, envl, receipt);
++        if (!durable) return this.receiptError(envl, "SETTLEMENT_UNCERTAIN");
++        if (durable.status === "refused") {
++          return { ok: false, request_id: envl.request_id, error: { code: durable.reason, message: "The queued purchase was refused." } };
++        }
++        if (durable.status === "found") return this.replayCommandReceipt(principal, envl, receipt, durable);
++      }
+       const existing = await getCommandReceipt(this.env, worldId, receipt);
+       if (!existing.ok) return this.receiptError(envl, existing.code);
+       if ("outcome" in existing) return this.replayCommandReceipt(principal, envl, receipt, existing);
++      const waiting = guard && this.world!.player_tempo?.accepted.find(slot =>
++        slot.player_id === principal.player_id && slot.idempotency_key === receipt!.idempotency_key);
++      if (waiting) {
++        if (waiting.receipt_intent_digest !== receipt.intent_digest) return this.receiptError(envl, "IDEMPOTENCY_CONFLICT");
++        const pending = this.world!.seen_idempotency?.[`${principal.player_id}::${receipt.idempotency_key}`];
++        if (pending?.ok && pending.settled === false) return withoutReceiptBinding(pending);
++        return this.receiptError(envl, "SETTLEMENT_RESYNC");
++      }
++      if (guard && guard.valid_before_ms <= Date.now()) return this.receiptError(envl, "FIXTURE_PURCHASE_QUOTE_EXPIRED");
+       const warmVerified =
+         this.commandCacheVerified &&
+         !this.commandCacheNeedsRepair &&
+         this.localLedgerHeadDigest !== undefined;
+-      if (warmVerified) {
++      if (warmVerified && !guarded) {
+         const headRead = await getCommandHead(this.env, worldId);
+         if (!headRead.ok) return this.receiptError(envl, headRead.code);
+         const h = headRead.head;
+@@ -2927,6 +3175,13 @@
+         const read = await readWorldHead(this.env, worldId, { mode: "state", strict: true });
+         if (!read.ok) return this.receiptError(envl, read.code);
+         firstHead = read.head;
++        if (guard && (!this.fixturePurchaseHeadMatches(firstHead) ||
++          firstHead.revision !== guard.revision || firstHead.sequence !== guard.sequence || firstHead.cycle !== guard.cycle)) {
++          return {
++            ok: false, request_id: envl.request_id,
++            error: { code: "FIXTURE_PURCHASE_HEAD_REFUSED", message: "The quoted canonical purchase head is unavailable." },
++          };
++        }
+         if (!firstHead && (!this.allowCanonicalBootstrap && this.env.NOEMA_ALLOW_PROD_BOOTSTRAP !== "1")) {
+           return this.receiptError(envl, "MISSING_HEAD");
+         }
+@@ -3011,7 +3266,8 @@
+       }
+     }
+     const local = this.localTestStore();
+-    const w = receipt ? cloneWorldForCandidate(this.world!) : this.world!;
++    const queuedGuard = this.world!.player_tempo?.accepted.some(slot => slot.envelope.arguments?.fixture_purchase_guard !== undefined);
++    const w = receipt || queuedGuard ? cloneWorldForCandidate(this.world!) : this.world!;
+     const priorLocal = local ? cloneWithReplay(w) : undefined;
+     this.occupancy(w, principal.player_id);
+     const replayKey = envl.idempotency_key || envl.request_id;
+@@ -3107,6 +3363,9 @@
+         holdTempoAdmission: !mutating && this.meta!.status === "INCIDENT",
+         admission: "hosted",
+         receiptIntentDigest: receipt?.intent_digest,
++        fixturePurchaseGuard: guard ?? undefined,
++        verifyFixtureTempoHead: this.verifyFixtureTempoHead.bind(this),
++        verifyFixtureTempoPurchase: this.verifyQueuedFixturePurchase.bind(this),
+         onTempoResolved: (outcomes) => resolvedTempoOutcomes.push(...outcomes),
+       });
+     } catch (e) {
+@@ -3142,6 +3401,31 @@
+         principal, envl, w, result, receipt, firstHead, ledgerEvents, resolvedTempoOutcomes, usedWarmHead,
+       );
+     }
++    const hasGuardedTempoBatch = resolvedTempoOutcomes.some(outcome => outcome.envelope?.arguments?.fixture_purchase_guard !== undefined);
++    if (ledgerEvents.length && hasGuardedTempoBatch) {
++      // A failed or read-only trigger cannot be the primary receipt. Use a
++      // successful admitted slot and keep the trigger reply separate.
++      const primary = resolvedTempoOutcomes.find(outcome => outcome.result.ok && outcome.envelope);
++      const slot = primary && before.player_tempo?.accepted.find(candidate =>
++        candidate.player_id === primary.player_id && candidate.idempotency_key === primary.idempotency_key);
++      if (primary?.envelope && slot) {
++        const read = await readWorldHead(this.env, w.world_id, { mode: "state", strict: true });
++        if (!read.ok || !this.fixturePurchaseHeadMatches(read.head, before)) return settlementResyncResult(envl.request_id);
++        const binding = await commandReceiptBinding(w.world_id, primary.player_id, primary.envelope);
++        this.finalizeCommandState(w, slot.principal, primary.result);
++        const committed = await this.commitCommandReceipt(
++          slot.principal, primary.envelope, w, primary.result, binding, read.head, ledgerEvents, resolvedTempoOutcomes,
++        );
++        return committed.ok ? result : { ...committed, request_id: envl.request_id };
++      }
++      if (primary) return settlementResyncResult(envl.request_id);
++      if (!await this.verifyFixtureTempoHead(before)) return settlementResyncResult(envl.request_id);
++    }
++    if (guarded && !resolvedTempoOutcomes.length &&
++      !(result.ok && result.settled === false && w.player_tempo?.accepted.some(slot =>
++        slot.player_id === principal.player_id && slot.idempotency_key === receipt?.idempotency_key))) {
++      return result.ok ? this.receiptError(envl, "FIXTURE_PURCHASE_NOT_SETTLED") : result;
++    }
+     if (receipt) {
+       this.world = w;
+       if (result.ok && !ledgerEvents.length) {
+@@ -3164,6 +3448,11 @@
+         return settlementResyncResult(envl.request_id);
+       }
+       const durable = durableRead.head;
++      if (hasGuardedTempoBatch &&
++        (!durable || durable.genesis_id !== this.meta!.genesis_id || durable.revision !== (this.meta!.revision ?? 0))) {
++        this.world = before;
++        return settlementResyncResult(envl.request_id);
++      }
+       // Fail closed: a missing durable head must never auto-bootstrap the
+       // production world (a Postgres outage/restore window would otherwise
+       // re-emit a sequence-0 WORLD_BOOTSTRAP over live history). Bootstrapping
+@@ -3190,12 +3479,18 @@
+         previous_digest: durable?.ledger_head_digest ?? null,
+         allow_bootstrap: bootstrapEmpty,
+         force_checkpoint: bootstrapEmpty || w.cycle > beforeCycle || this.forceNextCheckpoint,
++        fixture_tempo_batch: fixtureTempoBatch(durable?.sequence, resolvedTempoOutcomes),
+         on_committed_head: ({ ledger_head_digest, state_digest }) => {
+           nextLegacyDigest = ledger_head_digest;
+           if (state_digest) this.localStateDigest = state_digest;
+         },
+       });
+       if (!committed.ok) {
++        if (hasGuardedTempoBatch && committed.code === "SETTLEMENT_UNCERTAIN") {
++          this.world = before;
++          await this.holdUnprovenFixtureBatch();
++          return this.receiptError(envl, committed.code);
++        }
+         // Soft-restore sequence drift (PR #363). Contention races stay ACTIVE with resync.
+         // Other durable failures still INCIDENT via resolveSoftSettlementFailure.
+         if (isContentionSettlementFail(committed.code) || isTransientStoreSettlementFail(committed.code)) {
+@@ -3365,6 +3660,10 @@
+   }
+
+   private async scheduleTempoAlarm(now: number, event: TempoAlarmEvent = "refresh"): Promise<void> {
++    if (await this.pendingFixtureBatch()) {
++      await this.state.storage.setAlarm(now + 1_000);
++      return;
++    }
+     if (!this.world || !isPlayerTempoPinned(this.world)) return;
+     const plan = planTempoAlarm(this.world.player_tempo, now, event, this.meta?.status);
+     const storage = this.state.storage;
+@@ -3401,12 +3700,27 @@
+     }
+   }
+
+-  private async commitTempoResolution(events: NonNullable<CommandResult["events"]>, outcomes: ResolvedTempoOutcome[] = []): Promise<boolean | "SETTLEMENT_RESYNC"> {
++  private async holdUnprovenFixtureBatch(): Promise<void> {
++    this.meta!.settlement_ok = false;
++    this.meta!.settlement_health = "BLOCKING";
++    this.meta!.status = "INCIDENT";
++    this.invalidateWatchCache();
++    await this.state.storage.put("world_meta", this.meta);
++    await this.state.storage.deleteAlarm();
++  }
++
++  private async commitTempoResolution(
++    events: NonNullable<CommandResult["events"]>, outcomes: ResolvedTempoOutcome[] = [], fromAlarm = false,
++  ): Promise<boolean | "SETTLEMENT_RESYNC"> {
+     const ledgerEvents = canonicalEventsForCommit(events);
+     if (!ledgerEvents.length || !this.env.SUPABASE_URL || !this.env.SUPABASE_SERVICE_ROLE_KEY) return true;
+     const durableRead = await readWorldHead(this.env, this.world!.world_id, { mode: "meta" });
+     if (!durableRead.ok) return "SETTLEMENT_RESYNC";
+     const durable = durableRead.head;
++    if (outcomes.some(outcome => outcome.envelope?.arguments?.fixture_purchase_guard !== undefined) &&
++      (!durable || durable.genesis_id !== this.meta!.genesis_id || durable.revision !== (this.meta!.revision ?? 0))) {
++      return "SETTLEMENT_RESYNC";
++    }
+     const operatorLatch =
+       (this.env as { NOEMA_ALLOW_PROD_BOOTSTRAP?: string }).NOEMA_ALLOW_PROD_BOOTSTRAP === "1";
+     const bootstrapEmpty = !durable && (this.allowCanonicalBootstrap || operatorLatch);
+@@ -3437,6 +3751,8 @@
+       previous_digest: durable?.ledger_head_digest ?? null,
+       allow_bootstrap: bootstrapEmpty,
+       force_checkpoint: true,
++      fixture_tempo_batch: fixtureTempoBatch(durable?.sequence, outcomes),
++      prepare_fixture_batch: fromAlarm ? this.stageFixtureBatch.bind(this) : undefined,
+       on_committed_head: ({ ledger_head_digest, state_digest }: { ledger_head_digest: string | null; state_digest?: string }) => {
+         nextTempoDigest = ledger_head_digest;
+         if (state_digest) nextTempoStateDigest = state_digest;
+@@ -3469,6 +3785,9 @@
+       });
+     }
+     if (!committed.ok) {
++      if (fromAlarm && baseCommitInput.fixture_tempo_batch && isDefinitiveFixtureBatchRejection(committed.code)) {
++        await this.state.storage.delete(this.fixtureBatchKey);
++      }
+       const head = isContentionSettlementFail(committed.code)
+         ? await getWorldHead(this.env, this.world!.world_id) : null;
+       const plan = planTempoCommitFailure(committed.code, head?.state_json ? head : null);
+@@ -3489,12 +3808,16 @@
+       await this.state.storage.put("world_meta", this.meta);
+       return false;
+     }
++    this.confirmedAlarmBatch = fromAlarm && Boolean(baseCommitInput.fixture_tempo_batch);
+     this.retainCommittedTempoOutcomes(outcomes);
+     this.meta!.revision = committed.revision;
+     this.meta!.settlement_ok = true;
+     this.meta!.settlement_health = "HEALTHY";
+     this.localLedgerHeadDigest = nextTempoDigest;
+     this.localStateDigest = nextTempoStateDigest;
++    this.forceNextCheckpoint = false;
++    this.meta!.force_next_checkpoint = false;
++    if (nextTempoStateDigest) this.meta!.do_digest = nextTempoStateDigest;
+     this.meta!.ledger_head_digest = nextTempoDigest;
+     this.invalidateWatchCache();
+     await this.state.storage.put("world_meta", this.meta);
+@@ -3513,6 +3836,9 @@
+       await sweepRateLimitRows(this.state.storage, Date.now());
+       return;
+     }
++    const recovery = await this.pendingFixtureBatch();
++    if (recovery) return this.reconcileFixtureAlarm(recovery);
++    this.confirmedAlarmBatch = false;
+     try {
+       await this.load();
+     } catch (e) {
+@@ -3534,8 +3860,12 @@
+         this.world,
+         async () => true,
+         now,
+-        (events, outcomes) => this.commitTempoResolution(events, outcomes),
+-        { admission: "hosted" },
++        (events, outcomes) => this.commitTempoResolution(events, outcomes, true),
++        {
++          admission: "hosted",
++          verifyFixtureTempoHead: this.verifyFixtureTempoHead.bind(this),
++          verifyFixtureTempoPurchase: this.verifyQueuedFixturePurchase.bind(this),
++        },
+       );
+       if (!resolved.ok) {
+         this.afterTempoContention(now);
+@@ -3558,7 +3888,10 @@
+         await this.pushWatchSnapshot().catch(() => {});
+       }
+     }
+-    await this.save();
++    if (await this.save(this.meta ?? undefined) && this.confirmedAlarmBatch) {
++      await this.state.storage.delete(this.fixtureBatchKey);
++      this.confirmedAlarmBatch = false;
++    }
+     await this.scheduleTempoAlarm(now);
+   }
+
+--- a/src/actions/model.ts
++++ b/src/actions/model.ts
+@@ -602,6 +602,7 @@
+   /** RFC-0139: portable item crafting, refining, equipment, use, and scrap fields. */
+   recipe_id?: string;
+   craft_lots?: Partial<Record<MaterialArchetype, number>>;
++  material_deficits?: Array<{ material: MaterialArchetype; min_grade: LotGrade; amount: number }>;
+   item_id?: string;
+   slot?: EquipSlot;
+   material?: MaterialArchetype;
+--- a/src/world-actions/events.ts
++++ b/src/world-actions/events.ts
+@@ -21,6 +21,7 @@
+ ) => CommandEvent;
+
+ export type CommandContext = {
++  opts?: import("../world-actions").ApplyWorldCommandOptions;
+   w: WorldRuntime;
+   principal: PlayerPrincipal;
+   request_id: string;
+--- a/src/world-actions/observation.ts
++++ b/src/world-actions/observation.ts
+@@ -499,6 +499,7 @@
+       rule_id: a.rule_id,
+       recipe_id: a.recipe_id,
+       ...(a.craft_lots && { craft_lots: { ...a.craft_lots } }),
++      material_deficits: a.material_deficits,
+       item_id: a.item_id,
+       slot: a.slot,
+       material: a.material,
+--- /dev/null
++++ b/src/fixture-purchase-quote.ts
+@@ -0,0 +1,62 @@
++// Fixture-only signing. This key is independent of Controller JWT signing.
++import { mintHs256, verifyHs256 } from "./jwt";
++import type { CommandResult, PlayerPrincipal } from "./types";
++import type { WorldHead } from "./settle";
++
++const scope = {
++  audience: "noema.fixture.purchase-quote/1",
++  issuer: "noema.fixture.purchase-quote",
++};
++const quoteLifetimeMs = 15_000;
++
++function nonnegativeInteger(value: unknown): value is number {
++  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
++}
++
++export async function issueFixturePurchaseQuote(
++  secret: string, principal: PlayerPrincipal, authority: WorldHead,
++  observed: NonNullable<CommandResult["observation"]>, request: unknown,
++): Promise<string | null> {
++  if (!request || typeof request !== "object" || Array.isArray(request)) return null;
++  const wanted = request as Record<string, unknown>;
++  const listing = observed.shop_listings?.find(candidate => candidate.listing_id === wanted.listing_id);
++  if (typeof wanted.purchase_key !== "string" || !/^[A-Za-z0-9_.-]{1,128}$/.test(wanted.purchase_key) ||
++    !listing || !observed.location?.room_id || listing.owner_id === principal.player_id || observed.sequence !== authority.sequence ||
++    !nonnegativeInteger(wanted.energy_floor) || !nonnegativeInteger(wanted.compute_floor)) return null;
++  const offer = listing.offer_asset as Record<string, unknown> | null;
++  const ask = listing.ask_asset as Record<string, unknown> | null;
++  if (offer?.kind !== "LOT" || typeof offer.material !== "string" || typeof offer.grade !== "string" ||
++    !nonnegativeInteger(offer.amount) || offer.amount === 0 || ask?.kind !== "RESOURCE" ||
++    ask.resource !== "energy" || !nonnegativeInteger(ask.amount) || ask.amount === 0) return null;
++  if ((observed.budgets?.energy ?? 0) - ask.amount < wanted.energy_floor ||
++    (observed.budgets?.compute ?? 0) < wanted.compute_floor) return null;
++  return mintHs256({
++    aud: scope.audience, iss: scope.issuer,
++    player_id: principal.player_id, controller_id: principal.controller_id,
++    world_id: authority.world_id, genesis_id: authority.genesis_id,
++    revision: authority.revision, sequence: authority.sequence, cycle: authority.cycle,
++    room_id: observed.location.room_id, stall_id: listing.stall_id,
++    listing_id: listing.listing_id, seller_id: listing.owner_id, purchase_key: wanted.purchase_key,
++    material: offer.material, grade: offer.grade, quantity: offer.amount, price: ask.amount,
++    energy_floor: wanted.energy_floor, compute_floor: wanted.compute_floor,
++    // Expiry applies on first admission only, after the durable exact receipt probe.
++    valid_before_ms: Date.now() + quoteLifetimeMs,
++  }, secret);
++}
++
++export async function verifyFixturePurchaseQuote(
++  token: unknown, secret: string, principal: PlayerPrincipal, worldId: string, genesisId: string,
++  listingId: unknown, requestId: string, purchaseKey: string | undefined,
++): Promise<(Record<string, unknown> & { valid_before_ms: number }) | null> {
++  if (typeof token !== "string" || token.length > 2048) return null;
++  try {
++    const quote = await verifyHs256(token, secret, scope);
++    if (quote.player_id !== principal.player_id || quote.controller_id !== principal.controller_id ||
++        quote.world_id !== worldId || quote.genesis_id !== genesisId || quote.listing_id !== listingId ||
++        quote.purchase_key !== requestId || quote.purchase_key !== purchaseKey ||
++        !nonnegativeInteger(quote.valid_before_ms)) return null;
++    return { ...quote, valid_before_ms: quote.valid_before_ms };
++  } catch {
++    return null;
++  }
++}
+--- /dev/null
++++ b/src/fixture-tempo-receipt.ts
+@@ -0,0 +1,43 @@
++/** HTTP fixture entry only. This module is loaded only by the hosted overlay test. */
++import { requireAgentPlayer, resolvePrincipal } from "./auth";
++import { applyPlayerCommand } from "./protocol-ws";
++import { commandReceiptBinding, getFixtureTempoSlot } from "./settle";
++import { verifyFixturePurchaseQuote } from "./fixture-purchase-quote";
++import type { CommandEnvelope, Env } from "./types";
++
++const path = "/v1/fixture/tempo-receipt";
++const headers = { "Cache-Control": "private, no-store" };
++const unresolved = () => Response.json({ status: "unresolved" }, { headers });
++
++export async function fixtureTempoReceipt(request: Request, env: Env): Promise<Response | null> {
++  if (new URL(request.url).pathname !== path) return null;
++  if (request.method !== "POST" || env.NOEMA_ENV !== "local" ||
++    !env.DEFAULT_WORLD_ID?.startsWith("test.hosted-canonical.fixture-genesis-") || !env.FIXTURE_PURCHASE_QUOTE_SECRET) {
++    return Response.json({ status: "unavailable" }, { status: 404, headers });
++  }
++  const caller = await resolvePrincipal(request, env);
++  if (caller instanceof Response) return caller;
++  const agent = requireAgentPlayer(caller);
++  if (agent instanceof Response) return agent;
++  if (!agent.scopes.includes("noema.world.observe") || !agent.scopes.includes("noema.action.submit")) {
++    return Response.json({ status: "unavailable" }, { status: 403, headers });
++  }
++  const packet = await request.json().catch(() => null) as { genesis_id?: string; original?: CommandEnvelope } | null;
++  const original = packet?.original;
++  const genesis = packet?.genesis_id;
++  if (genesis !== "fixture.genesis.a" || !original || original.world_id !== env.DEFAULT_WORLD_ID ||
++    original.command !== "TRADE" || original.arguments?.phase !== "fulfill" || original.arguments.swap_id ||
++    typeof original.arguments.listing_id !== "string" || typeof original.request_id !== "string" ||
++    typeof original.idempotency_key !== "string") return unresolved();
++  return applyPlayerCommand(env, request, agent, original, async (boundEnv, worldId, _actor, command) => {
++    if (worldId !== env.DEFAULT_WORLD_ID || !await verifyFixturePurchaseQuote(
++      command.arguments?.fixture_purchase_guard, env.FIXTURE_PURCHASE_QUOTE_SECRET!, agent,
++      worldId, genesis, command.arguments?.listing_id, command.request_id, command.idempotency_key,
++    )) return unresolved();
++    const binding = await commandReceiptBinding(worldId, agent.player_id, command);
++    const result = await getFixtureTempoSlot(boundEnv, worldId, genesis, agent, command, binding);
++    return result
++      ? Response.json(result, { headers })
++      : Response.json({ status: "unavailable" }, { status: 503, headers });
++  });
++}

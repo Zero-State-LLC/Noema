@@ -2,6 +2,7 @@
  *  The specs fixtures in Noema-Specs/examples/gc4-governance are the oracle:
  *  the runtime evaluator must agree with the validator on every one. */
 
+import { fileURLToPath } from "node:url";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -15,7 +16,7 @@ import {
 } from "../src/governance";
 
 const FIXTURES = join(
-  new URL(".", import.meta.url).pathname,
+  fileURLToPath(new URL(".", import.meta.url).href),
   "../../../../Noema-Specs/examples/gc4-governance",
 );
 
