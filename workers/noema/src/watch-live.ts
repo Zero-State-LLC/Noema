@@ -1,3 +1,4 @@
+import { mutualDelivery, type MutualEvidence, type PublicDelivery, type ServiceOrganization } from "./mutual-watch";
 import { usablePath } from "./paths";
 import { yardGenerator, yardRoom } from "./yard";
 /**
@@ -76,6 +77,7 @@ export type WatchOrganizationOfficeSummary = {
 };
 
 export type WatchOrganizationSummary = {
+  service?: PublicDelivery;
   org_id: string;
   name: string;
   office_count: number;
@@ -2022,7 +2024,7 @@ function sitePower(input: {
     return { generator, summary: { cycle: input.cycle, sequence, draws: actors.size } };
 }
 
-export function buildWatchLive(input: {
+export function buildWatchLive(input: MutualEvidence & {
   yard_version?: "yard/1";
   grid_version?: "grid/1";
   foundry_version?: "foundry/1";
@@ -2042,12 +2044,9 @@ export function buildWatchLive(input: {
   now?: number;
   rumor?: LaterTraceRumor;
   organizations?: Array<
-    LaterTraceOrg & {
-      status?: string;
-      charter?: string;
+    LaterTraceOrg & ServiceOrganization & {
       public_notice?: string;
       active_agreement_count?: number;
-      offices?: Record<string, { status?: string; display_name?: string; holder_player_id?: string }>;
     }
   >;
   agreements?: Array<{
@@ -2096,6 +2095,7 @@ export function buildWatchLive(input: {
   const grid = foundry && input.grid_version === "grid/1";
   const exchange = grid ? sitePower(input, "room.civic-exchange") : undefined;
   const yard = grid && input.yard_version === "yard/1" ? sitePower(input, yardRoom) : undefined;
+  const service = mutualDelivery(input);
   const fabrication = foundry ? workshopFabrication(input) : undefined;
   // No attributed craft lines, even if the origin is hidden or the pair is incomplete.
   if (foundry) input = { ...input, events: input.events.filter(e =>
@@ -2460,6 +2460,7 @@ export function buildWatchLive(input: {
         org_id: o.org_id,
         name,
         office_count,
+        ...(service && o.name === "Maintenance Mutual" ? { service } : {}),
         active_agreement_count,
         ...(public_notice ? { public_notice } : {}),
         ...(charter ? { charter } : {}),
