@@ -101,6 +101,7 @@ import { fail, recordPractice, success, unknownAction } from "./world-actions/re
 import { type WorldRuntime } from "./world-actions/runtime";
 import { roomEntities, findEntity, isConstructSteward } from "./world-actions/rooms";
 import { noteInstitutionPulse } from "./world-action-institutions";
+import { planPersonalCargoTrade } from "./trade-materials";
 import { type CommandContext } from "./world-actions/events";
 
 export function reservedCargoFor(w: WorldRuntime, playerId: string): number {
@@ -1238,6 +1239,21 @@ export async function applyTrade(
     const payItemBulk = payIsPack ? carriedItemBulk(w.items, principal.player_id) : 0;
     const propCap = propIsPack ? effectiveStorageCapacity(w.items, trade.proposer_id) : undefined;
     const propItemBulk = propIsPack ? carriedItemBulk(w.items, trade.proposer_id) : 0;
+    // Both legs must be funded before the previews credit either pack. Spoilage
+    // can leave less cargo than was held when the offer was created.
+    const offeredUnits = trade.offered.storage ?? 0;
+    const requestedUnits = trade.requested.storage ?? 0;
+    if (payIsPack && requestedUnits && !canConsumeCargo(
+      payFrom.storage ?? 0, requestedUnits, reservedCargoFor(w, principal.player_id), payCap, payItemBulk,
+    )) return tradeStorageFail(request_id, { ok: false, code: "GIVER_NOT_CARRYING" });
+    if (propIsPack && offeredUnits) {
+      const otherHolds = reservedCargoFromTrades(
+        Object.values(w.trades).filter(other => other !== trade), trade.proposer_id,
+      );
+      if (!canConsumeCargo(proposerDest.storage ?? 0, offeredUnits, otherHolds, propCap, propItemBulk)) {
+        return tradeStorageFail(request_id, { ok: false, code: "GIVER_NOT_CARRYING" });
+      }
+    }
     const previewPay = { storage: payFrom.storage };
     const previewProp = { storage: proposerDest.storage };
     if (trade.requested.storage) {
@@ -1258,6 +1274,13 @@ export async function applyTrade(
         : creditTradeStorage(previewPay, trade.offered.storage, payIsPack);
       if (!preview.ok) return tradeStorageFail(request_id, preview);
     }
+    const applyLots = payIsPack && propIsPack && (offeredUnits || requestedUnits)
+      ? planPersonalCargoTrade(
+          w.players[trade.proposer_id],
+          occupiedCargoExcludingItems(proposerDest.storage ?? 0, w.items, trade.proposer_id), offeredUnits,
+          pl, occupiedCargoExcludingItems(payFrom.storage ?? 0, w.items, principal.player_id), requestedUnits,
+        )
+      : undefined;
     debit(pl.budgets, acceptCost);
     for (const [res, amt] of Object.entries(trade.requested)) {
       const key = res as keyof Budgets;
@@ -1315,6 +1338,7 @@ export async function applyTrade(
         );
       }
     }
+    applyLots?.();
     trade.reserved = {};
     trade.status = "SETTLED";
     bumpImage(pl, 1);
