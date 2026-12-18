@@ -3,6 +3,7 @@
  *  Slice B (INSTITUTIONAL-AUTHORITY): the published decision rule must be observable.
  *  Projection only — no new mechanics, no new events. */
 
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { inheritedLines, type InheritedHistory } from "../src/deep-time";
 import { precedenceLines, publicOffices, type OfficeRecord } from "../src/offices";
@@ -121,7 +122,7 @@ describe("PLAY surface actually shows both (review follow-up)", () => {
 
   it("§245 gate: no raw machine-readable governance field on the org projection", async () => {
     const src = await import("node:fs").then((fs) =>
-      fs.readFileSync(new URL("../src/world-actions.ts", import.meta.url).pathname, "utf8"),
+      fs.readFileSync(fileURLToPath(new URL("../src/world-actions.ts", import.meta.url).href), "utf8"),
     );
     expect(src).not.toContain("office_precedence: (o.office_precedence");
     expect(src).not.toContain("precedence_lines:");

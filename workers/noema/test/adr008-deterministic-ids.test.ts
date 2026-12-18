@@ -1,6 +1,7 @@
 /** ADR-008: the reducer must produce the same world_state for the same inputs.
  *  Ids that persist into world state may not come from implicit random streams. */
 
+import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -10,7 +11,7 @@ import { allocateReconstructionId } from "../src/reconstruction";
 import { allocateOfficeId } from "../src/offices";
 import { pushEvidenceFragment } from "../src/deep-time";
 
-const SRC = join(new URL(".", import.meta.url).pathname, "../src");
+const SRC = join(fileURLToPath(new URL(".", import.meta.url).href), "../src");
 
 describe("ADR-008 — no implicit random streams in persisted world state", () => {
   it("no world-state module mints ids with Math.random()", () => {

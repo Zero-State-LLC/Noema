@@ -1,5 +1,9 @@
 # Noema Repository Status
 
+## Isolated Worker conformance · 2026-12-12
+
+**OBSERVED** · Worker CI compares the [declared cases](workers/noema/test/conformance/hosted-matrix.json) with its JUnit report after checking expected skips. The [handoff](docs/handoff/NEXT.md#isolated-worker-results) describes the evidence boundary and local command.
+
 ## Cross-repo release (2026-12-05 UTC)
 
 WATCH#1105 and SDK#91 merged with green checks. m06#377 completed28 accepted outcomes without a MOVE or rejection; fleet expansion remains gated. Current evidence and external acceptance owners: [handoff](docs/handoff/NEXT.md).
