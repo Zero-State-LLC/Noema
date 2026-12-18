@@ -965,6 +965,12 @@ export class NoemaWorldDO {
       // The local test store mutates a working copy until save or rollback.
       // Preserve the bounded read-only OBSERVE path inside the same queue.
       if (this.localTestStore() && (request.method === "GET" || request.method === "POST")) {
+        // WATCH can ask the enrollment store for appearances while holding
+        // the world queue. Local bindings can route that GET back here.
+        // Keep the normal store header and world-instance checks in handleRequest.
+        if (request.method === "GET" && new URL(request.url).pathname === "/appearance/list") {
+          return await this.handleRequest(request);
+        }
         return await this.serializeCommand(async () => {
           if (request.method === "POST" && this.env.NOEMA_BOUNDED_REPLAY_STORAGE === "1") {
             const url = new URL(request.url);
