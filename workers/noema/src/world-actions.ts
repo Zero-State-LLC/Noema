@@ -365,6 +365,9 @@ export async function applyWorldCommand(
       if (!offered) return deny();
     }
     const result = await applyWorldCommandOnce(candidate, principal, envl, settle);
+    if (envl.command === "COMMIT" && envl.arguments?.operation === "RECHARGE" && result.ok && !result.settled) {
+      return fail(envl.request_id, "SETTLEMENT_FAILED", "Field recharge was not committed.");
+    }
     if (envl.command === "MOVE" && w.rambler_version === "rambler/1" && result.ok && !result.settled) {
       return fail(envl.request_id, "SETTLEMENT_FAILED", "Field travel was not committed.");
     }
