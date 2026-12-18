@@ -10,6 +10,7 @@ import { STORAGE_CAPACITY, readyClassInRoom, type ConstructibleClass } from "./c
 import type { ContestForm } from "./contest";
 import { deterministicId } from "./ids";
 import type { LotGrade, MaterialArchetype } from "./lots";
+import { artificerRefineComputeDiscount, type PracticeState, type PracticeTrackId } from "./practice";
 
 export const ITEMS_CATALOG_ID = catalogJson.catalog_id as "items-catalog/0.1";
 export const EQUIP_SLOTS = ["TOOL_SLOT", "WEAPON_SLOT", "RIG_SLOT"] as const;
@@ -25,6 +26,17 @@ export const REFINE_OUTPUT = catalogJson.lot_grades.REFINED.refine_output;
 export const REFINE_COST: Partial<Budgets> = { ...catalogJson.lot_grades.REFINED.refine_cost };
 export const CARGO_RIG_CAPACITY_BONUS = 6;
 export const FAILED_CONTEST_DOUBLE_WEAR_SCORE = -150;
+
+export function refineCostForPractice(
+  practice: PracticeState | null | undefined,
+  cycle: number,
+  focusedTracks: PracticeTrackId[],
+): Partial<Budgets> {
+  return {
+    ...REFINE_COST,
+    compute: Math.max(0, (REFINE_COST.compute ?? 1) - artificerRefineComputeDiscount(practice, cycle, focusedTracks)),
+  };
+}
 
 export type ItemArchetypeId =
   | "arc_welder"
