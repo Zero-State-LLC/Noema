@@ -27,7 +27,7 @@ import { publicCulturePulses } from "./culture";
 import { adminPressureView, publicPressurePulses } from "./pressure";
 import { publicRumorPulses } from "./rumor";
 import { publicEmergencyPulses } from "./emergency";
-import { enforcePrincipalWorldScope, requireAgentPlayer } from "./auth";
+import { enforcePrincipalWorldScope, permitsCommandReceipt, requireAgentPlayer } from "./auth";
 import {
   PRESENCE_IDLE_MS,
   isPresentNow,
@@ -818,6 +818,9 @@ export class NoemaWorldDO {
       return Response.json(this.receiptError(command, "IDEMPOTENCY_CONFLICT"), { status: 200 });
     }
     const committedOutcome = actionReplayId ? this.committedActionOutcomes.get(actionReplayId) : undefined;
+    if (!permitsCommandReceipt(agent, this.world.world_id, command, committedOutcome ?? cached)) {
+      return Response.json(this.receiptError(command, "FORBIDDEN"), { status: 200 });
+    }
     if (committedOutcome) {
       const out = withoutReceiptBinding(structuredClone(committedOutcome));
       return Response.json(
@@ -2467,7 +2470,8 @@ export class NoemaWorldDO {
       request_id: envelope.request_id || "unknown",
       error: {
         code,
-        message: code === "IDEMPOTENCY_CONFLICT"
+        message: code === "FORBIDDEN" ? "Current authority does not permit this command."
+          : code === "IDEMPOTENCY_CONFLICT"
           ? "That command key is already bound to a different intent."
           : code === "COMMAND_RECEIPT_MISSING"
             // Terminal: no durable receipt exists for this key, so retrying it cannot succeed.
@@ -2746,6 +2750,10 @@ export class NoemaWorldDO {
 
   private async applyCommand(principal: PlayerPrincipal, envl: CommandEnvelope): Promise<CommandResult> {
     await this.load();
+    // A pending join and a durable SQL outcome can both return before the reducer.
+    if (!permitsCommandReceipt(principal, this.world!.world_id, envl)) {
+      return this.receiptError(envl, "FORBIDDEN");
+    }
     const replayKey = envl.idempotency_key || envl.request_id;
     const canonical = this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY;
     if (!canonical || !replayKey) {
@@ -2756,13 +2764,15 @@ export class NoemaWorldDO {
     if (pending) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        return structuredClone(await Promise.race([
+        const joined = await Promise.race([
           pending,
           new Promise<CommandResult>((resolve) => {
             timer = setTimeout(() => resolve({ ok: false, request_id: envl.request_id || "unknown",
               error: { code: "COMMAND_FAILED", message: "The original action is still pending. Retry this request shortly." } }), 10_000);
           }),
-        ]));
+        ]);
+        return permitsCommandReceipt(principal, this.world!.world_id, envl, joined)
+          ? structuredClone(joined) : this.receiptError(envl, "FORBIDDEN");
       } finally {
         if (timer !== undefined) clearTimeout(timer);
       }

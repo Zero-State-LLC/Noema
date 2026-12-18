@@ -1,3 +1,4 @@
+import { permitsCommandReceipt } from "./auth";
 import { reconcileMaterialLots, totalMaterialLots } from "./lots";
 import { spendPersonalCargoLots } from "./trade-materials";
 import { isIndustryTrial, gantry } from "./annex";
@@ -427,7 +428,17 @@ async function applyWorldCommandOnce(
   if (!w.players || typeof w.players !== "object") w.players = {};
   if (w.players[principal.player_id]) principal = rebindDeviceAgentOccupancy(w, principal);
   const idem = `${principal.player_id}::${envl.idempotency_key || request_id}`;
-  if (!opts?.tempoResolve && w.seen_idempotency[idem]) return withoutReceiptBinding(w.seen_idempotency[idem]);
+  const previous = w.seen_idempotency[idem];
+  if (!opts?.tempoResolve && previous) {
+    // Hosted admission is agent-only. Direct historical simulation can also
+    // replay its own legacy controller type, never downgrade an Agent receipt.
+    const controller = w.players[principal.player_id]?.controller_type ?? "agent";
+    if (principal.controller_type !== controller ||
+        !permitsCommandReceipt(principal, w.world_id, envl, previous)) {
+      return fail(request_id, "FORBIDDEN", "Current authority does not permit this receipt.");
+    }
+    return withoutReceiptBinding(previous);
+  }
 
   if (hasPrivateCognition(envl)) {
     return fail(request_id, "INVALID_REQUEST", "private cognition fields are not accepted");
