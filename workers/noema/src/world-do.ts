@@ -1,3 +1,4 @@
+import { loadDigest, saveDigestInTransaction } from "./digest-storage";
 import { RESIDENT_IDS, isResidentAgent, isWatchResidentId, type WatchResidentBinding } from "./watch-resident";
 import { publishObservationIdentity } from "./observation-identity";
 import { normalizeStructuredCommand } from "./actions";
@@ -413,7 +414,7 @@ export class NoemaWorldDO {
   ) {
     await this.load();
     if (!(await this.verifyCommandProjection())) throw new CommandProjectionUnavailable();
-    const digestEvents = (await this.state.storage.get<DigestEvent[]>("digest_events")) || [];
+    const digestEvents = await loadDigest(this.state.storage);
     const players = await this.toWatchPlayers();
     const hasFilters = Boolean((filters?.tier && filters.tier.length) || filters?.room_id || filters?.cycle !== undefined);
     // Keep full window (bounded at 400) when filtering so older MAJOR/room/cycle events remain reachable,
@@ -440,7 +441,7 @@ export class NoemaWorldDO {
     if (!(await this.verifyCommandProjection())) throw new CommandProjectionUnavailable();
     const startEpoch = this.watchCacheEpoch;
     const marker = this.watchFreshnessMarker(this.meta!);
-    const digestEvents = (await this.state.storage.get<DigestEvent[]>("digest_events")) || [];
+    const digestEvents = await loadDigest(this.state.storage);
     const players = await this.toWatchPlayers();
     const allDigestSourceEvents = toWatchSourceEvents(this.world!, digestEvents);
     const events = allDigestSourceEvents.slice(-80);
@@ -1508,7 +1509,7 @@ export class NoemaWorldDO {
       const compatibilityEvidence = buildCompatibilityEvidence(rawStoredWorld);
       await this.load();
       const roomList = Object.values(this.world!.rooms);
-      const digestEvents = (await this.state.storage.get<DigestEvent[]>("digest_events")) || [];
+      const digestEvents = await loadDigest(this.state.storage);
       const compactionReceipts =
         (await this.state.storage.get<CompactionReceipt[]>(COMPACTION_RECEIPTS_STORAGE_KEY)) || [];
       const rollbackEvidence = await buildRollbackEvidence(this.world!, digestEvents);
@@ -1890,7 +1891,7 @@ export class NoemaWorldDO {
       }
       this.bindAdminGenesisWorld(request);
       await this.load();
-      const digestEvents = (await this.state.storage.get<DigestEvent[]>("digest_events")) || [];
+      const digestEvents = await loadDigest(this.state.storage);
       return Response.json({
         ok: true,
         world_id: this.world!.world_id,
@@ -3547,14 +3548,16 @@ export class NoemaWorldDO {
         },
       };
     });
-    const prev = (await this.state.storage.get<DigestEvent[]>("digest_events")) || [];
+    const prev = await loadDigest(this.state.storage);
     const eventIds = deduplicate ? new Set(prev.map((event) => event.event_id)) : null;
     const added = eventIds ? rows.filter((event) => !eventIds.has(event.event_id)) : rows;
     if (!added.length) return;
     const next = [...prev, ...added];
     if (deduplicate) next.sort((a, b) => a.sequence - b.sequence);
     if (staged) staged.digest_events = next.slice(-2000);
-    else await this.state.storage.put("digest_events", next.slice(-2000));
+    else if (this.localTestStore() && this.state.storage.transaction) {
+      await this.state.storage.transaction(tx => saveDigestInTransaction(tx, next.slice(-2000)));
+    } else await this.state.storage.put("digest_events", next.slice(-2000));
     this.invalidateWatchCache();
   }
 
@@ -3597,7 +3600,7 @@ export class NoemaWorldDO {
     const lastEnd = (await this.state.storage.get<number>("digest_last_end")) || now - CADENCE_MS[cfg.cadence];
     const windows = nextWindows(lastEnd, cfg.cadence, now);
     if (!windows.length) return [];
-    const events = (await this.state.storage.get<DigestEvent[]>("digest_events")) || [];
+    const events = await loadDigest(this.state.storage);
     const w = this.world!;
     const snap = {
       world_id: w.world_id,

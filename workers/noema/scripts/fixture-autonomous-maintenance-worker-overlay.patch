@@ -63,7 +63,7 @@
 +}
 --- a/workers/noema/src/world-do.ts
 +++ b/workers/noema/src/world-do.ts
-@@ -1,6 +1,7 @@
+@@ -2,6 +2,7 @@
  import { fixtureHarvestActive, fixtureHarvestCommand, HARVEST_PROVENANCE_EVENT } from "./fixture-harvest-provenance";
  import { REPAIR_MATERIAL_EVENT } from "./fixture-repair-provenance";
  import { fixtureRepairActivated, fixtureRepairCommand } from "./fixture-pinned-repair";
@@ -71,7 +71,7 @@
  import { parseFulfillmentHead, type FulfillmentHead } from "./fixture-fulfillment-head";
  import { canonicalWorldView } from "./canonical-state";
  import { stableStringify } from "./genesis";
-@@ -776,6 +777,7 @@
+@@ -786,6 +787,7 @@
      const { principal, envelope: command, world_id, allow_bootstrap } = raw;
      if (!principal?.player_id || !command || command.command !== "OBSERVE" || allow_bootstrap === true ||
        command.arguments?.fixture_fulfillment_observe !== undefined ||
@@ -79,7 +79,7 @@
        command.arguments?.fixture_expected_head !== undefined) {
        return null;
      }
-@@ -2213,7 +2215,8 @@
+@@ -2240,7 +2242,8 @@
          }, { status: 403 });
        }
 
@@ -89,7 +89,7 @@
        const applied = fulfillmentObserve
          ? await this.observeFixtureFulfillmentHead(agent, command)
          : await this.applyCommand(agent, body.envelope);
-@@ -2866,6 +2869,8 @@
+@@ -2902,6 +2905,8 @@
    ): Promise<CommandResult> {
      if (!this.fixtureFulfillmentEnabled() || envelope.command !== "OBSERVE" ||
          envelope.arguments?.fixture_fulfillment_observe !== true ||
@@ -98,7 +98,7 @@
          envelope.arguments?.fixture_expected_head !== undefined ||
          (envelope.player_id && envelope.player_id !== principal.player_id) ||
          !principal.scopes.includes("noema.action.submit") || !principal.scopes.includes("noema.world.observe")) {
-@@ -2892,8 +2897,13 @@
+@@ -2928,8 +2933,13 @@
      const result = await applyWorldCommand(view, principal, envelope, async () => true, {
        holdTempoAdmission: true, admission: "hosted",
      });

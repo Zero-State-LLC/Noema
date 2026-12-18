@@ -558,7 +558,8 @@
      case "TRADE": return applyTrade(ctx, action);
 --- a/src/world-do.ts
 +++ b/src/world-do.ts
-@@ -1,10 +1,11 @@
+@@ -1,11 +1,12 @@
+ import { loadDigest, saveDigestInTransaction } from "./digest-storage";
 +import { issueFixturePurchaseQuote, verifyFixturePurchaseQuote } from "./fixture-purchase-quote";
  import { RESIDENT_IDS, isResidentAgent, isWatchResidentId, type WatchResidentBinding } from "./watch-resident";
  import { publishObservationIdentity } from "./observation-identity";
@@ -571,7 +572,7 @@
  import {
    MAX_WATCH_HISTORY_LIMIT,
    buildWatchLive,
-@@ -80,6 +81,11 @@
+@@ -81,6 +82,11 @@
    canonicalEventsForCommit,
    commandResultHttpStatus,
    buildPeerCommandReceipts,
@@ -583,7 +584,7 @@
    commandReceiptBinding,
    getCommandHead,
    getCommandReceipt,
-@@ -101,7 +107,7 @@
+@@ -102,7 +108,7 @@
    worldAfterHeadRead,
    worldFromHead,
  } from "./settle";
@@ -592,7 +593,7 @@
  import {
    buildCompactionReceipt,
    COMPACTION_RECEIPTS_STORAGE_KEY,
-@@ -777,7 +783,8 @@
+@@ -778,7 +784,8 @@
      } | null;
      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
      const { principal, envelope: command, world_id, allow_bootstrap } = raw;
@@ -602,7 +603,7 @@
        return null;
      }
      const headerWorld = url.searchParams.get("world_id") || request.headers.get("x-noema-world-id");
-@@ -911,6 +918,8 @@
+@@ -912,6 +919,8 @@
            return this.handleRequest(request);
          });
        }
@@ -611,7 +612,7 @@
        if (request.method === "POST" && this.serializesWorldWrites()) {
          const url = new URL(request.url);
          if (url.pathname === "/do/command") {
-@@ -932,9 +941,99 @@
+@@ -933,9 +942,99 @@
      }
    }
 
@@ -711,7 +712,7 @@
 
      if (request.method === "POST" && (path === "/isolated-instance/probe" || path === "/isolated-instance/evict")) {
        const requested = request.headers.get("x-noema-world-id") || "";
-@@ -1795,7 +1894,11 @@
+@@ -1796,7 +1895,11 @@
              async () => true,
              now,
              (events, outcomes) => this.commitTempoResolution(events, outcomes),
@@ -724,7 +725,7 @@
            );
            if (!resolved.ok) {
              this.afterTempoContention(now);
-@@ -2231,13 +2334,19 @@
+@@ -2232,13 +2335,19 @@
          }, { status: 403 });
        }
 
@@ -746,7 +747,7 @@
      } catch (e) {
        if (e instanceof WorldHeadUnavailableError) {
          return Response.json(settlementResyncResult(body.envelope?.request_id), { status: 200 });
-@@ -2277,7 +2386,12 @@
+@@ -2278,7 +2387,12 @@
    private async loadMeta(): Promise<void> {
      if (this.meta) return;
      const stored = await this.state.storage.get<WorldMeta>("world_meta");
@@ -760,7 +761,7 @@
      if (this.meta.force_next_checkpoint === true) {
        this.forceNextCheckpoint = true;
      }
-@@ -2650,6 +2764,13 @@
+@@ -2651,6 +2765,13 @@
      principal: PlayerPrincipal, envelope: CommandEnvelope, receipt: CommandReceiptBinding,
      durable: { revision: number; outcome: CommandResult },
    ): Promise<CommandResult> {
@@ -774,7 +775,7 @@
      // The SQL receipt alone proves the outcome. While head reads are failing,
      // skip the full repair read and leave the projection for a later check.
      if (this.commandVerificationBackingOff()) {
-@@ -2672,6 +2793,10 @@
+@@ -2673,6 +2794,10 @@
      skipHeadRecheck = false,
    ): Promise<CommandResult> {
      const meta = this.meta!;
@@ -785,7 +786,7 @@
      let head: Pick<WorldHead, "revision" | "writer_generation" | "sequence" | "ledger_head_digest"> | null;
      if (skipHeadRecheck) {
        head = firstHead;
-@@ -2706,6 +2831,10 @@
+@@ -2707,6 +2832,10 @@
      let nextStateDigest: string | null = this.localStateDigest;
      const beforeCycle = this.world?.cycle ?? world.cycle;
      const peerReceipts = await buildPeerCommandReceipts(world.world_id, receipt, resolvedTempoOutcomes);
@@ -796,7 +797,7 @@
      const committed = await commitCanonicalSettlement(this.env, {
        settlement_id: receipt.settlement_id,
        expected_revision: head?.revision ?? 0,
-@@ -2720,7 +2849,8 @@
+@@ -2721,7 +2850,8 @@
        events: bootstrap ? withIsolatedBootstrapEvent(ledgerEvents, world.world_id, meta.genesis_id) : ledgerEvents,
        previous_digest: head?.ledger_head_digest ?? null,
        allow_bootstrap: bootstrap,
@@ -806,7 +807,7 @@
        on_committed_head: ({ ledger_head_digest, state_digest }) => {
          nextLedgerDigest = ledger_head_digest;
          if (state_digest) nextStateDigest = state_digest;
-@@ -2728,10 +2858,16 @@
+@@ -2729,10 +2859,16 @@
      }, {
        binding: receipt,
        outcome: result,
@@ -823,7 +824,7 @@
        if (committed.code === "IDEMPOTENCY_CONFLICT") return this.receiptError(envelope, committed.code);
        // Transport failure can occur after Postgres commits. Prove the exact
        // outcome using the independent receipt before returning any success.
-@@ -2778,7 +2914,7 @@
+@@ -2779,7 +2915,7 @@
      }
      const replayKey = envl.idempotency_key || envl.request_id;
      const canonical = this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -832,7 +833,7 @@
        return this.applyCommandOnce(principal, envl);
      }
      const key = JSON.stringify([this.world!.world_id, this.meta!.genesis_id ?? null, principal.player_id, replayKey]);
-@@ -2813,9 +2949,104 @@
+@@ -2814,9 +2950,104 @@
      }
    }
 
@@ -937,7 +938,7 @@
      let receipt: CommandReceiptBinding | undefined;
      let firstHead: WorldHead | null = null;
      let usedWarmHead = false;
-@@ -2829,14 +3060,31 @@
+@@ -2830,14 +3061,31 @@
        }
        const worldId = this.world!.world_id;
        receipt = await commandReceiptBinding(worldId, principal.player_id, envl);
@@ -970,7 +971,7 @@
          const headRead = await getCommandHead(this.env, worldId);
          if (!headRead.ok) return this.receiptError(envl, headRead.code);
          const h = headRead.head;
-@@ -2877,6 +3125,13 @@
+@@ -2878,6 +3126,13 @@
          const read = await readWorldHead(this.env, worldId, { mode: "state", strict: true });
          if (!read.ok) return this.receiptError(envl, read.code);
          firstHead = read.head;
@@ -984,7 +985,7 @@
          if (!firstHead && (!this.allowCanonicalBootstrap && this.env.NOEMA_ALLOW_PROD_BOOTSTRAP !== "1")) {
            return this.receiptError(envl, "MISSING_HEAD");
          }
-@@ -2961,7 +3216,8 @@
+@@ -2962,7 +3217,8 @@
        }
      }
      const local = this.localTestStore();
@@ -994,7 +995,7 @@
      const priorLocal = local ? structuredClone(w) : undefined;
      evictLeftoverHumanOccupancy(w, principal.player_id);
      const replayKey = envl.idempotency_key || envl.request_id;
-@@ -3057,6 +3313,9 @@
+@@ -3058,6 +3314,9 @@
          holdTempoAdmission: !mutating && this.meta!.status === "INCIDENT",
          admission: "hosted",
          receiptIntentDigest: receipt?.intent_digest,
@@ -1004,7 +1005,7 @@
          onTempoResolved: (outcomes) => resolvedTempoOutcomes.push(...outcomes),
        });
      } catch (e) {
-@@ -3092,6 +3351,31 @@
+@@ -3093,6 +3352,31 @@
          principal, envl, w, result, receipt, firstHead, ledgerEvents, resolvedTempoOutcomes, usedWarmHead,
        );
      }
@@ -1036,7 +1037,7 @@
      if (receipt) {
        this.world = w;
        if (result.ok && !ledgerEvents.length) {
-@@ -3114,6 +3398,11 @@
+@@ -3115,6 +3399,11 @@
          return settlementResyncResult(envl.request_id);
        }
        const durable = durableRead.head;
@@ -1048,7 +1049,7 @@
        // Fail closed: a missing durable head must never auto-bootstrap the
        // production world (a Postgres outage/restore window would otherwise
        // re-emit a sequence-0 WORLD_BOOTSTRAP over live history). Bootstrapping
-@@ -3140,12 +3429,18 @@
+@@ -3141,12 +3430,18 @@
          previous_digest: durable?.ledger_head_digest ?? null,
          allow_bootstrap: bootstrapEmpty,
          force_checkpoint: bootstrapEmpty || w.cycle > beforeCycle || this.forceNextCheckpoint,
@@ -1067,7 +1068,7 @@
          // Soft-restore sequence drift (PR #363). Contention races stay ACTIVE with resync.
          // Other durable failures still INCIDENT via resolveSoftSettlementFailure.
          if (isContentionSettlementFail(committed.code) || isTransientStoreSettlementFail(committed.code)) {
-@@ -3311,6 +3606,10 @@
+@@ -3312,6 +3607,10 @@
    }
 
    private async scheduleTempoAlarm(now: number, event: TempoAlarmEvent = "refresh"): Promise<void> {
@@ -1078,7 +1079,7 @@
      if (!this.world || !isPlayerTempoPinned(this.world)) return;
      const plan = planTempoAlarm(this.world.player_tempo, now, event, this.meta?.status);
      const storage = this.state.storage;
-@@ -3347,12 +3646,27 @@
+@@ -3348,12 +3647,27 @@
      }
    }
 
@@ -1107,7 +1108,7 @@
      const operatorLatch =
        (this.env as { NOEMA_ALLOW_PROD_BOOTSTRAP?: string }).NOEMA_ALLOW_PROD_BOOTSTRAP === "1";
      const bootstrapEmpty = !durable && (this.allowCanonicalBootstrap || operatorLatch);
-@@ -3383,6 +3697,8 @@
+@@ -3384,6 +3698,8 @@
        previous_digest: durable?.ledger_head_digest ?? null,
        allow_bootstrap: bootstrapEmpty,
        force_checkpoint: true,
@@ -1116,7 +1117,7 @@
        on_committed_head: ({ ledger_head_digest, state_digest }: { ledger_head_digest: string | null; state_digest?: string }) => {
          nextTempoDigest = ledger_head_digest;
          if (state_digest) nextTempoStateDigest = state_digest;
-@@ -3415,6 +3731,9 @@
+@@ -3416,6 +3732,9 @@
        });
      }
      if (!committed.ok) {
@@ -1126,7 +1127,7 @@
        const head = isContentionSettlementFail(committed.code)
          ? await getWorldHead(this.env, this.world!.world_id) : null;
        const plan = planTempoCommitFailure(committed.code, head?.state_json ? head : null);
-@@ -3435,12 +3754,16 @@
+@@ -3436,12 +3755,16 @@
        await this.state.storage.put("world_meta", this.meta);
        return false;
      }
@@ -1143,7 +1144,7 @@
      this.meta!.ledger_head_digest = nextTempoDigest;
      this.invalidateWatchCache();
      await this.state.storage.put("world_meta", this.meta);
-@@ -3459,6 +3782,9 @@
+@@ -3460,6 +3783,9 @@
        await sweepRateLimitRows(this.state.storage, Date.now());
        return;
      }
@@ -1153,7 +1154,7 @@
      try {
        await this.load();
      } catch (e) {
-@@ -3480,8 +3806,12 @@
+@@ -3481,8 +3807,12 @@
          this.world,
          async () => true,
          now,
@@ -1168,7 +1169,7 @@
        );
        if (!resolved.ok) {
          this.afterTempoContention(now);
-@@ -3504,7 +3834,10 @@
+@@ -3505,7 +3835,10 @@
          await this.pushWatchSnapshot().catch(() => {});
        }
      }

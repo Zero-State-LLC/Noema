@@ -1,3 +1,4 @@
+import { saveDigestInTransaction } from "./digest-storage";
 import type { CommandResult } from "./types";
 import type { WorldRuntime } from "./world-actions";
 import {
@@ -345,7 +346,10 @@ export class WorldSnapshotStorage {
       }
       await saveWorldSnapshotInTransaction(tx, world);
       if (meta !== undefined) await tx.put("world_meta", meta);
-      for (const [key, value] of extraEntries) await tx.put(key, value);
+      for (const [key, value] of extraEntries) {
+        if (key === "digest_events") await saveDigestInTransaction(tx, value);
+        else await tx.put(key, value);
+      }
       if (currentPointer) for (const group of batch(pointerKeys(currentPointer))) await tx.delete(group);
     });
     this.generation = undefined;
@@ -427,7 +431,10 @@ export class WorldSnapshotStorage {
         currentPointer.replay.every((ref, index) => ref.digest === next.replay[index].digest);
       if (!samePointer) puts.world = next;
       if (meta !== undefined) puts.world_meta = meta;
-      if (extra) Object.assign(puts, extra);
+      for (const [key, value] of Object.entries(extra ?? {})) {
+        if (key === "digest_events") await saveDigestInTransaction(tx, value);
+        else puts[key] = value;
+      }
       for (const group of batch(Object.entries(puts))) await tx.put(Object.fromEntries(group));
       const obsolete = [...previousKeys].filter((key) => !allKeys.has(key)).concat(nativeKeys);
       for (const group of batch(obsolete)) await tx.delete(group);
