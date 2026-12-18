@@ -686,3 +686,93 @@ describe("Industry cargo provenance", () => {
     expect(p.lot_origins?.storage).toBeUndefined();
   });
 });
+
+describe("Delayed annex contributions", () => {
+  it.each([false, true])("commissions once in Worker admission order (reverse=%s)", async reverse => {
+    const t = await trial();
+    const { w, run, settlements } = t;
+    Object.assign(w, { industry_version: "industry/1" });
+    const entity_id = site(w);
+    await gather(t, maker, 5);
+    await survey(t, entity_id);
+    const extend = { operation: "EXTEND", entity_id };
+    const raised = await run(maker, "raise", "BUILD", extend);
+    expect(raised).toMatchObject({ ok: true, settled: true });
+    const id = "project.entry.annex";
+    const contribution = { operation: "BUILD_CONTRIBUTE", entity_id: id };
+    await gather(t, partner, 1);
+    expect(offers(w, partner, contribution.operation)).toMatchObject([{ target_id: id, available: true }]);
+    expect((await run(partner, "offline", "LEAVE_WORLD")).ok).toBe(true);
+    await rejected(t, partner, contribution.operation, id);
+    const stalled = w.cycle;
+    expect((await run(maker, "wait", "WAIT")).ok).toBe(true);
+    expect(w.cycle).toBeGreaterThan(stalled);
+    expect(w.annex).toMatchObject({ phase: "building", surveyor_id: maker.player_id });
+
+    const helpers = [resident("jade"), resident("opal")];
+    if (reverse) helpers.reverse();
+    const [first, late] = helpers;
+    const held = (p: PlayerPrincipal) => {
+      const { budgets, material_lots, lot_grades, lot_origins } = w.players[p.player_id];
+      return structuredClone({ budgets, material_lots, lot_grades, lot_origins });
+    };
+    for (const p of helpers) {
+      expect((await run(p, "enter", "ENTER_WORLD")).ok).toBe(true);
+      await gather(t, p, 1);
+      expect(offers(w, p, contribution.operation)).toMatchObject([{ target_id: id, available: true }]);
+      await rejected(t, { ...p, scopes: ["noema.world.observe"] }, contribution.operation, id);
+    }
+    const waiting = held(late), owner = held(maker), original = held(partner);
+    const before = held(first).budgets;
+    const receipts = settlements.length;
+    // Both decisions target the same advertised project, with the same caller-local request id.
+    const submit = (p: PlayerPrincipal) => run(p, "finish", "BUILD", contribution);
+    const result = await submit(first);
+    expect(result).toMatchObject({ ok: true, settled: true });
+    expect(result.events).toMatchObject([
+      { event_type: "BUDGET_CONSUMED", payload: { player_id: first.player_id, reason: contribution.operation } },
+      { event_type: "ENTITY_UPDATE", payload: { entity_id: id, completed: true, actor_id: first.player_id } },
+      { event_type: "ROOM_COMMISSIONED", payload: { project_id: id, actor_id: first.player_id } },
+    ]);
+    expect(settlements.slice(receipts)).toEqual(result.events!.slice(1).map(e => e.event_id));
+    expect(held(first)).toMatchObject({ material_lots: [], budgets: {
+      ...before, energy: before.energy - 2, compute: before.compute - 1, storage: before.storage + 1,
+    } });
+    expect(held(late)).toEqual(waiting);
+    expect(held(maker)).toEqual(owner);
+    expect(held(partner)).toEqual(original);
+
+    Object.assign(w, JSON.parse(JSON.stringify(w)));
+    const opened = snapshot(t);
+    for (const p of helpers) expect(offers(w, p, contribution.operation)).toEqual([]);
+    for (let i = 0; i < 2; i++) {
+      expect((await submit(late)).ok).toBe(false);
+      expect((await submit(first)).events).toEqual(result.events);
+      expect((await run(maker, "raise", "BUILD", extend)).events).toEqual(raised.events);
+      expect(snapshot(t)).toEqual(opened);
+    }
+    await rejected(t, first, contribution.operation, id);
+    await rejected(t, maker, contribution.operation, id);
+    expect((await run(partner, "return", "ENTER_WORLD")).ok).toBe(true);
+    const returned = snapshot(t);
+    expect((await submit(partner)).ok).toBe(false);
+    expect(snapshot(t)).toEqual(returned);
+    expect(held(partner)).toEqual(original);
+    const parent = w.rooms[w.entry_room_id];
+    expect(parent.entities.filter(e => e.entity_id === id)).toMatchObject([{
+      owner_id: maker.player_id, creator_id: maker.player_id, contributors: [first.player_id],
+    }]);
+    expect(parent.exits.filter(e => e.direction === "up")).toHaveLength(1);
+    expect(w.rooms[w.entry_room_id + ".annex"].entities).toMatchObject([{
+      infra_type: "workshop", owner_id: maker.player_id, creator_id: maker.player_id, steward_id: maker.player_id,
+    }]);
+    // A host retaining receipts outside the Worker can evict the in-memory cache.
+    // Even a redelivered winning envelope must then leave the commissioned site alone.
+    w.seen_idempotency = {};
+    expect((await submit(first)).ok).toBe(false);
+    expect((await submit(late)).ok).toBe(false);
+    expect((await run(maker, "raise", "BUILD", extend)).ok).toBe(false);
+    expect(snapshot(t)).toEqual(returned);
+    expect(w.annex).toMatchObject({ phase: "open", surveyor_id: maker.player_id });
+  });
+});
