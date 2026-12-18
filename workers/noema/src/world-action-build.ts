@@ -1,3 +1,4 @@
+import { recordFrontierReceipt } from "./world-action-frontier";
 import { commissionAnnex, gantry, nextAnnex, prices, site } from "./annex";
 import {
   COSTS,
@@ -104,7 +105,7 @@ export async function applyBuild(
     pushEvent("BUDGET_CONSUMED", { player_id: actor_id, cost_paid: storage ? { ...prices[op] } : { energy, compute }, reason: op });
     if (op === "SURVEY_SITE") {
       w.annex = { surveyor_id: actor_id, surveyed_cycle: w.cycle, parent_room_id: room_id, phase: "surveyed" };
-      await settleEv(pushEvent("SITE_SURVEYED", { site_id: site, room_id, direction: "up", actor_id }));
+      await settleEv(recordFrontierReceipt(w, events, "SITE_SURVEYED", { site_id: site, room_id, direction: "up", actor_id }));
     } else {
       w.annex!.phase = "building";
       room.entities.push({ entity_id: gantry, entity_type: "PROJECT", label: "annex gantry",
@@ -173,7 +174,7 @@ export async function applyBuild(
       set: completed ? { in_progress: false, last_steward_cycle: w.cycle } : { ready_cycle: nextReady },
     });
     const commissioned = completed && target.entity_id === gantry
-      ? pushEvent("ROOM_COMMISSIONED", commissionAnnex(w, principal.player_id)) : undefined;
+      ? recordFrontierReceipt(w, events, "ROOM_COMMISSIONED", commissionAnnex(w, principal.player_id)) : undefined;
     await settleEv(ev);
     const updated = batch.settled;
     const opened = commissioned ? await settleEv(commissioned) : true;

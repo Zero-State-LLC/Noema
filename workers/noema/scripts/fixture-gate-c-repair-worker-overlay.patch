@@ -10,7 +10,9 @@
    /** Project URL — used for ES256 JWKS at /auth/v1/.well-known/jwks.json */
 --- a/workers/noema/src/world-action-resources.ts
 +++ b/workers/noema/src/world-action-resources.ts
-@@ -1,3 +1,7 @@
+@@ -1,5 +1,9 @@
+ import { planPersonalCargoTrade } from "./trade-materials";
+ import { cooperativeService } from "./world-actions/trials";
 +import { fixtureRepairFacilityId, hasPinnedFixtureRepairSite, repairCandidate } from "./fixture-pinned-repair";
 +import { REPAIR_MATERIAL_EVENT, REPAIR_MATERIAL_SCHEMA, repairProvenancePins, repairStateDigest,
 +  spendSoundRepairOre, type RepairMaterialEvidence } from "./fixture-repair-provenance";
@@ -18,7 +20,7 @@
  import {
    COSTS,
    MAX_INFLUENCE,
-@@ -97,7 +101,7 @@
+@@ -99,7 +103,7 @@
    ctx: CommandContext,
    action: Extract<CanonicalAction, { verb: "COMMIT" }>,
  ): Promise<CommandResult> {
@@ -27,7 +29,7 @@
    const { events, pushEvent, settleEv } = batch;
    // RFC-0139: CRAFT portable item at workshop / generator.
    if (action.arguments.operation === "CRAFT") {
-@@ -517,28 +521,49 @@
+@@ -519,28 +523,49 @@
          if (item.condition >= item.max_condition) {
            return fail(request_id, "FORBIDDEN", `${item.label} is already at full condition.`);
          }
@@ -86,7 +88,7 @@
            reason: "REPAIR_ITEM",
          });
          const ev = pushEvent(
-@@ -546,6 +571,16 @@
+@@ -548,6 +573,16 @@
            itemEntityUpdatePayload(item.item_id, { condition: item.condition }),
          );
          await settleEv(ev);
