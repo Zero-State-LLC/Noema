@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { buildCompatibilityEvidence } from "../src/compatibility-evidence";
@@ -5,7 +6,7 @@ import type { WorldRuntime } from "../src/world-actions";
 
 function fixtureWorld(): WorldRuntime {
   const fixture = JSON.parse(
-    readFileSync(decodeURIComponent(new URL("./fixtures/older-world-prod-shape-sanitized.json", import.meta.url).pathname), "utf8"),
+    readFileSync(fileURLToPath(new URL("./fixtures/older-world-prod-shape-sanitized.json", import.meta.url).href), "utf8"),
   ) as { world: WorldRuntime };
   return fixture.world;
 }
