@@ -1,6 +1,7 @@
+import { RECHARGE_MIN_GENERATOR_CONDITION } from "./actions";
 import { CHAMBER_MAP_ENTRY_ROOM_ID as home } from "./chamber-map-graph";
 import { ABANDON_AFTER_CYCLES, infraClassOf, isHiddenEntity, isHiddenRoom } from "./construction";
-import { fieldParticipant, handoverEnabled, yardEnabled } from "./field-profile";
+import { fieldClaim, guest, fieldParticipant, handoverEnabled, yardEnabled } from "./field-profile";
 import { usablePath, validatePaths } from "./paths";
 import type { CommandEnvelope, PlayerPrincipal } from "./types";
 import type { WorldRuntime } from "./world-actions";
@@ -16,6 +17,32 @@ export function openYard(w: WorldRuntime) {
   const parent = w.rooms[home];
   return parent?.room_id === home && parent.exits.some(e =>
     e.direction === "south" && e.to_room_id === yardRoom && usablePath(w, parent, e));
+}
+
+// Local private observation only. A visible unclaimed generator elsewhere
+// in Civic Exchange is not evidence about the commissioned Solar Yard.
+export function yardContact(w: WorldRuntime, principal: PlayerPrincipal) {
+  if (w.yard_contact_version !== "yard-contact/1" || fieldClaim(w, principal) ||
+      (principal.world_id !== undefined && principal.world_id !== w.world_id) ||
+      w.unsettled?.length || !openYard(w)) return;
+  const owner = w.yard?.surveyor_id;
+  if (!owner || owner === principal.player_id || owner === guest.player_id) return;
+  for (const id of [principal.player_id, owner]) {
+    const p = w.players[id];
+    if (!p || p.controller_type !== "agent" || p.lifecycle_status !== "ACTIVE" ||
+        p.entered !== true || p.room_id !== home) return;
+  }
+  const machines = w.rooms[yardRoom].entities.filter(e => infraClassOf(e) === "generator");
+  const g = machines[0];
+  if (machines.length !== 1 || g.entity_id !== yardGenerator || g.entity_type !== "INFRASTRUCTURE" ||
+      g.label !== "generator" || g.infra_type !== "generator" || g.unclaimed !== true ||
+      typeof g.condition !== "number" || !Number.isSafeInteger(g.condition) ||
+      g.condition < RECHARGE_MIN_GENERATOR_CONDITION || g.condition > 100 ||
+      g.in_progress || g.scar || isHiddenEntity(g) ||
+      g.creator_id !== owner || g.owner_id !== owner || g.steward_id !== owner ||
+      g.steward_office_id || g.co_owner_id || g.co_owner_2_id || g.co_owner_3_id || g.co_owner_4_id || g.co_owner_5_id ||
+      Object.values(w.rooms).flatMap(r => r.entities).filter(e => e.entity_id === yardGenerator).length !== 1) return;
+  return owner;
 }
 
 // Bind the need to one resident-built machine. A stale marker cannot transfer

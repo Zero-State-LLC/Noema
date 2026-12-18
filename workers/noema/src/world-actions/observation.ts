@@ -1,9 +1,9 @@
 import { permitsServiceWork, permitsPower } from "../power-service";
 import { destinationKind } from "../wayfinding";
 import { serviceOffer } from "../field-service";
-import { yardSite, yardProject, nextYard } from "../yard";
+import { yardSite, yardProject, nextYard, yardGenerator, yardContact } from "../yard";
 import { counterDetails, fieldParticipant, fieldOffer, fieldClaim } from "../participant";
-import { fieldRepairCargo, fieldToolCare, gridTrial, foundryTrial, cooperativeService } from "../world-actions/trials";
+import { attestationEntities, fieldRepairCargo, fieldToolCare, gridTrial, foundryTrial, cooperativeService } from "../world-actions/trials";
 import { isIndustryTrial, nextAnnex, gantry, site, prices } from "../annex";
 import { canPay } from "../actions";
 import { canConsumeCargo } from "../cargo";
@@ -225,7 +225,7 @@ export function buildObservation(
     reconstructions: Object.values(w.reconstructions || {}).filter((r) => r.status === "RECORDED"),
     attestSubjects: Object.values(w.rooms || {})
       .filter((r) => !isHiddenRoom(r))
-      .flatMap((r) => roomEntities(r))
+      .flatMap((r) => attestationEntities(w, r))
       .filter((e) => (e.entity_type || "").toUpperCase() === "INFRASTRUCTURE"),
     proposerImage: Object.fromEntries(
       Object.entries(w.players).map(([id, p]) => [id, p.image_score || 0]),
@@ -284,6 +284,16 @@ export function buildObservation(
     });
   const request = participant && w.power_version === undefined && w.power_service === undefined && serviceOffer(w);
   if (request) affordances.push(request);
+  const contact = yardContact(w, principal);
+  if (contact && !isAccessDenied(w, principal.player_id, room.room_id, "south") &&
+      !isAccessDenied(w, contact, room.room_id, "south")) {
+    const offers = affordances.filter(a => a.verb === "MESSAGE" && a.target_id === contact);
+    const offer = offers[0];
+    if (offers.length === 1 && offer.available === true && offer.action === "MESSAGE" &&
+        offer.acting_for === undefined && offer.office_id === undefined && offer.subject_id === undefined) {
+      offer.subject_id = yardGenerator;
+    }
+  }
   const available_actions = [
     ...new Set(
       affordances.filter((a) => a.available).map((a) => a.operation || a.verb),

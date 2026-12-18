@@ -1,11 +1,12 @@
 import { type PlayerRuntime } from "../actions";
-import { isHiddenRoom } from "../construction";
+import { isHiddenRoom, isHiddenEntity } from "../construction";
 import { ITEM_REPAIR_WORKSHOP, occupiedCargoExcludingItems } from "../items";
 import { spendOrigin, spendLot, consumeGenericCargoLots, reconcileMaterialLots, totalMaterialLots } from "../lots";
 import { spendPersonalCargoLots } from "../trade-materials";
 import { consumeCargo } from "../cargo";
 import { reservedCargoFor } from "../world-action-trade";
 import { isIndustryTrial } from "../annex";
+import { roomEntities } from "./rooms";
 import { type RoomState, type WorldRuntime } from "./runtime";
 export function cooperativeService(w: WorldRuntime): boolean {
   return w.world_id === "test.hosted-canonical.ewm-cutover" && w.service_version === "coop/1";
@@ -78,4 +79,11 @@ export function fieldRepairCargo(w: WorldRuntime, id: string) {
   const units = occupiedCargoExcludingItems(actor.budgets.storage, w.items, id);
   return totalMaterialLots(actor.material_lots) === units &&
     units - reservedCargoFor(w, id) >= ITEM_REPAIR_WORKSHOP.lot_cost;
+}
+
+// Entity normalization rewrites the room and discards tag-only visibility.
+// In the contact study, a remote lookup must preserve that boundary.
+export function attestationEntities(w: WorldRuntime, r: RoomState) {
+  if (w.yard_contact_version !== "yard-contact/1") return roomEntities(r);
+  return roomEntities({ ...r, entities: r.entities.filter(e => !isHiddenEntity(e)) });
 }

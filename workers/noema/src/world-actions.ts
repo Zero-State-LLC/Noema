@@ -7,7 +7,7 @@ import { reconcileMaterialLots, totalMaterialLots } from "./lots";
 import { spendPersonalCargoLots } from "./trade-materials";
 import { isIndustryTrial, gantry } from "./annex";
 import { counterOpen, fieldParticipant, fieldCommand, fieldClaim } from "./participant";
-import { fieldRepairCargo, fieldToolCare, gridTrial, foundryTrial, cooperativeService } from "./world-actions/trials";
+import { attestationEntities, fieldRepairCargo, fieldToolCare, gridTrial, foundryTrial, cooperativeService } from "./world-actions/trials";
 export { installPaths, validatePaths } from "./paths";
 export { installFoundry } from "./world-actions/trials";
 /** Hosted command admission, tempo resolution and public world action API. */
@@ -802,7 +802,7 @@ async function applyWorldCommandOnce(
         reconstructions: Object.values(w.reconstructions || {}).filter((r) => r.status === "RECORDED"),
         attestSubjects: Object.values(w.rooms || {})
           .filter((r) => !isHiddenRoom(r))
-          .flatMap((r) => roomEntities(r))
+          .flatMap((r) => attestationEntities(w, r))
           .filter((e) => (e.entity_type || "").toUpperCase() === "INFRASTRUCTURE"),
       });
       const text = helpText(topic, aff.filter(executableSuggestion));
