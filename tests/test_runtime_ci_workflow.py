@@ -86,7 +86,7 @@ def test_worker_ci_provisions_the_declared_specs_pin(tmp_path: Path, job: str):
     import json
     import sys
 
-    jobs = dict(re.findall(r"^  (\w+):\n(.*?)(?=^  \w+:\n|\Z)",
+    jobs = dict(re.findall(r"^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)",
                            WORKFLOW.read_text().split("\njobs:\n", 1)[1], re.MULTILINE | re.DOTALL))
     steps = [step for step in _run_steps(jobs[job]) if "Noema-Specs.git" in step]
     assert len(steps) == 1, f"{job} CI must provision the pinned sibling Specs checkout"
@@ -142,7 +142,7 @@ def test_python_ci_enables_official_client_boundaries():
 
 
 def test_worker_ci_provisions_noema_client_for_the_m2_cohort():
-    jobs = dict(re.findall(r"^  (\w+):\n(.*?)(?=^  \w+:\n|\Z)",
+    jobs = dict(re.findall(r"^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)",
                            WORKFLOW.read_text().split("\njobs:\n", 1)[1], re.MULTILINE | re.DOTALL))
     steps = [step for step in _run_steps(jobs["worker"]) if "noema-client.git" in step]
     assert len(steps) == 1, "the Worker job must provision the sibling noema-client checkout"
