@@ -128,6 +128,7 @@ export type WatchRoomActivity = {
 };
 
 export type WatchSourceEvent = {
+  trade_settled?: boolean;
   event_type: string;
   sequence: number;
   cycle?: number;
@@ -665,7 +666,7 @@ export function phraseWatchEvent(
     case "TRADE_REJECTED":
       return `${who} refused a trade`;
     case "TRADE_ACCEPTED":
-      return `${who} accepted a trade`;
+      return ev.trade_settled === true ? `${who} settled a trade` : `${who} accepted a trade`;
     case "TRADE_CANCELLED":
       return `${who} withdrew a trade`;
     case "MESSAGE_DELIVERED":
