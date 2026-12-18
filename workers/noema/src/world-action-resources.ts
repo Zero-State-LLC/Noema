@@ -25,6 +25,7 @@ import {
   type CanonicalAction,
 } from "./actions";
 import {
+  ENGINEER_TRACK,
   applyPracticeCredits,
   isArtificerMaintained,
   repairConditionDelta,
@@ -795,13 +796,18 @@ export async function applyResourceCommand(
       entity.last_repair_handle = plateHandle;
     }
     if (acting_for) noteInstitutionPulse(w, "Institution infrastructure was repaired.", room.room_id);
-    pushEvent("BUDGET_CONSUMED", {
+    const debitEvent = pushEvent("BUDGET_CONSUMED", {
       player_id: principal.player_id,
       cost_paid: repairCost,
       reason: "REPAIR",
       acting_for: acting_for || null,
       office_id: grantOfficeId || null,
     });
+    const personalRepair = w.repair_credit_version === "repair-credit/1" &&
+      !acting_for && !office_id && !action.arguments.emergency_scope_id &&
+      entity.entity_type === "INFRASTRUCTURE" && Number.isSafeInteger(before) && before >= 0 &&
+      Number.isSafeInteger(entity.condition) && entity.condition > before;
+    if (personalRepair) await settleEv(debitEvent);
     const ev = pushEvent("ENTITY_UPDATE", {
       entity_id: entity.entity_id,
       field: "condition",
@@ -816,6 +822,13 @@ export async function applyResourceCommand(
       last_repair_handle: entity.last_repair_handle ?? null,
     });
     await settleEv(ev);
+    // settleEv accumulates failures, including any tool wear and debit.
+    // Award after computing the outcome so this repair cannot improve itself.
+    if (personalRepair && batch.settled && !w.unsettled.length) {
+      pl.practice = applyPracticeCredits(pl.practice, [
+        { track_id: ENGINEER_TRACK, unit: ev.event_id, recognition_unit: entity.entity_id },
+      ], w.cycle);
+    }
     if (batch.settled && !acting_for) notePower(w,entity.entity_id,principal.player_id,"REPAIR",ev.sequence,entity.condition);
     const practiced =
       quality.bonus > 0

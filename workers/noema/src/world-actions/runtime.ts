@@ -159,6 +159,7 @@ export type RoomState = {
 };
 
 export type WorldRuntime = {
+  repair_credit_version?: "repair-credit/1";
   yard_upkeep_version?: "yard-upkeep/1";
   yard_contact_version?: "yard-contact/1";
   relay_version?: "relay/1";
