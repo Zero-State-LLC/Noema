@@ -12,6 +12,7 @@
 
 import { MAX_INFLUENCE, clampInfluence, type Budgets } from "./actions";
 import { canonicalEventDigest, canonicalStateMaterial } from "./canonical-state";
+import { ensureDeepTime } from "./deep-time";
 import { canonicalEventsForCommit } from "./settle";
 import type { Checkpoint, CommandResult, Observation, PlayerPrincipal } from "./types";
 import {
@@ -429,6 +430,24 @@ function sumTransferAmount(payload: Record<string, unknown> | undefined): number
   return 0;
 }
 
+/** Restore the fork before its first observation, action, or digest. */
+export function restoreResearchFork(
+  source: WorldRuntime,
+  checkpoint: Checkpoint,
+  intervention?: Parameters<typeof resumeFromCheckpoint>[2],
+): WorldRuntime {
+  const fork = structuredClone(source);
+  fork.seen_idempotency = {};
+  fork.unsettled = [];
+  resumeFromCheckpoint(fork, checkpoint, intervention);
+  // Resume invalidates derived caches. Use only the saved Deep Time blob,
+  // never later history from the source or defaults for a legacy snapshot.
+  if (checkpoint.snapshot?.co_evolution && fork.co_evolution?.deep_time) {
+    ensureDeepTime(fork);
+  }
+  return fork;
+}
+
 async function executeArmReplay(input: {
   armId: string;
   role: LabArmRole;
@@ -440,15 +459,11 @@ async function executeArmReplay(input: {
   baseNowMs: number;
   admission: ApplyWorldCommandOptions["admission"];
 }): Promise<LabArmResult> {
-  const forkWorld = structuredClone(input.sourceWorld);
-  forkWorld.seen_idempotency = {};
-  forkWorld.unsettled = [];
-
   const resumePatch = input.interventions.find(
     (iv): iv is Extract<LabIntervention, { op: "RESUME_PATCH" }> => iv.op === "RESUME_PATCH",
   );
-  resumeFromCheckpoint(
-    forkWorld,
+  const forkWorld = restoreResearchFork(
+    input.sourceWorld,
     input.checkpoint,
     resumePatch
       ? {
