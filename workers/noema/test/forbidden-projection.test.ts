@@ -1,10 +1,11 @@
+import { fileURLToPath } from "node:url";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { haveSpecsArtifacts } from "./specs-checkout";
 import { buildWatchLive } from "../src/watch-live";
 
-const HERE = new URL(".", import.meta.url).pathname;
+const HERE = fileURLToPath(new URL(".", import.meta.url).href);
 const SRC = join(HERE, "../src");
 const SPECS = join(HERE, "../../../../Noema-Specs/specs");
 const NOW = 1_700_000_000_000;
