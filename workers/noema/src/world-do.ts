@@ -531,6 +531,7 @@ export class NoemaWorldDO {
         payload:{entity_id, field, operation, authorizer, cycle, delivered}}];
     }) : undefined;
     const snap = buildWatchLive({
+      relay_version: this.world!.relay_version,
       field_industry: fieldIndustry,
       field_repairs: field && this.world!.annex?.phase === "open"
         ? (events.some(e => e.payload?.reason === "REPAIR_ITEM" && e.cycle === this.world!.cycle)

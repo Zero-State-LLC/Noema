@@ -1,3 +1,4 @@
+import { isRelayEntity, longRangeBand } from "./communication";
 import { mutualDelivery, type MutualEvidence, type PublicDelivery, type ServiceOrganization } from "./mutual-watch";
 import { usablePath } from "./paths";
 import { yardGenerator, yardRoom } from "./yard";
@@ -2096,10 +2097,36 @@ function sitePower(input: {
     return { generator, summary: { cycle: input.cycle, sequence, draws: actors.size } };
 }
 
+// This cue describes only the visible seed asset. Never consult the global
+// routing maximum, private traffic or hidden competitors to decide its value.
+function visibleRelay(rooms: Record<string, WatchRoomIn>) {
+  const site = "room.relay-quarter";
+  const id = "entity.relay-7";
+  let relay: WatchRoomIn["entities"][number] | undefined;
+  for (const [key, room] of Object.entries(rooms)) {
+    if (!room || isHiddenRoom(room) || withheld(room)) continue;
+    if (room.room_id === site && key !== site) return;
+    for (const e of room.entities || []) {
+      if (isHiddenEntity(e) || withheld(e)) continue;
+      if (e.entity_id !== id && e.infra_type !== "relay" && !isRelayEntity(e)) continue;
+      if (relay || key !== site || room.room_id !== site || e.entity_id !== id ||
+          e.entity_type !== "INFRASTRUCTURE" || typeof e.label !== "string" || !e.label.trim() ||
+          (e.infra_type !== undefined && e.infra_type !== "relay") ||
+          [e.hidden, e.scar, e.in_progress, e.unclaimed].some(flag => flag !== undefined && flag !== false)) return;
+      relay = e;
+    }
+  }
+  const condition = relay?.condition;
+  if (!relay || typeof condition !== "number" || !Number.isSafeInteger(condition) ||
+      condition < 0 || condition > 100) return;
+  return { entity: relay, band: longRangeBand(condition) };
+}
+
 export function buildWatchLive(input: MutualEvidence & {
   /** Local DO evidence only. Never included in the public projection. */
   field_repairs?: Record<string, CommandResult>;
   yard_version?: "yard/1";
+  relay_version?: "relay/1";
   grid_version?: "grid/1";
   foundry_version?: "foundry/1";
   settlement_pending?: boolean;
@@ -2172,6 +2199,8 @@ export function buildWatchLive(input: MutualEvidence & {
   const grid = foundry && input.grid_version === "grid/1";
   const exchange = grid ? sitePower(input, "room.civic-exchange") : undefined;
   const yard = grid && input.yard_version === "yard/1" ? sitePower(input, yardRoom) : undefined;
+  const relay = input.world_id === "test.hosted-canonical.ewm-cutover" &&
+    input.relay_version === "relay/1" && !input.settlement_pending ? visibleRelay(input.rooms) : undefined;
   const service = mutualDelivery(input);
   const fabrication = foundry ? workshopFabrication(input) : undefined;
   const job = foundry ? workshopService(input) : undefined;
@@ -2342,6 +2371,7 @@ export function buildWatchLive(input: MutualEvidence & {
         label: e.label,
         entity_type: e.entity_type,
         glyph: glyphForEntity(e.entity_type),
+        ...(relay?.entity === e ? { relay: { band: relay.band } } : {}),
         ...(power?.generator === e ? { power: power.summary } : {}),
         ...(fabrication?.shop === e ? { fabrication: fabrication.summary } : {}),
         ...(job?.shop === e ? { service_job: job.summary } : {}),

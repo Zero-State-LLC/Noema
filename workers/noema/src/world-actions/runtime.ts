@@ -159,6 +159,7 @@ export type RoomState = {
 };
 
 export type WorldRuntime = {
+  relay_version?: "relay/1";
   power_version?: "reserve/1";
   power_service?: PowerService;
   power_restores?: number[];

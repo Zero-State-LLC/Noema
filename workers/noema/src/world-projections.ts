@@ -49,7 +49,7 @@ function completeTrade(rows: DigestEvent[], index: number): boolean {
 }
 
 export function toWatchSourceEvents(
-  world: Pick<WorldRuntime, "messages" | "players"> & Partial<Pick<WorldRuntime, "unsettled">>,
+  world: Pick<WorldRuntime, "messages" | "players"> & Partial<Pick<WorldRuntime, "unsettled" | "world_id" | "relay_version">>,
   windowEvents: DigestEvent[],
   fieldView = false,
 ): WatchSourceEvent[] {
@@ -68,8 +68,16 @@ export function toWatchSourceEvents(
       return typeof id === "string" && world.players[id]?.controller_type === "agent";
     });
   }
+  // Remove both halves before attribution, room notices and history paging.
+  // Redacting only text would still connect a participant to a private order.
+  const relayView = world.world_id === "test.hosted-canonical.ewm-cutover" &&
+    world.relay_version === "relay/1";
+  if (relayView) {
+    windowEvents = windowEvents.filter(e =>
+      !["MESSAGE", "MESSAGE_DELIVERED"].includes(String(e.event_type).toUpperCase()));
+  }
   const msgById = new Map<string, { sender_id?: string; recipient_id?: string; text?: string }>();
-  for (const m of world.messages || []) {
+  for (const m of relayView ? [] : world.messages || []) {
     if (m && typeof m.message_id === "string" && m.message_id) {
       msgById.set(m.message_id, {
         sender_id: m.sender_id,
