@@ -1,3 +1,4 @@
+import { recordFrontierReceipt } from "./world-action-frontier";
 import { yardEnabled } from "./field-profile";
 import { yardSite, yardProject, noteCivicService, nextYard, exactYardBuild, commissionYard } from "./yard";
 import { consumeMaintenanceCargo } from "./world-actions/trials";
@@ -114,7 +115,7 @@ export async function applyBuild(
     const key = solar ? "yard" : "annex";
     if (op === "SURVEY_SITE") {
       w[key] = { surveyor_id: actor_id, surveyed_cycle: w.cycle, parent_room_id: room_id, phase: "surveyed" };
-      await settleEv(pushEvent("SITE_SURVEYED", { site_id, room_id, direction: solar ? "south" : "up", actor_id }));
+      await settleEv(recordFrontierReceipt(w, events, "SITE_SURVEYED", { site_id, room_id, direction: solar ? "south" : "up", actor_id }));
     } else {
       w[key]!.phase = "building";
       const entity_id = solar ? yardProject : gantry;
@@ -194,8 +195,8 @@ export async function applyBuild(
       set: completed ? { in_progress: false, last_steward_cycle: w.cycle } : { ready_cycle: nextReady },
     });
     const commissioned = completed && target.entity_id === gantry
-      ? pushEvent("ROOM_COMMISSIONED", commissionAnnex(w, principal.player_id))
-      : completed && solar ? pushEvent("ROOM_COMMISSIONED", commissionYard(w, principal.player_id)) : undefined;
+      ? recordFrontierReceipt(w, events, "ROOM_COMMISSIONED", commissionAnnex(w, principal.player_id))
+      : completed && solar ? recordFrontierReceipt(w, events, "ROOM_COMMISSIONED", commissionYard(w, principal.player_id)) : undefined;
     await settleEv(ev);
     if (commissioned) await settleEv(commissioned);
     const line = completed
