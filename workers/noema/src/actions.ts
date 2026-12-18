@@ -77,7 +77,6 @@ import {
   ITEM_CATALOG,
   ITEM_REPAIR_WORKSHOP,
   ITEM_SCRAP,
-  REFINE_COST,
   REFINE_INPUT_SOUND,
   carriedItemBulk,
   effectiveStorageCapacity,
@@ -85,6 +84,7 @@ import {
   hasRequiredCraftInfra,
   occupiedCargoExcludingItems,
   playerCarriedItems,
+  refineCostForPractice,
   type PortableItem,
 } from "./items";
 import {
@@ -1923,9 +1923,10 @@ export function deriveAffordances(input: {
       }
     }
     if (hasReadyWorkshop) {
+      const refineCost = refineCostForPractice(input.practice, input.cycle ?? 0, activeFocusTrackIds(input.focus));
       for (const mat of MATERIAL_ARCHETYPES) {
         if (!consumeMaterialLots(reconciledMaterialLots, { [mat]: REFINE_INPUT_SOUND }, { exactGrade: "SOUND" }).ok) continue;
-        const ok = canPay(budgets, REFINE_COST);
+        const ok = canPay(budgets, refineCost);
         out.push({
           action: "REFINE",
           verb: "COMMIT",
@@ -1933,9 +1934,9 @@ export function deriveAffordances(input: {
           label: `Refine ${mat.toLowerCase().replace(/_/g, " ")}`,
           cmd: `refine ${mat.toLowerCase()}`,
           material: mat,
-          requires: REFINE_COST,
+          requires: refineCost,
           available: ok,
-          reason: ok ? undefined : "You need energy 2 and compute 1 to refine.",
+          reason: ok ? undefined : `You need energy ${refineCost.energy ?? 2} and compute ${refineCost.compute} to refine.`,
           kind: "utility",
         });
       }

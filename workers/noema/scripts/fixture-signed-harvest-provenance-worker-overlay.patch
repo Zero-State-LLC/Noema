@@ -1,0 +1,362 @@
+--- a/workers/noema/src/fixture-pinned-repair.ts
++++ b/workers/noema/src/fixture-pinned-repair.ts
+@@ -38,6 +38,15 @@
+   return world.fixture_repair_grant?.facility_id;
+ }
+ 
++export function fixtureRepairGrantee(
++  world: WorldRuntime & CommissionedRepairSite, principal: Pick<PlayerPrincipal, "player_id" | "controller_id">,
++): boolean {
++  const grant = world.fixture_repair_grant;
++  return Boolean(grant && grant.world_id === world.world_id && grant.player_id === principal.player_id &&
++    grant.controller_id === principal.controller_id && Number.isSafeInteger(grant.expires_cycle) &&
++    world.cycle < grant.expires_cycle);
++}
++
+ /** Prototype input uses the fixture world's retained topology, never client claims or room labels. */
+ export function hasPinnedFixtureRepairSite(
+   world: WorldRuntime & CommissionedRepairSite,
+@@ -47,10 +56,7 @@
+   const topology = world.topology;
+   if (repairCandidate.cost.material !== "FERROUS_ORE" || repairCandidate.cost.grade !== "SOUND" ||
+       !fixtureRepairActivated(world) || !grant || !topology || !topology.area_room_mappings || !topology.areas ||
+-      world.player_tempo || isHiddenRoom(room) ||
+-      grant.world_id !== world.world_id || grant.player_id !== principal.player_id ||
+-      grant.controller_id !== principal.controller_id ||
+-      !Number.isSafeInteger(grant.expires_cycle) || world.cycle >= grant.expires_cycle) {
++      world.player_tempo || isHiddenRoom(room) || !fixtureRepairGrantee(world, principal)) {
+     return false;
+   }
+   const facility = topology.facilities?.[grant.facility_id];
+--- /dev/null
++++ b/workers/noema/src/fixture-harvest-provenance.ts
+@@ -0,0 +1,63 @@
++import { fixtureRepairActivated, fixtureRepairGrantee } from "./fixture-pinned-repair";
++import type { EntityRuntime } from "./actions";
++import type { MaterialLot } from "./lots";
++import type { CommandEnvelope, PlayerPrincipal } from "./types";
++import type { RoomState, WorldRuntime } from "./world-actions";
++
++export const HARVEST_PROVENANCE_EVENT = "FIXTURE_HARVEST_LOT_ACQUIRED";
++export const HARVEST_PROVENANCE_SCHEMA = "fixture-harvest-lot-acquisition/1";
++
++export type FixtureHarvestSource = { room_id: string; source_entity_id: string };
++type TaggedMaterialLot = MaterialLot & {
++  fixture_harvest?: { source_entity_id: string; transfer_event_id: string };
++};
++type FixtureHarvestWorld = WorldRuntime & {
++  fixture_harvest_qualification?: "signed-source-buckets/1";
++  fixture_harvest_sources?: FixtureHarvestSource[];
++};
++
++export function fixtureHarvestActive(world: FixtureHarvestWorld): boolean {
++  return fixtureRepairActivated(world) && world.fixture_harvest_qualification === "signed-source-buckets/1";
++}
++
++export function fixtureHarvestSources(world: FixtureHarvestWorld): FixtureHarvestSource[] | undefined {
++  if (!fixtureHarvestActive(world)) return undefined;
++  return Array.isArray(world.fixture_harvest_sources) ? world.fixture_harvest_sources : [];
++}
++
++export function fixtureHarvestCommand(envelope: CommandEnvelope): boolean {
++  const command = typeof envelope.command === "string" ? envelope.command.trim().toUpperCase() : "";
++  const operation = envelope.arguments?.operation;
++  return command === "HARVEST" ||
++    (command === "COMMIT" && typeof operation === "string" && operation.trim().toUpperCase() === "HARVEST");
++}
++
++export function fixtureCanHarvestSource(
++  world: FixtureHarvestWorld, principal: PlayerPrincipal, room: RoomState, entity: EntityRuntime,
++): boolean {
++  return fixtureRepairGrantee(world, principal) &&
++    fixtureHarvestSources(world)?.filter(source =>
++      source.room_id === room.room_id && source.source_entity_id === entity.entity_id).length === 1;
++}
++
++export function recordFixtureHarvestLot(
++  lots: MaterialLot[] | undefined, roomId: string, entityId: string, transferId: string, amount: number,
++): MaterialLot[] {
++  const acquired: TaggedMaterialLot = {
++    material: "FERROUS_ORE", grade: "SOUND", amount,
++    origin_room_id: roomId, fixture_harvest: { source_entity_id: entityId, transfer_event_id: transferId },
++  };
++  return [...(lots || []), acquired];
++}
++
++export function projectUnannotatedLot(lot: TaggedMaterialLot): MaterialLot {
++  const { fixture_harvest: _private, ...wire } = lot;
++  return wire;
++}
++
++export function hasFixtureHarvestSource(lot: TaggedMaterialLot, approved: FixtureHarvestSource[]): boolean {
++  const witness = lot.fixture_harvest;
++  return typeof witness?.transfer_event_id === "string" &&
++    /^evt\.[A-Za-z0-9_.:-]+$/u.test(witness.transfer_event_id) &&
++    approved.some(source => source.room_id === lot.origin_room_id && source.source_entity_id === witness.source_entity_id);
++}
+--- a/workers/noema/src/fixture-repair-provenance.ts
++++ b/workers/noema/src/fixture-repair-provenance.ts
+@@ -1,3 +1,4 @@
++import { hasFixtureHarvestSource, type FixtureHarvestSource } from "./fixture-harvest-provenance";
+ import { sha256Hex, stableStringify } from "./genesis";
+ import type { PortableItem } from "./items";
+ import { MATERIAL_ARCHETYPES, type MaterialLot } from "./lots";
+@@ -36,7 +37,7 @@
+ const originId = /^[A-Za-z0-9_.:-]{1,128}$/u;
+ 
+ /** Scoped candidate debit. Never coalesces different sources or backfills missing origins. */
+-export function spendSoundRepairOre(lots: MaterialLot[] | undefined): {
++export function spendSoundRepairOre(lots: MaterialLot[] | undefined, approved?: FixtureHarvestSource[]): {
+   lots: MaterialLot[]; source: KnownSoundOre;
+ } | null {
+   if (!lots?.length || lots.some(lot =>
+@@ -46,11 +47,12 @@
+     (lot.origin_room_id !== undefined && !originId.test(lot.origin_room_id)))) {
+     return null;
+   }
+-  const eligible = lots.filter(lot => lot.material === "FERROUS_ORE" && lot.grade === "SOUND");
++  const eligible = lots.filter(lot => lot.material === "FERROUS_ORE" && lot.grade === "SOUND" &&
++    (approved === undefined || hasFixtureHarvestSource(lot, approved)));
+   if (!eligible.length || eligible.some(lot => !lot.origin_room_id)) return null;
+   const origin = eligible.map(lot => lot.origin_room_id!).sort()[0];
+-  const index = lots.findIndex(lot => lot.material === "FERROUS_ORE" &&
+-    lot.grade === "SOUND" && lot.origin_room_id === origin);
++  const chosen = eligible.find(lot => lot.origin_room_id === origin)!;
++  const index = lots.indexOf(chosen);
+   const remainder = lots.map(lot => ({ ...lot }));
+   if (remainder[index].amount === 1) remainder.splice(index, 1);
+   else remainder[index].amount -= 1;
+--- a/workers/noema/src/fixture-repair-replay.ts
++++ b/workers/noema/src/fixture-repair-replay.ts
+@@ -1,3 +1,4 @@
++import { fixtureHarvestSources } from "./fixture-harvest-provenance";
+ /** Offline reducer for the three-row fixture repair settlement. No live negotiation. */
+ import { canonicalEventDigest, canonicalStateDigestView } from "./canonical-state";
+ import { fixtureRepairFacilityId, hasPinnedFixtureRepairSite } from "./fixture-pinned-repair";
+@@ -75,7 +76,7 @@
+     throw new Error("REPAIR_PROVENANCE_PREDECESSOR_SCOPE");
+   }
+   const { energy, compute, amount } = repairProvenanceCost;
+-  const sourceDebit = spendSoundRepairOre(actor.material_lots);
++  const sourceDebit = spendSoundRepairOre(actor.material_lots, fixtureHarvestSources(next));
+   if (!sourceDebit || !actor.material_lots || !equal(payload.lot, sourceDebit.source)) {
+     throw new Error("REPAIR_PROVENANCE_SOURCE_MISMATCH");
+   }
+--- a/workers/noema/src/world-actions.ts
++++ b/workers/noema/src/world-actions.ts
+@@ -1,3 +1,5 @@
++import { fixtureCanHarvestSource, fixtureHarvestSources, HARVEST_PROVENANCE_EVENT,
++  HARVEST_PROVENANCE_SCHEMA, projectUnannotatedLot, recordFixtureHarvestLot } from "./fixture-harvest-provenance";
+ import { fixtureRepairFacilityId, hasPinnedFixtureRepairSite, repairCandidate } from "./fixture-pinned-repair";
+ import { REPAIR_MATERIAL_EVENT, REPAIR_MATERIAL_SCHEMA, repairProvenancePins, repairStateDigest,
+   spendSoundRepairOre, type RepairMaterialEvidence } from "./fixture-repair-provenance";
+@@ -1505,7 +1507,7 @@
+     ),
+     inventory: projectInventory(w.items, principal.player_id),
+     equipment: projectEquipment(w.items, principal.player_id),
+-    material_lots: (pl.material_lots || []).map((l) => ({ ...l })),
++    material_lots: (pl.material_lots || []).map(projectUnannotatedLot),
+     shop_listings: entities
+       .filter((e) => infraClassOf(e) === "barter_stall" && !e.in_progress && !e.scar && (e.condition ?? 0) >= STALL_MIN_OPERATIONAL_CONDITION)
+       .flatMap((e) => (w.stalls?.[e.entity_id]?.listings || []).filter((l) => l.status === "OPEN" && l.fills_remaining > 0))
+@@ -2105,6 +2107,7 @@
+   worldPaused?: boolean;
+   receiptIntentDigest?: string;
+   fixturePinnedRepair?: boolean;
++  fixturePinnedHarvest?: boolean;
+   /**
+    * Admission mode (see GLOSSARY.md). Absent means "hosted": hosted structured
+    * dispatch never reinterprets a command as text. Developer text tooling
+@@ -6554,7 +6557,7 @@
+           if (occCargo - reservedLots < lotCost) {
+             return fail(request_id, "BUDGET_EXCEEDED", "You need 1 cargo lot in hold to repair an item.");
+           }
+-          const typedSpent = pinnedRepair ? spendSoundRepairOre(pl.material_lots) : null;
++          const typedSpent = pinnedRepair ? spendSoundRepairOre(pl.material_lots, fixtureHarvestSources(w)) : null;
+           const facilityId = pinnedRepair ? fixtureRepairFacilityId(w) : undefined;
+           if (pinnedRepair && (!typedSpent || !facilityId || reservedLots > 0 ||
+               totalMaterialLots(pl.material_lots) !== occCargo)) {
+@@ -6871,6 +6874,12 @@
+     }
+ 
+     if (action.arguments.operation === "HARVEST") {
++      const pinnedHarvest = opts?.fixturePinnedHarvest === true;
++      if (pinnedHarvest && (action.arguments.acting_for || isHiddenRoom(room) ||
++          isAccessDenied(w, principal.player_id, room.room_id) ||
++          !fixtureCanHarvestSource(w, principal, room, entity))) {
++        return fail(request_id, "FIXTURE_HARVEST_SOURCE_NOT_ADMITTED", "The qualified source is unavailable.");
++      }
+       if (!entity.stock_resource) {
+         return failedAction(w, principal, request_id, "FORBIDDEN",
+           "Nothing to harvest there.", "Nothing to harvest there.", "harvest");
+@@ -6940,21 +6949,27 @@
+         ? Math.min(2, Math.max(0, (entity.stock_amount ?? 0) - amount), Math.max(0, (pl.budgets.storage ?? 0) - amount))
+         : 0;
+       const actualAmount = amount + cutterBonus;
++      const incoming = harvestGrade(entity.condition, Boolean(plasmaCutter));
++      if (pinnedHarvest && (!fillsHoldOnly || incoming !== "SOUND" || plasmaCutter ||
++          roomMaterialArchetype(room.room_id) !== "FERROUS_ORE" ||
++          totalMaterialLots(pl.material_lots) !== occupiedCargoExcludingItems(pl.budgets.storage, w.items, principal.player_id))) {
++        return fail(request_id, "FIXTURE_HARVEST_STATE_NOT_ADMITTED", "The qualified cargo state is unavailable.");
++      }
++      const stockBefore = entity.stock_amount ?? 0;
+       debit(pl.budgets, harvestCost);
+-      entity.stock_amount = (entity.stock_amount ?? 0) - actualAmount;
++      entity.stock_amount = stockBefore - actualAmount;
+ 
+       pl.budgets.storage = (pl.budgets.storage ?? 0) - actualAmount;
+       const credited = (
+         fillsHoldOnly ? "storage" : stockKind in pl.budgets ? stockKind : "energy"
+       ) as keyof Budgets;
+-      const incoming = harvestGrade(entity.condition, Boolean(plasmaCutter));
+       if (!fillsHoldOnly) {
+         if (credited === "influence") {
+           creditBoundedInfluence(pl.budgets, actualAmount, MAX_INFLUENCE);
+         } else {
+           pl.budgets[credited] = (pl.budgets[credited] ?? 0) + actualAmount;
+         }
+-      } else {
++      } else if (!pinnedHarvest) {
+         const archetype = roomMaterialArchetype(room.room_id);
+         pl.material_lots = creditMaterialLot(
+           pl.material_lots,
+@@ -6991,7 +7006,7 @@
+         reason: "HARVEST",
+       });
+       const transferResource = fillsHoldOnly ? stockKind : credited;
+-      pushEvent("RESOURCE_TRANSFER", {
++      const transfer = pushEvent("RESOURCE_TRANSFER", {
+         kind: "harvest",
+         from_id: entity.entity_id,
+         to_id: principal.player_id,
+@@ -7006,6 +7021,19 @@
+         operation: "HARVEST",
+       });
+       await settleEv(ev);
++      if (pinnedHarvest) {
++        pl.material_lots = recordFixtureHarvestLot(
++          pl.material_lots, room.room_id, entity.entity_id, transfer.event_id, actualAmount,
++        );
++        await settleEv(pushEvent(HARVEST_PROVENANCE_EVENT, {
++          schema_version: HARVEST_PROVENANCE_SCHEMA,
++          player_id: principal.player_id, controller_id: principal.controller_id,
++          source_room_id: room.room_id, source_entity_id: entity.entity_id,
++          transfer_event_id: transfer.event_id, stock_event_id: ev.event_id,
++          material: "FERROUS_ORE", grade: "SOUND", amount: actualAmount,
++          stock_before: stockBefore, stock_after: entity.stock_amount,
++        }));
++      }
+ 
+       // P0: integer influence from productive harvest activity (bounded by MAX_INFLUENCE)
+       creditBoundedInfluence(pl.budgets, 1, MAX_INFLUENCE);
+--- a/workers/noema/src/world-do.ts
++++ b/workers/noema/src/world-do.ts
+@@ -1,3 +1,4 @@
++import { fixtureHarvestActive, fixtureHarvestCommand, HARVEST_PROVENANCE_EVENT } from "./fixture-harvest-provenance";
+ import { REPAIR_MATERIAL_EVENT } from "./fixture-repair-provenance";
+ import { fixtureRepairActivated, fixtureRepairCommand } from "./fixture-pinned-repair";
+ import { parseFulfillmentHead, type FulfillmentHead } from "./fixture-fulfillment-head";
+@@ -2821,7 +2822,9 @@
+     principal: PlayerPrincipal, envelope: CommandEnvelope, receipt: CommandReceiptBinding,
+     durable: { revision: number; outcome: CommandResult },
+   ): Promise<CommandResult> {
+-    if (this.fixtureRepairWorld() && fixtureRepairActivated(this.world!) && fixtureRepairCommand(envelope) &&
++    if (this.fixtureRepairWorld() &&
++        (fixtureRepairActivated(this.world!) && fixtureRepairCommand(envelope) ||
++          fixtureHarvestActive(this.world!) && fixtureHarvestCommand(envelope)) &&
+         (durable.outcome.request_id !== envelope.request_id ||
+           durable.outcome.provenance?.player_id !== principal.player_id ||
+           durable.outcome.provenance?.controller_id !== principal.controller_id)) {
+@@ -2983,7 +2986,7 @@
+     const replayKey = envl.idempotency_key || envl.request_id;
+     const canonical = this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY;
+     if (!canonical || !replayKey || envl.arguments?.fixture_expected_head !== undefined ||
+-        this.fixtureRepairWorld() && fixtureRepairCommand(envl)) {
++        this.fixtureRepairWorld() && (fixtureRepairCommand(envl) || fixtureHarvestCommand(envl))) {
+       return this.applyCommandOnce(principal, envl);
+     }
+     const key = JSON.stringify([this.world!.world_id, this.meta!.genesis_id ?? null, principal.player_id, replayKey]);
+@@ -3079,6 +3082,7 @@
+     await this.load();
+     const mutating = isMutatingCommand(commandForOps(envl.command, envl.arguments));
+     const fixtureRepairScoped = this.fixtureRepairWorld() && fixtureRepairCommand(envl);
++    const fixtureHarvestScoped = this.fixtureRepairWorld() && fixtureHarvestCommand(envl);
+     const expectedHeadSupplied = envl.arguments?.fixture_expected_head !== undefined;
+     const fulfillmentHead = expectedHeadSupplied && mutating && this.fixtureFulfillmentEnabled()
+       ? parseFulfillmentHead(envl, principal, this.world!.world_id, this.meta!.genesis_id)
+@@ -3107,7 +3111,7 @@
+         this.commandCacheVerified &&
+         !this.commandCacheNeedsRepair &&
+         this.localLedgerHeadDigest !== undefined;
+-      if (warmVerified && !fulfillmentHead && !fixtureRepairScoped) {
++      if (warmVerified && !fulfillmentHead && !fixtureRepairScoped && !fixtureHarvestScoped) {
+         const headRead = await getCommandHead(this.env, worldId);
+         if (!headRead.ok) return this.receiptError(envl, headRead.code);
+         const h = headRead.head;
+@@ -3167,8 +3171,8 @@
+           this.localLedgerHeadDigest = null;
+           this.meta!.ledger_head_digest = null;
+         }
+-        if ((fulfillmentHead || fixtureRepairScoped && fixtureRepairActivated(this.world!)) &&
+-            !this.fixtureCanonicalHeadMatches(firstHead)) {
++        if ((fulfillmentHead || fixtureRepairScoped && fixtureRepairActivated(this.world!) ||
++            fixtureHarvestScoped && fixtureHarvestActive(this.world!)) && !this.fixtureCanonicalHeadMatches(firstHead)) {
+           this.commandCacheNeedsRepair = true;
+           return this.receiptError(envl, "SETTLEMENT_UNCERTAIN");
+         }
+@@ -3188,7 +3192,8 @@
+         if (bound.intent_digest !== receipt.intent_digest) return this.receiptError(envl, "IDEMPOTENCY_CONFLICT");
+       }
+       const cached = this.world!.seen_idempotency?.[`${principal.player_id}::${receipt.idempotency_key}`];
+-      if ((fulfillmentHead || fixtureRepairScoped && fixtureRepairActivated(this.world!)) && cached) {
++      if ((fulfillmentHead || fixtureRepairScoped && fixtureRepairActivated(this.world!) ||
++          fixtureHarvestScoped && fixtureHarvestActive(this.world!)) && cached) {
+         return this.receiptError(envl, "COMMAND_RECEIPT_MISSING");
+       }
+       if (cached && !pending) {
+@@ -3245,7 +3250,8 @@
+       }
+     }
+     const fixturePinnedRepair = fixtureRepairScoped && fixtureRepairActivated(this.world!);
+-    if (fixturePinnedRepair && (!receipt || this.world!.player_tempo)) {
++    const fixturePinnedHarvest = fixtureHarvestScoped && fixtureHarvestActive(this.world!);
++    if ((fixturePinnedRepair || fixturePinnedHarvest) && (!receipt || this.world!.player_tempo)) {
+       return this.receiptError(envl, "FIXTURE_REPAIR_NOT_AVAILABLE");
+     }
+     const w = receipt ? cloneWorldForCandidate(this.world!) : this.world!;
+@@ -3259,7 +3265,7 @@
+       ? JSON.stringify([w.world_id, this.meta!.genesis_id ?? null, principal.player_id, replayKey])
+       : null;
+     const committedOutcome = actionReplayId ? this.committedActionOutcomes.get(actionReplayId) : undefined;
+-    if ((fulfillmentHead || fixturePinnedRepair) && committedOutcome) return this.receiptError(envl, "COMMAND_RECEIPT_MISSING");
++    if ((fulfillmentHead || fixturePinnedRepair || fixturePinnedHarvest) && committedOutcome) return this.receiptError(envl, "COMMAND_RECEIPT_MISSING");
+     if (receipt && committedOutcome) {
+       // A co-resolved tempo slot settled inside another actor's receipt commit. Its
+       // outcome is already canonical: replay it, never re-commit its events.
+@@ -3276,7 +3282,7 @@
+     }
+     if (receipt && actionReplayId && envl.idempotency_key) {
+       const obsCached = this.readObserveCache.get(actionReplayId);
+-      if (obsCached && (fulfillmentHead || fixturePinnedRepair)) return this.receiptError(envl, "IDEMPOTENCY_CONFLICT");
++      if (obsCached && (fulfillmentHead || fixturePinnedRepair || fixturePinnedHarvest)) return this.receiptError(envl, "IDEMPOTENCY_CONFLICT");
+       if (obsCached) {
+         return obsCached.intent_digest === receipt.intent_digest
+           ? withoutReceiptBinding(structuredClone(obsCached.result))
+@@ -3346,6 +3352,7 @@
+         admission: "hosted",
+         receiptIntentDigest: receipt?.intent_digest,
+         fixturePinnedRepair,
++        fixturePinnedHarvest,
+         onTempoResolved: (outcomes) => resolvedTempoOutcomes.push(...outcomes),
+       });
+     } catch (e) {
+@@ -3875,7 +3882,8 @@
+     deduplicate = false,
+   ): Promise<void> {
+     const now = Date.now();
+-    const rows: DigestEvent[] = events.filter(event => event.event_type !== REPAIR_MATERIAL_EVENT).map((ev) => {
++    const rows: DigestEvent[] = events.filter(event =>
++      event.event_type !== REPAIR_MATERIAL_EVENT && event.event_type !== HARVEST_PROVENANCE_EVENT).map((ev) => {
+       const effectivePlayerId = this.resolveDigestEventPlayerId(ev, principal.player_id);
+       const actorRec = effectivePlayerId ? this.world?.players[effectivePlayerId] : undefined;
+       const actorHandle = actorRec?.handle;

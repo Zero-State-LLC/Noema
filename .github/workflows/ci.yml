@@ -162,7 +162,7 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:17
+        image: public.ecr.aws/docker/library/postgres:17
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
           POSTGRES_DB: postgres
@@ -197,11 +197,27 @@ jobs:
       run: |
         npm ci --prefix workers/noema
         npm install --prefix "$RUNNER_TEMP/noema-pg" --no-audit --no-fund pg@8.23.1
+    - name: Check out pinned client and Orin planner for the signed fixture
+      run: |
+        set -euo pipefail
+        client_pin=$(python3 -c "import json;print(json.load(open('spec-compat.json'))['client_ci_pin']['commit'])")
+        client_repo=$(python3 -c "import json;print(json.load(open('spec-compat.json'))['client_ci_pin']['repository'])")
+        orin_pin=7331defb6a5749760ac090c7fac154ca510263eb
+        git clone --quiet --filter=blob:none "$client_repo" "$RUNNER_TEMP/noema-client"
+        git -C "$RUNNER_TEMP/noema-client" checkout --quiet "$client_pin"
+        git init --quiet "$RUNNER_TEMP/noema-orin"
+        git -C "$RUNNER_TEMP/noema-orin" fetch --quiet --depth=1 https://github.com/Zero-State-LLC/Noema-Orin.git "$orin_pin"
+        git -C "$RUNNER_TEMP/noema-orin" checkout --quiet FETCH_HEAD
+        test "$(git -C "$RUNNER_TEMP/noema-orin" rev-parse HEAD)" = "$orin_pin"
+        echo "PYTHONPATH=$RUNNER_TEMP/noema-client/src:$RUNNER_TEMP/noema-orin/src" >> "$GITHUB_ENV"
     - name: Verify settlement replay binding and HTTP outcomes
       # Each harness creates and removes its own network-isolated PostgreSQL.
-      # postgres:17 is already cached by the service above; retain harness deadlines.
+      # Reuse the official image downloaded by the service without contacting Docker Hub.
       working-directory: workers/noema
       run: |
+        docker image tag public.ecr.aws/docker/library/postgres:17 postgres:17
+        server_version_num=$(psql -XAt -v ON_ERROR_STOP=1 -c 'SHOW server_version_num')
+        test "$((server_version_num / 10000))" -eq 17
         node scripts/sql-settlement-replay.acceptance.mjs --run-local
         node scripts/settlement-outcome-http.mjs --run-local
     - name: Verify concurrent commands, lost acknowledgements and recovery
@@ -209,6 +225,22 @@ jobs:
       run: |
         NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
           node scripts/command-receipt-postgres-fixture.cjs 5432
+        # Clone just the migrated fixture before any scenario installs its own schemas.
+        createdb --template=noema_receipt_test noema_receipt_test_workshop
+        createdb --template=noema_receipt_test noema_receipt_test_succession
+        createdb --template=noema_receipt_test noema_receipt_test_orindemand
+        createdb --template=noema_receipt_test noema_receipt_test_orinservice
+        createdb --template=noema_receipt_test noema_receipt_test_orincompletion
+        createdb --template=noema_receipt_test noema_receipt_test_orinrecharge
+        createdb --template=noema_receipt_test noema_receipt_test_orinsupply
+        createdb --template=noema_receipt_test noema_receipt_test_orinstaff
+        createdb --template=noema_receipt_test noema_receipt_test_orinapplication
+        createdb --template=noema_receipt_test noema_receipt_test_artificer
+        createdb --template=noema_receipt_test noema_receipt_test_artificerorders
+        createdb --template=noema_receipt_test noema_receipt_test_artificerscoped
+        createdb --template=noema_receipt_test noema_receipt_test_preparedrunner
+        createdb --template=noema_receipt_test noema_receipt_test_preparedgenesis
+        createdb --template=noema_receipt_test noema_receipt_test_scope
         NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
           node scripts/command-receipt-verification.mjs 5432 noema_receipt_test
         # Production flag combination: receipts on, bounded replay storage unset.
@@ -217,3 +249,199 @@ jobs:
         # A lost settlement race stays out of INCIDENT on the legacy and tempo alarm paths.
         NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
           node scripts/settlement-lost-race-verification.mjs 5432 noema_receipt_test
+    - name: Verify scoped receipt atomicity and concurrent visibility
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        db=noema_receipt_test_scope
+        fixture=scripts/scoped-receipt-qualification.sql
+        sections="$RUNNER_TEMP/noema-scoped-receipt-sections"
+        mkdir -p "$sections"
+        # Each marker must appear exactly once and each section must hold SQL, so no stage runs vacuously.
+        for marker in BASELINE SCOPED REOPEN; do
+          test "$(grep -cx -- "-- BEGIN $marker" "$fixture")" -eq 1
+        done
+        awk '/^-- BEGIN BASELINE$/{printing=1; next} /^-- BEGIN SCOPED$/{printing=0} printing' "$fixture" > "$sections/baseline.sql"
+        awk '/^-- BEGIN SCOPED$/{printing=1; next} /^-- BEGIN REOPEN$/{printing=0} printing' "$fixture" > "$sections/scoped.sql"
+        awk '/^-- BEGIN REOPEN$/{printing=1; next} printing' "$fixture" > "$sections/reopen.sql"
+        for section in baseline scoped reopen; do
+          grep -Eqi '^[[:space:]]*(SELECT|DO|BEGIN|INSERT|CREATE|UPDATE)' "$sections/$section.sql"
+        done
+        psql -X -v ON_ERROR_STOP=1 -d "$db" -f "$sections/baseline.sql"
+        psql -X -v ON_ERROR_STOP=1 -d "$db" -f scripts/scoped-receipt-writer.sql
+        psql -X -v ON_ERROR_STOP=1 -d "$db" -f "$sections/scoped.sql"
+        psql -X -v ON_ERROR_STOP=1 -d "$db" -f "$sections/reopen.sql"
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" node scripts/scoped-receipt-concurrency.mjs \
+          | tee "$RUNNER_TEMP/noema-scoped-receipt-concurrency.log"
+        grep -F 'SCOPED_PRIMARY_VISIBILITY_HOSTED_OK ' "$RUNNER_TEMP/noema-scoped-receipt-concurrency.log"
+    - name: Commission a functional Workshop and repair after cold recovery
+      working-directory: workers/noema
+      run: |
+        set -o pipefail
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          node scripts/annex-commission-verification.mjs 5432 noema_receipt_test_workshop --workshop-commission \
+          | tee "$RUNNER_TEMP/noema-workshop-qualification.log"
+        grep -F 'SIGNED_ANNEX_FUNCTIONAL_WORKSHOP_COLD_REPAIR_OK ' "$RUNNER_TEMP/noema-workshop-qualification.log" \
+          | grep -F '"evidencePlatform":"WORKERD"'
+    - name: Transfer the Chargeworks office and verify continued service
+      working-directory: workers/noema
+      run: |
+        set -o pipefail
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_succession --succession \
+          | tee "$RUNNER_TEMP/noema-institution-succession.log"
+        grep -F 'INSTITUTION_SUCCESSION_HOSTED_OK ' "$RUNNER_TEMP/noema-institution-succession.log"
+    - name: Settle an Orin-selected institution with the official client
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        orin_pin=702bf5479d425002db3dc8a2289a787f756aa420
+        git init --quiet "$RUNNER_TEMP/noema-institution-orin"
+        git -C "$RUNNER_TEMP/noema-institution-orin" fetch --quiet --depth=1 https://github.com/Zero-State-LLC/Noema-Orin.git "$orin_pin"
+        git -C "$RUNNER_TEMP/noema-institution-orin" checkout --quiet FETCH_HEAD
+        test "$(git -C "$RUNNER_TEMP/noema-institution-orin" rev-parse HEAD)" = "$orin_pin"
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          PYTHONPATH="$RUNNER_TEMP/noema-client/src:$RUNNER_TEMP/noema-institution-orin/src" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_orindemand --orin-demand \
+          | tee "$RUNNER_TEMP/noema-orin-institution.log"
+        grep -F 'ORIN_INSTITUTION_DEMAND_HOSTED_OK ' "$RUNNER_TEMP/noema-orin-institution.log"
+    - name: Verify Orin treasury funding and generator construction
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          PYTHONPATH="$RUNNER_TEMP/noema-client/src:$RUNNER_TEMP/noema-institution-orin/src" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_orinservice --orin-service \
+          | tee "$RUNNER_TEMP/noema-orin-service.log"
+        grep -F 'ORIN_INSTITUTION_SERVICE_HOSTED_OK ' "$RUNNER_TEMP/noema-orin-service.log"
+    - name: Resume Orin scaffold completion after cold recovery
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          PYTHONPATH="$RUNNER_TEMP/noema-client/src:$RUNNER_TEMP/noema-institution-orin/src" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_orincompletion --orin-completion \
+          | tee "$RUNNER_TEMP/noema-orin-completion.log"
+        grep -F 'ORIN_INSTITUTION_COMPLETION_HOSTED_OK ' "$RUNNER_TEMP/noema-orin-completion.log"
+    - name: Verify independent Orin residents use the commissioned service
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        orin_pin=08e257b31fae686dbc66bc049ca21803f6961a4a
+        git -C "$RUNNER_TEMP/noema-institution-orin" fetch --quiet --depth=1 https://github.com/Zero-State-LLC/Noema-Orin.git "$orin_pin"
+        git -C "$RUNNER_TEMP/noema-institution-orin" checkout --quiet FETCH_HEAD
+        test "$(git -C "$RUNNER_TEMP/noema-institution-orin" rev-parse HEAD)" = "$orin_pin"
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          PYTHONPATH="$RUNNER_TEMP/noema-client/src:$RUNNER_TEMP/noema-institution-orin/src" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_orinrecharge --orin-recharge \
+          | tee "$RUNNER_TEMP/noema-orin-recharge.log"
+        grep -F 'ORIN_INSTITUTION_RECHARGE_HOSTED_OK ' "$RUNNER_TEMP/noema-orin-recharge.log"
+    - name: Acquire and consume personal construction material through Orin
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        orin_pin=48f912a831863a19729b4d0bfe91f366b8584545
+        git -C "$RUNNER_TEMP/noema-institution-orin" fetch --quiet --depth=1 https://github.com/Zero-State-LLC/Noema-Orin.git "$orin_pin"
+        git -C "$RUNNER_TEMP/noema-institution-orin" checkout --quiet FETCH_HEAD
+        test "$(git -C "$RUNNER_TEMP/noema-institution-orin" rev-parse HEAD)" = "$orin_pin"
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          PYTHONPATH="$RUNNER_TEMP/noema-client/src:$RUNNER_TEMP/noema-institution-orin/src" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_orinsupply --orin-contribution-supply \
+          | tee "$RUNNER_TEMP/noema-orin-contribution-supply.log"
+        grep -F 'ORIN_INSTITUTION_CONTRIBUTION_SUPPLY_HOSTED_OK ' "$RUNNER_TEMP/noema-orin-contribution-supply.log"
+    - name: Join and staff Chargeworks through independently signed Orin choices
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        orin_pin=7fbfa0d60df8ed212b3002ea083d7cc089638530
+        git -C "$RUNNER_TEMP/noema-institution-orin" fetch --quiet --depth=1 https://github.com/Zero-State-LLC/Noema-Orin.git "$orin_pin"
+        git -C "$RUNNER_TEMP/noema-institution-orin" checkout --quiet FETCH_HEAD
+        test "$(git -C "$RUNNER_TEMP/noema-institution-orin" rev-parse HEAD)" = "$orin_pin"
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          PYTHONPATH="$RUNNER_TEMP/noema-client/src:$RUNNER_TEMP/noema-institution-orin/src" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_orinstaff --orin-staffing \
+          | tee "$RUNNER_TEMP/noema-orin-staffing.log"
+        grep -F 'ORIN_INSTITUTION_STAFFING_HOSTED_OK ' "$RUNNER_TEMP/noema-orin-staffing.log"
+    - name: Apply for the vacant resource office through a signed resident choice
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        orin_pin=c7b143139f2b8b7f6d4a0280ff8311b2bba52c88
+        git -C "$RUNNER_TEMP/noema-institution-orin" fetch --quiet --depth=1 https://github.com/Zero-State-LLC/Noema-Orin.git "$orin_pin"
+        git -C "$RUNNER_TEMP/noema-institution-orin" checkout --quiet FETCH_HEAD
+        test "$(git -C "$RUNNER_TEMP/noema-institution-orin" rev-parse HEAD)" = "$orin_pin"
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          PYTHONPATH="$RUNNER_TEMP/noema-client/src:$RUNNER_TEMP/noema-institution-orin/src" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_orinapplication --orin-application \
+          | tee "$RUNNER_TEMP/noema-orin-application.log"
+        grep -F 'ORIN_INSTITUTION_APPLICATION_HOSTED_OK ' "$RUNNER_TEMP/noema-orin-application.log"
+    - name: Compare achieved Artificer practice on held-out signed work
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_artificer --artificer-practice \
+          | tee "$RUNNER_TEMP/noema-artificer-practice.log"
+        grep -F 'ARTIFICER_PRACTICE_HOSTED_OK ' "$RUNNER_TEMP/noema-artificer-practice.log"
+    - name: Earn Artificer practice by fulfilling three signed customer orders
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        orin_pin=391e0c3f4dbebddb43f60f394ceb7a4de34d6061
+        git -C "$RUNNER_TEMP/noema-institution-orin" fetch --quiet --depth=1 https://github.com/Zero-State-LLC/Noema-Orin.git "$orin_pin"
+        git -C "$RUNNER_TEMP/noema-institution-orin" checkout --quiet FETCH_HEAD
+        test "$(git -C "$RUNNER_TEMP/noema-institution-orin" rev-parse HEAD)" = "$orin_pin"
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          PYTHONPATH="$RUNNER_TEMP/noema-client/src:$RUNNER_TEMP/noema-institution-orin/src" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_artificerorders --artificer-orders \
+          | tee "$RUNNER_TEMP/noema-artificer-orders.log"
+        grep -F 'ARTIFICER_PRACTICE_HOSTED_OK ' "$RUNNER_TEMP/noema-artificer-orders.log" \
+          | grep -F '"signedOrdersCompleted":3,"distinctPatrons":3,"makerInfluence":3,"patronEnergy":36'
+    - name: Recover signed Controller receipts without resubmitting commands
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        sdk_pin=8a8465c03e8196261c0c4ab67b299891005b544d
+        git -C "$RUNNER_TEMP/noema-client" fetch --quiet --depth=1 origin "$sdk_pin"
+        git -C "$RUNNER_TEMP/noema-client" checkout --quiet FETCH_HEAD
+        test "$(git -C "$RUNNER_TEMP/noema-client" rev-parse HEAD)" = "$sdk_pin"
+        psql -X -v ON_ERROR_STOP=1 -d noema_receipt_test_artificerscoped -f scripts/scoped-receipt-writer.sql
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          PYTHONPATH="$RUNNER_TEMP/noema-client/src:$RUNNER_TEMP/noema-institution-orin/src" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_artificerscoped --artificer-scoped-receipts \
+          | tee "$RUNNER_TEMP/noema-signed-scoped-receipts.log"
+        grep -F 'ARTIFICER_PRACTICE_HOSTED_OK ' "$RUNNER_TEMP/noema-signed-scoped-receipts.log" \
+          | grep -F '"signedReadOnlyReceiptsRecovered":6,"gatewayScopeControlsPassed":true'
+    - name: Recover an interrupted Orin Runner and deliver its power cell
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        sdk_pin=5763644d781d42594e74c5cde978a2a0605b4f9c
+        orin_pin=192951b190334ee43a2ce4d6ee536d5898b182b4
+        git init --quiet "$RUNNER_TEMP/noema-prepared-sdk"
+        git -C "$RUNNER_TEMP/noema-prepared-sdk" fetch --quiet --depth=1 https://github.com/Zero-State-LLC/noema-client.git "$sdk_pin"
+        git -C "$RUNNER_TEMP/noema-prepared-sdk" checkout --quiet FETCH_HEAD
+        test "$(git -C "$RUNNER_TEMP/noema-prepared-sdk" rev-parse HEAD)" = "$sdk_pin"
+        git init --quiet "$RUNNER_TEMP/noema-prepared-orin"
+        git -C "$RUNNER_TEMP/noema-prepared-orin" fetch --quiet --depth=1 https://github.com/Zero-State-LLC/Noema-Orin.git "$orin_pin"
+        git -C "$RUNNER_TEMP/noema-prepared-orin" checkout --quiet FETCH_HEAD
+        test "$(git -C "$RUNNER_TEMP/noema-prepared-orin" rev-parse HEAD)" = "$orin_pin"
+        psql -X -v ON_ERROR_STOP=1 -d noema_receipt_test_preparedrunner -f scripts/scoped-receipt-writer.sql
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          PYTHONPATH="$RUNNER_TEMP/noema-prepared-sdk/src:$RUNNER_TEMP/noema-prepared-orin/src" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_preparedrunner --artificer-prepared-runner \
+          | tee "$RUNNER_TEMP/noema-prepared-runner.log"
+        grep -F 'PREPARED_RUNNER_HOSTED_OK ' "$RUNNER_TEMP/noema-prepared-runner.log" \
+          | grep -F '"recoveredCraftReceipts":1,"distinctRunnerSettlements":2,"readOnlyRestart":true,"originalAttemptPreserved":true,"recoveredItemDelivered":true,"patronEnergy":12'
+    - name: Fence a prepared first send across a disposable genesis change
+      working-directory: workers/noema
+      run: |
+        set -euo pipefail
+        psql -X -v ON_ERROR_STOP=1 -d noema_receipt_test_preparedgenesis -f scripts/scoped-receipt-writer.sql
+        psql -X -v ON_ERROR_STOP=1 -d noema_receipt_test_preparedgenesis -f scripts/prepared-genesis-fence.sql
+        NOEMA_VERIFY_PG_MODULE="$RUNNER_TEMP/noema-pg/node_modules/pg" \
+          PYTHONPATH="$RUNNER_TEMP/noema-prepared-sdk/src:$RUNNER_TEMP/noema-prepared-orin/src" \
+          node scripts/institution-service-verification.mjs 5432 noema_receipt_test_preparedgenesis --artificer-runner-genesis \
+          | tee "$RUNNER_TEMP/noema-prepared-genesis.log"
+        grep -F 'PREPARED_FIRST_SEND_GENESIS_HOSTED_OK ' "$RUNNER_TEMP/noema-prepared-genesis.log" \
+          | grep -F '"oldPreparationStayedUnsent":true,"successorCandidateReachedWriter":true,"refusedUnderWriterLock":true,"preservedSuccessorState":true,"freshSuccessorSettlement":true,"canonicalFreshEffects":2,"identicalSuccessorRows":true}'

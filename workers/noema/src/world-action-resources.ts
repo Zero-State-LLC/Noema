@@ -17,7 +17,6 @@ import {
 } from "./actions";
 import {
   applyPracticeCredits,
-  artificerRefineComputeDiscount,
   isArtificerMaintained,
   repairConditionDelta,
   canOverhaul,
@@ -58,7 +57,7 @@ import {
   EQUIP_PREP_MAX_SWAPS_PER_CYCLE,
   ITEM_REPAIR_WORKSHOP,
   ITEM_SCRAP,
-  REFINE_COST,
+  refineCostForPractice,
   REFINE_INPUT_SOUND,
   REFINE_OUTPUT,
   applyItemWear,
@@ -183,11 +182,7 @@ export async function applyResourceCommand(
     }
     const mat = action.arguments.material;
     if (!mat) return fail(request_id, "INVALID_REQUEST", "Material archetype required.");
-    const artDiscount = artificerRefineComputeDiscount(pl.practice, w.cycle, activeFocusTrackIds(pl.focus));
-    const refineCost = {
-      ...REFINE_COST,
-      compute: Math.max(0, (REFINE_COST.compute ?? 1) - artDiscount),
-    };
+    const refineCost = refineCostForPractice(pl.practice, w.cycle, activeFocusTrackIds(pl.focus));
     if (!canPay(pl.budgets, refineCost)) {
       return fail(request_id, "BUDGET_EXCEEDED", `You need energy ${refineCost.energy ?? 2} and compute ${refineCost.compute} to refine.`);
     }
