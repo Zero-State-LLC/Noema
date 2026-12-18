@@ -1,0 +1,351 @@
+import { describe, expect, it } from "vitest";
+import { previewGenesis } from "../src/genesis";
+import { cycle0ToWorld } from "../src/world-do";
+import { applyWorldCommand, buildObservation, type WorldRuntime } from "../src/world-actions";
+import type { PlayerPrincipal } from "../src/types";
+
+const isolated = "test.hosted-canonical.ewm-cutover";
+
+function resident(name: string): PlayerPrincipal {
+  return {
+    player_id: "player." + name,
+    agent_id: "agent." + name,
+    controller_id: "ctrl." + name,
+    session_id: "sess." + name,
+    controller_type: "agent",
+    authentication_context: "agent-token",
+    protocol_version: "1",
+    scopes: ["noema.player.read", "noema.world.observe", "noema.action.submit"],
+  };
+}
+
+const maker = resident("quartz");
+const partner = resident("mica");
+
+async function trial() {
+  const g = await previewGenesis({
+    world_id: isolated, world_name: "Mesa", world_seed: "foundry-1", profile_id: "EWM_ENHANCED",
+  });
+  expect(g.ordinary_world_valid).toBe(true);
+  const w = { ...cycle0ToWorld(g.cycle0), frontier_version: "annex/1" as const };
+  const settlements: string[] = [];
+  const run = (p: PlayerPrincipal, request_id: string, command: string, args: Record<string, unknown> = {}) =>
+    applyWorldCommand(w, p, { request_id, command, arguments: args }, async event => {
+      settlements.push(event.event_id);
+      return true;
+    });
+  for (const p of [maker, partner]) {
+    expect(await run(p, "enter", "ENTER_WORLD")).toMatchObject({ ok: true });
+  }
+  return { w, run, settlements };
+}
+
+type Trial = Awaited<ReturnType<typeof trial>>;
+
+function offers(w: WorldRuntime, p: PlayerPrincipal, op: string) {
+  return (buildObservation(w, p).affordances ?? []).filter(a => a.verb === "BUILD" && a.operation === op);
+}
+
+function snapshot({ w, settlements }: Trial) {
+  // Presence may refresh during a rejected command. Inventory, map and paid work must stay intact.
+  return structuredClone({
+    sequence: w.sequence, rooms: w.rooms, annex: w.annex, trades: w.trades, settlements,
+    players: Object.values(w.players).filter(p => p.entered).map(({ room_id, budgets, material_lots, lot_grades, lot_origins }) =>
+      ({ room_id, budgets, material_lots, lot_grades, lot_origins })),
+  });
+}
+
+async function rejected(t: Trial, p: PlayerPrincipal, operation: string, entity_id: string) {
+  const before = snapshot(t);
+  const result = await t.run(p, "deny-" + operation + "-" + entity_id, "BUILD", { operation, entity_id });
+  expect(result.ok).toBe(false);
+  expect(snapshot(t)).toEqual(before);
+}
+
+async function gather(t: Trial, p: PlayerPrincipal, amount: number) {
+  const node = buildObservation(t.w, p).location!.entities.find(
+    e => e.harvestable && e.stock_resource === "materials" && (e.stock_amount ?? 0) >= amount,
+  )!;
+  expect(await t.run(p, "gather", "HARVEST", { entity_id: node.entity_id, amount })).toMatchObject({
+    ok: true, settled: true,
+  });
+}
+
+function site(w: WorldRuntime) {
+  const surveys = offers(w, maker, "SURVEY_SITE");
+  expect(surveys).toHaveLength(1);
+  expect(surveys[0]).toMatchObject({ available: true, requires: { energy: 1, compute: 1 } });
+  expect(surveys[0].target_id).toBeTruthy();
+  return surveys[0].target_id!;
+}
+
+async function survey(t: Trial, entity_id: string) {
+  const { w, run } = t;
+  const before = { ...w.players[maker.player_id].budgets };
+  expect(await run(maker, "survey", "BUILD", { operation: "SURVEY_SITE", entity_id })).toMatchObject({
+    ok: true, settled: true,
+  });
+  expect(w.players[maker.player_id].budgets).toEqual({
+    ...before, energy: before.energy - 1, compute: before.compute - 1,
+  });
+}
+
+async function started() {
+  const t = await trial();
+  const { w, run } = t;
+  const origin = w.rooms[w.entry_room_id];
+  const count = Object.keys(w.rooms).length;
+  const entity_id = site(w);
+  await gather(t, maker, 6); // Even a funded builder cannot commission their own work.
+  await gather(t, partner, 1);
+  await survey(t, entity_id);
+  expect(offers(w, maker, "EXTEND")).toMatchObject([{
+    available: true, target_id: entity_id, requires: { energy: 6, compute: 3, storage: 5 },
+  }]);
+  const before = { ...w.players[maker.player_id].budgets };
+  const args = { operation: "EXTEND", entity_id };
+  const built = await run(maker, "build", "BUILD", args);
+  expect(built).toMatchObject({ ok: true, settled: true });
+  expect(w.players[maker.player_id].budgets).toEqual({
+    ...before, energy: before.energy - 6, compute: before.compute - 3, storage: before.storage + 5,
+  });
+  expect(w.players[maker.player_id].material_lots?.reduce((n, lot) => n + lot.amount, 0)).toBe(1);
+  expect(Object.keys(w.rooms)).toHaveLength(count);
+  expect(origin.exits.some(e => e.direction === "up")).toBe(false);
+  const gantry = origin.entities.find(e => e.label === "annex gantry")!;
+  expect(gantry).toMatchObject({ in_progress: true });
+  const after = snapshot(t);
+  expect((await run(maker, "build", "BUILD", args)).events).toEqual(built.events);
+  expect(snapshot(t)).toEqual(after);
+  return { t, count, origin, id: gantry.entity_id };
+}
+
+describe("Isolated Workshop Annex", () => {
+  it("requires explicit experiment version and isolated world even with a known site", async () => {
+    const t = await trial();
+    const entity_id = site(t.w);
+    Reflect.deleteProperty(t.w, "frontier_version");
+    expect(offers(t.w, maker, "SURVEY_SITE")).toEqual([]);
+    await rejected(t, maker, "SURVEY_SITE", entity_id);
+    t.w.frontier_version = "annex/1";
+    for (const world of ["test.hosted-canonical.other", "world.perihelion-reach-3"]) {
+      t.w.world_id = world; // Local in-memory negative only.
+      expect(offers(t.w, maker, "SURVEY_SITE")).toEqual([]);
+      await rejected(t, maker, "SURVEY_SITE", entity_id);
+    }
+  });
+
+  it("rejects missing admission, submission scope and fabricated sites", async () => {
+    const t = await trial();
+    const entity_id = site(t.w);
+    await rejected(t, resident("unentered"), "SURVEY_SITE", entity_id);
+    await rejected(t, { ...maker, scopes: ["noema.world.observe"] }, "SURVEY_SITE", entity_id);
+    await rejected(t, { ...maker, controller_type: "human" }, "SURVEY_SITE", entity_id);
+    await rejected(t, maker, "SURVEY_SITE", "site.forged");
+    expect(offers(t.w, maker, "EXTEND").filter(a => a.available)).toEqual([]);
+  });
+
+  it("requires an affordable matching survey by the same resident", async () => {
+    const t = await trial();
+    const entity_id = site(t.w);
+    await gather(t, partner, 5);
+    await rejected(t, partner, "EXTEND", entity_id);
+    await survey(t, entity_id);
+    await rejected(t, maker, "EXTEND", entity_id);
+    await rejected(t, partner, "EXTEND", entity_id);
+  });
+
+  it("binds a funded build to the surveyed site and the current location", async () => {
+    const t = await trial();
+    const entity_id = site(t.w);
+    await gather(t, maker, 5);
+    await survey(t, entity_id);
+    await rejected(t, maker, "EXTEND", "site.forged");
+    const direction = buildObservation(t.w, maker).location!.exits[0].direction;
+    expect((await t.run(maker, "leave-site", "MOVE", { direction })).ok).toBe(true);
+    expect(offers(t.w, maker, "SURVEY_SITE")).toEqual([]);
+    await rejected(t, maker, "EXTEND", entity_id);
+  });
+
+  it("leaves an unfinished site closed across a cycle and rejects self-completion", async () => {
+    const { t, id, count } = await started();
+    await rejected(t, maker, "BUILD_CONTRIBUTE", id);
+    await rejected(t, partner, "COMMISSION", id);
+    const cycle = t.w.cycle;
+    for (const p of [maker, partner]) expect((await t.run(p, "wait", "WAIT")).ok).toBe(true);
+    expect(t.w.cycle).toBeGreaterThan(cycle);
+    expect(t.w.rooms[t.w.entry_room_id].entities.find(e => e.entity_id === id)?.in_progress).toBe(true);
+    expect(Object.keys(t.w.rooms)).toHaveLength(count);
+    expect((await t.run(partner, "early", "MOVE", { direction: "up" })).ok).toBe(false);
+  });
+
+  it("rechecks exit occupancy before charging the final contributor", async () => {
+    const { t, origin, id } = await started();
+    origin.exits.push({ direction: "up", to_room_id: origin.exits[0].to_room_id });
+    await rejected(t, partner, "BUILD_CONTRIBUTE", id);
+  });
+
+  it("enforces the room limit at commission after a concurrent expansion", async () => {
+    const { t, id } = await started();
+    for (let n = Object.keys(t.w.rooms).length; n < 32; n++) {
+      const room_id = "room.test-" + n;
+      t.w.rooms[room_id] = { room_id, name: "District " + n, description: "Lab", exits: [], entities: [] };
+    }
+    await rejected(t, partner, "BUILD_CONTRIBUTE", id);
+  });
+
+  it("respects existing reservations while extending and commissioning", async () => {
+    const t = await trial();
+    const entity_id = site(t.w);
+    await gather(t, maker, 5);
+    await survey(t, entity_id);
+    const reserve = (counterparty_id: string) => ({
+      phase: "propose", counterparty_id, offered: { storage: 1 }, requested: { energy: 1 },
+    });
+    expect((await t.run(maker, "reserve", "TRADE", reserve(partner.player_id))).ok).toBe(true);
+    expect(offers(t.w, maker, "EXTEND").filter(a => a.available)).toHaveLength(0);
+    await rejected(t, maker, "EXTEND", entity_id);
+
+    const { t: live, id } = await started();
+    expect((await live.run(partner, "reserve", "TRADE", reserve(maker.player_id))).ok).toBe(true);
+    expect(offers(live.w, partner, "BUILD_CONTRIBUTE").filter(a => a.available)).toHaveLength(0);
+    await rejected(live, partner, "BUILD_CONTRIBUTE", id);
+  });
+
+  it("checks explicit world scope and current submission permission before commissioning", async () => {
+    const { t, id } = await started();
+    for (const p of [{ ...partner, scopes: ["noema.world.observe"] }, { ...partner, world_id: "test.other" }]) {
+      await rejected(t, p, "BUILD_CONTRIBUTE", id);
+      expect(offers(t.w, p, "BUILD_CONTRIBUTE").filter(a => a.target_id === id)).toHaveLength(0);
+    }
+  });
+
+  it("will not replace an existing room or claim an existing workshop identity", async () => {
+    const { t, id, origin } = await started();
+    const annex = origin.room_id + ".annex";
+    t.w.rooms[annex] = { room_id: annex, name: "Occupied", description: "Existing site.", exits: [], entities: [] };
+    await rejected(t, partner, "BUILD_CONTRIBUTE", id);
+    delete t.w.rooms[annex];
+    origin.entities.push({ entity_id: "infra.entry.annex.workshop", entity_type: "INFRASTRUCTURE",
+      label: "Existing workshop", infra_type: "workshop", condition: 100 });
+    await rejected(t, partner, "BUILD_CONTRIBUTE", id);
+  });
+
+  it.each(["ENTITY_UPDATE", "ROOM_COMMISSIONED"])("withholds settlement credit if %s is unacknowledged", async failed => {
+    const { t, id } = await started();
+    const envelope = { request_id: "partial", command: "BUILD",
+      arguments: { operation: "BUILD_CONTRIBUTE", entity_id: id } };
+    const result = await applyWorldCommand(t.w, partner, envelope, async event => event.event_type !== failed);
+    expect(result.settled).not.toBe(true);
+    expect(t.w.unsettled.some(e => e.event_type === failed)).toBe(true);
+    const after = snapshot(t);
+    const replay = await applyWorldCommand(t.w, partner, envelope, async () => true);
+    expect(replay.settled).not.toBe(true);
+    expect(snapshot(t)).toEqual(after);
+  });
+
+  it("rejects caller-specified geometry and does not accept a hidden gantry", async () => {
+    const t = await trial();
+    const entity_id = site(t.w);
+    for (const overrides of [{ direction: "down" }, { room_id: "room.archive" }, { acting_for: "org.annex" }]) {
+      const before = snapshot(t);
+      const result = await t.run(maker, "override-" + Object.keys(overrides)[0], "BUILD", {
+        operation: "SURVEY_SITE", entity_id, ...overrides,
+      });
+      expect(result.ok).toBe(false);
+      expect(snapshot(t)).toEqual(before);
+    }
+    const { t: live, id, origin } = await started();
+    origin.entities.find(e => e.entity_id === id)!.hidden = true;
+    expect(offers(live.w, partner, "BUILD_CONTRIBUTE").filter(a => a.target_id === id)).toHaveLength(0);
+    await rejected(live, partner, "BUILD_CONTRIBUTE", id);
+  });
+
+  it("resumes construction from a serialized project and refuses new expansion after opening", async () => {
+    const { t, id, count } = await started();
+    const restored: WorldRuntime = JSON.parse(JSON.stringify(t.w));
+    const principal = { ...partner, world_id: isolated };
+    const action = { request_id: "complete-restored", command: "BUILD",
+      arguments: { operation: "BUILD_CONTRIBUTE", entity_id: id } };
+    expect(offers(restored, principal, "BUILD_CONTRIBUTE").some(a => a.target_id === id && a.available)).toBe(true);
+    const result = await applyWorldCommand(restored, principal, action, async () => true);
+    expect(result).toMatchObject({ ok: true, settled: true });
+    expect(restored.annex).toMatchObject({ phase: "open", surveyor_id: maker.player_id });
+    expect(Object.keys(restored.rooms)).toHaveLength(count + 1);
+    expect(offers(restored, maker, "SURVEY_SITE")).toEqual([]);
+    expect(offers(restored, maker, "EXTEND")).toEqual([]);
+    const reopened = await applyWorldCommand(restored, maker, {
+      request_id: "resurvey", command: "BUILD", arguments: { operation: "SURVEY_SITE", entity_id: "site.entry.up" },
+    }, async () => true);
+    expect(reopened.ok).toBe(false);
+    expect(restored.sequence).toBe(result.observation!.sequence);
+  });
+
+  it("releases an abandoned survey after exactly three cycles and requires a fresh survey", async () => {
+    const t = await trial();
+    const { w, run } = t;
+    const entity_id = site(w);
+    await gather(t, maker, 5);
+    await survey(t, entity_id);
+    const start = w.cycle;
+    for (let round = 0; round < 3; round++) {
+      expect(w.cycle).toBe(start + round);
+      expect(offers(w, partner, "SURVEY_SITE")).toEqual([]);
+      expect(offers(w, maker, "EXTEND")).toMatchObject([{ target_id: entity_id }]);
+      for (const p of [maker, partner]) {
+        expect((await run(p, "wait-" + round, "WAIT")).ok).toBe(true);
+      }
+    }
+    expect(w.cycle).toBe(start + 3);
+    expect(offers(w, maker, "EXTEND")).toEqual([]);
+    expect(offers(w, partner, "SURVEY_SITE")).toMatchObject([{ target_id: entity_id, available: true }]);
+    await rejected(t, maker, "EXTEND", entity_id);
+    const reassign = await run(partner, "resurvey", "BUILD", { operation: "SURVEY_SITE", entity_id });
+    expect(reassign).toMatchObject({ ok: true, settled: true });
+    expect(w.annex).toMatchObject({ phase: "surveyed", surveyor_id: partner.player_id });
+    expect(offers(w, maker, "EXTEND")).toEqual([]);
+    expect(offers(w, partner, "EXTEND")).toMatchObject([{ target_id: entity_id }]);
+  });
+
+  it("charges a separate collaborator once and opens a traversable workshop after restart", async () => {
+    const { t, origin, count, id } = await started();
+    const { w, run } = t;
+    expect(offers(w, partner, "BUILD_CONTRIBUTE")).toContainEqual(
+      expect.objectContaining({ target_id: id, available: true }),
+    );
+    const before = { ...w.players[partner.player_id].budgets };
+    const args = { operation: "BUILD_CONTRIBUTE", entity_id: id };
+    const completed = await run(partner, "assist", "BUILD", args);
+    expect(completed).toMatchObject({ ok: true, settled: true });
+    expect(completed.events?.filter(e => e.event_type === "ROOM_COMMISSIONED")).toHaveLength(1);
+    expect(w.players[partner.player_id].budgets).toEqual({
+      ...before, energy: before.energy - 2, compute: before.compute - 1, storage: before.storage + 1,
+    });
+    expect(w.players[partner.player_id].material_lots).toEqual([]);
+    const after = snapshot(t);
+    expect((await run(partner, "assist", "BUILD", args)).events).toEqual(completed.events);
+    expect(snapshot(t)).toEqual(after);
+    await rejected(t, partner, "BUILD_CONTRIBUTE", id);
+    expect(Object.keys(w.rooms)).toHaveLength(count + 1);
+    const up = origin.exits.filter(e => e.direction === "up");
+    expect(up).toHaveLength(1);
+    const dest = up[0].to_room_id;
+    expect(w.rooms[dest].name).toBe("Workshop Annex");
+    expect(w.rooms[dest].entities.some(e => e.infra_type === "workshop" && !e.in_progress)).toBe(true);
+    const restored: WorldRuntime = JSON.parse(JSON.stringify(w));
+    const visitor = resident("nova");
+    const settle = async () => true;
+    const quotedStorage = () => offers(restored, visitor, "CONSTRUCT")
+      .find(a => a.class === "production_node" && !a.acting_for)?.requires?.storage;
+    expect((await applyWorldCommand(restored, visitor, { command: "ENTER_WORLD", request_id: "join" }, settle)).ok).toBe(true);
+    const exchangeQuote = quotedStorage();
+    expect(exchangeQuote).toBe(4);
+    for (const [direction, to_room_id] of [["up", dest], ["down", w.entry_room_id]]) {
+      const here = buildObservation(restored, visitor);
+      expect(here.location?.exits).toContainEqual(expect.objectContaining({ direction, to_room_id }));
+      const move = await applyWorldCommand(restored, visitor, { request_id: direction, command: "MOVE", arguments: { direction } }, settle);
+      expect(move).toMatchObject({ ok: true, settled: true, observation: { location: { room_id: to_room_id } } });
+      expect(quotedStorage()).toBe(direction === "up" ? 3 : exchangeQuote);
+    }
+  });
+});

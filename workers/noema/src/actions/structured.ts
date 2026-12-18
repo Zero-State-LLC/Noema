@@ -990,6 +990,14 @@ export function normalizeStructuredCommand(
   }
   if (cmd === "BUILD") {
     const operation = String(args.operation || "").toUpperCase();
+    if (operation === "SURVEY_SITE" || operation === "EXTEND") {
+      if (args.operation !== operation || typeof args.entity_id !== "string" || !args.entity_id ||
+          Object.keys(args).some(k => k !== "operation" && k !== "entity_id")) {
+        return { ok: false, error: "Expected a site id only.", code: "INVALID_ARGUMENT" };
+      }
+      return { ok: true, action: { verb: "BUILD", arguments: { operation, entity_id: args.entity_id } },
+        display: `BUILD.${operation}` };
+    }
     if (operation === "CONSTRUCT") {
       const classId = parseConstructibleClass(String(args.class || args.class_id || args.target || ""));
       if (!classId) {

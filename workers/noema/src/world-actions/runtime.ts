@@ -1,3 +1,4 @@
+import type { Annex } from "../annex";
 import {
   cloneBudgets,
   enrichEntity,
@@ -155,6 +156,8 @@ export type RoomState = {
 };
 
 export type WorldRuntime = {
+  frontier_version?: "annex/1";
+  annex?: Annex;
   world_id: string;
   world_name?: string;
   world_seed?: string;

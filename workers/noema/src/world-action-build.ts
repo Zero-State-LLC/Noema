@@ -1,3 +1,5 @@
+import { recordFrontierReceipt } from "./world-action-frontier";
+import { commissionAnnex, gantry, nextAnnex, prices, site } from "./annex";
 import {
   COSTS,
   canPay,
@@ -76,6 +78,47 @@ export async function applyBuild(
     return fail(request_id, "NOT_FOUND", "You are not in a known room.");
   }
 
+  if (action.arguments.operation === "SURVEY_SITE" || action.arguments.operation === "EXTEND") {
+    const op = action.arguments.operation;
+    if (action.arguments.entity_id !== site || nextAnnex(w, principal) !== op) {
+      return fail(request_id, "NOT_OBSERVABLE", "No eligible site here.");
+    }
+    const { energy, compute, storage } = prices[op];
+    const cap = effectiveStorageCapacity(w.items, principal.player_id);
+    if (!canPay(pl.budgets, { energy, compute }) || (storage &&
+        !canConsumeCargo(pl.budgets.storage ?? 0, storage, reservedCargoFor(w, principal.player_id),
+          cap, carriedItemBulk(w.items, principal.player_id)))) {
+      return fail(request_id, "BUDGET_EXCEEDED", "Insufficient fuel or free cargo for this site.");
+    }
+    const actor_id = principal.player_id;
+    const room_id = room.room_id;
+    debit(pl.budgets, { energy, compute });
+    if (storage) {
+      const occupied = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, actor_id);
+      const lots = reconcileMaterialLots(pl.material_lots, occupied, pl.lot_grades?.storage || "SOUND");
+      pl.material_lots = consumeGenericCargoLots(lots, storage).lots;
+      consumeCargo(pl.budgets, storage, cap);
+      const remaining = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, actor_id);
+      pl.lot_grades = spendLot(pl.lot_grades, remaining, "storage");
+      pl.lot_origins = spendOrigin(pl.lot_origins, remaining, "storage");
+    }
+    pushEvent("BUDGET_CONSUMED", { player_id: actor_id, cost_paid: storage ? { ...prices[op] } : { energy, compute }, reason: op });
+    if (op === "SURVEY_SITE") {
+      w.annex = { surveyor_id: actor_id, surveyed_cycle: w.cycle, parent_room_id: room_id, phase: "surveyed" };
+      await settleEv(recordFrontierReceipt(w, events, "SITE_SURVEYED", { site_id: site, room_id, direction: "up", actor_id }));
+    } else {
+      w.annex!.phase = "building";
+      room.entities.push({ entity_id: gantry, entity_type: "PROJECT", label: "annex gantry",
+        in_progress: true, owner_id: actor_id, creator_id: actor_id });
+      await settleEv(pushEvent("ENTITY_CREATE", { entity_id: gantry, room_id, owner_id: actor_id,
+        label: "annex gantry", site_id: site }));
+    }
+    const line = op === "SURVEY_SITE" ? "Surveyed the Workshop Annex." : "Raised the annex gantry.";
+    const result = success(w, principal, request_id, events, line, batch.settled, "build", line);
+    w.seen_idempotency[idem] = result;
+    return result;
+  }
+
   if (action.arguments.operation === "BUILD_CONTRIBUTE") {
     if (isHiddenRoom(room)) {
       return fail(request_id, "NOT_OBSERVABLE", "You cannot contribute to construction here.");
@@ -83,6 +126,10 @@ export async function applyBuild(
     const target = findEntity(room, action.arguments.entity_id || "");
     if (!target || !isInProgress(target)) {
       return fail(request_id, "NOT_FOUND", "There is no in-progress construction with that id here.");
+    }
+    if (target.entity_id === gantry && (action.arguments.entity_id !== gantry ||
+        nextAnnex(w, principal) !== "BUILD_CONTRIBUTE")) {
+      return fail(request_id, "NOT_OBSERVABLE", "Cannot commission this project.");
     }
     const cost = COSTS.BUILD_CONTRIBUTE;
     const cargoNeed = cost.storage || 0;
@@ -126,11 +173,15 @@ export async function applyBuild(
       completed,
       set: completed ? { in_progress: false, last_steward_cycle: w.cycle } : { ready_cycle: nextReady },
     });
+    const commissioned = completed && target.entity_id === gantry
+      ? recordFrontierReceipt(w, events, "ROOM_COMMISSIONED", commissionAnnex(w, principal.player_id)) : undefined;
     await settleEv(ev);
+    const updated = batch.settled;
+    const opened = commissioned ? await settleEv(commissioned) : true;
     const line = completed
       ? `Contributed to ${titleCaseLabel(target.label)} and completed construction.`
       : `Contributed to ${titleCaseLabel(target.label)} construction.`;
-    const result = success(w, principal, request_id, events, line, batch.settled, "build", line);
+    const result = success(w, principal, request_id, events, line, Boolean(updated && opened), "build", line);
     w.seen_idempotency[idem] = result;
     return result;
   }

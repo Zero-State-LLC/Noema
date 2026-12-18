@@ -121,7 +121,7 @@
        entity_id: "entity.acceptance-relay",
 --- a/src/settle.ts
 +++ b/src/settle.ts
-@@ -904,9 +904,108 @@
+@@ -906,9 +906,108 @@
    return canonicalizePeerReceipts(peers);
  }
 
@@ -230,7 +230,7 @@
    writer_generation: string;
    genesis_id?: string | null;
    status: string;
-@@ -936,6 +1035,7 @@
+@@ -938,6 +1037,7 @@
 
  type CanonicalCommandReceiptArg = {
    binding: CommandReceiptBinding;
@@ -238,8 +238,8 @@
    outcome: CommandResult;
    peer_receipts?: PeerCommandReceipt[];
  };
-@@ -953,6 +1053,9 @@
- ): Promise<CanonicalCommit | ReceiptFound> {
+@@ -959,6 +1059,9 @@
+   }
    const rest = restBase(env);
    if (!rest) return { ok: false, code: "SETTLEMENT_UNCONFIGURED" };
 +  if (input.world.player_tempo?.accepted.some(slot => slot.envelope.arguments?.fixture_purchase_guard !== undefined)) {
@@ -248,7 +248,7 @@
    try {
      const checkpointInterval = resolveCheckpointInterval(env.NOEMA_CHECKPOINT_INTERVAL);
      const persistStateCheckpoint = shouldPersistCheckpoint({
-@@ -1014,11 +1117,29 @@
+@@ -1020,11 +1123,29 @@
        events,
        peer_receipts: canonicalPeers,
      });
@@ -280,7 +280,7 @@
        p_writer_generation: input.writer_generation,
        p_genesis_id: input.genesis_id ?? null,
        p_status: input.status,
-@@ -1046,7 +1167,7 @@
+@@ -1052,7 +1173,7 @@
        }),
      });
      const payloadBytes = new TextEncoder().encode(requestPayload).byteLength;
@@ -289,7 +289,7 @@
        method: "POST",
        headers: {
          apikey: rest.key,
-@@ -1055,10 +1176,63 @@
+@@ -1061,10 +1182,63 @@
        },
        body: requestPayload,
      });
