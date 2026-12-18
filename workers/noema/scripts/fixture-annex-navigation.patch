@@ -12,7 +12,7 @@
 --- a/workers/noema/src/world-actions.ts
 +++ b/workers/noema/src/world-actions.ts
 @@ -3,6 +3,7 @@
- import { gantry } from "./annex";
+ import { isIndustryTrial, gantry } from "./annex";
  import { fieldParticipant, fieldCommand, fieldClaim } from "./participant";
  import { cooperativeService } from "./world-actions/trials";
 +import { topologyExitSelectionEnabled, exactPublicExit } from "./world-actions/rooms";
@@ -28,7 +28,7 @@
    }
 
    // Text-line fallback applies only when the first attempt was structured (T0.8).
-@@ -996,10 +997,14 @@
+@@ -1006,10 +1007,14 @@
        return failedMove(w, principal, request_id, "BUDGET_EXCEEDED", "You do not have enough energy.");
      }
      const direction = action.arguments.direction;
@@ -46,7 +46,7 @@
        return failedMove(
          w,
          principal,
-@@ -1009,7 +1014,7 @@
+@@ -1019,7 +1024,7 @@
          direction,
        );
      }

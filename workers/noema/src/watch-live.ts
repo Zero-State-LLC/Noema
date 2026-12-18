@@ -1877,7 +1877,31 @@ const PUBLIC_AGREEMENT_TYPES = new Set([
   "MUTUAL_DEFENSE",
 ]);
 
+// A missing, stale or ambiguous scheduled record conveys no claim of service.
+// Publish rounded output on the producer alone, never costs, identifiers or exact health.
+function deliveredService(input: {
+  world_id: string; cycle: number; sequence: number; events: WatchSourceEvent[];
+  industry_version?: "industry/1";
+}) {
+  if (input.world_id !== "test.hosted-canonical.ewm-cutover" ||
+      input.industry_version !== "industry/1" || !Number.isSafeInteger(input.cycle) ||
+      input.cycle < 1) return;
+  const records = input.events.filter(e => e.event_type === "ENTITY_UPDATE" &&
+    e.payload?.operation === "INDUSTRY_WEAR" && e.payload.cycle === input.cycle);
+  if (records.length !== 1) return;
+  const event = records[0];
+  const p = event.payload!;
+  if (!Number.isSafeInteger(event.sequence) || event.sequence < 1 || event.sequence > input.sequence ||
+      p.authorizer !== "schedule" || p.field !== "condition" || typeof p.entity_id !== "string" ||
+      !p.entity_id || typeof p.delivered !== "number" || !Number.isFinite(p.delivered) ||
+      p.delivered < 0.0005 || p.delivered > 2) return;
+  return { producer: p.entity_id, summary: {
+    cycle: input.cycle, delivered_milli: Math.round(p.delivered * 1000),
+  } };
+}
+
 export function buildWatchLive(input: {
+  industry_version?: "industry/1";
   world_id: string;
   cycle: number;
   sequence: number;
@@ -1941,6 +1965,9 @@ export function buildWatchLive(input: {
   const locatedPulses = normalizePublicPulses(input.public_pulses);
   const pulses = locatedPulses.map((p) => p.text);
 
+  const delivery = deliveredService(input);
+  const uniqueProducer = delivery && Object.values(input.rooms).reduce((count, room) =>
+    count + (room.entities || []).filter(e => e.entity_id === delivery.producer).length, 0) === 1;
   const publicRooms: Record<string, WatchRoomIn> = {};
   for (const r of Object.values(input.rooms || {})) {
     if (!r || isHiddenRoom(r)) continue;
@@ -2082,7 +2109,7 @@ export function buildWatchLive(input: {
     const publicEntities = (r.entities || []).filter(isPublicEntity);
     // WATCH-LIGHTWEIGHT-SPECTATOR pins this projection to public entity fields
     // and separately forbids entity ids on `rooms[].traces[]`. Only band-redacted
-    // condition and public lifecycle flags leave the Worker — never integers or ids.
+    // condition, lifecycle flags and opted-in service totals leave the Worker.
     const entities = publicEntities.map((e) => {
       const condBand =
         typeof e.condition === "number" && Number.isFinite(e.condition)
@@ -2095,6 +2122,9 @@ export function buildWatchLive(input: {
         label: e.label,
         entity_type: e.entity_type,
         glyph: glyphForEntity(e.entity_type),
+        ...(delivery && uniqueProducer && delivery.producer === e.entity_id &&
+          e.infra_type === "production_node" && e.entity_type === "INFRASTRUCTURE" &&
+          !e.scar && !e.in_progress && !e.unclaimed ? { industry: delivery.summary } : {}),
         ...(condBand ? { condition_band: condBand } : {}),
         ...(e.in_progress === true ? { in_progress: true as const } : {}),
         ...(e.unclaimed === true ? { unclaimed: true as const } : {}),

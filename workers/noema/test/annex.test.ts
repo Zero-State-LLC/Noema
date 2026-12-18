@@ -393,7 +393,7 @@ describe("Industry trial", () => {
     const { bonus, wear, result } = await tick();
     expect(total(materials()) - total(before)).toBeCloseTo(2);
     expect(bonus).toMatchObject([{ producer_id: unit().entity_id, industry_bonus: 2, entity_id: "entity.production-node-ewm" }]);
-    expect(wear).toMatchObject([{ entity_id: unit().entity_id, field: "condition", from: 100, to: 95, delivered: 2 }]);
+    expect(wear).toMatchObject([{ entity_id: unit().entity_id, field: "condition", from: 100, to: 95, cycle: w.cycle, delivered: 2 }]);
     expect(unit().condition).toBe(95);
     expect((await run(partner, "wait-1", "WAIT")).events).toEqual(result.events);
     expect(unit().condition).toBe(95);

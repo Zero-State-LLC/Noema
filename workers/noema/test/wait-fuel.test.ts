@@ -1,3 +1,4 @@
+import { buildWatchLive } from "../src/watch-live";
 import { describe, expect, it } from "vitest";
 import { previewGenesis } from "../src/genesis";
 import { cycle0ToWorld } from "../src/world-do";
@@ -139,5 +140,86 @@ describe("WAIT cargo accounting", () => {
     const empty = await trial(0, 1);
     await empty.wait();
     expect(empty.player.budgets).toMatchObject({ energy: 2, storage: 16 });
+  });
+});
+
+const industry = { frontier_version: "annex/1", industry_version: "industry/1" } as const;
+
+describe("industry WAIT receipts", () => {
+  it("settles nonquorum fuel exactly once with the clamped gain and keeps it out of WATCH", async () => {
+    const { world, player } = await trial(2, 79);
+    Object.assign(world, industry);
+    const sequence = world.sequence;
+    const calls: string[] = [];
+    const submit = () => applyWorldCommand(world, seller, { request_id: "fuel", command: "WAIT" }, async ev => {
+      calls.push(ev.event_id);
+      return true;
+    });
+    const receipt = await submit();
+    expect(receipt.settled).toBe(true);
+    expect(world.cycle).toBe(0);
+    expect(world.sequence).toBe(sequence + 1);
+    const paid = receipt.events!.filter(ev => ev.event_type === "BUDGET_CONSUMED");
+    expect(paid).toHaveLength(1);
+    expect(paid[0].payload).toEqual({
+      reason: "WAIT_FUEL", player_id: seller.player_id, cost_paid: { storage: 1 }, energy_gained: 1,
+    });
+    expect(paid[0].sequence).toBe(world.sequence);
+    expect(await submit()).toEqual(receipt);
+    expect(calls).toEqual([paid[0].event_id]);
+    expect(player.budgets).toMatchObject({ storage: 15, energy: 80 });
+    const frame = buildWatchLive({
+      world_id: world.world_id, cycle: world.cycle, sequence: world.sequence,
+      rooms: world.rooms, players: [], events: paid,
+    });
+    expect(JSON.stringify(frame)).not.toMatch(/WAIT_FUEL|player\.Mica|energy_gained|cost_paid|BUDGET_CONSUMED/);
+  });
+
+  it.each(["WAIT_FUEL", "SPOILAGE"])("surfaces a declined %s despite success on other cycle events", async reason => {
+    const { world, player, run } = await trial(3, 10);
+    Object.assign(world, industry);
+    player.material_lots = [{ ...cell, amount: 2 }, { material: "SILICA_CELL", amount: 1, grade: "WORN" }];
+    player.lot_grades!.storage = "WORN";
+    await run(buyer, "quorum", "WAIT");
+    const env = { request_id: "denied", command: "WAIT" };
+    const result = await applyWorldCommand(world, seller, env, async e => e.payload.reason !== reason);
+    expect(result).toMatchObject({ ok: true, settled: false });
+    expect(world.unsettled.map(e => e.payload.reason)).toEqual([reason]);
+    expect(result.events?.filter(e => e.payload?.reason === "WAIT_FUEL")).toMatchObject([{
+      payload: { energy_gained: 2, cost_paid: { storage: 1 } },
+    }]);
+    expect(await applyWorldCommand(world, seller, env, async () => { throw Error("duplicate settlement"); })).toEqual(result);
+  });
+
+  it("charges full-hold lockout rest but records no burn without consumed cargo", async () => {
+    const { world, run, wait } = await trial(16, 0);
+    Object.assign(world, industry);
+    await run(buyer, "quorum", "WAIT");
+    const result = await wait();
+    expect(result.settled).toBe(true);
+    expect(result.events?.filter(e => e.payload?.reason === "WAIT_FUEL")).toMatchObject([{
+      payload: { energy_gained: 2, cost_paid: { storage: 1 } },
+    }]);
+    for (const [units, energy, reserved] of [[16, 0, 16], [0, 1, 0], [2, 80, 0]]) {
+      const t = await trial(units, energy, reserved);
+      Object.assign(t.world, industry);
+      const free = await t.wait();
+      expect(free.settled).toBe(false);
+      expect(free.events?.some(e => e.payload?.reason === "WAIT_FUEL")).toBe(false);
+    }
+  });
+
+  it("keeps ordinary WAIT behavior without both gates and the isolated world ID", async () => {
+    for (const variant of [{}, { industry_version: "industry/1" }, { frontier_version: "annex/1" },
+      { ...industry, world_id: "world.other" }]) {
+      const { world, player, wait } = await trial(1, 10);
+      Object.assign(world, variant);
+      const sequence = world.sequence;
+      const result = await wait();
+      expect(result.settled).toBe(false);
+      expect(result.events?.map(e => e.event_type)).toEqual(["WAIT"]);
+      expect(world.sequence).toBe(sequence);
+      expect(player.budgets).toMatchObject({ energy: 12, storage: 16 });
+    }
   });
 });

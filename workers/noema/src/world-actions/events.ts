@@ -66,12 +66,14 @@ export function commandEvents(
 ) {
   const events: NonNullable<CommandResult["events"]> = [];
   let settled = false;
+  let failed = false;
   const pushEvent: PushEv = (type, payload, opts) => {
     // Keep the callback's event object separate from the command result.
     return { ...appendCommittedEvent(w, events, type, payload, opts) };
   };
   const settleEv: SettleFn = async (ev) => {
     const ok = await settle(ev);
+    if (!ok) failed = true;
     const next = nextSettlement(settled, ok, w.unsettled, ev.event_id);
     if (next.enqueue) {
       w.unsettled.push({
@@ -88,5 +90,5 @@ export function commandEvents(
     settled = next.settled;
     return ok;
   };
-  return { events, pushEvent, settleEv, get settled() { return settled; } };
+  return { events, pushEvent, settleEv, get settled() { return settled; }, get failed() { return failed; } };
 }

@@ -268,7 +268,7 @@ async function applyResourceProduction(
     w.annex!.industry_cycle = w.cycle;
     await settleEv(pushEvent("ENTITY_UPDATE", {
       entity_id: node.entity_id, field: "condition", from: condition, to: node.condition,
-      operation: "INDUSTRY_WEAR", authorizer: "schedule", delivered,
+      operation: "INDUSTRY_WEAR", authorizer: "schedule", cycle: w.cycle, delivered,
     }));
   }
 }

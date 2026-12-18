@@ -64,12 +64,16 @@ export function commissionAnnex(w: WorldRuntime, actor_id: string) {
   return { room_id, parent_room_id: parent.room_id, direction: "up", project_id: gantry, actor_id };
 }
 
+export function isIndustryTrial(w: WorldRuntime): boolean {
+  return w.industry_version === "industry/1" && w.frontier_version === "annex/1" &&
+    w.world_id === "test.hosted-canonical.ewm-cutover";
+}
+
 // A single optional feed from the commissioned annex into its original parent.
 // Never infer a producer from a display name or from an arbitrary adjacent room.
 export function annexIndustry(w: WorldRuntime) {
   const a = w.annex;
-  if (w.industry_version !== "industry/1" || w.frontier_version !== "annex/1" ||
-      w.world_id !== "test.hosted-canonical.ewm-cutover" || a?.phase !== "open" ||
+  if (!isIndustryTrial(w) || a?.phase !== "open" ||
       a.parent_room_id !== w.entry_room_id || !a.surveyor_id ||
       (a.industry_cycle !== undefined && a.industry_cycle >= w.cycle)) return;
 

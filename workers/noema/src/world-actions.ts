@@ -1,6 +1,6 @@
 import { reconcileMaterialLots, totalMaterialLots } from "./lots";
 import { spendPersonalCargoLots } from "./trade-materials";
-import { gantry } from "./annex";
+import { isIndustryTrial, gantry } from "./annex";
 import { fieldParticipant, fieldCommand, fieldClaim } from "./participant";
 import { cooperativeService } from "./world-actions/trials";
 /** Hosted command admission, tempo resolution and public world action API. */
@@ -950,12 +950,22 @@ async function applyWorldCommandOnce(
     const bulk = carriedItemBulk(w.items, principal.player_id);
     const reserved = reservedCargoFor(w, principal.player_id);
     const free = pl.budgets.storage;
+    const energyBeforeFuel = pl.budgets.energy;
     if (!applyLockoutRest(pl.budgets, cap, bulk, reserved)) {
       applyCargoFuel(pl.budgets, cap, ENERGY_GRANT, bulk, reserved);
     }
     const spent = pl.budgets.storage - free;
+    let fuelSettled = false;
     if (spent > 0) {
       spendPersonalCargoLots(pl, occupiedHold(free, cap) - bulk, spent);
+      if (isIndustryTrial(w)) {
+        // This debit has a ledger sequence even when the WAIT itself did not reach quorum.
+        await settleEv(pushEvent("BUDGET_CONSUMED", {
+          player_id: principal.player_id, reason: "WAIT_FUEL", cost_paid: { storage: spent },
+          energy_gained: pl.budgets.energy - energyBeforeFuel,
+        }));
+        fuelSettled = !batch.failed;
+      }
     }
     const spoilNote = (pl.spoil_lines || []).join(" ");
     const currentSpoilNote = committed ? spoilNote : "";
@@ -967,7 +977,7 @@ async function applyWorldCommandOnce(
       request_id,
       events,
       currentSpoilNote ? `You wait. ${currentSpoilNote}` : "You wait.",
-      false,
+      fuelSettled,
       "wait",
       currentSpoilNote ? `${waitChange} ${currentSpoilNote}` : waitChange,
     );
