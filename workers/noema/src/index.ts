@@ -31,10 +31,12 @@ import {
   requireAgentPlayer,
 } from "./auth";
 import { resolvePlayWorld } from "./command-world";
+import { handleDonateRoute } from "./x402";
 import { durableAppearanceStore, handlePutPlayerAppearance } from "./appearance";
 import { connectHtml, enrollHtml } from "./connect";
 import { applyCors } from "./cors";
 import { durableRevocationStore, isControllerRevoked } from "./controller-revocation";
+import { donateHtml } from "./donate";
 import {
   approveDevice,
   approveDeviceReview,
@@ -475,6 +477,12 @@ export default {
       if (request.method === "GET" && path === "/privacy") {
         return html(privacyHtml(), 200, "public, max-age=300");
       }
+      if ((request.method === "GET" || request.method === "HEAD") && path === "/donate") {
+        // Static collection surface: no facilitator call, no flag. It must keep
+        // working when X402_ENABLED is off (plan step 0 ships first, on purpose).
+        const page = html(donateHtml(env), 200, "public, max-age=300");
+        return request.method === "HEAD" ? new Response(null, { status: 200, headers: page.headers }) : page;
+      }
       if ((request.method === "GET" || request.method === "HEAD") && path === "/robots.txt") {
         return publicText(robotsTxt(), "text/plain; charset=utf-8");
       }
@@ -517,6 +525,15 @@ export default {
       if (request.method === "GET" && path === "/connect/enroll") {
         return html(enrollHtml());
       }
+      // Machine donation (x402). Deliberately ahead of the command path: a
+      // donation is not a Player verb, and an unauthenticated or unclassifiable
+      // caller must reach the free branch rather than a 401. When X402_ENABLED is
+      // off this returns null and the path keeps answering 404 NOT_FOUND below.
+      if (path === "/v1/donate") {
+        const donated = await handleDonateRoute(request, env);
+        if (donated) return cors(donated);
+      }
+
       if (request.method === "GET" && path === "/.well-known/noema-agent.json") {
         return cors(json(discoveryDocument(bootstrapHttpsOrigin(env, request)), 200));
       }

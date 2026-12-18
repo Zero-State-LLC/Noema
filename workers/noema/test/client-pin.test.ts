@@ -1,8 +1,9 @@
+import { fileURLToPath } from "node:url";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const HERE = new URL(".", import.meta.url).pathname;
+const HERE = fileURLToPath(new URL(".", import.meta.url).href);
 const ROOT = join(HERE, "../../..");
 const DOCS = join(ROOT, "docs");
 const COMPAT = JSON.parse(readFileSync(join(ROOT, "spec-compat.json"), "utf8")) as {
