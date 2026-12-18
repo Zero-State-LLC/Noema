@@ -4,6 +4,7 @@ import { spendPersonalCargoLots } from "./trade-materials";
 import { isIndustryTrial, gantry } from "./annex";
 import { counterOpen, fieldParticipant, fieldCommand, fieldClaim } from "./participant";
 import { gridTrial, foundryTrial, cooperativeService } from "./world-actions/trials";
+export { installPaths, validatePaths } from "./paths";
 export { installFoundry } from "./world-actions/trials";
 /** Hosted command admission, tempo resolution and public world action API. */
 import {
