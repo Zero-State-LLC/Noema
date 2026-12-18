@@ -25,6 +25,7 @@
  * checked out beside this repo, skipped when it is not — the closed-catalog
  * pattern.
  */
+import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -34,7 +35,7 @@ import { publicReportLines } from "../src/world-reports";
 import { projectionIdForEvent } from "../src/watch-live";
 import { recordTradeMemory, type WorldRuntime } from "../src/world-actions";
 
-const HERE = new URL(".", import.meta.url).pathname;
+const HERE = fileURLToPath(new URL(".", import.meta.url).href);
 const EXAMPLES = join(HERE, "../../../../Noema-Specs/examples/catalog");
 const PUBLIC_FIXTURE = join(EXAMPLES, "valid-event-catalog-0.2-crime-detected-public.json");
 const NEITHER_FIXTURE = join(EXAMPLES, "valid-event-catalog-0.2-crime-detected-neither.json");

@@ -1,4 +1,25 @@
-# NEXT: Packaged V1 RC deployed (af32ebd8) & live specs_git alignment — 2026-12-06
+# Worker verification handoff · 2026-12-12
+
+**OBSERVED** · The [hosted command map](../../workers/noema/COMMANDS.md) describes the action handlers and acknowledgement reducer. The [compatibility manifest](../../spec-compat.json) distinguishes deployed pins from CI inputs. Earlier release receipts below describe their dated environments only.
+
+## Isolated Worker results
+
+**OBSERVED** · Run `python scripts/chamber_summary.py` to compare the [matrix](../../workers/noema/test/conformance/hosted-matrix.json) with the compatibility manifest. For a reviewed change, `--write` regenerates counts, owners and reasons from the matrix. To check an executed Worker suite, set `NOEMA_VITEST_JUNIT` to an absolute path for Vitest and run `python scripts/chamber_summary.py --junit "$NOEMA_VITEST_JUNIT"` from the repository root.
+
+**OBSERVED** · [Worker CI](../../.github/workflows/ci.yml) uses the same report for the expected-skip check and [behavioral evidence](../../scripts/chamber_summary.py). A declared pass needs at least one distinct result from its named file. Unnumbered setup checks contribute no behavioral IDs. A pending or excluded ID cannot supply a passing result. The [offline cases](../../tests/test_c14_c16_c17.py) cover Compose deployment, backup and restore, and upgrade pins. The hosted matrix retains those exclusions.
+
+## Recovery and replay
+
+
+**OBSERVED** · The [delayed receipt comparison](../../workers/noema/COMMANDS.md#delayed-command-receipts) follows a lost commit reply, a second Player’s write and object eviction. The PostgreSQL and workerd CI job reports `delayedRetry` for each storage mode. From workers/noema, run `node_modules/.bin/vitest run test/delayed-receipt.test.ts` for the local comparison tests. The isolated database job supplies the integration evidence.
+
+**OBSERVED** · The [alarm transition table](../../workers/noema/COMMANDS.md#admitted-actions-and-alarms) covers loading an empty alarm slot, ordinary activity, verified recovery and head-read retry. From workers/noema, run `node_modules/.bin/vitest run test/tempo-alarm-plan.test.ts test/tempo-lifecycle.test.ts test/civilization-lifecycle-policy.test.ts` to check the clock, the two-Player model and the existing failure cases. The new tests use the isolated Gateway and controlled storage. The original hold proposal remains historical.
+
+**OBSERVED** · The [PSR-2 checkpoint table](../../workers/noema/COMMANDS.md#psr-2-checkpoint-preparation) describes how the Lab and Compiler derive the same source digest before replay. From workers/noema, run `node_modules/.bin/vitest run test/psr2-checkpoint.test.ts` to compare fresh and supplied checkpoints, including Deep Time and a later base world. No production world is required.
+
+## Historical handoffs
+
+## NEXT: Packaged V1 RC deployed (af32ebd8) & live specs_git alignment — 2026-12-06
 
 Packaged V1 RC (#1154, `69022ed9`) was deployed via `deploy-worker-pin-pr.yml` (run `47751979462`) as live Worker `af32ebd8-7b13-4a88-8b5a-807c33fb0673` on `world.perihelion-reach-3` (`ACTIVE`/`HEALTHY`, zero reset). Pin PR #1155 (`8fadb0f2`) is merged, and `Noema-Specs#523` (`9ab9887`) is synced.
 
