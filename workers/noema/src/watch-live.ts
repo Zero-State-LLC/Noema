@@ -1,3 +1,5 @@
+import { usablePath } from "./paths";
+import { yardGenerator, yardRoom } from "./yard";
 /**
  * Public WATCH live snapshot — watch-live/1.0
  * Derived projection only. Never world truth. Never a writer.
@@ -1974,21 +1976,27 @@ function workshopFabrication(input: {
   if (completed) return { shop, summary: { cycle: input.cycle, completed, sequence } };
 }
 
-// The isolated grid permits one generator in the exchange. Count distinct
+// The isolated grid permits one generator per service site. Count distinct
 // paid service events, never add a repeated snapshot to a previous total.
-function exchangePower(input: {
+function sitePower(input: {
   cycle: number; sequence: number; rooms: Record<string, WatchRoomIn>;
   events: WatchSourceEvent[]; settlement_pending?: boolean;
-}) {
+}, roomId: string) {
   if (input.settlement_pending || !Number.isSafeInteger(input.sequence) ||
       !Number.isSafeInteger(input.cycle) || input.cycle < 0) return;
-  const room = input.rooms["room.civic-exchange"];
-  if (!room || room.room_id !== "room.civic-exchange" || isHiddenRoom(room)) return;
+  const room = input.rooms[roomId];
+  if (!room || room.room_id !== roomId || isHiddenRoom(room)) return;
   const generators = room.entities.filter(e => e.infra_type === "generator");
   const generator = generators[0];
   if (generators.length !== 1 || generator.entity_type !== "INFRASTRUCTURE" ||
       generator.label !== "generator" || !generator.entity_id || isHiddenEntity(generator) ||
       generator.in_progress || generator.unclaimed || generator.scar) return;
+  if (roomId === yardRoom) {
+    const entry_room_id = "room.civic-exchange";
+    if (generator.entity_id !== yardGenerator || !room.exits.some(e =>
+      e.direction === "north" && e.to_room_id === entry_room_id &&
+      usablePath({ rooms: input.rooms, entry_room_id }, room, e))) return;
+  }
   if (Object.values(input.rooms).flatMap(r => r.entities)
     .filter(e => e.entity_id === generator.entity_id).length !== 1) return;
   let sequence = 0, condition: number | undefined;
@@ -2015,6 +2023,7 @@ function exchangePower(input: {
 }
 
 export function buildWatchLive(input: {
+  yard_version?: "yard/1";
   grid_version?: "grid/1";
   foundry_version?: "foundry/1";
   settlement_pending?: boolean;
@@ -2085,7 +2094,8 @@ export function buildWatchLive(input: {
   const foundry = input.world_id === "test.hosted-canonical.ewm-cutover" &&
     input.foundry_version === "foundry/1" && input.industry_version === "industry/1";
   const grid = foundry && input.grid_version === "grid/1";
-  const power = grid ? exchangePower(input) : undefined;
+  const exchange = grid ? sitePower(input, "room.civic-exchange") : undefined;
+  const yard = grid && input.yard_version === "yard/1" ? sitePower(input, yardRoom) : undefined;
   const fabrication = foundry ? workshopFabrication(input) : undefined;
   // No attributed craft lines, even if the origin is hidden or the pair is incomplete.
   if (foundry) input = { ...input, events: input.events.filter(e =>
@@ -2229,6 +2239,7 @@ export function buildWatchLive(input: {
   const infraBands = { ok: 0, degraded: 0, failed: 0 };
   let traditionsActiveCount = 0;
   const roomsOut = Object.values(publicRooms).map((r) => {
+    const power = r.room_id === yardRoom ? yard : exchange;
     const occupants = byRoom.get(r.room_id) || [];
     const here = occupants.filter((p) => liveIds.has(p.player_id));
     const labels = here.map(rosterLabel).filter((h): h is string => Boolean(h));

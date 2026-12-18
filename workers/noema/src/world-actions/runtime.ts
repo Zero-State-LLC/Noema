@@ -1,3 +1,4 @@
+import { type YardNeed } from "../yard";
 import type { Annex } from "../annex";
 import {
   cloneBudgets,
@@ -156,6 +157,9 @@ export type RoomState = {
 };
 
 export type WorldRuntime = {
+  yard_version?: "yard/1";
+  yard_need?: YardNeed;
+  yard?: Omit<Annex, "industry_cycle">;
   commons_version?: "commons/1";
   rambler_version?: "rambler/1";
   paths_version?: "paths/1";

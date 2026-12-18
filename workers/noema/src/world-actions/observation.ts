@@ -1,3 +1,4 @@
+import { yardSite, yardProject, nextYard } from "../yard";
 import { counterDetails, fieldParticipant, fieldOffer, fieldClaim } from "../participant";
 import { gridTrial, foundryTrial, cooperativeService } from "../world-actions/trials";
 import { isIndustryTrial, nextAnnex, gantry, site, prices } from "../annex";
@@ -237,15 +238,20 @@ export function buildObservation(
     evidenceFragments: w.evidence_fragments,
   });
   const step = nextAnnex(w, principal);
-  if (step === "SURVEY_SITE" || step === "EXTEND") {
+  const yardStep = nextYard(w, principal);
+  const buildStep = yardStep ?? step;
+  if (buildStep === "SURVEY_SITE" || buildStep === "EXTEND") {
+    const step = buildStep;
+    const target = yardStep ? yardSite : site;
     const { energy, compute, storage } = prices[step];
     const available = canPay(pl.budgets, { energy, compute }) && (!storage ||
       canConsumeCargo(pl.budgets.storage ?? 0, storage, reservedCargoFor(w, principal.player_id),
         effectiveStorageCapacity(w.items, principal.player_id), carriedItemBulk(w.items, principal.player_id)));
     rawAffordances.push({
-      verb: "BUILD", action: "BUILD", operation: step, target_id: site, target_label: "Workshop Annex",
-      label: step === "EXTEND" ? "Build annex gantry" : "Survey workshop site",
-      cmd: `BUILD.${step} ${site}`, direction: "up", kind: "utility", available,
+      verb: "BUILD", action: "BUILD", operation: step, target_id: target, target_label: yardStep ? "Solar Yard" : "Workshop Annex",
+      label: yardStep ? (step === "EXTEND" ? "Build solar gantry" : "Survey solar site")
+        : step === "EXTEND" ? "Build annex gantry" : "Survey workshop site",
+      cmd: `BUILD.${step} ${target}`, direction: yardStep ? "south" : "up", kind: "utility", available,
       requires: storage ? { ...prices[step] } : { energy, compute },
     });
   }
@@ -255,6 +261,8 @@ export function buildObservation(
     .filter(a => !field || (participant && fieldOffer(w, a, gantry, playerNames[a.target_id || ""])))
     .filter(a => a.target_id !== gantry || step === "BUILD_CONTRIBUTE" && a.operation === step)
     .map(a => a.target_id === gantry ? { ...a, direction: "up", player_id: w.annex?.surveyor_id } : a)
+    .filter(a => !w.yard || a.target_id !== yardProject || yardStep === "BUILD_CONTRIBUTE" && a.operation === yardStep)
+    .map(a => w.yard && a.target_id === yardProject ? { ...a, direction: "south", player_id: w.yard?.surveyor_id } : a)
     .filter((a) => !isAdvisoryRuleDecisionAffordance(a))
     .map((a) => {
       // Keep visible routes discoverable, but use the executor's access decision

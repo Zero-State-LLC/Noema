@@ -1,4 +1,6 @@
 import { recordFrontierReceipt } from "./world-action-frontier";
+import { yardEnabled } from "./field-profile";
+import { yardSite, yardProject, noteCivicService, nextYard, exactYardBuild, commissionYard } from "./yard";
 import { consumeMaintenanceCargo } from "./world-actions/trials";
 import { isIndustryTrial, commissionAnnex, gantry, nextAnnex, prices, site } from "./annex";
 import {
@@ -73,7 +75,7 @@ export async function applyBuild(
   ctx: CommandContext,
   action: Extract<CanonicalAction, { verb: "BUILD" }>,
 ): Promise<CommandResult> {
-  const { w, principal, request_id, idem, pl, batch } = ctx;
+  const { w, principal, request_id, idem, pl, batch, envl } = ctx;
   const { events, pushEvent, settleEv } = batch;
   const room = w.rooms[pl.room_id];
   if (!room) {
@@ -82,7 +84,9 @@ export async function applyBuild(
 
   if (action.arguments.operation === "SURVEY_SITE" || action.arguments.operation === "EXTEND") {
     const op = action.arguments.operation;
-    if (action.arguments.entity_id !== site || nextAnnex(w, principal) !== op) {
+    const solar = action.arguments.entity_id === yardSite;
+    if (solar ? !exactYardBuild(envl, op, yardSite) || nextYard(w, principal) !== op
+        : action.arguments.entity_id !== site || nextAnnex(w, principal) !== op) {
       return fail(request_id, "NOT_OBSERVABLE", "No eligible site here.");
     }
     const { energy, compute, storage } = prices[op];
@@ -95,7 +99,8 @@ export async function applyBuild(
     const actor_id = principal.player_id;
     const room_id = room.room_id;
     debit(pl.budgets, { energy, compute });
-    if (storage) {
+    if (solar && storage) consumeMaintenanceCargo(w, actor_id, pl, storage, cap);
+    else if (storage) {
       const occupied = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, actor_id);
       const lots = reconcileMaterialLots(pl.material_lots, occupied, pl.lot_grades?.storage || "SOUND");
       pl.material_lots = consumeGenericCargoLots(lots, storage).lots;
@@ -104,18 +109,23 @@ export async function applyBuild(
       pl.lot_grades = spendLot(pl.lot_grades, remaining, "storage");
       pl.lot_origins = spendOrigin(pl.lot_origins, remaining, "storage");
     }
-    pushEvent("BUDGET_CONSUMED", { player_id: actor_id, cost_paid: storage ? { ...prices[op] } : { energy, compute }, reason: op });
+    const payment = pushEvent("BUDGET_CONSUMED", { player_id: actor_id, cost_paid: storage ? { ...prices[op] } : { energy, compute }, reason: op });
+    if (solar) await settleEv(payment);
+    const site_id = solar ? yardSite : site;
+    const key = solar ? "yard" : "annex";
     if (op === "SURVEY_SITE") {
-      w.annex = { surveyor_id: actor_id, surveyed_cycle: w.cycle, parent_room_id: room_id, phase: "surveyed" };
-      await settleEv(recordFrontierReceipt(w, events, "SITE_SURVEYED", { site_id: site, room_id, direction: "up", actor_id }));
+      w[key] = { surveyor_id: actor_id, surveyed_cycle: w.cycle, parent_room_id: room_id, phase: "surveyed" };
+      await settleEv(recordFrontierReceipt(w, events, "SITE_SURVEYED", { site_id, room_id, direction: solar ? "south" : "up", actor_id }));
     } else {
-      w.annex!.phase = "building";
-      room.entities.push({ entity_id: gantry, entity_type: "PROJECT", label: "annex gantry",
+      w[key]!.phase = "building";
+      const entity_id = solar ? yardProject : gantry;
+      const label = solar ? "solar gantry" : "annex gantry";
+      room.entities.push({ entity_id, entity_type: "PROJECT", label,
         in_progress: true, owner_id: actor_id, creator_id: actor_id });
-      await settleEv(pushEvent("ENTITY_CREATE", { entity_id: gantry, room_id, owner_id: actor_id,
-        label: "annex gantry", site_id: site }));
+      await settleEv(pushEvent("ENTITY_CREATE", { entity_id, room_id, owner_id: actor_id, label, site_id }));
     }
-    const line = op === "SURVEY_SITE" ? "Surveyed the Workshop Annex." : "Raised the annex gantry.";
+    const line = solar ? (op === "SURVEY_SITE" ? "Surveyed the Solar Yard." : "Raised the solar gantry.")
+      : op === "SURVEY_SITE" ? "Surveyed the Workshop Annex." : "Raised the annex gantry.";
     const result = success(w, principal, request_id, events, line, batch.settled, "build", line);
     w.seen_idempotency[idem] = result;
     return result;
@@ -133,6 +143,11 @@ export async function applyBuild(
         nextAnnex(w, principal) !== "BUILD_CONTRIBUTE")) {
       return fail(request_id, "NOT_OBSERVABLE", "Cannot commission this project.");
     }
+    const solar = target.entity_id === yardProject;
+    if ((solar || action.arguments.entity_id === yardProject) && (!solar ||
+        !exactYardBuild(envl, "BUILD_CONTRIBUTE", yardProject) || nextYard(w, principal) !== "BUILD_CONTRIBUTE")) {
+      return fail(request_id, "NOT_OBSERVABLE", "Cannot commission this project.");
+    }
     const cost = COSTS.BUILD_CONTRIBUTE;
     const cargoNeed = cost.storage || 0;
     const fuel = { ...cost, storage: undefined };
@@ -145,15 +160,18 @@ export async function applyBuild(
       return fail(request_id, "BUDGET_EXCEEDED", "You do not have materials in hold to contribute.");
     }
     debit(pl.budgets, fuel);
-    if (cargoNeed > 0) {
-      const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
-      const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
-      pl.material_lots = consumeGenericCargoLots(reconciled, cargoNeed).lots;
+    if (solar) consumeMaintenanceCargo(w, principal.player_id, pl, cargoNeed, storageCap);
+    else {
+      if (cargoNeed > 0) {
+        const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
+        const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
+        pl.material_lots = consumeGenericCargoLots(reconciled, cargoNeed).lots;
+      }
+      consumeCargo(pl.budgets, cargoNeed, storageCap);
+      const remCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
+      pl.lot_grades = spendLot(pl.lot_grades, remCargo, "storage");
+      pl.lot_origins = spendOrigin(pl.lot_origins, remCargo, "storage");
     }
-    consumeCargo(pl.budgets, cargoNeed, storageCap);
-    const remCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
-    pl.lot_grades = spendLot(pl.lot_grades, remCargo, "storage");
-    pl.lot_origins = spendOrigin(pl.lot_origins, remCargo, "storage");
     const prevReady = target.ready_cycle ?? (w.cycle + 1);
     const nextReady = Math.max(w.cycle, prevReady - 1);
     target.ready_cycle = nextReady;
@@ -166,7 +184,8 @@ export async function applyBuild(
     }
     const idx = room.entities.findIndex((e) => e.entity_id === target.entity_id);
     if (idx >= 0) room.entities[idx] = target;
-    pushEvent("BUDGET_CONSUMED", { player_id: principal.player_id, cost_paid: cost, reason: "BUILD_CONTRIBUTE" });
+    const payment = pushEvent("BUDGET_CONSUMED", { player_id: principal.player_id, cost_paid: cost, reason: "BUILD_CONTRIBUTE" });
+    if (solar) await settleEv(payment);
     const ev = pushEvent("ENTITY_UPDATE", {
       entity_id: target.entity_id,
       room_id: room.room_id,
@@ -176,7 +195,8 @@ export async function applyBuild(
       set: completed ? { in_progress: false, last_steward_cycle: w.cycle } : { ready_cycle: nextReady },
     });
     const commissioned = completed && target.entity_id === gantry
-      ? recordFrontierReceipt(w, events, "ROOM_COMMISSIONED", commissionAnnex(w, principal.player_id)) : undefined;
+      ? recordFrontierReceipt(w, events, "ROOM_COMMISSIONED", commissionAnnex(w, principal.player_id))
+      : completed && solar ? recordFrontierReceipt(w, events, "ROOM_COMMISSIONED", commissionYard(w, principal.player_id)) : undefined;
     await settleEv(ev);
     if (commissioned) await settleEv(commissioned);
     const line = completed
@@ -624,6 +644,7 @@ export async function applyBuild(
       operation: "RESTORE",
     });
     await settleEv(ev);
+    if (batch.settled && yardEnabled(w)) noteCivicService(w, here.entity_id, "RESTORE");
     const posted = success(
       w,
       principal,

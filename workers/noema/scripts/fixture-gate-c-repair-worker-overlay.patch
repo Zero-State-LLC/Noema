@@ -108,7 +108,7 @@
          w.seen_idempotency[idem] = result;
 --- a/workers/noema/src/world-actions.ts
 +++ b/workers/noema/src/world-actions.ts
-@@ -143,6 +143,7 @@
+@@ -153,6 +153,7 @@
    now?: number;
    worldPaused?: boolean;
    receiptIntentDigest?: string;
@@ -116,12 +116,12 @@
    /**
     * Admission mode (see GLOSSARY.md). Absent means "hosted": hosted structured
     * dispatch never reinterprets a command as text. Developer text tooling
-@@ -1091,7 +1092,7 @@
+@@ -1210,7 +1211,7 @@
      return result;
    }
 
--  const ctx: CommandContext = { w, principal, request_id, idem, pl, batch };
-+  const ctx: CommandContext = { w, principal, request_id, idem, pl, batch, opts };
+-  const ctx: CommandContext = { w, principal, request_id, idem, pl, batch, envl };
++  const ctx: CommandContext = { w, principal, request_id, idem, pl, batch, envl, opts };
    switch (action.verb) {
      case "MESSAGE": return applyMessage(ctx, action);
      case "TRADE": return applyTrade(ctx, action);

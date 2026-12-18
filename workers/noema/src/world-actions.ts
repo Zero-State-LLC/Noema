@@ -1,3 +1,5 @@
+import { yardEnabled } from "./field-profile";
+import { yardSite, yardProject } from "./yard";
 import { permitsCommandReceipt } from "./auth";
 import { reconcileMaterialLots, totalMaterialLots } from "./lots";
 import { spendPersonalCargoLots } from "./trade-materials";
@@ -380,6 +382,26 @@ export async function applyWorldCommand(
     }
     return result;
   }
+  // A site is a single atomic write. The host stages the matching settlement
+  // rows in the same transaction and rolls them back on a refused receipt.
+  if ((w.yard_version || w.yard || w.yard_need) && envl.command === "BUILD" &&
+      (envl.arguments?.entity_id === yardSite || envl.arguments?.entity_id === yardProject ||
+       envl.arguments?.entity_id === "solar gantry")) {
+    if (!yardEnabled(w) || !permitsCommandReceipt(principal, w.world_id, envl) || !envl.request_id || isPlayerTempoPinned(w))
+      return fail(envl.request_id, "FORBIDDEN", "Yard admission denied.");
+    const key = principal.player_id + "::" + (envl.idempotency_key || envl.request_id);
+    const binding = await commandReceiptBinding(w.world_id, principal.player_id, envl);
+    const previous = w.seen_idempotency[key];
+    if (previous) return previous.receipt_intent_digest === binding.intent_digest
+      ? withoutReceiptBinding(previous) : fail(envl.request_id, "FORBIDDEN", "Conflicting yard request.");
+    const candidate = structuredClone(w);
+    const result = await applyWorldCommandOnce(candidate, principal, envl, settle, opts);
+    if (!result.ok) return result;
+    if (!result.settled) return fail(envl.request_id, "SETTLEMENT_FAILED", "Yard work was not committed.");
+    candidate.seen_idempotency[key] = { ...result, receipt_intent_digest: binding.intent_digest };
+    Object.assign(w, candidate);
+    return result;
+  }
   const resolvedEvents: NonNullable<CommandResult["events"]> = [];
   const result = await applyWorldCommandOnce(w, principal, envl, settle, {
     ...opts,
@@ -446,7 +468,8 @@ async function applyWorldCommandOnce(
     // Hosted admission is agent-only. Direct historical simulation can also
     // replay its own legacy controller type, never downgrade an Agent receipt.
     const controller = w.players[principal.player_id]?.controller_type ?? "agent";
-    if (principal.controller_type !== controller ||
+    if ((previous.receipt_intent_digest && previous.events?.some(e => e.payload?.site_id === yardSite || e.payload?.entity_id === yardProject)) ||
+        principal.controller_type !== controller ||
         !permitsCommandReceipt(principal, w.world_id, envl, previous)) {
       return fail(request_id, "FORBIDDEN", "Current authority does not permit this receipt.");
     }
@@ -1182,7 +1205,7 @@ async function applyWorldCommandOnce(
     return result;
   }
 
-  const ctx: CommandContext = { w, principal, request_id, idem, pl, batch };
+  const ctx: CommandContext = { w, principal, request_id, idem, pl, batch, envl };
   switch (action.verb) {
     case "MESSAGE": return applyMessage(ctx, action);
     case "TRADE": return applyTrade(ctx, action);

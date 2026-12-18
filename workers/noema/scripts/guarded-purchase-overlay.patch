@@ -416,7 +416,7 @@
      const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
 --- a/src/world-actions.ts
 +++ b/src/world-actions.ts
-@@ -34,7 +34,7 @@
+@@ -41,7 +41,7 @@
    sortAcceptedActions,
    type TempoErrorDetail,
  } from "./player-tempo";
@@ -425,7 +425,7 @@
  import { applyLockoutRest } from "./resource-production";
  import { inspectAttentionCost, lookAttentionCost } from "./practice";
  import { orgCreateExtraInfluence } from "./deep-time";
-@@ -128,6 +128,7 @@
+@@ -135,6 +135,7 @@
 
  export type ResolvedTempoOutcome = {
    player_id: string;
@@ -433,7 +433,7 @@
    idempotency_key: string;
    receipt_intent_digest?: string;
    envelope?: CommandEnvelope;
-@@ -145,6 +146,12 @@
+@@ -152,6 +153,12 @@
    now?: number;
    worldPaused?: boolean;
    receiptIntentDigest?: string;
@@ -446,7 +446,7 @@
    /**
     * Admission mode (see GLOSSARY.md). Absent means "hosted": hosted structured
     * dispatch never reinterprets a command as text. Developer text tooling
-@@ -181,10 +188,14 @@
+@@ -188,10 +195,14 @@
    now: number,
    commit?: (events: NonNullable<CommandResult["events"]>, outcomes: ResolvedTempoOutcome[]) => Promise<boolean | "SETTLEMENT_RESYNC">,
    /** Admission mode forwarded to every replayed command. Absent means "hosted". */
@@ -462,7 +462,7 @@
    markTempoResolveOpen(w, now, "freeze");
    const allEvents: NonNullable<CommandResult["events"]> = [];
    const failClosed = (message: string): { ok: false; result: CommandResult } => {
-@@ -210,13 +221,19 @@
+@@ -217,13 +228,19 @@
        return true;
      };
      for (const slot of sortAcceptedActions(w.player_tempo?.accepted || [])) {
@@ -489,7 +489,7 @@
        allEvents.push(...(result.events || []));
        const idem = `${slot.principal.player_id}::${slot.idempotency_key}`;
        w.seen_idempotency[idem] = result;
-@@ -225,6 +242,7 @@
+@@ -232,6 +249,7 @@
          idempotency_key: slot.idempotency_key,
          ...(slot.receipt_intent_digest ? { receipt_intent_digest: slot.receipt_intent_digest } : {}),
          envelope: structuredClone(slot.envelope),
@@ -497,7 +497,7 @@
          result: structuredClone(result),
        });
      }
-@@ -240,6 +258,13 @@
+@@ -247,6 +265,13 @@
        settleEv,
      );
      recordTradeMemory(w, cycleOpsEvents);
@@ -511,7 +511,7 @@
      markTempoPresent(w, now);
      if (commit) {
        let committed: boolean | "SETTLEMENT_RESYNC" = false;
-@@ -300,7 +325,11 @@
+@@ -307,7 +332,11 @@
    const now = opts.now ?? Date.now();
    let adv = advanceTempoAdmissionClock(w, now);
    if (adv.should_resolve) {
@@ -524,7 +524,7 @@
      if (!resolved.ok) return resolved.result;
      adv = advanceTempoAdmissionClock(w, now);
    }
-@@ -321,7 +350,11 @@
+@@ -328,7 +357,11 @@
    const pending = success(w, principal, request_id, [], "Action accepted for this cycle.", false);
    w.seen_idempotency[idem] = pending;
    if (!shouldFreezeTempo(w, now)) return pending;
@@ -537,7 +537,7 @@
    if (!resolved.ok) return resolved.result;
    const applied = w.seen_idempotency[idem] || pending;
    return { ...applied, events: resolved.events };
-@@ -391,6 +424,9 @@
+@@ -447,6 +480,9 @@
    opts?: ApplyWorldCommandOptions,
  ): Promise<CommandResult> {
    const request_id = envl.request_id || crypto.randomUUID();
@@ -547,12 +547,12 @@
    if (hasPrototypePollutionKey(envl) || hasPrototypePollutionKey(envl.arguments)) {
      return fail(request_id, "INVALID_REQUEST", "prototype-pollution keys are not accepted");
    }
-@@ -1121,7 +1157,7 @@
+@@ -1205,7 +1241,7 @@
      return result;
    }
 
--  const ctx: CommandContext = { w, principal, request_id, idem, pl, batch };
-+  const ctx: CommandContext = { w, principal, request_id, idem, pl, batch, opts };
+-  const ctx: CommandContext = { w, principal, request_id, idem, pl, batch, envl };
++  const ctx: CommandContext = { w, principal, request_id, idem, pl, batch, envl, opts };
    switch (action.verb) {
      case "MESSAGE": return applyMessage(ctx, action);
      case "TRADE": return applyTrade(ctx, action);

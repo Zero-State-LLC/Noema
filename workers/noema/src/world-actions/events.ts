@@ -27,6 +27,7 @@ export type CommandContext = {
   idem: string;
   pl: PlayerRuntime;
   batch: ReturnType<typeof commandEvents>;
+  envl: import("../types").CommandEnvelope;
 };
 
 const OBS_EVENT_TYPES = new Set(["LOOK", "OBSERVATION_GENERATED", "INSPECT", "WAIT"]);

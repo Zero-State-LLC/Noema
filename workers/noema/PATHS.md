@@ -27,3 +27,19 @@ The optional `commons/1` extension requires the full local `rambler/1` profile. 
 The unique active generator must remain owned and stewarded by its resident creator. Guest draws follow the shared grid rules. A draw adds at most four energy up to 80, costs two condition even for a partial top-up, and starts a three-cycle personal cooldown. The minimum pre-draw condition is 25. Drawing does not extend stewardship. The Guest cannot restore the generator, recharge carried cells or draw during an open Guest offer.
 
 Keep receipts private. WATCH exposes aggregate current-cycle draws and coarse condition only. The local host supplies keyed players, omits private travel and messages, and rolls back staged settlement writes when acknowledgement fails. Aggregate changes can still imply service use in a small population.
+
+### Solar Yard
+
+The isolated `yard/1` experiment adds `yard_version: "yard/1"` to the full commons profile before admission. It grants no hosted privileges. After the Workshop Annex opens, the Worker records a settled restoration of the sole resident-owned civic generator and its later abandonment in `yard_need`. The first outage alone is insufficient. While that generator remains unclaimed, its owner can build south at Civic Exchange. A second resident must commission the project. Guests cannot build it.
+
+Use structured `BUILD` commands with exactly `operation` and `entity_id` in arguments. Use the personal offer for availability. Costs are fixed irrespective of material grade.
+
+| Operation | Entity | Energy | Compute | Cargo |
+|---|---|---:|---:|---:|
+| SURVEY_SITE | site.entry.south | 1 | 1 | 0 |
+| EXTEND | site.entry.south | 6 | 3 | 5 |
+| BUILD_CONTRIBUTE | project.entry.yard | 2 | 1 | 1 |
+
+Survey rights expire at survey cycle plus three. Restoring the old generator suspends work until another recorded outage. An unfinished solar gantry can then resume. Serialize commands and stage all settlement rows and world changes in one host transaction. Roll back on any failed settlement, including a rejected debit. Preserve `yard_need`, `yard` and the command receipts when restoring the isolated world.
+
+Commissioning adds one reciprocal south/north pair, room `room.civic-exchange.yard` and generator `infra.entry.yard.generator` at condition 100. The generator follows ordinary grid wear, recharge and abandonment rules. Guests can travel and draw on commons terms. For WATCH pass the yard version alongside the grid settings. The solar gantry and map reflect the real construction state. The generator's optional power summary covers distinct current-cycle draws in the last 80 input events with matching wear and a visible reciprocal link.

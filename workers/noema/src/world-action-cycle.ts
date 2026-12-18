@@ -1,3 +1,5 @@
+import { yardEnabled } from "./field-profile";
+import { noteCivicService } from "./yard";
 import { refreshCargoSummary } from "./trade-materials";
 import { annexIndustry, isIndustryTrial } from "./annex";
 import { MAX_INFLUENCE, clampInfluence } from "./actions";
@@ -141,7 +143,8 @@ export async function runCommittedCycleWorldOps(
         unset: [],
         operation: "ABANDON",
       });
-      await settleEv(ev);
+      const acknowledged = await settleEv(ev);
+      if (acknowledged && yardEnabled(w) && !w.unsettled.length) noteCivicService(w, ent.entity_id, "ABANDON");
     }
   }
   for (const room of Object.values(w.rooms)) {
