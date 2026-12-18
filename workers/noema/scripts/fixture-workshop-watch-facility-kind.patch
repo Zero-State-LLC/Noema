@@ -1,9 +1,9 @@
 --- a/src/watch-live.ts
 +++ b/src/watch-live.ts
-@@ -2093,6 +2093,8 @@
-         label: e.label,
-         entity_type: e.entity_type,
-         glyph: glyphForEntity(e.entity_type),
+@@ -2125,6 +2125,8 @@
+         ...(delivery && uniqueProducer && delivery.producer === e.entity_id &&
+           e.infra_type === "production_node" && e.entity_type === "INFRASTRUCTURE" &&
+           !e.scar && !e.in_progress && !e.unclaimed ? { industry: delivery.summary } : {}),
 +        ...(e.entity_type === "INFRASTRUCTURE" && e.infra_type === "workshop"
 +          ? { facility_kind: "workshop" as const } : {}),
          ...(condBand ? { condition_band: condBand } : {}),
