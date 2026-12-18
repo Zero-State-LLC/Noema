@@ -1,0 +1,548 @@
+diff --git a/src/noema_client/__init__.py b/src/noema_client/__init__.py
+--- a/src/noema_client/__init__.py
++++ b/src/noema_client/__init__.py
+@@ -24,6 +24,7 @@
+     NoemaWorldPaused,
+     ObservationIdentityError,
+ )
++from noema_client.prepared import PreparedHttpAction
+ from noema_client.types import (
+     ActionProposal,
+     Affordance,
+@@ -49,6 +50,7 @@
+     "Observation",
+     "ObservationIdentity",
+     "ObservationIdentityError",
++    "PreparedHttpAction",
+     "__version__",
+     "appearance_schema",
+     "distill_appearance_from_soul",
+diff --git a/src/noema_client/client.py b/src/noema_client/client.py
+--- a/src/noema_client/client.py
++++ b/src/noema_client/client.py
+@@ -6,6 +6,7 @@
+ from __future__ import annotations
+ 
+ import contextlib
++import json
+ import math
+ import os
+ import threading
+@@ -68,6 +69,7 @@
+ )
+ from noema_client.observations import prepare_context, to_observation
+ from noema_client.policy import ClientPolicy
++from noema_client.prepared import PreparedHttpAction
+ from noema_client.protocol import WebSocketGateway, derive_ws_url, is_retryable_ws_error
+ from noema_client.redaction import collect_secrets
+ from noema_client.runner import Runner
+@@ -694,6 +696,81 @@
+         )
+         return result
+ 
++    def _prepared_http_scope(self) -> tuple[HttpGateway, str, str, str]:
++        if self._gateway is None and self.transport_pref != "http":
++            raise NoemaProtocolError("PREPARED_HTTP_REQUIRED", "select HTTP transport for prepared actions")
++        gateway = self._require_gateway()
++        if not isinstance(gateway, HttpGateway):
++            raise NoemaProtocolError("PREPARED_HTTP_REQUIRED", "select HTTP transport for prepared actions")
++        credential = self._credential
++        identity = self.observation.identity if self.observation else None
++        world = self.world_id or (identity.world_id if identity else None)
++        if (
++            not credential or credential.controller_type != "agent"
++            or not credential.player_id or not credential.controller_id or not world
++        ):
++            raise NoemaProtocolError("PREPARED_SCOPE_REQUIRED", "bind an agent credential and world for prepared actions")
++        if (
++            (gateway.world_id and gateway.world_id != world)
++            or not _same_origin(self.server, gateway.command_url)
++            or not _same_origin(self.server, credential.server)
++            or (identity and (identity.world_id, identity.player_id, identity.controller_id)
++                != (world, credential.player_id, credential.controller_id))
++        ):
++            raise NoemaProtocolError("PREPARED_SCOPE_MISMATCH", "prepared action scope differs from the active HTTP client")
++        return gateway, world, credential.player_id, credential.controller_id
++
++    def prepare_action(
++        self,
++        proposal: ActionProposal,
++        *,
++        idempotency_key: str | None = None,
++        request_id: str | None = None,
++    ) -> PreparedHttpAction:
++        """Validate a proposal and freeze its HTTP command without submitting it.
++
++        Persist the result before the first send. One caller must own sequencing
++        and settle its outstanding action before issuing another command.
++        """
++        gateway, world, player, controller = self._prepared_http_scope()
++        proposal = expand_proposal(proposal, load_aliases(self.config_home))
++        validated = validate_proposal(proposal, self.observation or to_observation({}), self.policy)
++        envelope = gateway._prepare_envelope(
++            validated.command, validated.arguments, world, idempotency_key, request_id,
++        )
++        return PreparedHttpAction.from_json(json.dumps({
++            "version": 1, "url": gateway.command_url, "player_id": player,
++            "controller_id": controller, "envelope": envelope,
++        }, allow_nan=False))
++
++    def send_prepared_action(
++        self, prepared: PreparedHttpAction, *, retries: int = 0,
++    ) -> CommandResult:
++        """Submit or replay the exact envelope with the current HTTP credentials.
++
++        Historical receipts can contain historical observations. Leave the
++        client's active observation alone so callers can reconcile or refresh it.
++        """
++        gateway, world, player, controller = self._prepared_http_scope()
++        record = prepared._record()
++        envelope = record["envelope"]
++        if (record["url"], envelope["world_id"], record["player_id"], record["controller_id"]) != (
++            gateway.command_url, world, player, controller,
++        ):
++            raise NoemaProtocolError("PREPARED_SCOPE_MISMATCH", "prepared action scope differs from the active HTTP client")
++        command = envelope["command"]
++        arguments = envelope["arguments"]
++        operation = arguments.get("operation") if command in {"COMMIT", "BUILD"} else None
++        phase = str(arguments.get("phase") or "").strip().lower() or None
++        if not self.policy.permits(command, phase=phase) and not (
++            isinstance(operation, str) and self.policy.permits(operation, phase=phase)
++        ):
++            raise NoemaActionRejected(
++                "POLICY_DENIED", "prepared action gated by current client policy",
++                failure=FailureClass.INVALID_PROPOSAL,
++            )
++        return gateway._send_prepared_envelope(envelope, retries=retries)
++
+     def run_macro(self, line: str) -> list[CommandResult]:
+         parsed = macro_steps_from_line(line)
+         if parsed.error:
+diff --git a/src/noema_client/prepared.py b/src/noema_client/prepared.py
+new file mode 100644
+--- /dev/null
++++ b/src/noema_client/prepared.py
+@@ -0,0 +1,85 @@
++"""Locally persisted HTTP command envelopes."""
++
++from __future__ import annotations
++
++import json
++from dataclasses import dataclass, field
++from typing import Any
++from urllib.parse import urlparse
++
++
++def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
++    result: dict[str, Any] = {}
++    for key, value in pairs:
++        if key in result:
++            raise ValueError("duplicate prepared action field")
++        result[key] = value
++    return result
++
++
++def _reject_constant(_value: str) -> None:
++    raise ValueError("prepared action requires finite JSON")
++
++
++def _name(value: Any) -> bool:
++    return isinstance(value, str) and bool(value) and value == value.strip()
++
++
++@dataclass(frozen=True)
++class PreparedHttpAction:
++    """An immutable local outbox record that must be kept as trusted application data.
++
++    Credentials and seal headers come from the current client at send time.
++    The envelope can contain private action arguments.
++    """
++
++    _json: str = field(repr=False)
++
++    def __post_init__(self) -> None:
++        data = json.loads(self._json, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
++        if not isinstance(data, dict) or set(data) != {"version", "url", "player_id", "controller_id", "envelope"}:
++            raise ValueError("invalid prepared action record")
++        if type(data["version"]) is not int or data["version"] != 1:
++            raise ValueError("unsupported prepared action version")
++        if not all(_name(data[key]) for key in ("url", "player_id", "controller_id")):
++            raise ValueError("invalid prepared action scope")
++        url = urlparse(data["url"])
++        if url.scheme not in {"http", "https"} or not url.hostname or not url.path or any(
++            part is not None for part in (url.username, url.password)
++        ) or url.params or url.query or url.fragment:
++            raise ValueError("invalid prepared action endpoint")
++        envelope = data["envelope"]
++        fields = {"request_id", "idempotency_key", "command", "arguments", "client_action_sequence", "client", "world_id"}
++        if not isinstance(envelope, dict) or set(envelope) != fields:
++            raise ValueError("invalid prepared action envelope")
++        if not all(_name(envelope[key]) for key in ("request_id", "idempotency_key", "command", "world_id")):
++            raise ValueError("invalid prepared action identifiers")
++        sequence = envelope["client_action_sequence"]
++        client = envelope["client"]
++        if (
++            type(sequence) is not int or not 1 <= sequence <= (1 << 53) - 1
++            or not isinstance(envelope["arguments"], dict)
++            or not isinstance(client, dict)
++            or set(client) != {"type", "runtime", "client_version", "client_action_sequence"}
++            or client["type"] != "agent"
++            or not _name(client["runtime"])
++            or not _name(client["client_version"])
++            or type(client["client_action_sequence"]) is not int
++            or client["client_action_sequence"] != sequence
++        ):
++            raise ValueError("invalid prepared action client metadata")
++        # Reject float overflow on restore, and preserve mapping order for the
++        # default HTTP transport's JSON encoding across the round trip.
++        object.__setattr__(self, "_json", json.dumps(data, allow_nan=False))
++
++    def to_json(self) -> str:
++        """Return the versioned record for a local durable outbox."""
++        return self._json
++
++    @classmethod
++    def from_json(cls, value: str) -> PreparedHttpAction:
++        """Restore a record written by this SDK."""
++        return cls(value)
++
++    def _record(self) -> dict[str, Any]:
++        return json.loads(self._json)
+diff --git a/src/noema_client/transport.py b/src/noema_client/transport.py
+--- a/src/noema_client/transport.py
++++ b/src/noema_client/transport.py
+@@ -313,38 +313,77 @@
+         request_id: str | None = None,
+         retries: int = 1,
+     ) -> CommandResult:
+-        token = self._tokens.reveal()
+         key = idempotency_key or f"idem.{uuid.uuid4().hex[:12]}"
+         req_id = request_id or f"req.{uuid.uuid4().hex[:10]}"
+         action_seq = self._action_seq + 1
++        return self._send_envelope(
++            lambda: self._command_envelope(command, arguments or {}, key, req_id, action_seq, self.world_id),
++            key, req_id, action_seq, retries=retries,
++        )
++
++    def _command_envelope(
++        self, command: str, arguments: dict[str, Any], key: str, req_id: str,
++        action_seq: int, world_id: str | None,
++    ) -> dict[str, Any]:
++        body: dict[str, Any] = {
++            "request_id": req_id,
++            "idempotency_key": key,
++            "command": command,
++            "arguments": arguments,
++            "client_action_sequence": action_seq,
++            "client": {
++                "type": "agent",
++                "runtime": self.runtime,
++                "client_version": self.client_version,
++                "client_action_sequence": action_seq,
++            },
++        }
++        if world_id:
++            body["world_id"] = world_id
++        return body
++
++    def _prepare_envelope(
++        self, command: str, arguments: dict[str, Any], world_id: str,
++        idempotency_key: str | None, request_id: str | None,
++    ) -> dict[str, Any]:
++        return self._command_envelope(
++            command, arguments,
++            f"idem.{uuid.uuid4().hex}" if idempotency_key is None else idempotency_key,
++            f"req.{uuid.uuid4().hex}" if request_id is None else request_id,
++            self._action_seq + 1, world_id,
++        )
++
++    def _send_prepared_envelope(self, envelope: dict[str, Any], *, retries: int) -> CommandResult:
++        # Preserve the exact envelope even if an injected HTTP transport mutates
++        # its input before a retry. No sequence or identifier is allocated here.
++        wire = json.dumps(envelope, allow_nan=False)
++        return self._send_envelope(
++            lambda: json.loads(wire), envelope["idempotency_key"], envelope["request_id"],
++            envelope["client_action_sequence"], retries=retries, prepared=True,
++        )
++
++    def _send_envelope(
++        self, body_factory: Callable[[], dict[str, Any]], key: str, req_id: str, action_seq: int,
++        *, retries: int, prepared: bool = False,
++    ) -> CommandResult:
++        token = self._tokens.reveal()
+         last_timeout: Exception | None = None
+         payload: dict[str, Any] = {}
+         max_attempts = max(1, retries + 1)
+         resync_left = 1 if retries > 0 else 0
+         for attempt in range(max_attempts):
+             try:
+-                body: dict[str, Any] = {
+-                    "request_id": req_id,
+-                    "idempotency_key": key,
+-                    "command": command,
+-                    "arguments": arguments or {},
+-                    "client_action_sequence": action_seq,
+-                    "client": {
+-                        "type": "agent",
+-                        "runtime": self.runtime,
+-                        "client_version": self.client_version,
+-                        "client_action_sequence": action_seq,
+-                    },
+-                }
+-                if self.world_id:
+-                    body["world_id"] = self.world_id
++                body = body_factory()
+                 extra: dict[str, str] = {}
+                 if self.seal:
+                     extra["X-Noema-Seal"] = self.seal
+                 if self._admin_token:
+                     extra["X-Noema-Admin-Token"] = self._admin_token
+                 payload = {}
+-                payload = call_http(self._http, "POST", self.command_url, body, token, extra)
++                if prepared:
++                    payload = self._http("POST", self.command_url, body, token, headers=extra)
++                else:
++                    payload = call_http(self._http, "POST", self.command_url, body, token, extra)
+                 last_timeout = None
+                 if payload_is_resync(payload) and resync_left > 0 and attempt + 1 < max_attempts:
+                     resync_left -= 1
+@@ -397,7 +436,7 @@
+             raw=payload,
+         )
+         if should_advance_action_sequence(result):
+-            self._action_seq = action_seq
++            self._action_seq = max(self._action_seq, action_seq)
+         return result
+ 
+     def close(self) -> None:
+diff --git a/tests/test_prepared_http_action.py b/tests/test_prepared_http_action.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_prepared_http_action.py
+@@ -0,0 +1,226 @@
++from __future__ import annotations
++
++import json
++import subprocess
++import sys
++from pathlib import Path
++
++import pytest
++
++from noema_client import ActionProposal, NoemaActionRejected, NoemaClient, NoemaProtocolError, PreparedHttpAction
++from noema_client.config import StoredCredential, save_credential
++from noema_client.errors import FailureClass
++from noema_client.observations import to_observation
++from noema_client.policy import ClientPolicy
++from noema_client.seal import sealed_prompt_hash
++from noema_client.transport import HttpGateway
++
++SERVER = "https://fixture.invalid"
++WORLD = "world.fixture"
++EXIT = "edge.origin.annex"
++MOVE = ActionProposal("MOVE", arguments={"exit_id": EXIT})
++
++
++@pytest.fixture(autouse=True)
++def credential_environment(monkeypatch):
++    monkeypatch.delenv("NOEMA_TOKEN", raising=False)
++    monkeypatch.delenv("NOEMA_WORLD_ID", raising=False)
++
++
++class Writer:
++    def __init__(self):
++        self.commands = []
++        self.receipts = {}
++        self.lose_reply = False
++        self.command_path = "/v1/command"
++
++    def __call__(self, method, url, body, token, *, headers=None):
++        if method == "GET":
++            return {"command_uri": self.command_path, "accepted_seals": [sealed_prompt_hash()]}
++        wire = json.dumps(body).encode()
++        self.commands.append((url, wire, token, headers))
++        key = body["idempotency_key"]
++        stored_wire, outcome = self.receipts.setdefault(key, (wire, {
++            "ok": True, "settled": True, "request_id": body["request_id"], "observation": {"cycle": 3},
++        }))
++        assert wire == stored_wire
++        if self.lose_reply:
++            self.lose_reply = False
++            body["arguments"].clear()
++            raise TimeoutError
++        return outcome
++
++
++def bound_client(
++    directory, writer, *, player="player.fixture", controller="ctrl.fixture",
++    world=WORLD, token="opaque.current", server=SERVER, transport="http", policy=None,
++):
++    save_credential(StoredCredential(
++        access_token=token, player_id=player, controller_id=controller, world_id=world, server=server,
++    ), directory)
++    return NoemaClient(server=server, config_home=directory, http=writer, transport=transport, policy=policy)
++
++
++def observe_origin(client, *, visible=True):
++    client.observation = to_observation({
++        "available_actions": ["MOVE", "LOOK"],
++        "location": {"room_id": "room.origin", "exits": [{"direction": "east", "exit_id": EXIT}] if visible else []},
++    })
++
++
++def test_exact_http_action_survives_cold_restart_and_token_rotation(tmp_path):
++    writer = Writer()
++    client = bound_client(tmp_path, writer, token="opaque.original")
++    assert client.act(ActionProposal("LOOK")).ok
++    observe_origin(client)
++    prepared = client.prepare_action(MOVE, request_id="req.move", idempotency_key="idem.move")
++    assert len(writer.commands) == 1
++    assert isinstance(client._gateway, HttpGateway)
++    assert client._gateway._action_seq == 1
++
++    outbox = tmp_path / "outbox.json"
++    outbox.write_text(prepared.to_json(), encoding="utf-8")
++    writer.lose_reply = True
++    uncertain = client.send_prepared_action(prepared)
++    assert uncertain.failure == FailureClass.RETRYABLE_TRANSPORT
++    assert len(writer.commands) == 2
++    original_url, original_wire, original_token, original_headers = writer.commands[-1]
++    packet = json.loads(original_wire)
++    assert original_url == f"{SERVER}/v1/command"
++    assert original_token == "opaque.original"
++    assert original_headers == {"X-Noema-Seal": sealed_prompt_hash()}
++    assert packet == {
++        "world_id": WORLD, "request_id": "req.move", "idempotency_key": "idem.move",
++        "command": "MOVE", "arguments": {"exit_id": EXIT}, "client_action_sequence": 2,
++        "client": {
++            "type": "agent", "runtime": client.runtime,
++            "client_version": client._gateway.client_version, "client_action_sequence": 2,
++        },
++    }
++    assert original_token not in prepared.to_json()
++    assert sealed_prompt_hash() not in prepared.to_json()
++    assert EXIT not in repr(prepared)
++    assert client._gateway._action_seq == 1
++
++    cold = bound_client(tmp_path, writer, token="opaque.rotated")
++    cold.runtime = "changed-runtime"
++    restored = PreparedHttpAction.from_json(outbox.read_text(encoding="utf-8"))
++    assert cold.observation is None
++    recovered = cold.send_prepared_action(restored)
++    assert recovered.ok and recovered.settled and recovered.request_id == "req.move"
++    assert cold.observation is None
++    assert writer.commands[-1] == (original_url, original_wire, "opaque.rotated", original_headers)
++    assert len(writer.receipts) == 2
++    assert cold.act(ActionProposal("LOOK")).ok
++    assert json.loads(writer.commands[-1][1])["client_action_sequence"] == 3
++    assert cold.send_prepared_action(restored).ok
++    assert json.loads(writer.commands[-1][1])["client_action_sequence"] == 2
++    assert cold.act(ActionProposal("LOOK")).ok
++    assert json.loads(writer.commands[-1][1])["client_action_sequence"] == 4
++
++
++@pytest.mark.parametrize("scope", [
++    {"world": "world.other"}, {"player": "player.other"}, {"controller": "ctrl.other"},
++    {"server": "https://another.invalid"},
++])
++def test_scoped_record_is_never_sent_from_a_different_client(tmp_path, scope):
++    writer = Writer()
++    client = bound_client(tmp_path, writer)
++    observe_origin(client)
++    prepared = client.prepare_action(MOVE)
++    other = bound_client(tmp_path, writer, **scope)
++    with pytest.raises(NoemaProtocolError, match="PREPARED_SCOPE_MISMATCH"):
++        other.send_prepared_action(prepared)
++    assert writer.commands == []
++
++
++def test_prepared_requires_same_http_endpoint_and_current_policy(tmp_path):
++    writer = Writer()
++    client = bound_client(tmp_path, writer)
++    observe_origin(client)
++    prepared = client.prepare_action(MOVE)
++    client.policy = ClientPolicy(denied_actions=["MOVE"])
++    with pytest.raises(NoemaActionRejected, match="POLICY_DENIED"):
++        client.send_prepared_action(prepared)
++    writer.command_path = "/protocol/v1/command"
++    cold = bound_client(tmp_path, writer)
++    with pytest.raises(NoemaProtocolError, match="PREPARED_SCOPE_MISMATCH"):
++        cold.send_prepared_action(prepared)
++    assert writer.commands == []
++
++
++def test_prepare_validates_target_and_policies_and_refuses_websocket(tmp_path):
++    writer = Writer()
++    client = bound_client(tmp_path, writer, transport="websocket")
++    with pytest.raises(NoemaProtocolError, match="PREPARED_HTTP_REQUIRED"):
++        client.prepare_action(MOVE)
++    client = bound_client(tmp_path, writer)
++    observe_origin(client, visible=False)
++    with pytest.raises(NoemaActionRejected, match="not uniquely visible"):
++        client.prepare_action(MOVE)
++    observe_origin(client)
++    client.policy = ClientPolicy(denied_actions=["MOVE"])
++    with pytest.raises(NoemaActionRejected, match="POLICY_DENIED"):
++        client.prepare_action(MOVE)
++    assert writer.commands == []
++
++
++def test_prepared_retries_exact_wire_under_same_scope(tmp_path, monkeypatch):
++    monkeypatch.setattr("noema_client.transport.retry_delay_seconds", lambda *_args, **_kwargs: 0)
++    writer = Writer()
++    client = bound_client(tmp_path, writer)
++    observe_origin(client)
++    prepared = client.prepare_action(MOVE)
++    writer.lose_reply = True
++    assert client.send_prepared_action(prepared, retries=1).ok
++    assert len(writer.commands) == 2
++    assert writer.commands[0] == writer.commands[1]
++    assert len(writer.receipts) == 1
++
++
++def test_different_process_loads_outbox_without_observing_or_replanning(tmp_path):
++    writer = Writer()
++    client = bound_client(tmp_path, writer)
++    observe_origin(client)
++    prepared = client.prepare_action(MOVE)
++    writer.lose_reply = True
++    assert client.send_prepared_action(prepared).failure == FailureClass.RETRYABLE_TRANSPORT
++    outbox = tmp_path / "outbox.json"
++    outbox.write_text(prepared.to_json(), encoding="utf-8")
++    child = subprocess.run(
++        [sys.executable, "-B", "-c", """
++import json, runpy, sys
++from pathlib import Path
++from noema_client import PreparedHttpAction
++
++test = runpy.run_path(sys.argv[1])
++path = Path(sys.argv[2])
++writer = test["Writer"]()
++client = test["bound_client"](path.parent, writer, token="opaque.rotated")
++prepared = PreparedHttpAction.from_json(path.read_text(encoding="utf-8"))
++assert client.send_prepared_action(prepared).ok
++assert client.observation is None
++assert len(writer.commands) == 1
++print(json.dumps(writer.commands[0][1].decode()))
++""", str(Path(__file__).resolve()), str(outbox)],
++        capture_output=True, text=True, check=True, timeout=10,
++    )
++    assert json.loads(child.stdout).encode() == writer.commands[0][1]
++
++
++def test_invalid_persisted_record_never_reaches_transport(tmp_path):
++    writer = Writer()
++    client = bound_client(tmp_path, writer)
++    observe_origin(client)
++    prepared = client.prepare_action(MOVE)
++    record = json.loads(prepared.to_json())
++    record["envelope"]["client"]["client_action_sequence"] += 1
++    with pytest.raises(ValueError, match="client metadata"):
++        PreparedHttpAction.from_json(json.dumps(record))
++    with pytest.raises(ValueError, match="duplicate"):
++        PreparedHttpAction.from_json(prepared.to_json().replace('"version": 1', '"version": 1, "version": 1'))
++    record = json.loads(prepared.to_json())
++    record["url"] = "https://user:secret@fixture.invalid/v1/command"
++    with pytest.raises(ValueError, match="endpoint"):
++        PreparedHttpAction.from_json(json.dumps(record))
++    assert writer.commands == []

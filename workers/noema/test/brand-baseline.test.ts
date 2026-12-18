@@ -101,6 +101,7 @@ describe("brand slice 0 — hosted HTML routes", () => {
     expect(nav).toMatch(/>Watch</);
     expect(nav).toMatch(/>Connect</);
     expect(nav).toMatch(/>Study</);
+    expect(nav).toMatch(/>Donate</);
     expect(nav).not.toMatch(/>Play</);
   });
 

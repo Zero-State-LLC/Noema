@@ -59,6 +59,20 @@ export interface Env {
   NOEMA_TEST_WORLD_AUTO_APPROVE?: string;
   /** Dedicated secret matched via X-Noema-Test-Approver-Secret for test-world device auto-approval. */
   NOEMA_TEST_WORLD_APPROVER_SECRET?: string;
+  /**
+   * Feature flag for the x402 machine donate route (plan PR #937, branch
+   * `docs/x402-machine-action-monetization`; no path link, that file is not on `main`).
+   * Default "false" (fail-closed): unset leaves `POST /v1/donate` at its existing 404.
+   */
+  X402_ENABLED?: string;
+  /** Receiving wallet (public). One CDP smart account covers Base Sepolia and Base. */
+  X402_PAY_TO?: string;
+  /** Facilitator network id: "base-sepolia" (Phase 0 default) or "base". */
+  X402_NETWORK?: string;
+  /** Price in atomic USDC units (6 decimals). Config-derived, never client input. */
+  X402_DONATE_AMOUNT_ATOMIC?: string;
+  /** Facilitator override for tests and for a future second facilitator. Public. */
+  X402_FACILITATOR_URL?: string;
 }
 
 /** Operator principal — separate from PlayerPrincipal (PLATFORM / AUTH). */

@@ -102,6 +102,30 @@ describe("Personal material trade settlement", () => {
     expect(snapshot()).toEqual(before);
   });
 
+  it("does not replace spoiled offered cargo with incoming payment", async () => {
+    const { seller, accept, snapshot } = await offer({ storage: 2 }, { storage: 1 });
+    seller.budgets.storage += 1;
+    seller.material_lots = [{ ...ore, amount: 1 }];
+    const before = snapshot();
+    expect(await accept()).toMatchObject({ ok: false, error: { code: "BUDGET_EXCEEDED" } });
+    expect(snapshot()).toEqual(before);
+  });
+
+  it("releases only this offer's claim when checking the proposer's remaining cargo", async () => {
+    const { seller, accept, snapshot, w, settle } = await offer({ storage: 1 }, { storage: 1 });
+    const second = await applyWorldCommand(w, proposer, {
+      request_id: "second", command: "TRADE", arguments: {
+        phase: "propose", counterparty_id: buyer.player_id, offered: { storage: 1 }, requested: { energy: 1 },
+      },
+    }, settle);
+    expect(second.ok).toBe(true);
+    seller.budgets.storage += 1;
+    seller.material_lots = [{ ...ore, amount: 1 }];
+    const before = snapshot();
+    expect(await accept()).toMatchObject({ ok: false, error: { code: "BUDGET_EXCEEDED" } });
+    expect(snapshot()).toEqual(before);
+  });
+
   it("does not spend cargo reserved on another open offer", async () => {
     const { w, settle, accept, snapshot } = await offer({ energy: 1 }, { storage: 1 });
     const reservation = await applyWorldCommand(w, buyer, {
