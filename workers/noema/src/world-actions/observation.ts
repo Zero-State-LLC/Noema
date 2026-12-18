@@ -1,3 +1,4 @@
+import { fieldParticipant, fieldOffer, fieldClaim } from "../participant";
 import { nextAnnex, gantry, site, prices } from "../annex";
 import { canPay } from "../actions";
 import { canConsumeCargo } from "../cargo";
@@ -243,7 +244,10 @@ export function buildObservation(
       requires: storage ? { ...prices[step] } : { energy, compute },
     });
   }
+  const field = fieldClaim(w, principal);
+  const participant = field && fieldParticipant(w, principal);
   const affordances = rawAffordances
+    .filter(a => !field || (participant && fieldOffer(w, a, gantry)))
     .filter(a => a.target_id !== gantry || step === "BUILD_CONTRIBUTE" && a.operation === step)
     .map(a => a.target_id === gantry ? { ...a, direction: "up", player_id: w.annex?.surveyor_id } : a)
     .filter((a) => !isAdvisoryRuleDecisionAffordance(a))

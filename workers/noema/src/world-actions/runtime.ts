@@ -156,6 +156,7 @@ export type RoomState = {
 };
 
 export type WorldRuntime = {
+  participation_version?: "field/1";
   frontier_version?: "annex/1";
   annex?: Annex;
   world_id: string;

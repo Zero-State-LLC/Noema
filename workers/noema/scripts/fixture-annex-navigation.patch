@@ -11,13 +11,15 @@
      co_evolution?: { harvest_pressure?: number; regen_mod?: number; protocol_strength?: number };
 --- a/workers/noema/src/world-actions.ts
 +++ b/workers/noema/src/world-actions.ts
-@@ -1,4 +1,5 @@
+@@ -1,6 +1,7 @@
  import { spendPersonalCargoLots } from "./trade-materials";
+ import { gantry } from "./annex";
+ import { fieldParticipant, fieldCommand, fieldClaim } from "./participant";
 +import { topologyExitSelectionEnabled, exactPublicExit } from "./world-actions/rooms";
  /** Hosted command admission, tempo resolution and public world action API. */
  import {
    DEFAULT_BUDGETS,
-@@ -588,7 +589,7 @@
+@@ -619,7 +620,7 @@
      parsed = parseHumanCommand(textLine, parseCtx);
      parsedFromText = true;
    } else {
@@ -26,7 +28,7 @@
    }
 
    // Text-line fallback applies only when the first attempt was structured (T0.8).
-@@ -945,10 +946,14 @@
+@@ -976,10 +977,14 @@
        return failedMove(w, principal, request_id, "BUDGET_EXCEEDED", "You do not have enough energy.");
      }
      const direction = action.arguments.direction;
@@ -44,7 +46,7 @@
        return failedMove(
          w,
          principal,
-@@ -958,7 +963,7 @@
+@@ -989,7 +994,7 @@
          direction,
        );
      }

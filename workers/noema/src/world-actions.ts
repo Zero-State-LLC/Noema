@@ -1,4 +1,6 @@
 import { spendPersonalCargoLots } from "./trade-materials";
+import { gantry } from "./annex";
+import { fieldParticipant, fieldCommand, fieldClaim } from "./participant";
 /** Hosted command admission, tempo resolution and public world action API. */
 import {
   DEFAULT_BUDGETS,
@@ -32,7 +34,7 @@ import {
   sortAcceptedActions,
   type TempoErrorDetail,
 } from "./player-tempo";
-import { HEAD_READ_RESYNC_MESSAGE } from "./settle";
+import { commandReceiptBinding, HEAD_READ_RESYNC_MESSAGE } from "./settle";
 import { applyLockoutRest } from "./resource-production";
 import { inspectAttentionCost, lookAttentionCost } from "./practice";
 import { orgCreateExtraInfluence } from "./deep-time";
@@ -332,6 +334,35 @@ export async function applyWorldCommand(
   settle: SettleFn,
   opts?: ApplyWorldCommandOptions,
 ): Promise<CommandResult> {
+  if (fieldClaim(w, principal)) {
+    const deny = () => fail(typeof envl?.request_id === "string" ? envl.request_id : "", "FORBIDDEN", "Field action denied.");
+    if (opts !== undefined || !fieldParticipant(w, principal) || !fieldCommand(envl, gantry)) return deny();
+
+    // Test harness serializes actions. Isolate incidental observation, migration and presence writes on failures.
+    principal = structuredClone(principal);
+    envl = structuredClone(envl);
+    const key = principal.player_id + "::" + envl.request_id;
+    const binding = await commandReceiptBinding(w.world_id, principal.player_id, envl);
+    const cached = w.seen_idempotency?.[key];
+    if (cached) return cached.receipt_intent_digest === binding.intent_digest ? withoutReceiptBinding(cached) : deny();
+
+    const entered = w.players?.[principal.player_id]?.entered;
+    if (envl.command === "ENTER_WORLD" ? entered : !entered) return deny();
+    const candidate = structuredClone(w);
+    if (envl.command !== "ENTER_WORLD" && envl.command !== "LEAVE_WORLD") {
+      const target = envl.arguments?.direction ?? envl.arguments?.entity_id;
+      const offered = buildObservation(candidate, principal).affordances?.some(a =>
+        a.available && a.verb === envl.command && a.operation === envl.arguments?.operation &&
+        (a.verb === "WAIT" || a.target_id === target));
+      if (!offered) return deny();
+    }
+    const result = await applyWorldCommandOnce(candidate, principal, envl, settle);
+    if (result.ok) {
+      candidate.seen_idempotency[key] = { ...result, receipt_intent_digest: binding.intent_digest };
+      Object.assign(w, candidate);
+    }
+    return result;
+  }
   const resolvedEvents: NonNullable<CommandResult["events"]> = [];
   const result = await applyWorldCommandOnce(w, principal, envl, settle, {
     ...opts,
