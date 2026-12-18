@@ -132,3 +132,28 @@ export function commissionYard(w: WorldRuntime, actor_id: string) {
   w.yard!.phase = "open";
   return { room_id: yardRoom, parent_room_id: home, direction: "south", project_id: yardProject, actor_id };
 }
+
+// Exclude only the last service unit from passive fuel. Explicit expenditures,
+// trade reservations, spoilage and the lockout rule retain their precedence.
+export function holdYardMaterial(w: WorldRuntime, who: string, cargo: number, reserved: number): boolean {
+  if (w.yard_upkeep_version !== "yard-upkeep/1" || w.yard_contact_version !== "yard-contact/1" ||
+      cargo !== 1 || reserved !== 0 || w.yard?.surveyor_id !== who || who === guest.player_id ||
+      w.unsettled?.length || !openYard(w)) return false;
+  const p = w.players[who];
+  const lot = p?.material_lots?.[0];
+  if (!lot || p.material_lots?.length !== 1 || lot.material !== "SALVAGE_COMPOSITE" ||
+      lot.grade !== "REFINED" || lot.origin_room_id !== home || lot.amount !== 1 ||
+      p.room_id !== yardRoom || p.controller_type !== "agent" || !p.entered ||
+      p.lifecycle_status !== "ACTIVE" || (p.disabled_until_cycle ?? 0) > w.cycle) return false;
+  const machines = w.rooms[yardRoom]?.entities.filter(e => infraClassOf(e) === "generator");
+  const g = machines?.[0];
+  return machines?.length === 1 && g.entity_id === yardGenerator && g.entity_type === "INFRASTRUCTURE" &&
+    g.infra_type === "generator" && !g.unclaimed && !g.in_progress && !g.scar && !isHiddenEntity(g) &&
+    g.owner_id === who && g.creator_id === who && g.steward_id === who && !g.steward_office_id &&
+    !g.co_owner_id && !g.co_owner_2_id && !g.co_owner_3_id && !g.co_owner_4_id && !g.co_owner_5_id &&
+    typeof g.condition === "number" && Number.isSafeInteger(g.condition) && g.condition > 0 && g.condition < 100 &&
+    typeof g.last_steward_cycle === "number" && Number.isSafeInteger(g.last_steward_cycle) &&
+    g.last_steward_cycle >= 0 && g.last_steward_cycle <= w.cycle &&
+    w.cycle - g.last_steward_cycle < ABANDON_AFTER_CYCLES &&
+    Object.values(w.rooms).flatMap(r => r.entities).filter(e => e.entity_id === yardGenerator).length === 1;
+}

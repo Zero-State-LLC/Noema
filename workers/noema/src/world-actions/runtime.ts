@@ -159,6 +159,7 @@ export type RoomState = {
 };
 
 export type WorldRuntime = {
+  yard_upkeep_version?: "yard-upkeep/1";
   yard_contact_version?: "yard-contact/1";
   relay_version?: "relay/1";
   power_version?: "reserve/1";

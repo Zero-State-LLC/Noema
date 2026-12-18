@@ -3,7 +3,7 @@ import { guest } from "../src/field-profile";
 import { previewGenesis } from "../src/genesis";
 import { cycle0ToWorld } from "../src/world-do";
 import { applyWorldCommand, buildObservation, installFoundry, installPaths, type WorldRuntime } from "../src/world-actions";
-import { commissionYard, yardGenerator, yardRoom } from "../src/yard";
+import { holdYardMaterial, commissionYard, yardGenerator, yardRoom } from "../src/yard";
 import type { PlayerPrincipal } from "../src/types";
 
 const home = "room.civic-exchange";
@@ -114,4 +114,44 @@ it("provides the cue in the paid arrival observation and drops it on restoration
   ]);
   delete w.rooms[yardRoom].entities[0].unclaimed;
   expect(marked(w)).toEqual([]);
+});
+
+it("holds a single maintenance unit across a vote only while eligible", async()=>{
+  const w=await scene();
+  w.yard_upkeep_version="yard-upkeep/1";
+  const p=w.players[id];
+  p.room_id=yardRoom;
+  p.budgets.energy=67;
+  p.budgets.storage=15;
+  p.material_lots=[{material:"SALVAGE_COMPOSITE",grade:"REFINED",origin_room_id:home,amount:1}];
+  const g=w.rooms[yardRoom].entities[0];
+  g.unclaimed=false;
+  expect(holdYardMaterial(w,id,1,0)).toBe(true);
+  expect(holdYardMaterial(w,id,1,1)).toBe(false);
+  expect(holdYardMaterial(w,id,2,0)).toBe(false);
+  for(const change of [{yard_upkeep_version:undefined},{cycle:12},{yard_contact_version:undefined},
+                        {unsettled:[{}]}]){
+    expect(holdYardMaterial(Object.assign(structuredClone(w),change),id,1,0)).toBe(false);
+  }
+  const wait=async(world:WorldRuntime)=>{
+    const r=await applyWorldCommand(world,builder,{command:"WAIT",arguments:{},request_id:"reserve.vote"},async()=>true);
+    expect(r.ok).toBe(true);
+    return world.players[id].budgets;
+  };
+  const control=structuredClone(w);
+  delete control.yard_upkeep_version;
+  expect(await wait(control)).toMatchObject({energy:69,storage:16});
+  for(const change of [{room_id:home},{material_lots:[{...p.material_lots[0],grade:"SOUND"}]}]){
+    const x=structuredClone(w);
+    Object.assign(x.players[id],change);
+    expect(await wait(x)).toMatchObject({energy:69,storage:16});
+  }
+  for(const change of [{unclaimed:true},{owner_id:peer.player_id},{co_owner_id:peer.player_id},
+                       {condition:100},{last_steward_cycle:1}]){
+    const x=structuredClone(w);
+    Object.assign(x.rooms[yardRoom].entities[0],change);
+    expect(holdYardMaterial(x,id,1,0)).toBe(false);
+  }
+  expect(await wait(w)).toMatchObject({energy:67,storage:15});
+  expect(await wait(w)).toMatchObject({energy:67,storage:15});
 });

@@ -1,6 +1,6 @@
 import { expirePower, powerDeadline } from "./power-service";
 import { yardEnabled } from "./field-profile";
-import { yardSite, yardProject } from "./yard";
+import { holdYardMaterial, yardSite, yardProject } from "./yard";
 import { cloneWithReplay } from "./immutable-replay";
 import { permitsCommandReceipt } from "./auth";
 import { reconcileMaterialLots, totalMaterialLots } from "./lots";
@@ -1038,7 +1038,8 @@ async function applyWorldCommandOnce(
     const reserved = reservedCargoFor(w, principal.player_id);
     const free = pl.budgets.storage;
     const energyBeforeFuel = pl.budgets.energy;
-    if (!applyLockoutRest(pl.budgets, cap, bulk, reserved)) {
+    if (!applyLockoutRest(pl.budgets, cap, bulk, reserved) &&
+        !holdYardMaterial(w, principal.player_id, occupiedHold(free, cap) - bulk, reserved)) {
       applyCargoFuel(pl.budgets, cap, ENERGY_GRANT, bulk, reserved);
     }
     const spent = pl.budgets.storage - free;
