@@ -1239,6 +1239,21 @@ export async function applyTrade(
     const payItemBulk = payIsPack ? carriedItemBulk(w.items, principal.player_id) : 0;
     const propCap = propIsPack ? effectiveStorageCapacity(w.items, trade.proposer_id) : undefined;
     const propItemBulk = propIsPack ? carriedItemBulk(w.items, trade.proposer_id) : 0;
+    // Both legs must be funded before the previews credit either pack. Spoilage
+    // can leave less cargo than was held when the offer was created.
+    const offeredUnits = trade.offered.storage ?? 0;
+    const requestedUnits = trade.requested.storage ?? 0;
+    if (payIsPack && requestedUnits && !canConsumeCargo(
+      payFrom.storage ?? 0, requestedUnits, reservedCargoFor(w, principal.player_id), payCap, payItemBulk,
+    )) return tradeStorageFail(request_id, { ok: false, code: "GIVER_NOT_CARRYING" });
+    if (propIsPack && offeredUnits) {
+      const otherHolds = reservedCargoFromTrades(
+        Object.values(w.trades).filter(other => other !== trade), trade.proposer_id,
+      );
+      if (!canConsumeCargo(proposerDest.storage ?? 0, offeredUnits, otherHolds, propCap, propItemBulk)) {
+        return tradeStorageFail(request_id, { ok: false, code: "GIVER_NOT_CARRYING" });
+      }
+    }
     const previewPay = { storage: payFrom.storage };
     const previewProp = { storage: proposerDest.storage };
     if (trade.requested.storage) {
@@ -1259,11 +1274,6 @@ export async function applyTrade(
         : creditTradeStorage(previewPay, trade.offered.storage, payIsPack);
       if (!preview.ok) return tradeStorageFail(request_id, preview);
     }
-    const offeredUnits = trade.offered.storage ?? 0;
-    const requestedUnits = trade.requested.storage ?? 0;
-    if (payIsPack && requestedUnits && !canConsumeCargo(
-      payFrom.storage ?? 0, requestedUnits, reservedCargoFor(w, principal.player_id), payCap, payItemBulk,
-    )) return tradeStorageFail(request_id, { ok: false, code: "GIVER_NOT_CARRYING" });
     const applyLots = payIsPack && propIsPack && (offeredUnits || requestedUnits)
       ? planPersonalCargoTrade(
           w.players[trade.proposer_id],
