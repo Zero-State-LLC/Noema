@@ -1,6 +1,7 @@
 /** 2026-08-21 audit high-priority fixes: active_norms honesty, checkpoint
  *  Deep Time restore, production bootstrap fail-closed. */
 
+import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -8,7 +9,7 @@ import { semanticAttach } from "../src/reputation";
 import { createCheckpoint, resumeFromCheckpoint, type WorldRuntime } from "../src/world-actions";
 import { ensureDeepTime } from "../src/deep-time";
 
-const HERE = new URL(".", import.meta.url).pathname;
+const HERE = fileURLToPath(new URL(".", import.meta.url).href);
 
 function world(): WorldRuntime {
   return {

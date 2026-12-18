@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { runIncidentRecover, type AdoptLiveHeadInput } from "../src/incident-recover";
@@ -6,7 +7,7 @@ import { miniChamberState } from "../src/mini-chamber";
 import type { WorldHead } from "../src/settle";
 import type { WorldRuntime } from "../src/world-actions";
 
-const REPRESENTATIVE_FIXTURE_PATH = new URL("./fixtures/older-world-prod-shape-sanitized.json", import.meta.url).pathname;
+const REPRESENTATIVE_FIXTURE_PATH = fileURLToPath(new URL("./fixtures/older-world-prod-shape-sanitized.json", import.meta.url).href);
 
 type FixtureEnvelope = {
   fixture_version: string;

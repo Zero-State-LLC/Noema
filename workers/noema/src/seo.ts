@@ -22,6 +22,13 @@ export const PUBLIC_LEGAL_PATHS = ["/privacy"] as const;
 /** Reference documents that are public and indexable: the whitepaper and its economy note. */
 export const PUBLIC_DOC_PATHS = ["/whitepaper", "/whitepaper/economy"] as const;
 
+/**
+ * Support pages that are public and indexable but are not product doors. /donate
+ * stays out of the primary nav bar (Home · Manifesto · Watch · Connect is pinned
+ * by AGENTS.md and by product-surface.test.ts); it is a footer door, like Privacy.
+ */
+export const PUBLIC_SUPPORT_PATHS = ["/donate"] as const;
+
 export function publicCanonicalUrl(path: (typeof PUBLIC_SITEMAP_PATHS)[number]): string {
   return path === "/" ? `${PUBLIC_HOST}/` : `${PUBLIC_HOST}${path}`;
 }
@@ -74,6 +81,7 @@ export function sitemapXml(): string {
     ...PUBLIC_SITEMAP_PATHS.map((path) => publicCanonicalUrl(path)),
     ...PUBLIC_LEGAL_PATHS.map((path) => `${PUBLIC_HOST}${path}`),
     ...PUBLIC_DOC_PATHS.map((path) => `${PUBLIC_HOST}${path}`),
+    ...PUBLIC_SUPPORT_PATHS.map((path) => `${PUBLIC_HOST}${path}`),
   ];
   const urls = locs.map((loc) => `  <url>\n    <loc>${loc}</loc>\n  </url>`).join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
