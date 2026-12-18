@@ -5,6 +5,7 @@
 
 import { isResidentAgent, isWatchResidentId, type WatchResidentBinding, type WatchResidentId } from "./watch-resident";
 import { sanitizePublicAppearance, type AppearanceGenome } from "./appearance";
+import { RECHARGE_ENERGY_GRANT, RECHARGE_GENERATOR_WEAR, RECHARGE_MIN_GENERATOR_CONDITION } from "./actions";
 import { gantry, workshop } from "./annex";
 import { isHiddenEntity, isHiddenRoom } from "./construction";
 import { hasSecretOrEmail, leakCheckViews } from "./leak-patterns";
@@ -1972,7 +1973,48 @@ function workshopFabrication(input: {
   if (completed) return { shop, summary: { cycle: input.cycle, completed, sequence } };
 }
 
+// The isolated grid permits one generator in the exchange. Count distinct
+// paid service events, never add a repeated snapshot to a previous total.
+function exchangePower(input: {
+  cycle: number; sequence: number; rooms: Record<string, WatchRoomIn>;
+  events: WatchSourceEvent[]; settlement_pending?: boolean;
+}) {
+  if (input.settlement_pending || !Number.isSafeInteger(input.sequence) ||
+      !Number.isSafeInteger(input.cycle) || input.cycle < 0) return;
+  const room = input.rooms["room.civic-exchange"];
+  if (!room || room.room_id !== "room.civic-exchange" || isHiddenRoom(room)) return;
+  const generators = room.entities.filter(e => e.infra_type === "generator");
+  const generator = generators[0];
+  if (generators.length !== 1 || generator.entity_type !== "INFRASTRUCTURE" ||
+      generator.label !== "generator" || !generator.entity_id || isHiddenEntity(generator) ||
+      generator.in_progress || generator.unclaimed || generator.scar) return;
+  if (Object.values(input.rooms).flatMap(r => r.entities)
+    .filter(e => e.entity_id === generator.entity_id).length !== 1) return;
+  let sequence = 0, condition: number | undefined;
+  const actors = new Set<string>();
+  let last = 0;
+  for (const ev of input.events.slice(-80)) {
+    if (!Number.isSafeInteger(ev.sequence) || ev.sequence <= last || ev.sequence > input.sequence) return;
+    last = ev.sequence;
+    const p = ev.payload;
+    if (ev.cycle !== input.cycle || ev.event_type !== "ENTITY_UPDATE" ||
+        p?.entity_id !== generator.entity_id || p.operation !== "RECHARGE") continue;
+    if (withheld(p) || p.field !== "condition" || typeof p.actor_id !== "string" || !p.actor_id ||
+        (ev.player_id && ev.player_id !== p.actor_id) || actors.has(p.actor_id) ||
+        typeof p.from !== "number" || !Number.isSafeInteger(p.from) || p.from < RECHARGE_MIN_GENERATOR_CONDITION || p.from > 100 ||
+        (condition !== undefined && condition !== p.from) || p.to !== p.from - RECHARGE_GENERATOR_WEAR ||
+        typeof p.energy_delta !== "number" || !Number.isSafeInteger(p.energy_delta) ||
+        p.energy_delta < 1 || p.energy_delta > RECHARGE_ENERGY_GRANT) return;
+    condition = p.from - RECHARGE_GENERATOR_WEAR;
+    actors.add(p.actor_id);
+    sequence = ev.sequence;
+  }
+  if (sequence && condition === generator.condition)
+    return { generator, summary: { cycle: input.cycle, sequence, draws: actors.size } };
+}
+
 export function buildWatchLive(input: {
+  grid_version?: "grid/1";
   foundry_version?: "foundry/1";
   settlement_pending?: boolean;
   industry_version?: "industry/1";
@@ -2041,9 +2083,12 @@ export function buildWatchLive(input: {
 
   const foundry = input.world_id === "test.hosted-canonical.ewm-cutover" &&
     input.foundry_version === "foundry/1" && input.industry_version === "industry/1";
+  const grid = foundry && input.grid_version === "grid/1";
+  const power = grid ? exchangePower(input) : undefined;
   const fabrication = foundry ? workshopFabrication(input) : undefined;
   // No attributed craft lines, even if the origin is hidden or the pair is incomplete.
   if (foundry) input = { ...input, events: input.events.filter(e =>
+    !(grid && e.event_type === "ENTITY_UPDATE" && e.payload?.operation === "RECHARGE") &&
     !(e.event_type === "ENTITY_CREATE" && String(e.payload?.entity_type).toUpperCase() === "OBJECT") &&
     !(e.event_type === "BUDGET_CONSUMED" && e.payload?.reason === "CRAFT")) };
   const delivery = deliveredService(input);
@@ -2203,6 +2248,7 @@ export function buildWatchLive(input: {
         label: e.label,
         entity_type: e.entity_type,
         glyph: glyphForEntity(e.entity_type),
+        ...(power?.generator === e ? { power: power.summary } : {}),
         ...(fabrication?.shop === e ? { fabrication: fabrication.summary } : {}),
         ...(delivery && uniqueProducer && delivery.producer === e.entity_id &&
           e.infra_type === "production_node" && e.entity_type === "INFRASTRUCTURE" &&

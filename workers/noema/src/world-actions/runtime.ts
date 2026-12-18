@@ -156,6 +156,7 @@ export type RoomState = {
 };
 
 export type WorldRuntime = {
+  grid_version?: "grid/1";
   foundry_version?: "foundry/1";
   industry_version?: "industry/1";
   service_version?: "coop/1";

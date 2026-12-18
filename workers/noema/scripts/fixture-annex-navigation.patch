@@ -11,15 +11,15 @@
      co_evolution?: { harvest_pressure?: number; regen_mod?: number; protocol_strength?: number };
 --- a/workers/noema/src/world-actions.ts
 +++ b/workers/noema/src/world-actions.ts
-@@ -4,6 +4,7 @@
+@@ -5,6 +5,7 @@
  import { fieldParticipant, fieldCommand, fieldClaim } from "./participant";
- import { foundryTrial, cooperativeService } from "./world-actions/trials";
+ import { gridTrial, foundryTrial, cooperativeService } from "./world-actions/trials";
  export { installFoundry } from "./world-actions/trials";
 +import { topologyExitSelectionEnabled, exactPublicExit } from "./world-actions/rooms";
  /** Hosted command admission, tempo resolution and public world action API. */
  import {
    DEFAULT_BUDGETS,
-@@ -639,7 +640,7 @@
+@@ -650,7 +651,7 @@
      parsed = parseHumanCommand(textLine, parseCtx);
      parsedFromText = true;
    } else {
@@ -28,7 +28,7 @@
    }
 
    // Text-line fallback applies only when the first attempt was structured (T0.8).
-@@ -1011,10 +1012,14 @@
+@@ -1024,10 +1025,14 @@
        return failedMove(w, principal, request_id, "BUDGET_EXCEEDED", "You do not have enough energy.");
      }
      const direction = action.arguments.direction;
@@ -46,7 +46,7 @@
        return failedMove(
          w,
          principal,
-@@ -1024,7 +1029,7 @@
+@@ -1037,7 +1042,7 @@
          direction,
        );
      }

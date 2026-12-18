@@ -71,7 +71,7 @@ import { RULE_MEMBER_ORDER } from "./succession";
 import { evidenceAccessible, type ReconstructionRecord } from "./reconstruction";
 import { type DiscoveryState } from "./discovery";
 import { moveEnergyCost } from "./transport";
-import { canConsumeCargo, reservedCargoFromTrades } from "./cargo";
+import { ENERGY_GRANT, canConsumeCargo, reservedCargoFromTrades } from "./cargo";
 import { roomHasSupersedingStall, WS02_EMERGENCY_SWAPS, type BarterStallState } from "./shops";
 import {
   itemSpec,
@@ -237,6 +237,16 @@ export function personalHarvestQuote(budgets: Budgets, cutter: PortableItem | un
   return { cost, wear, space: Math.max(0, (budgets.storage ?? 0) - extraBulk) };
 }
 
+export function rechargeCap(grid: boolean | undefined): number {
+  return grid ? ENERGY_GRANT : RECHARGE_ENERGY_CAP;
+}
+
+export function activeGenerator(e: EntityRuntime, grid: boolean | undefined): boolean {
+  return infraClassOf(e) === "generator" && !e.in_progress && !e.scar &&
+    (e.condition ?? 0) >= RECHARGE_MIN_GENERATOR_CONDITION &&
+    (!grid || (!e.unclaimed && Number.isSafeInteger(e.condition) && (e.condition ?? 0) <= 100));
+}
+
 export function deriveAffordances(input: {
   entities: EntityRuntime[];
   exits: Array<{ direction: string; to_room_name?: string; to_room_id?: string; two_way?: boolean }>;
@@ -253,6 +263,7 @@ export function deriveAffordances(input: {
   cooperativeService?: boolean;
   industryTrial?: boolean;
   foundryTrial?: boolean;
+  gridTrial?: boolean;
   selfId: string;
   cautionToward?: Record<string, boolean>;
   practice?: PracticeState | null;
@@ -393,16 +404,11 @@ export function deriveAffordances(input: {
         });
       }
     }
-    if (
-      infraClassOf(e) === "generator" &&
-      !e.in_progress &&
-      !e.scar &&
-      (e.condition ?? 0) >= RECHARGE_MIN_GENERATOR_CONDITION
-    ) {
+    if (activeGenerator(e, input.gridTrial)) {
       const nowCycle = input.cycle ?? 0;
       const onCooldown =
         input.last_recharge_cycle != null && nowCycle - input.last_recharge_cycle < RECHARGE_COOLDOWN_CYCLES;
-      const atCap = (budgets.energy ?? 0) >= RECHARGE_ENERGY_CAP;
+      const atCap = (budgets.energy ?? 0) >= rechargeCap(input.gridTrial);
       const ok = !onCooldown && !atCap;
       out.push({
         action: "RECHARGE",
@@ -1297,7 +1303,10 @@ export function deriveAffordances(input: {
     for (const classId of CONSTRUCTIBLE_CLASSES) {
       if (liveClassInRoom(entities, classId)) continue;
       const base = CONSTRUCT_COSTS[classId];
-      const cost = withWorkshopStorage({ ...base }, workshopStorageDiscount(entities));
+      const discount = workshopStorageDiscount(entities);
+      const cost = input.gridTrial && classId === "generator"
+        ? restoreCost(classId, input.legacyMaterialGrade, discount)
+        : withWorkshopStorage({ ...base }, discount);
       const cargoNeed = cost.storage || 0;
       const fuel = { ...cost, storage: undefined };
       const hasCargo = canConsumeCargo(

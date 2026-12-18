@@ -1,5 +1,5 @@
 import { fieldParticipant, fieldOffer, fieldClaim } from "../participant";
-import { foundryTrial, cooperativeService } from "../world-actions/trials";
+import { gridTrial, foundryTrial, cooperativeService } from "../world-actions/trials";
 import { isIndustryTrial, nextAnnex, gantry, site, prices } from "../annex";
 import { canPay } from "../actions";
 import { canConsumeCargo } from "../cargo";
@@ -199,6 +199,7 @@ export function buildObservation(
     cooperativeService: cooperativeService(w),
     industryTrial: isIndustryTrial(w),
     foundryTrial: foundryTrial(w),
+    gridTrial: gridTrial(w),
     orgCreateExtraInfluence: orgCreateExtraInfluence(w),
     selfId: principal.player_id,
     cautionToward,

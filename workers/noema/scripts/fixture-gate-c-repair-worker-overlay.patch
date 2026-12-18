@@ -13,15 +13,15 @@
 @@ -1,6 +1,10 @@
  import { creditPersonalCargoLot, refreshCargoSummary, planPersonalCargoTrade } from "./trade-materials";
  import { isIndustryTrial } from "./annex";
- import { foundryTrial, consumeMaintenanceCargo, cooperativeService } from "./world-actions/trials";
+ import { gridTrial, foundryTrial, consumeMaintenanceCargo, cooperativeService } from "./world-actions/trials";
 +import { fixtureRepairFacilityId, hasPinnedFixtureRepairSite, repairCandidate } from "./fixture-pinned-repair";
 +import { REPAIR_MATERIAL_EVENT, REPAIR_MATERIAL_SCHEMA, repairProvenancePins, repairStateDigest,
 +  spendSoundRepairOre, type RepairMaterialEvidence } from "./fixture-repair-provenance";
 +import { totalMaterialLots } from "./lots"; import { isAccessDenied } from "./world-actions/rooms";
  import {
-   personalHarvestQuote,
-   COSTS,
-@@ -101,7 +105,7 @@
+   activeGenerator,
+   rechargeCap,
+@@ -103,7 +107,7 @@
    ctx: CommandContext,
    action: Extract<CanonicalAction, { verb: "COMMIT" }>,
  ): Promise<CommandResult> {
@@ -30,7 +30,7 @@
    const { events, pushEvent, settleEv } = batch;
    // RFC-0139: CRAFT portable item at workshop / generator.
    if (action.arguments.operation === "CRAFT") {
-@@ -526,28 +530,49 @@
+@@ -528,28 +532,49 @@
          if (item.condition >= item.max_condition) {
            return fail(request_id, "FORBIDDEN", `${item.label} is already at full condition.`);
          }
@@ -89,7 +89,7 @@
            reason: "REPAIR_ITEM",
          });
          const ev = pushEvent(
-@@ -555,6 +580,16 @@
+@@ -557,6 +582,16 @@
            itemEntityUpdatePayload(item.item_id, { condition: item.condition }),
          );
          await settleEv(ev);

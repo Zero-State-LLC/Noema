@@ -3,13 +3,13 @@
 @@ -1,6 +1,8 @@
  import { creditPersonalCargoLot, refreshCargoSummary, planPersonalCargoTrade } from "./trade-materials";
  import { isIndustryTrial } from "./annex";
- import { foundryTrial, consumeMaintenanceCargo, cooperativeService } from "./world-actions/trials";
+ import { gridTrial, foundryTrial, consumeMaintenanceCargo, cooperativeService } from "./world-actions/trials";
 +import { fixtureCanHarvestSource, fixtureHarvestSources, HARVEST_PROVENANCE_EVENT,
 +  HARVEST_PROVENANCE_SCHEMA, recordFixtureHarvestLot } from "./fixture-harvest-provenance";
  import { fixtureRepairFacilityId, hasPinnedFixtureRepairSite, repairCandidate } from "./fixture-pinned-repair";
  import { REPAIR_MATERIAL_EVENT, REPAIR_MATERIAL_SCHEMA, repairProvenancePins, repairStateDigest,
    spendSoundRepairOre, type RepairMaterialEvidence } from "./fixture-repair-provenance";
-@@ -553,7 +555,7 @@
+@@ -555,7 +557,7 @@
          if (occCargo - reservedLots < lotCost) {
            return fail(request_id, "BUDGET_EXCEEDED", "You need 1 cargo lot in hold to repair an item.");
          }

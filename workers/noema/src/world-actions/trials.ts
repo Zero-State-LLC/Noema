@@ -57,3 +57,7 @@ export function installFoundry(w: WorldRuntime): boolean {
   });
   return true;
 }
+
+export function gridTrial(w: WorldRuntime) {
+  return foundryTrial(w) && w.grid_version === "grid/1";
+}

@@ -474,6 +474,7 @@ export class NoemaWorldDO {
     const snap = buildWatchLive({
       industry_version: this.world!.industry_version,
       foundry_version: this.world!.foundry_version,
+      grid_version: this.world!.grid_version,
       settlement_pending: Boolean(this.world!.unsettled?.length),
       now,
       world_id: this.world!.world_id,

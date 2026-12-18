@@ -1,7 +1,9 @@
 import { creditPersonalCargoLot, refreshCargoSummary, planPersonalCargoTrade } from "./trade-materials";
 import { isIndustryTrial } from "./annex";
-import { foundryTrial, consumeMaintenanceCargo, cooperativeService } from "./world-actions/trials";
+import { gridTrial, foundryTrial, consumeMaintenanceCargo, cooperativeService } from "./world-actions/trials";
 import {
+  activeGenerator,
+  rechargeCap,
   personalHarvestQuote,
   COSTS,
   MAX_INFLUENCE,
@@ -575,12 +577,9 @@ export async function applyResourceCommand(
   }
 
   if (action.arguments.operation === "RECHARGE") {
-    if (
-      infraClassOf(entity) !== "generator" ||
-      isInProgress(entity) ||
-      entity.scar ||
-      (entity.condition ?? 0) < RECHARGE_MIN_GENERATOR_CONDITION
-    ) {
+    const grid = gridTrial(w);
+    const cap = rechargeCap(grid);
+    if (!activeGenerator(entity, grid)) {
       return failedAction(
         w,
         principal,
@@ -606,7 +605,7 @@ export async function applyResourceCommand(
       );
     }
     const energyBefore = pl.budgets.energy ?? 0;
-    if (energyBefore >= RECHARGE_ENERGY_CAP) {
+    if (energyBefore >= cap) {
       return failedAction(
         w,
         principal,
@@ -617,12 +616,13 @@ export async function applyResourceCommand(
         "recharge",
       );
     }
-    const energyAfter = Math.min(RECHARGE_ENERGY_CAP, energyBefore + RECHARGE_ENERGY_GRANT);
+    const energyAfter = Math.min(cap, energyBefore + RECHARGE_ENERGY_GRANT);
     const energyDelta = energyAfter - energyBefore;
     pl.budgets.energy = energyAfter;
     pl.last_recharge_cycle = w.cycle;
     const condBefore = entity.condition ?? 0;
-    const condAfter = Math.max(RECHARGE_MIN_GENERATOR_CONDITION, condBefore - RECHARGE_GENERATOR_WEAR);
+    // In grid trials the threshold controls admission, never the wear debit.
+    const condAfter = Math.max(grid ? 0 : RECHARGE_MIN_GENERATOR_CONDITION, condBefore - RECHARGE_GENERATOR_WEAR);
     entity.condition = condAfter;
     const eIdx = room.entities.findIndex((e) => e.entity_id === entity.entity_id);
     if (eIdx >= 0) room.entities[eIdx] = entity;
@@ -636,7 +636,7 @@ export async function applyResourceCommand(
       energy_delta: energyDelta,
     });
     await settleEv(ev);
-    const line = `You draw +${energyDelta} energy from ${titleCaseLabel(entity.label)} (energy ${energyAfter}/${RECHARGE_ENERGY_CAP}).`;
+    const line = `You draw +${energyDelta} energy from ${titleCaseLabel(entity.label)} (energy ${energyAfter}/${cap}).`;
     const result = success(w, principal, request_id, events, line, batch.settled, "recharge", line);
     w.seen_idempotency[idem] = result;
     return result;
