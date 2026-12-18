@@ -20,10 +20,10 @@ export function isAuthorizedHarvestNode(entityId: string | undefined): boolean {
 }
 
 export function productionModifier(
-  entities: Array<{ infra_type?: string; condition?: number }>,
+  entities: Array<{ infra_type?: string; condition?: number; in_progress?: boolean }>,
 ): number {
   const production = (entities || []).filter(
-    (e) => e.infra_type === "generator" || e.infra_type === "production_node",
+    (e) => !e.in_progress && (e.infra_type === "generator" || e.infra_type === "production_node"),
   );
   if (!production.length) return 1;
   const minC = Math.min(

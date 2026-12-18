@@ -172,6 +172,44 @@ export async function durableRateLimitHit(
   return allowed;
 }
 
+/**
+ * A confirmed donation settlement, kept so a retry of the same signed payment can be
+ * answered with the receipt instead of a second facilitator call. Stored as an `rl:` row
+ * (empty `hits`, real `expires_at`) so `sweepRateLimitRows` expires it with no second
+ * sweep scheme. Only a settlement the facilitator confirmed is ever written here.
+ */
+export type DonationReceiptRecord = { transaction: string; payer: string; sig: string };
+
+type ReceiptRow = RateLimitRow & { receipt: DonationReceiptRecord };
+
+function asReceipt(value: unknown): DonationReceiptRecord | null {
+  const r = (value as { receipt?: Partial<DonationReceiptRecord> } | undefined)?.receipt;
+  if (!r || typeof r.transaction !== "string" || !r.transaction) return null;
+  if (typeof r.payer !== "string" || typeof r.sig !== "string" || !r.sig) return null;
+  return { transaction: r.transaction, payer: r.payer, sig: r.sig };
+}
+
+export async function durableReceiptPut(
+  storage: RateLimitStorage,
+  key: string,
+  receipt: DonationReceiptRecord,
+  ttlMs: number,
+  now: number,
+): Promise<void> {
+  const row: ReceiptRow = { hits: [], expires_at: now + ttlMs, receipt };
+  await storage.put(await rateLimitRowKey(`x402-receipt:${key}`), row);
+}
+
+export async function durableReceiptGet(
+  storage: RateLimitStorage,
+  key: string,
+  now: number,
+): Promise<DonationReceiptRecord | null> {
+  const value = await storage.get(await rateLimitRowKey(`x402-receipt:${key}`));
+  if (rateLimitRowExpiresAt(value) <= now) return null;
+  return asReceipt(value);
+}
+
 /** Mark this instance as the limiter and make sure a sweep alarm is pending. */
 export async function armRateLimitSweep(storage: RateLimitStorage, now: number): Promise<void> {
   if ((await storage.getAlarm()) != null) return;

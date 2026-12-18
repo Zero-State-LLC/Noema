@@ -5,10 +5,11 @@ import { fieldCommand } from "./participant";
 import { loadDigest, saveDigestInTransaction } from "./digest-storage";
 import { RESIDENT_IDS, isResidentAgent, isWatchResidentId, type WatchResidentBinding } from "./watch-resident";
 import { publishObservationIdentity } from "./observation-identity";
-import { enrichEntity, normalizeStructuredCommand } from "./actions";
+import { normalizeStructuredCommand } from "./actions";
 import { isHiddenRoom } from "./construction";
-import { persistDeepTime } from "./deep-time";
-import type { Cycle0World, GenesisResult } from "./genesis";
+import { bootstrapWorldState, cycle0ToWorld, demoState } from "./world-bootstrap";
+import { locateInstitutionWatchPulse, resolveDigestEventPlayerId, toWatchSourceEvents } from "./world-projections";
+import type { GenesisResult } from "./genesis";
 import {
   MAX_WATCH_HISTORY_LIMIT,
   buildWatchLive,
@@ -19,7 +20,6 @@ import {
   type HeldHeadline,
   type WatchPlayerIn,
   type WatchRoomIn,
-  type WatchSourceEvent,
 } from "./watch-live";
 import { buildWatchMap } from "./watch-map";
 import { watchPushDecision } from "./watch-push";
@@ -32,7 +32,7 @@ import {
 import { publicCulturePulses } from "./culture";
 import { adminPressureView, publicPressurePulses } from "./pressure";
 import { publicRumorPulses } from "./rumor";
-import { publicEmergencyPulseRoom, publicEmergencyPulses, WATCH_EMERGENCY_PULSE } from "./emergency";
+import { publicEmergencyPulses } from "./emergency";
 import { enforcePrincipalWorldScope, permitsCommandReceipt, requireAgentPlayer } from "./auth";
 import {
   PRESENCE_IDLE_MS,
@@ -129,12 +129,14 @@ import {
   resolveLoadWorldId,
   withIsolatedBootstrapEvent,
 } from "./test-world";
-import { ATTEST_WORLD_ID, MINI_ENTRY_ROOM_ID, attestChamberState, miniChamberState } from "./mini-chamber";
+import { MINI_ENTRY_ROOM_ID } from "./mini-chamber";
 import type { CommandEnvelope, CommandResult, Env, PlayerPrincipal } from "./types";
 import { withoutReceiptBinding } from "./types";
 import {
   armRateLimitSweep,
   durableRateLimitHit,
+  durableReceiptGet,
+  durableReceiptPut,
   RATE_LIMIT_SWEEP_MARKER,
   sweepRateLimitRows,
 } from "./rate-limit";
@@ -147,14 +149,14 @@ import {
   runPinnedTempoResolve,
   sanitizeCorruptedNodeStocks,
   type ResolvedTempoOutcome,
-  type RoomState,
   type WorldRuntime,
 } from "./world-actions";
 import {
   advanceTempoAdmissionClock,
   changeTempoMode,
   isPlayerTempoPinned,
-  nextTempoAlarmAt,
+  planTempoAlarm,
+  type TempoAlarmEvent,
   operatorTempoTrigger,
   pinPlayerTempo,
   publicTempoProjection,
@@ -168,8 +170,9 @@ class CommandProjectionUnavailable extends Error {}
 const COMMAND_VERIFY_BACKOFF_MS = 1_000;
 const COMMAND_VERIFY_BACKOFF_CAP_MS = 30_000;
 
+export { bootstrapWorldState, cycle0ToWorld };
+
 type WorldState = WorldRuntime;
-type Room = RoomState;
 
 interface WorldMeta {
   status: WorldOpStatus;
@@ -194,140 +197,6 @@ interface WorldMeta {
   /** Persisted latch forcing the next canonical settlement to emit a full checkpoint. */
   force_next_checkpoint?: boolean;
 }
-
-const DEMO_ROOMS: Record<string, Room> = {
-  "room.relay-quarter": {
-    room_id: "room.relay-quarter",
-    name: "Relay Quarter",
-    description:
-      "A text-first Chamber entry. Power hums under the floor. Routes lead outward; nothing here is painted.",
-    exits: [
-      { direction: "east", to_room_id: "room.transit-ring" },
-      { direction: "down", to_room_id: "room.infra-vault" },
-    ],
-    entities: [{ entity_id: "entity.relay-7", label: "relay-7", entity_type: "INFRASTRUCTURE" }],
-  },
-  "room.transit-ring": {
-    room_id: "room.transit-ring",
-    name: "Transit Ring",
-    description: "A ring corridor of faded waymarks. East returns to the Relay Quarter.",
-    exits: [{ direction: "west", to_room_id: "room.relay-quarter" }],
-    entities: [],
-  },
-  "room.infra-vault": {
-    room_id: "room.infra-vault",
-    name: "Infrastructure Vault",
-    description: "Cables and cold air. Up returns to the Relay Quarter.",
-    exits: [{ direction: "up", to_room_id: "room.relay-quarter" }],
-    entities: [],
-  },
-};
-
-function demoState(world_id: string): WorldState {
-  const rooms = structuredClone(DEMO_ROOMS) as Record<string, Room>;
-  for (const room of Object.values(rooms)) {
-    room.entities = room.entities.map((e) => enrichEntity(e));
-  }
-  return {
-    world_id,
-    world_name: "Demo Chamber",
-    world_seed: "demo-pre-genesis",
-    cycle: 0,
-    sequence: 0,
-    entry_room_id: "room.relay-quarter",
-    rooms,
-    players: {},
-    trades: {},
-    messages: [],
-    organizations: {},
-    seen_idempotency: {},
-    unsettled: [],
-  };
-}
-
-/** Isolated test worlds get the mini chamber. Production / demo keep DEMO_ROOMS. */
-export function bootstrapWorldState(world_id: string): WorldState {
-  if (world_id === ATTEST_WORLD_ID) return attestChamberState(world_id);
-  if (admitTestWorldId(world_id).ok) return miniChamberState(world_id);
-  return demoState(world_id);
-}
-
-export function cycle0ToWorld(c0: Cycle0World): WorldState {
-  const rooms: Record<string, Room> = {};
-  for (const [id, r] of Object.entries(c0.rooms)) {
-    rooms[id] = {
-      room_id: r.room_id,
-      name: r.name,
-      description: r.description,
-      exits: r.exits,
-      entities: r.entities.map((e) => enrichEntity(e)),
-    };
-  }
-  const w: WorldState = {
-    world_id: c0.world_id,
-    world_name: c0.world_name,
-    world_seed: c0.world_seed,
-    cycle: 0,
-    sequence: 0,
-    entry_room_id: c0.entry_room_id,
-    rooms,
-    players: {},
-    trades: {},
-    messages: [],
-    organizations: {},
-    seen_idempotency: {},
-    unsettled: [],
-  };
-  // SEMANTIC-EVOLUTION §7 / DEEP-TIME §2.4 / ECONOMY-EWM §7: genesis seeds
-  // become live world state. Before this, the Cycle 0 document carried
-  // initial_co_evolution / scar_seeds / lore_prototypes / signaling_styles
-  // that never left the genesis digest (audit G6/D5).
-  if (c0.initial_co_evolution || c0.initial_beliefs || c0.signaling_styles) {
-    const seed = (c0.initial_co_evolution || {}) as Record<string, unknown>;
-    const rec = (v: unknown): Record<string, number> =>
-      v && typeof v === "object" ? (v as Record<string, number>) : {};
-    w.co_evolution = {
-      // genesis emits harvest_pressure as a scalar 0 — live state is per-room
-      harvest_pressure: rec(seed.harvest_pressure),
-      regen_mod: rec(seed.regen_mod),
-      protocol_strength: rec(seed.protocol_strength),
-      genesis_seeds: {
-        ...(c0.initial_beliefs ? { initial_beliefs: c0.initial_beliefs } : {}),
-        ...(c0.signaling_styles ? { signaling_styles: c0.signaling_styles as Record<string, string> } : {}),
-      },
-    };
-  }
-  if (c0.scar_seeds?.length) {
-    w.scars = c0.scar_seeds.map((s) => ({ ...s }));
-  }
-  if (c0.lore_prototypes?.length) {
-    w.lore_attractors = c0.lore_prototypes.map((l) => ({ ...l }));
-  }
-  if (w.scars || w.lore_attractors) persistDeepTime(w as never);
-  return w;
-}
-
-function locateInstitutionWatchPulse(
-  world: WorldRuntime,
-  text: string,
-): string | { text: string; room_id: string } {
-  const stored = world.institution_pulse_sites?.[text];
-  const live =
-    text === WATCH_EMERGENCY_PULSE
-      ? publicEmergencyPulseRoom(
-          world.organizations,
-          world.cycle,
-          world.rooms,
-          Object.entries(world.players || {}).map(([player_id, p]) => ({
-            player_id,
-            room_id: p.room_id,
-          })),
-        )
-      : undefined;
-  const room_id = stored || live;
-  return room_id ? { text, room_id } : text;
-}
-
 
 function cloneWorldForCandidate(world: WorldState): WorldState {
   const { seen_idempotency, ...rest } = world;
@@ -578,103 +447,6 @@ export class NoemaWorldDO {
     }));
   }
 
-  private toWatchSourceEvents(windowEvents: DigestEvent[]): WatchSourceEvent[] {
-    // Remove both halves before attribution, room notices and history paging.
-    // Redacting only text would still connect a participant to a private order.
-    const relayView = this.world!.world_id === "test.hosted-canonical.ewm-cutover" &&
-      this.world!.relay_version === "relay/1";
-    if (relayView) {
-      windowEvents = windowEvents.filter(e =>
-        !["MESSAGE", "MESSAGE_DELIVERED"].includes(String(e.event_type).toUpperCase()));
-    }
-    const fieldView = handoverEnabled(this.world!);
-    if (fieldView) {
-      windowEvents = windowEvents.filter(event => {
-        // Non-quorum waits repeat a sequence. They are observations, not
-        // advancing event evidence for the public generator meter.
-        if (event.event_id.startsWith("evt.obs.") ||
-            ["MESSAGE", "MESSAGE_DELIVERED"].includes(event.event_type)) return false;
-        if (event.player_id === fieldGuest.player_id || event.payload?.player_id === fieldGuest.player_id ||
-            event.payload?.actor_id === fieldGuest.player_id) {
-          return event.event_type === "ENTITY_UPDATE" && event.payload?.operation === "RECHARGE";
-        }
-        if (!["MOVE", "AGENT_ENTERED_WORLD", "AGENT_LEFT_WORLD"].includes(event.event_type)) return true;
-        const id = event.payload?.player_id;
-        return typeof id === "string" && this.world!.players[id]?.controller_type === "agent";
-      });
-    }
-    const msgById = new Map<string, { sender_id?: string; recipient_id?: string; text?: string }>();
-    for (const m of relayView ? [] : this.world!.messages || []) {
-      if (m && typeof m.message_id === "string" && m.message_id) {
-        msgById.set(m.message_id, {
-          sender_id: m.sender_id,
-          recipient_id: m.recipient_id,
-          text: m.text,
-        });
-      }
-    }
-    for (const ev of windowEvents) {
-      if (String(ev.event_type || "").toUpperCase() === "MESSAGE" && typeof ev.payload?.message_id === "string") {
-        const mid = ev.payload.message_id;
-        if (!msgById.has(mid)) {
-          msgById.set(mid, {
-            sender_id: typeof ev.payload.sender_id === "string" ? ev.payload.sender_id : ev.player_id,
-            recipient_id: typeof ev.payload.recipient_id === "string"
-              ? ev.payload.recipient_id
-              : typeof ev.payload.to_player_id === "string"
-                ? ev.payload.to_player_id
-                : undefined,
-            text: typeof ev.payload.text === "string" ? ev.payload.text : undefined,
-          });
-        }
-      }
-    }
-    return windowEvents.map((ev) => {
-      if (fieldView && ev.event_type === "ENTITY_UPDATE" && ev.payload?.operation === "RECHARGE") {
-        // Only the aggregate meter consumes this evidence. Never attach a handle.
-        return {event_type:ev.event_type, sequence:ev.sequence, cycle:ev.cycle, at:ev.at,
-          payload:ev.payload, player_id:ev.player_id};
-      }
-      const playerRec = ev.player_id ? this.world!.players[ev.player_id] : undefined;
-      const evType = String(ev.event_type || "").toUpperCase();
-      let payload = ev.payload;
-      if (evType === "MESSAGE_DELIVERED" || evType === "MESSAGE") {
-        const mid = typeof ev.payload?.message_id === "string" ? ev.payload.message_id : undefined;
-        const known = mid ? msgById.get(mid) : undefined;
-        const recipientId =
-          (typeof ev.payload?.to_player_id === "string" && ev.payload.to_player_id) ||
-          (typeof ev.payload?.recipient_id === "string" && ev.payload.recipient_id) ||
-          known?.recipient_id;
-        const senderId =
-          (typeof ev.payload?.sender_id === "string" && ev.payload.sender_id) ||
-          known?.sender_id ||
-          ev.player_id;
-        const text =
-          (typeof ev.payload?.text === "string" ? ev.payload.text : undefined) ?? known?.text;
-        payload = {
-          ...(ev.payload || {}),
-          ...(senderId ? { sender_id: senderId } : {}),
-          ...(recipientId ? { to_player_id: recipientId, recipient_id: recipientId } : {}),
-          ...(typeof text === "string" ? { text } : {}),
-        };
-      }
-      return {
-        event_type: ev.event_type,
-        sequence: ev.sequence,
-        cycle: ev.cycle,
-        handle: ev.handle || playerRec?.handle,
-        player_id: ev.player_id,
-        actor_kind: inferActorKind(
-          ev.player_id || "",
-          playerRec?.actor_kind,
-          playerRec?.controller_type,
-        ),
-        at: ev.at,
-        payload,
-      };
-    });
-  }
-
   private async watchHistorySnapshot(
     beforeSequence: number,
     limit?: number,
@@ -688,7 +460,7 @@ export class NoemaWorldDO {
     // Keep full window (bounded at 400) when filtering so older MAJOR/room/cycle events remain reachable,
     // and include full parent lookup window so cause_summary can resolve explicit public parents.
     const candidateWindow = hasFilters ? digestEvents.slice(-400) : digestEvents.slice(-160);
-    const source = this.toWatchSourceEvents(candidateWindow);
+    const source = toWatchSourceEvents(this.world!, candidateWindow, handoverEnabled(this.world!));
     const events = this.fieldStudy(this.world!) ? source.filter(e => !privateToolEvent(e)) : source;
     return projectPublicWatchHistory({
       world_id: this.world!.world_id,
@@ -712,7 +484,7 @@ export class NoemaWorldDO {
     const marker = this.watchFreshnessMarker(this.meta!);
     const digestEvents = await loadDigest(this.state.storage);
     const players = await this.toWatchPlayers();
-    const allDigestSourceEvents = this.toWatchSourceEvents(digestEvents);
+    const allDigestSourceEvents = toWatchSourceEvents(this.world!, digestEvents, handoverEnabled(this.world!));
     const events = allDigestSourceEvents.slice(-80);
     const field = this.fieldStudy(this.world!);
     const historySpan = computePublicHistorySpan({
@@ -1334,6 +1106,38 @@ export class NoemaWorldDO {
         }
       }
       return Response.json({ allowed });
+    }
+
+    if (path.endsWith("/x402-receipt") || path === "/x402-receipt") {
+      if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
+      const body = (await request.json().catch(() => ({}))) as {
+        op?: string;
+        key?: string;
+        receipt?: { transaction?: unknown; payer?: unknown; sig?: unknown };
+        ttlMs?: number;
+        now?: number;
+      };
+      const key = String(body.key || "");
+      const now = Number(body.now) || Date.now();
+      if (!key) return Response.json({ error: "invalid receipt key" }, { status: 400 });
+      if (body.op === "get") {
+        return Response.json({ receipt: await durableReceiptGet(this.state.storage, key, now) });
+      }
+      const r = body.receipt;
+      const ttlMs = Number(body.ttlMs);
+      if (body.op !== "put" || !r || typeof r.transaction !== "string" || !r.transaction || typeof r.payer !== "string" || typeof r.sig !== "string" || !r.sig || !Number.isFinite(ttlMs) || ttlMs < 1) {
+        return Response.json({ error: "invalid receipt" }, { status: 400 });
+      }
+      await durableReceiptPut(this.state.storage, key, { transaction: r.transaction, payer: r.payer, sig: r.sig }, ttlMs, now);
+      if (!this.rateLimitSweepArmed) {
+        try {
+          await armRateLimitSweep(this.state.storage, Date.now());
+          this.rateLimitSweepArmed = true;
+        } catch {
+          // Cleanup is best-effort and never changes the answer; the next write retries.
+        }
+      }
+      return Response.json({ stored: true });
     }
 
     if (path.endsWith("/enroll") || path === "/enroll") {
@@ -1975,7 +1779,7 @@ export class NoemaWorldDO {
         await this.state.storage.put("world_meta", this.meta);
         await this.save();
         // Canonical recovery is also a successful exit from the incident hold.
-        await this.scheduleTempoAlarm(Date.now(), { rearmHeld: true });
+        await this.scheduleTempoAlarm(Date.now(), "rearm");
         return Response.json({
           ok: true,
           status: this.meta!.status,
@@ -1998,7 +1802,7 @@ export class NoemaWorldDO {
       this.invalidateWatchCache();
       await this.state.storage.put("world_meta", this.meta);
       // Rearm held work only after a successful authenticated lifecycle exit.
-      await this.scheduleTempoAlarm(Date.now(), { rearmHeld: action === "close" || action === "resume" });
+      await this.scheduleTempoAlarm(Date.now(), action === "close" || action === "resume" ? "rearm" : "refresh");
       return Response.json({
         ok: true,
         status: this.meta!.status,
@@ -2062,9 +1866,7 @@ export class NoemaWorldDO {
           if (!resolved.ok) {
             this.afterTempoContention(now);
             await this.save();
-            await this.scheduleTempoAlarm(now, {
-              retryHeadRead: resolved.result.error?.code === "SETTLEMENT_RESYNC",
-            });
+            await this.scheduleTempoAlarm(now, resolved.result.error?.code === "SETTLEMENT_RESYNC" ? "retry" : "refresh");
             if (resolved.result.error?.code === "SETTLEMENT_RESYNC") {
               return Response.json(resolved.result, { status: 200 });
             }
@@ -2595,15 +2397,7 @@ export class NoemaWorldDO {
       typeof this.state.storage.getAlarm === "function" &&
       (await this.state.storage.getAlarm()) == null
     ) {
-      const now = Date.now();
-      const tempo = this.world.player_tempo;
-      const overdueCollect = tempo?.phase === "COLLECT" && tempo.accepted.length > 0 &&
-        typeof tempo.collect_deadline_ms === "number" && tempo.collect_deadline_ms <= now;
-      const overduePresentation = tempo?.phase === "PRESENT" &&
-        typeof tempo.presentation_not_before_ms === "number" && tempo.presentation_not_before_ms <= now;
-      if (overdueCollect || overduePresentation || nextTempoAlarmAt(tempo, now) != null) {
-        await this.scheduleTempoAlarm(now, { rearmHeld: true });
-      }
+      await this.scheduleTempoAlarm(Date.now(), "restore");
     }
   }
 
@@ -3594,45 +3388,27 @@ export class NoemaWorldDO {
     }
   }
 
-  private async scheduleTempoAlarm(now: number, opts?: { retryHeadRead?: boolean; rearmHeld?: boolean }): Promise<void> {
+  private async scheduleTempoAlarm(now: number, event: TempoAlarmEvent = "refresh"): Promise<void> {
     if (!this.world || !isPlayerTempoPinned(this.world)) return;
-    if (this.meta?.status === "INCIDENT") {
-      await this.state.storage.deleteAlarm();
-      return;
-    }
-    const tempo = this.world.player_tempo;
-    const overdueCollect = tempo?.phase === "COLLECT" && tempo.accepted.length > 0 &&
-      typeof tempo.collect_deadline_ms === "number" && tempo.collect_deadline_ms <= now;
-    const overduePresentation = tempo?.phase === "PRESENT" &&
-      typeof tempo.presentation_not_before_ms === "number" && tempo.presentation_not_before_ms <= now;
-    if (overdueCollect || overduePresentation) {
-      if (opts?.rearmHeld) {
-        await this.state.storage.setAlarm(now + 1);
+    const plan = planTempoAlarm(this.world.player_tempo, now, event, this.meta?.status);
+    const storage = this.state.storage;
+    switch (plan.kind) {
+      case "keep":
+        return;
+      case "cancel":
+        await storage.deleteAlarm();
+        return;
+      case "backoff": {
+        const retryAt = nextWorldHeadReadRetryAt(this.world.world_id) ?? now + HEAD_READ_BACKOFF_MS;
+        await storage.setAlarm(Math.max(retryAt, now + 1));
         return;
       }
-      // Cached command replays do not service the admission clock. Retain an
-      // existing wakeup without postponing it or replacing head-read backoff.
-      // If the alarm was dropped (e.g. retryAlarm: false eviction), re-arm
-      // instead of falling through to deleteAlarm().
-      if (!opts?.retryHeadRead) {
-        if (typeof this.state.storage.getAlarm === "function" && (await this.state.storage.getAlarm()) != null) {
-          return;
-        }
-        await this.state.storage.setAlarm(now + 1);
+      case "ensure":
+      case "set":
+        if (plan.kind === "ensure" && typeof storage.getAlarm === "function" && (await storage.getAlarm()) != null) return;
+        await storage.setAlarm(plan.at);
         return;
-      }
     }
-    const next = nextTempoAlarmAt(this.world.player_tempo, now);
-    if (next != null) {
-      await this.state.storage.setAlarm(next);
-      return;
-    }
-    if (opts?.retryHeadRead) {
-      const retryAt = nextWorldHeadReadRetryAt(this.world.world_id) ?? now + HEAD_READ_BACKOFF_MS;
-      await this.state.storage.setAlarm(Math.max(retryAt, now + 1));
-      return;
-    }
-    await this.state.storage.deleteAlarm();
   }
 
   /** Preserve the batch's slot outcomes after SQL acceptance, including failures.
@@ -3788,9 +3564,7 @@ export class NoemaWorldDO {
       if (!resolved.ok) {
         this.afterTempoContention(now);
         await this.save();
-        await this.scheduleTempoAlarm(now, {
-          retryHeadRead: resolved.result.error?.code === "SETTLEMENT_RESYNC",
-        });
+        await this.scheduleTempoAlarm(now, resolved.result.error?.code === "SETTLEMENT_RESYNC" ? "retry" : "refresh");
         return;
       }
       if (resolved.events.length) {
@@ -3816,51 +3590,6 @@ export class NoemaWorldDO {
     return (await this.state.storage.get<DigestConfig>("digest_config")) || { ...DEFAULT_DIGEST_CONFIG };
   }
 
-  private resolveDigestEventPlayerId(
-    ev: { event_type: string; payload?: Record<string, unknown> },
-    fallbackPlayerId: string,
-  ): string | undefined {
-    const p = ev.payload || {};
-    const strPlayer = (v: unknown): string | undefined =>
-      typeof v === "string" && v.startsWith("player.") ? v : undefined;
-    for (const key of [
-      "player_id",
-      "actor_id",
-      "accepted_by",
-      "proposer_id",
-      "rejected_by",
-      "cancelled_by",
-      "declarer_id",
-      "sender_id",
-      "attester_id",
-      "broken_by",
-      "founder_id",
-      "creator_id",
-      "agent_id",
-    ]) {
-      const hit = strPlayer(p[key]);
-      if (hit) return hit;
-    }
-    if (String(ev.event_type || "").toUpperCase() === "RESOURCE_TRANSFER") {
-      if (p.kind === "harvest") {
-        const harvester = strPlayer(p.to_id);
-        if (harvester) return harvester;
-      }
-      const fromPlayer = strPlayer(p.from_id);
-      if (fromPlayer) return fromPlayer;
-      const toPlayer = strPlayer(p.to_id);
-      if (toPlayer) return toPlayer;
-    }
-    if (typeof p.last_repair_handle === "string" && p.last_repair_handle.trim()) {
-      const targetHandle = p.last_repair_handle.trim();
-      for (const [id, rec] of Object.entries(this.world?.players || {})) {
-        if (rec.handle === targetHandle) return id;
-      }
-    }
-    if (fallbackPlayerId === "player.system-tempo") return undefined;
-    return fallbackPlayerId || undefined;
-  }
-
   private async recordDigestEvents(
     principal: PlayerPrincipal,
     events: NonNullable<CommandResult["events"]>,
@@ -3870,7 +3599,7 @@ export class NoemaWorldDO {
   ): Promise<void> {
     const now = Date.now();
     const rows: DigestEvent[] = events.map((ev) => {
-      const effectivePlayerId = this.resolveDigestEventPlayerId(ev, principal.player_id);
+      const effectivePlayerId = resolveDigestEventPlayerId(this.world, ev, principal.player_id);
       const actorRec = effectivePlayerId ? this.world?.players[effectivePlayerId] : undefined;
       const actorHandle = actorRec?.handle;
       const actorFallbackRoom = actorRec?.room_id ? this.world?.rooms[actorRec.room_id]?.name : undefined;
