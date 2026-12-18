@@ -73,7 +73,12 @@
         "C16": "offline-python-ops",
         "C17": "hosted-deploy-pin"
       },
-      "note": "Behavioral Worker tests on test.hosted-canonical.* only. Per ADR-014, TypeScript is the canonical transition/replay/Lab authority; offline Python is historical C01–C26 conformance only. Perihelion is not a conformance target. C14/C16 stay Compose/Python; C17 is Worker deploy SHA + NOEMA_PROTOCOL_VERSION."
+      "note": "Behavioral Worker tests on test.hosted-canonical.* only. Per ADR-014, TypeScript is the canonical transition/replay/Lab authority; offline Python is historical C01–C26 conformance only. Perihelion is not a conformance target. C14/C16 stay Compose/Python; C17 is Worker deploy SHA + NOEMA_PROTOCOL_VERSION.",
+      "skip_reasons": {
+        "C14": "Specs reference is Compose + Postgres, not the Cloudflare Worker host.",
+        "C16": "No hosted noema restore bundle on the Worker.",
+        "C17": "Worker pin is NOEMA_PROTOCOL_VERSION + deploy SHA, not the Compose upgrade fixture."
+      }
     }
   },
   "offline_runtime": {
