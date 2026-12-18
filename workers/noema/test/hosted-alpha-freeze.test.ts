@@ -57,6 +57,7 @@ describe("hosted alpha freeze", () => {
     expect(nav).toMatch(/>Watch</);
     expect(nav).toMatch(/>Connect</);
     expect(nav).toMatch(/>Study</);
+    expect(nav).toMatch(/>Donate</);
     expect(nav).not.toMatch(/>Play</);
     const door = landingHtml();
     expect(door).toContain("Send watch link");

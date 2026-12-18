@@ -16,6 +16,7 @@ import {
   rateLimitRowKey,
   SlidingWindowThrottle,
 } from "../src/rate-limit";
+import { DONATE_RECEIPT_WINDOW_MS, donateReceiptStore, readDonationReceipt, recordDonationReceipt } from "../src/x402";
 import type { Env } from "../src/types";
 import { NoemaWorldDO } from "../src/world-do";
 import { harness, WORLD } from "./agent-http-do-fixture";
@@ -323,5 +324,60 @@ describe("__noema_rate_limits__ Durable Object rows", () => {
     expect(h.alarms.filter((a) => a.name !== WORLD)).toEqual([{ name: RATE_LIMIT_DO_NAME, at: expect.any(Number) }]);
     // The fixture's storage has no list/delete, so a sweep on the world instance would throw here.
     await expect(h.runAlarm(WORLD)).resolves.toBeUndefined();
+  });
+});
+
+
+describe("x402 donation settlement receipts in the limiter Durable Object", () => {
+  const claim = "0x1111111111111111111111111111111111111111:0x" + "ab".repeat(32);
+  const receipt = { transaction: "0x" + "5e".repeat(32), payer: "0x1111111111111111111111111111111111111111", sig: "c0ffee" };
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(T0);
+    donateReceiptStore.reset();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("round-trips through the real DO handler, hashed, and survives losing the isolate-local copy", async () => {
+    const { env, storage } = limiter();
+    await recordDonationReceipt(env as never, claim, receipt, T0);
+    donateReceiptStore.reset(); // another isolate
+    expect(await readDonationReceipt(env as never, claim, T0 + 1)).toEqual(receipt);
+    const row = await rateLimitRowKey(`x402-receipt:${claim}`);
+    expect(row).toMatch(ROW);
+    expect(storage.rows.get(row)).toEqual({ hits: [], expires_at: T0 + DONATE_RECEIPT_WINDOW_MS, receipt });
+    // The payer address and nonce are not row names.
+    expect([...storage.rows.keys()].join(" ")).not.toContain("1111");
+  });
+
+  it("answers null for an unknown payment and after the receipt window", async () => {
+    const { env } = limiter();
+    expect(await readDonationReceipt(env as never, claim, T0)).toBeNull();
+    await recordDonationReceipt(env as never, claim, receipt, T0);
+    donateReceiptStore.reset();
+    expect(await readDonationReceipt(env as never, claim, T0 + DONATE_RECEIPT_WINDOW_MS + 1)).toBeNull();
+  });
+
+  it("refuses to store a receipt that names no transaction", async () => {
+    const { env, storage } = limiter();
+    const stub = (env.WORLD_DO as unknown as { get: (id: unknown) => { fetch: (u: string, i: RequestInit) => Promise<Response> } }).get({ name: RATE_LIMIT_DO_NAME });
+    const res = await stub.fetch("https://do/x402-receipt", {
+      method: "POST",
+      body: JSON.stringify({ op: "put", key: claim, receipt: { transaction: "", payer: receipt.payer, sig: "c0ffee" }, ttlMs: 1000, now: T0 }),
+    });
+    expect(res.status).toBe(400);
+    expect([...storage.rows.keys()].filter((k) => k.startsWith("rl:"))).toEqual([]);
+  });
+
+  it("is swept by the existing limiter alarm once expired", async () => {
+    const { env, storage, fire } = limiter();
+    await recordDonationReceipt(env as never, claim, receipt, T0);
+    const row = await rateLimitRowKey(`x402-receipt:${claim}`);
+    expect(storage.rows.has(row)).toBe(true);
+    expect(storage.alarm).not.toBeNull();
+    while (storage.alarm != null) await fire();
+    expect(storage.rows.has(row)).toBe(false);
   });
 });
