@@ -129,6 +129,105 @@ class CommandSettlement(unittest.TestCase):
         with self.connect() as conn:
             self.assertEqual(conn.execute("SELECT revision FROM noema_world_heads WHERE world_id='receipt'").fetchone(), (2,))
 
+    def test_supply_fill_receipt_survives_later_head_and_reconnect(self):
+        world = "test.hosted-canonical.receipt-supply"
+        genesis = "genesis.fixture.supply"
+        buyer = "player.fixture-buyer"
+        stall = "entity.fixture-stall"
+        key = "fixture.supply.fill"
+        trade = "fill.listing.fixture.1"
+        intent = '{"command":"TRADE","arguments":{"phase":"fulfill","listing_id":"listing.fixture"}}'
+
+        bootstrap = list(commit_args(world, 0, 0, "supply fixture"))
+        bootstrap[4] = genesis
+        purchase_state = {
+            "world_id": world,
+            "sequence": 3,
+            "cycle": 0,
+            "players": {
+                buyer: {
+                    "budgets": {"energy": 9},
+                    "material_lots": [{"material": "SILICA_CELL", "grade": "SOUND", "amount": 1}],
+                },
+            },
+            "stalls": {stall: {"resources": {"energy": 1}}},
+        }
+        purchase_events = []
+        previous = bootstrap[9]
+        for sequence, (event_type, payload) in enumerate((
+            ("RESOURCE_TRANSFER", {"from_id": buyer, "to_id": stall, "resource": "energy", "amount": 1}),
+            ("RESOURCE_TRANSFER", {"from_id": stall, "to_id": buyer, "resource": "storage", "amount": 1}),
+            ("TRADE_ACCEPTED", {"accepted_by": buyer}),
+        ), 1):
+            event_id = f"evt.{world}.{sequence}"
+            event_digest = digest(event_id)
+            purchase_events.append({
+                "event_id": event_id, "event_type": event_type, "sequence": sequence, "cycle": 0,
+                "player_id": buyer, "payload": {**payload, "trade_id": trade},
+                "digest": event_digest, "previous_digest": previous,
+            })
+            previous = event_digest
+
+        def settlement(name, state, revision, events):
+            text = json.dumps(state, separators=(",", ":"), sort_keys=True)
+            return (name, world, revision, "fixture.1", genesis, "ACTIVE", "HEALTHY",
+                    Jsonb(state), text, digest(text), Jsonb(events), False)
+
+        outcome = {
+            "ok": True, "settled": True, "request_id": "fixture.supply.original",
+            "observation": {"sequence": 3, **purchase_state["players"][buyer]},
+            "events": purchase_events,
+        }
+        fill = command_args(
+            settlement("settlement.fixture.supply.fill", purchase_state, 1, purchase_events),
+            key, intent, buyer, outcome,
+        )
+        later_state = {**purchase_state, "sequence": 4, "cycle": 1, "candidate": "later-world-event"}
+        later_event = {
+            "event_id": f"evt.{world}.4", "event_type": "CYCLE_ADVANCED", "sequence": 4, "cycle": 1,
+            "player_id": "player.system-tempo", "payload": {"cycle": 1},
+            "digest": digest(f"evt.{world}.4"), "previous_digest": previous,
+        }
+
+        with self.connect(service=True) as conn:
+            scope = (world, buyer, key, digest(intent))
+            self.assertIsNone(rpc(conn, LOOKUP, scope))
+            self.assertEqual(rpc(conn, LEGACY_COMMIT, tuple(bootstrap))["revision"], 1)
+            self.assertEqual(rpc(conn, COMMAND_COMMIT, fill),
+                             {"ok": True, "idempotent": False, "revision": 2, "sequence": 3})
+            backend = conn.info.backend_pid
+
+        with self.connect(service=True) as conn:
+            later = settlement("settlement.fixture.supply.later", later_state, 2, [later_event])
+            self.assertEqual(rpc(conn, LEGACY_COMMIT, later),
+                             {"ok": True, "idempotent": False, "revision": 3, "sequence": 4})
+
+        with self.connect(service=True) as conn:
+            self.assertNotEqual(conn.info.backend_pid, backend)
+            original = {"ok": True, "idempotent": True, "revision": 2, "sequence": 3, "outcome": outcome}
+            self.assertEqual(rpc(conn, LOOKUP, scope), original)
+            self.assertEqual(rpc(conn, COMMAND_COMMIT, fill), original)
+            with self.assertRaisesRegex(psycopg.Error, "IDEMPOTENCY_CONFLICT"):
+                rpc(conn, LOOKUP, (*scope[:-1], digest(intent + "-changed")))
+
+        with self.connect() as conn:
+            self.assertEqual(conn.execute(
+                "SELECT revision, sequence, state_json FROM noema_world_heads WHERE world_id=%s", (world,),
+            ).fetchone(), (3, 4, later_state))
+            self.assertEqual(conn.execute(
+                "SELECT outcome FROM noema_command_settlements WHERE world_id=%s", (world,),
+            ).fetchall(), [(outcome,)])
+            self.assertEqual(conn.execute(
+                "SELECT event_type, payload FROM noema_settled_events WHERE world_id=%s "
+                "AND sequence BETWEEN 1 AND 3 ORDER BY sequence", (world,),
+            ).fetchall(), [(e["event_type"], e["payload"]) for e in purchase_events])
+            self.assertEqual(conn.execute(
+                "SELECT count(*) FROM noema_settled_events WHERE world_id=%s", (world,),
+            ).fetchone(), (5,))
+            self.assertEqual(conn.execute(
+                "SELECT count(*) FROM noema_canonical_settlements WHERE world_id=%s", (world,),
+            ).fetchone(), (3,))
+
     def assert_waiting(self, backend_pid, monitor):
         deadline = time.monotonic() + 4
         while time.monotonic() < deadline:
@@ -404,6 +503,115 @@ class CommandSettlement(unittest.TestCase):
             self.assertEqual(schema_state(conn), (True, True, True))
             self.assertEqual(conn.execute("SHOW lock_timeout").fetchone(), ("0",))
             self.assertEqual(conn.execute("SHOW statement_timeout").fetchone(), ("0",))
+
+
+
+    def test_guarded_purchase_keeps_genesis_fence_under_row_lock(self):
+        fixtures = Path(__file__).with_name("guarded_purchase")
+        helper = (fixtures / "matrix.sql").read_text()
+        world = "test.hosted-canonical.fixture-genesis-contended"
+        call = "SELECT pg_temp.purchase(%s, %s, %s)"
+        args = (world, "racing-purchase", "fixture.genesis.a")
+        with self.connect() as observer, self.connect() as contender, self.connect() as replacer:
+            with observer.transaction():
+                observer.execute((fixtures / "guarded_purchase.sql").read_text())
+                observer.execute(helper)
+                observer.execute((fixtures / "prove.sql").read_text())
+                observer.execute("SELECT pg_temp.seed_purchase_world(%s)", (world,))
+            contender.execute(helper)
+            contender.execute("SET ROLE service_role")
+            contender.execute("SET statement_timeout = '10s'")
+            contender_pid = contender.info.backend_pid
+            replacer_pid = replacer.info.backend_pid
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                with replacer.transaction():
+                    replacer.execute(
+                        "UPDATE public.noema_world_heads SET genesis_id = %s WHERE world_id = %s",
+                        ("fixture.genesis.b", world),
+                    )
+                    pending = executor.submit(contender.execute, call, args)
+                    deadline = time.monotonic() + 5
+                    while True:
+                        blocked_by = observer.execute("SELECT pg_blocking_pids(%s)", (contender_pid,)).fetchone()[0]
+                        if replacer_pid in blocked_by:
+                            break
+                        self.assertFalse(pending.done(), "Guard finished without waiting for the locked head")
+                        self.assertLess(time.monotonic(), deadline, "Guard never blocked on the head row")
+                        time.sleep(0.02)
+                with self.assertRaisesRegex(psycopg.Error, "^STALE_GENESIS"):
+                    pending.result(timeout=5)
+
+            head = observer.execute(
+                "SELECT genesis_id, revision, sequence, state_json->>'buyer_energy'"
+                " FROM public.noema_world_heads WHERE world_id = %s",
+                (world,),
+            ).fetchone()
+            counts = observer.execute(
+                "SELECT"
+                " (SELECT count(*) FROM public.noema_command_settlements WHERE world_id = %s),"
+                " (SELECT count(*) FROM public.noema_canonical_settlements WHERE world_id = %s),"
+                " (SELECT count(*) FROM public.noema_settled_events WHERE world_id = %s)",
+                (world, world, world),
+            ).fetchone()
+            self.assertEqual(head, ("fixture.genesis.b", 1, 0, "9"))
+            self.assertEqual(counts, (0, 1, 1))
+            print("GENESIS_GUARD_CONTENDED_OK")
+
+
+    def test_guarded_tempo_batch_is_fenced_and_receipts_keep_origin(self):
+        fixtures = Path(__file__).with_name("guarded_purchase")
+        helper = (fixtures / "matrix.sql").read_text() + (fixtures / "batch_matrix.sql").read_text()
+        world = "test.hosted-canonical.fixture-genesis-batch-race"
+        with self.connect() as observer, self.connect() as contender, self.connect() as replacer:
+            with observer.transaction():
+                observer.execute((fixtures / "tempo_batch.sql").read_text())
+                observer.execute(helper)
+                observer.execute((fixtures / "prove_tempo.sql").read_text())
+                observer.execute("SELECT pg_temp.seed_purchase_world(%s)", (world,))
+            contender.execute(helper)
+            contender.execute("SET ROLE service_role")
+            contender.execute("SET statement_timeout = '10s'")
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                with replacer.transaction():
+                    replacer.execute(
+                        "UPDATE public.noema_world_heads SET genesis_id = %s WHERE world_id = %s",
+                        ("fixture.genesis.b", world),
+                    )
+                    future = executor.submit(contender.execute, "SELECT pg_temp.tempo_batch(%s, 'mixed')", (world,))
+                    deadline = time.monotonic() + 5
+                    while replacer.info.backend_pid not in observer.execute(
+                        "SELECT pg_blocking_pids(%s)", (contender.info.backend_pid,),
+                    ).fetchone()[0]:
+                        self.assertFalse(future.done(), "Batch completed before waiting on the actual replacement")
+                        self.assertLess(time.monotonic(), deadline, "Batch never waited on the world-head row lock")
+                        time.sleep(0.02)
+                with self.assertRaisesRegex(psycopg.Error, "^STALE_GENESIS"):
+                    future.result(timeout=5)
+            self.assertEqual(observer.execute(
+                "SELECT genesis_id, revision, sequence, state_json->>'buyer_energy'"
+                " FROM public.noema_world_heads WHERE world_id = %s", (world,),
+            ).fetchone(), ("fixture.genesis.b", 1, 0, "9"))
+            self.assertEqual(observer.execute(
+                "SELECT"
+                " (SELECT count(*) FROM public.noema_settled_events WHERE world_id = %(world)s),"
+                " (SELECT count(*) FROM public.noema_canonical_settlements WHERE world_id = %(world)s),"
+                " (SELECT count(*) FROM public.noema_command_settlements WHERE world_id = %(world)s),"
+                " (SELECT count(*) FROM fixture_tempo.batches WHERE world_id = %(world)s),"
+                " (SELECT count(*) FROM fixture_tempo.refusals WHERE world_id = %(world)s)",
+                {"world": world},
+            ).fetchone(), (1, 1, 0, 0, 0))
+
+        # Another connection recovers the typed refusal from its original origin.
+        with self.connect(service=True) as reopened:
+            refusal = reopened.execute(
+                "SELECT fixture_tempo.lookup_tempo_slot(%s,%s,%s,%s,%s,%s,%s)",
+                ("test.hosted-canonical.fixture-genesis-batch-refused", "fixture.genesis.a",
+                 "player.refused", "ctrl.refused", "request.refused", "refused", "sha256:" + "2" * 64),
+            ).fetchone()[0]
+            self.assertEqual(refusal, {"status": "refused", "reason": "NOT_FOUND", "revision": 2, "sequence": 1})
+        print("TEMPO_BATCH_FENCED_REFUSALS_OK")
 
 
 if __name__ == "__main__":
