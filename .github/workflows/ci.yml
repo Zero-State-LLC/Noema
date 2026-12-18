@@ -130,6 +130,17 @@ jobs:
       run: npm ci
     - name: Lint Worker
       run: npm run lint
+    - name: Committed WATCH bundles match a fresh build
+      # `wrangler deploy` uploads public/ as committed, and `npm test` rebuilds the
+      # bundles first, so a stale commit passes the suite. Build here and require a
+      # clean tree before the tests rebuild anything.
+      run: |
+        npm run build:watch-stage
+        if ! git diff --quiet -- public/assets src/watch-stage-version.ts; then
+          git diff --stat -- public/assets src/watch-stage-version.ts
+          echo "::error::Stale WATCH bundles. Run 'npm run build:watch-stage' in workers/noema and commit public/assets and src/watch-stage-version.ts."
+          exit 1
+        fi
     - name: Run complete Worker suite
       env:
         NOEMA_VITEST_JUNIT: ${{ runner.temp }}/vitest-junit.xml
