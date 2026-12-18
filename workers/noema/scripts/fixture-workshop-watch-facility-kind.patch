@@ -1,0 +1,11 @@
+--- a/src/watch-live.ts
++++ b/src/watch-live.ts
+@@ -2125,6 +2125,8 @@
+         ...(delivery && uniqueProducer && delivery.producer === e.entity_id &&
+           e.infra_type === "production_node" && e.entity_type === "INFRASTRUCTURE" &&
+           !e.scar && !e.in_progress && !e.unclaimed ? { industry: delivery.summary } : {}),
++        ...(e.entity_type === "INFRASTRUCTURE" && e.infra_type === "workshop"
++          ? { facility_kind: "workshop" as const } : {}),
+         ...(condBand ? { condition_band: condBand } : {}),
+         ...(e.in_progress === true ? { in_progress: true as const } : {}),
+         ...(e.unclaimed === true ? { unclaimed: true as const } : {}),

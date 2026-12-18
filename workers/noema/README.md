@@ -75,6 +75,8 @@ Apply settlement tables in Supabase (SQL editor or CLI):
 
 ## Commands
 
+**OBSERVED** [Hosted command processing](COMMANDS.md) maps the action modules and event acknowledgement transitions.
+
 ```bash
 cd workers/noema
 npm install

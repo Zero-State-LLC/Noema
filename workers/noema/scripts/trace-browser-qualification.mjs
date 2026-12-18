@@ -14,7 +14,7 @@ const scratch = process.env.JCODE_SCRATCH_DIR;
 assert(scratch, "Set JCODE_SCRATCH_DIR to an outside-repository scratch directory");
 const temp = await mkdtemp(join(scratch, "trace-browser-"));
 const sha = data => createHash("sha256").update(data).digest("hex");
-const sources = ["src/play-traces.ts", "src/watch-live.ts", "src/watch.ts", "src/play-ui.ts", "test/trace-browser-qualification-fixture.ts", "scripts/trace-browser-qualification.mjs"];
+const sources = ["src/play-traces.ts", "src/watch-live.ts", "src/watch.ts", "src/watch-styles.ts", "src/play-ui.ts", "test/trace-browser-qualification-fixture.ts", "scripts/trace-browser-qualification.mjs"];
 const hashes = async () => Object.fromEntries(await Promise.all(sources.map(async f => [f, sha(await readFile(join(root, f)))])));
 const before = await hashes();
 let browser;
