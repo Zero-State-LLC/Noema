@@ -700,6 +700,8 @@ async function applyWorldCommandOnce(
         openTrades: Object.values(w.trades || {}).filter((t) => t.status === "OPEN"),
         organizations: Object.values(w.organizations || {}).filter((o) => o.status === "ACTIVE"),
         cooperativeService: cooperativeService(w),
+        industryTrial: isIndustryTrial(w),
+        legacyMaterialGrade: isIndustryTrial(w) ? pl.lot_grades?.storage : undefined,
         orgCreateExtraInfluence: orgCreateExtraInfluence(w),
         selfId: principal.player_id,
         practice: pl.practice,

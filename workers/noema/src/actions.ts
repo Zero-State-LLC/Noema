@@ -88,6 +88,7 @@ import {
   type PortableItem,
 } from "./items";
 import {
+  constructStorageCost,
   MATERIAL_ARCHETYPES,
   consumeMaterialLots,
   materialCount,
@@ -217,6 +218,13 @@ function officeTrackFor(req: NonNullable<OfficeRecord["requires_track"]>) {
   return BROKER_TRACK;
 }
 
+/** Apply material quality before the workshop discount, matching construction. */
+export function restoreCost(classId: ConstructibleClass, grade: LotGrade | undefined, discount: number) {
+  const base = CONSTRUCT_COSTS[classId];
+  const storage = constructStorageCost(base.storage || 0, grade);
+  return withWorkshopStorage({ ...base, storage: storage || undefined }, discount);
+}
+
 export function deriveAffordances(input: {
   entities: EntityRuntime[];
   exits: Array<{ direction: string; to_room_name?: string; to_room_id?: string; two_way?: boolean }>;
@@ -231,6 +239,7 @@ export function deriveAffordances(input: {
   openTrades: OpenTrade[];
   organizations?: Organization[];
   cooperativeService?: boolean;
+  industryTrial?: boolean;
   selfId: string;
   cautionToward?: Record<string, boolean>;
   practice?: PracticeState | null;
@@ -1476,8 +1485,8 @@ export function deriveAffordances(input: {
         !e.scar &&
         (e.entity_type || "").toUpperCase() !== "RUIN"
       ) {
-        const base = CONSTRUCT_COSTS[classId];
-        const cost = withWorkshopStorage({ ...base }, workshopStorageDiscount(entities));
+        const cost = restoreCost(classId, input.industryTrial ? input.legacyMaterialGrade : undefined,
+          workshopStorageDiscount(entities));
         const need = cost.storage || 0;
         const fuel = { ...cost, storage: undefined };
         const ok = canPay(budgets, fuel) && cargoOk(need);

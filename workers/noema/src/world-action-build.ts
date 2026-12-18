@@ -1,6 +1,7 @@
 import { recordFrontierReceipt } from "./world-action-frontier";
-import { commissionAnnex, gantry, nextAnnex, prices, site } from "./annex";
+import { isIndustryTrial, commissionAnnex, gantry, nextAnnex, prices, site } from "./annex";
 import {
+  restoreCost,
   COSTS,
   canPay,
   debit,
@@ -591,9 +592,8 @@ export async function applyBuild(
     if (!isConstructSteward(w, here, principal.player_id)) {
       return fail(request_id, "NOT_OWNER", "You do not own that.");
     }
-    const base = CONSTRUCT_COSTS[classId];
-    const storageNeed = constructStorageCost(base.storage || 0, pl.lot_grades?.storage);
-    const cost = { ...base, storage: storageNeed || undefined };
+    const cost = restoreCost(classId, pl.lot_grades?.storage,
+      isIndustryTrial(w) ? workshopStorageDiscount(roomEntities(room)) : 0);
     const cargoNeed = cost.storage || 0;
     const fuel = { ...cost, storage: undefined };
     const storageCap = effectiveStorageCapacity(w.items, principal.player_id);
@@ -611,7 +611,7 @@ export async function applyBuild(
       pl.material_lots = consumeGenericCargoLots(reconciled, cargoNeed).lots;
     }
     consumeCargo(pl.budgets, cargoNeed, storageCap);
-    if (storageNeed) {
+    if (cargoNeed) {
       const remaining = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
       pl.lot_grades = spendLot(pl.lot_grades, remaining, "storage");
       pl.lot_origins = spendOrigin(pl.lot_origins, remaining, "storage");
