@@ -1,4 +1,5 @@
-import { type PlayerRuntime } from "../actions";
+import { type PlayerPrincipal, type TradeDelivery } from "../types";
+import { type OpenTrade, type PlayerRuntime } from "../actions";
 import { isHiddenRoom, isHiddenEntity } from "../construction";
 import { ITEM_REPAIR_WORKSHOP, occupiedCargoExcludingItems } from "../items";
 import { spendOrigin, spendLot, consumeGenericCargoLots, reconcileMaterialLots, totalMaterialLots } from "../lots";
@@ -86,4 +87,36 @@ export function fieldRepairCargo(w: WorldRuntime, id: string) {
 export function attestationEntities(w: WorldRuntime, r: RoomState) {
   if (w.yard_contact_version !== "yard-contact/1") return roomEntities(r);
   return roomEntities({ ...r, entities: r.entities.filter(e => !isHiddenEntity(e)) });
+}
+
+const DELIVERY_LIMIT = 8;
+
+export function recordPersonalDelivery(w: WorldRuntime, t: OpenTrade, sequence: number) {
+  if (w.trade_delivery_version !== "trade-delivery/1" || w.unsettled.length ||
+      t.status !== "SETTLED" || t.acting_for || t.office_id || t.proposer_id === t.counterparty_id ||
+      sequence !== w.sequence) return;
+  const history = w.trade_deliveries ??= {};
+  for (const id of [t.proposer_id, t.counterparty_id]) {
+    const prior = history[id] ?? [];
+    history[id] = [...prior.slice(1 - DELIVERY_LIMIT), {
+      trade_id: t.trade_id, proposer_id: t.proposer_id, counterparty_id: t.counterparty_id,
+      offered: { ...t.offered }, requested: { ...t.requested }, sequence, cycle: w.cycle,
+    }];
+  }
+}
+
+export function personalDeliveries(w: WorldRuntime, principal: PlayerPrincipal): TradeDelivery[] {
+  const id = principal.player_id;
+  const owner = w.players[id];
+  if (!owner?.entered || owner.lifecycle_status !== "ACTIVE" ||
+      owner.controller_type !== principal.controller_type ||
+      !principal.scopes?.includes("noema.world.observe") ||
+      (principal.world_id !== undefined && principal.world_id !== w.world_id)) return [];
+  const records = w.trade_deliveries?.[id] ?? [];
+  return records.slice(-DELIVERY_LIMIT).filter(r =>
+    (r.proposer_id === id || r.counterparty_id === id) &&
+    r.sequence <= w.sequence && r.cycle <= w.cycle
+  ).map(({trade_id, proposer_id, counterparty_id, offered, requested, sequence, cycle}) => ({
+    trade_id, proposer_id, counterparty_id, offered: { ...offered }, requested: { ...requested }, sequence, cycle,
+  }));
 }

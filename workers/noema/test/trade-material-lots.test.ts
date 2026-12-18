@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { phraseWatchEvent } from "../src/watch-live";
+import { buildWatchLive, phraseWatchEvent } from "../src/watch-live";
 import type { PlayerPrincipal } from "../src/types";
 import type { MaterialLot } from "../src/lots";
-import { applyWorldCommand, type WorldRuntime } from "../src/world-actions";
+import { applyWorldCommand, buildObservation, type WorldRuntime } from "../src/world-actions";
 
 function resident(name: string): PlayerPrincipal {
   return {
@@ -196,4 +196,143 @@ describe("Acknowledgement of the full personal exchange", () => {
 it("reports public acceptance without assuming all settlement legs succeeded", () => {
   expect(phraseWatchEvent({ event_type: "TRADE_ACCEPTED", sequence: 8 }, {}))
     .toBe("A player accepted a trade");
+});
+
+describe("Private trade-delivery/1 history", () => {
+  const marker = "trade-delivery/1";
+  const offered = { storage: 2 }, requested = { compute: 1 };
+  const latest = (w: WorldRuntime, p: PlayerPrincipal) => buildObservation(w, p).trade_deliveries;
+
+  it("publishes both legs only to the two parties and survives persistence and retries", async () => {
+    const {w, accept, settle} = await offer(offered, requested);
+    expect(buildObservation(w, proposer)).not.toHaveProperty("trade_deliveries");
+    w.trade_delivery_version = marker;
+    expect(latest(w, proposer)).toEqual([]);
+    const [trade] = Object.values(w.trades);
+    const outsider = resident("mica");
+    await applyWorldCommand(w, outsider, { command: "ENTER_WORLD", request_id: "enter" }, settle);
+    const result = await accept();
+    const sequence = result.events!.at(-1)!.sequence;
+    const item = { trade_id: trade.trade_id, proposer_id: proposer.player_id, counterparty_id: buyer.player_id,
+      offered, requested, cycle: w.cycle, sequence };
+    expect(result.observation?.trade_deliveries).toEqual([item]);
+    expect(latest(w, proposer)).toEqual([item]);
+    expect(buildObservation(w, proposer).trades).toEqual([]);
+    expect(latest(w, outsider)).toEqual([]);
+    expect(latest(w, {...buyer, world_id: "test.other"})).toEqual([]);
+    expect(latest(w, {...buyer, scopes: []})).toEqual([]);
+    const restored: WorldRuntime = JSON.parse(JSON.stringify(w));
+    const again = await applyWorldCommand(restored, buyer, {
+      request_id: "accept", command: "TRADE", arguments: { phase: "accept", trade_id: trade.trade_id },
+    }, async () => { throw Error("duplicate settlement"); });
+    expect(again.observation?.trade_deliveries).toEqual([item]);
+    expect(latest(restored, buyer)).toEqual([item]);
+    expect(latest(restored, proposer)).toEqual([item]);
+    // References do not cross a personal observation, the trade or the other party's history.
+    latest(w,buyer)![0].requested.compute = 100;
+    result.observation!.trade_deliveries![0].offered.storage = 50;
+    trade.offered.storage = 13;
+    expect(latest(w,buyer)).toEqual([item]);
+    expect(latest(w,proposer)).toEqual([item]);
+    w.trade_deliveries![buyer.player_id][0].offered.storage = 88;
+    expect(latest(w, proposer)).toEqual([item]);
+    const frame = { world_id: w.world_id, cycle: w.cycle, sequence: w.sequence, rooms: w.rooms,
+      players: [], events: result.events!, trade_deliveries: w.trade_deliveries, trade_delivery_version: marker };
+    const watch = buildWatchLive(frame);
+    expect(JSON.stringify(watch)).not.toMatch(/trade_deliveries|trade_delivery_version|trade\.\d+|counterparty_id/);
+    restored.sequence--;
+    expect(latest(restored, proposer)).toEqual([]);
+  });
+
+  it("does not retroactively credit legacy exchanges", async () => {
+    const {w, accept} = await offer(offered, requested);
+    const result = await accept();
+    expect(result.observation).not.toHaveProperty("trade_deliveries");
+    expect(w).not.toHaveProperty("trade_deliveries");
+    w.trade_delivery_version = marker;
+    expect(latest(w, buyer)).toEqual([]);
+  });
+
+  it.each([0,1,2])("withholds delivery on acknowledgement failure at index %i", async index => {
+    const {w} = await offer(offered,requested);
+    w.trade_delivery_version = marker;
+    const trade_id = Object.keys(w.trades)[0];
+    let i = 0;
+    const response = await applyWorldCommand(w,buyer,{
+      request_id:"denial",command:"TRADE",arguments:{phase:"accept",trade_id},
+    },async()=>i++ !== index);
+    expect(i).toBe(3);
+    expect(response.settled).toBe(false);
+    expect(response.observation?.trade_deliveries).toEqual([]);
+    expect(latest(w,proposer)).toEqual([]);
+    expect(w.trade_deliveries).toBeUndefined();
+  });
+
+  it("does not certify a transfer with earlier unsettled events", async()=>{
+    const {w,accept} = await offer(offered,requested);
+    w.trade_delivery_version = marker;
+    await applyWorldCommand(w, resident("unresolved"), { command:"ENTER_WORLD", request_id:"enter" },async()=>false);
+    expect(w.unsettled.length).toBe(1);
+    expect((await accept()).ok).toBe(true);
+    expect(latest(w,proposer)).toEqual([]);
+  });
+
+  it.each(["proposer", "counterparty"])("excludes represented work by the %s", async side => {
+    const {w, settle} = await offer(offered,requested);
+    w.trade_delivery_version = marker;
+    const grant = {acting_for:"org.guild",office_id:"office.guild"};
+    const holder = side === "proposer" ? proposer : buyer;
+    w.organizations[grant.acting_for] = {
+      org_id:grant.acting_for, name:"Guild", charter:"Trade", status:"ACTIVE",
+      creator_id:holder.player_id, members:[], created_cycle:0,
+      treasury:{energy:5,compute:5,storage:0,influence:0,attention:0},
+      offices: { [grant.office_id]: {
+        office_id:grant.office_id, institution_id:grant.acting_for, display_name:"Trade",
+        status:"OCCUPIED", holder_player_id:holder.player_id, authority_profile:"OPERATE_RESOURCE_ACCOUNT",
+        created_cycle:0, history:[],
+      }},
+    };
+    const proposal = await applyWorldCommand(w,proposer,{
+      command:"TRADE",request_id:"institutional",arguments:{
+        phase:"propose",counterparty_id:buyer.player_id,offered:{energy:1},requested:{compute:1},
+        ...(side==="proposer" ? grant : {}),
+      },
+    },settle);
+    expect(proposal.ok).toBe(true);
+    const accepted = await applyWorldCommand(w,buyer,{
+      command:"TRADE",request_id:"institutional-accept",arguments:{
+        phase:"accept",trade_id:proposal.events![0].payload!.trade_id,
+        ...(side==="counterparty" ? grant : {}),
+      },
+    },settle);
+    expect(accepted).toMatchObject({ok:true,settled:true});
+    expect(w.trade_deliveries).toBeUndefined();
+    expect(latest(w,buyer)).toEqual([]);
+    expect(latest(w,proposer)).toEqual([]);
+  });
+
+  it("keeps the newest eight by sequence even within one cycle", async () => {
+    const {w,accept,settle}=await offer(offered,requested);
+    w.trade_delivery_version = marker;
+    const first=await accept();
+    const ids=[first.events!.at(-1)!.sequence];
+    for(let i=0;i<10;i++){
+      const proposal=await applyWorldCommand(w,proposer,{
+        command:"TRADE",request_id:"proposal."+i,arguments:{
+          phase:"propose",counterparty_id:buyer.player_id,offered:{energy:1},requested:{compute:1},
+        },
+      },settle);
+      expect(proposal.ok).toBe(true);
+      const trade_id=proposal.events![0].payload!.trade_id;
+      const result=await applyWorldCommand(w,buyer,{
+        command:"TRADE",request_id:"accept."+i,arguments:{phase:"accept",trade_id},
+      },settle);
+      expect(result.settled).toBe(true);
+      ids.push(result.events!.at(-1)!.sequence);
+    }
+    for(const p of [buyer,proposer]){
+      expect(w.trade_deliveries![p.player_id]).toHaveLength(8);
+      expect(latest(w,p)!.map(r=>r.sequence)).toEqual(ids.slice(-8));
+    }
+  });
 });

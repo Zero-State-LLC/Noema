@@ -35,7 +35,7 @@ import { type PendingMessage } from "../communication";
 import { type BarterStallState, type ClearingTapeEntry } from "../shops";
 import { type PortableItem } from "../items";
 import { type OpenContest } from "../contest";
-import { type Checkpoint, type CommandResult } from "../types";
+import { type TradeDelivery, type Checkpoint, type CommandResult } from "../types";
 
 /** P2: Checkpoint API - lightweight snapshot for causal experiments / SAR.
  *  Captures sufficient state to resume with interventions (modified params, injected events).
@@ -159,6 +159,8 @@ export type RoomState = {
 };
 
 export type WorldRuntime = {
+  trade_delivery_version?: "trade-delivery/1";
+  trade_deliveries?: Record<string, TradeDelivery[]>;
   repair_credit_version?: "repair-credit/1";
   yard_upkeep_version?: "yard-upkeep/1";
   yard_contact_version?: "yard-contact/1";

@@ -3,7 +3,7 @@ import { destinationKind } from "../wayfinding";
 import { serviceOffer } from "../field-service";
 import { yardSite, yardProject, nextYard, yardGenerator, yardContact } from "../yard";
 import { counterDetails, fieldParticipant, fieldOffer, fieldClaim } from "../participant";
-import { attestationEntities, fieldRepairCargo, fieldToolCare, gridTrial, foundryTrial, cooperativeService } from "../world-actions/trials";
+import { personalDeliveries, attestationEntities, fieldRepairCargo, fieldToolCare, gridTrial, foundryTrial, cooperativeService } from "../world-actions/trials";
 import { isIndustryTrial, nextAnnex, gantry, site, prices } from "../annex";
 import { canPay } from "../actions";
 import { canConsumeCargo } from "../cargo";
@@ -376,6 +376,7 @@ export function buildObservation(
     player_id: principal.player_id,
     budgets: { ...pl.budgets },
     messages: inbox,
+    ...(w.trade_delivery_version === "trade-delivery/1" ? { trade_deliveries: personalDeliveries(w, principal) } : {}),
     trades: openTrades.map((t) => ({
       trade_id: t.trade_id,
       proposer_id: t.proposer_id,

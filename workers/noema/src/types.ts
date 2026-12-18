@@ -283,6 +283,17 @@ export interface ObservationAffordance {
   kind: string;
 }
 
+/** Private settlement evidence. Sequence identifies the final transfer. */
+export interface TradeDelivery {
+  trade_id: string;
+  proposer_id: string;
+  counterparty_id: string;
+  offered: Record<string, number>;
+  requested: Record<string, number>;
+  sequence: number;
+  cycle: number;
+}
+
 export interface Observation {
   /** Candidate RFC-0145 authenticated hosted publication extension. All-or-none at runtime. */
   identity_schema?: "noema.observation-identity/1";
@@ -357,6 +368,8 @@ export interface Observation {
     text: string;
     delivered_cycle: number;
   }>;
+  /** Personal deliveries, oldest to newest. An absent record does not imply rejection. */
+  trade_deliveries?: TradeDelivery[];
   /** Open trades involving self. */
   trades?: Array<{
     trade_id: string;
