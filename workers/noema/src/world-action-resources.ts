@@ -1,4 +1,13 @@
+import { notePower, permitsServiceWork, permitsPower } from "./power-service";
+import { noteGuestCharge } from "./field-service";
+import { creditPersonalCargoLot, refreshCargoSummary, planPersonalCargoTrade } from "./trade-materials";
+import { isIndustryTrial } from "./annex";
+import { fieldParticipant } from "./participant";
+import { fieldRepairCargo, fieldToolCare, gridTrial, foundryTrial, consumeMaintenanceCargo, cooperativeService } from "./world-actions/trials";
 import {
+  activeGenerator,
+  rechargeCap,
+  personalHarvestQuote,
   COSTS,
   MAX_INFLUENCE,
   canPay,
@@ -16,6 +25,7 @@ import {
   type CanonicalAction,
 } from "./actions";
 import {
+  ENGINEER_TRACK,
   applyPracticeCredits,
   isArtificerMaintained,
   repairConditionDelta,
@@ -131,6 +141,9 @@ export async function applyResourceCommand(
         `You need ${consumed.required} ${consumed.missingMaterial} (have ${consumed.available}) to craft ${spec.label}.`,
       );
     }
+    if (foundryTrial(w) && consumed.totalUnits > occCargo - reservedCargoFor(w, principal.player_id)) {
+      return fail(request_id, "BUDGET_EXCEEDED", "Materials are reserved for a trade.");
+    }
     const freeAfterLots = Math.min(storageCap, Math.max(0, Math.floor(pl.budgets.storage ?? 0)) + consumed.totalUnits);
     const slotEmpty = Boolean(spec.equip_slot && !equippedItemsMap(w.items, principal.player_id)[spec.equip_slot]);
     const neededBulk = slotEmpty ? spec.equipped_bulk : spec.bulk;
@@ -153,6 +166,7 @@ export async function applyResourceCommand(
     });
     w.items[item.item_id] = item;
     const auto = autoEquipIfSlotEmpty(w.items, principal.player_id, item, pl.budgets);
+    if (foundryTrial(w)) refreshCargoSummary(pl);
     const remCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
     pl.lot_grades = spendLot(pl.lot_grades, remCargo, "storage");
     pl.lot_origins = spendOrigin(pl.lot_origins, remCargo, "storage");
@@ -165,6 +179,7 @@ export async function applyResourceCommand(
       player_id: principal.player_id,
       cost_paid: spec.craft_budgets,
       reason: "CRAFT",
+      ...(foundryTrial(w) && { consumed_lots: consumed.consumed }),
     });
     const ev = pushEvent("ENTITY_CREATE", itemEntityCreatePayload(item));
     await settleEv(ev);
@@ -459,7 +474,7 @@ export async function applyResourceCommand(
               (e.condition ?? 0) >= 50,
           )
         : undefined;
-      if (!gen) {
+      if (!gen || !permitsPower(w,principal.player_id,true)) {
         return fail(request_id, "FORBIDDEN", "Recharging a depleted cell requires an operational generator (condition >= 50) here.");
       }
       if (!canPay(pl.budgets, DEPLETED_CELL_SPEC.recharge_cost)) {
@@ -526,7 +541,8 @@ export async function applyResourceCommand(
         }
         const storageCap = effectiveStorageCapacity(w.items, principal.player_id);
         const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
-        if (occCargo - reservedCargoFor(w, principal.player_id) < ITEM_REPAIR_WORKSHOP.lot_cost) {
+        if (fieldToolCare(w) ? !fieldRepairCargo(w, principal.player_id)
+          : occCargo - reservedCargoFor(w, principal.player_id) < ITEM_REPAIR_WORKSHOP.lot_cost) {
           return fail(request_id, "BUDGET_EXCEEDED", "You need 1 cargo lot in hold to repair an item.");
         }
         const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
@@ -534,6 +550,7 @@ export async function applyResourceCommand(
         debit(pl.budgets, repairFuel);
         pl.material_lots = spent.lots;
         pl.budgets.storage = Math.min(storageCap, Math.max(0, Math.floor(pl.budgets.storage ?? 0)) + ITEM_REPAIR_WORKSHOP.lot_cost);
+        if (fieldToolCare(w)) refreshCargoSummary(pl);
         const before = item.condition;
         item.condition = Math.min(item.max_condition, before + ITEM_REPAIR_WORKSHOP.condition_delta);
         pushEvent("BUDGET_CONSUMED", {
@@ -566,12 +583,10 @@ export async function applyResourceCommand(
   }
 
   if (action.arguments.operation === "RECHARGE") {
-    if (
-      infraClassOf(entity) !== "generator" ||
-      isInProgress(entity) ||
-      entity.scar ||
-      (entity.condition ?? 0) < RECHARGE_MIN_GENERATOR_CONDITION
-    ) {
+    const grid = gridTrial(w);
+    const cap = rechargeCap(grid);
+    if (!permitsPower(w,principal.player_id)) return fail(request_id,"FORBIDDEN","No power allocation available.");
+    if (!activeGenerator(entity, grid)) {
       return failedAction(
         w,
         principal,
@@ -597,7 +612,7 @@ export async function applyResourceCommand(
       );
     }
     const energyBefore = pl.budgets.energy ?? 0;
-    if (energyBefore >= RECHARGE_ENERGY_CAP) {
+    if (energyBefore >= cap) {
       return failedAction(
         w,
         principal,
@@ -608,12 +623,13 @@ export async function applyResourceCommand(
         "recharge",
       );
     }
-    const energyAfter = Math.min(RECHARGE_ENERGY_CAP, energyBefore + RECHARGE_ENERGY_GRANT);
+    const energyAfter = Math.min(cap, energyBefore + RECHARGE_ENERGY_GRANT);
     const energyDelta = energyAfter - energyBefore;
     pl.budgets.energy = energyAfter;
     pl.last_recharge_cycle = w.cycle;
     const condBefore = entity.condition ?? 0;
-    const condAfter = Math.max(RECHARGE_MIN_GENERATOR_CONDITION, condBefore - RECHARGE_GENERATOR_WEAR);
+    // In grid trials the threshold controls admission, never the wear debit.
+    const condAfter = Math.max(grid ? 0 : RECHARGE_MIN_GENERATOR_CONDITION, condBefore - RECHARGE_GENERATOR_WEAR);
     entity.condition = condAfter;
     const eIdx = room.entities.findIndex((e) => e.entity_id === entity.entity_id);
     if (eIdx >= 0) room.entities[eIdx] = entity;
@@ -627,14 +643,20 @@ export async function applyResourceCommand(
       energy_delta: energyDelta,
     });
     await settleEv(ev);
-    const line = `You draw +${energyDelta} energy from ${titleCaseLabel(entity.label)} (energy ${energyAfter}/${RECHARGE_ENERGY_CAP}).`;
+    if (batch.settled) notePower(w,entity.entity_id,principal.player_id,"RECHARGE",ev.sequence,condAfter);
+    if (batch.settled && w.field_service && fieldParticipant(w, principal) && energyDelta > 0)
+      noteGuestCharge(w, entity.entity_id, ev.sequence);
+    const line = `You draw +${energyDelta} energy from ${titleCaseLabel(entity.label)} (energy ${energyAfter}/${cap}).`;
     const result = success(w, principal, request_id, events, line, batch.settled, "recharge", line);
     w.seen_idempotency[idem] = result;
     return result;
   }
 
   if (action.arguments.operation === "REPAIR") {
-    if (!isRepairable(entity)) {
+    if (!permitsServiceWork(w,principal.player_id,"REPAIR",entity.entity_id,
+        !!(action.arguments.acting_for || action.arguments.office_id)))
+      return fail(request_id,"FORBIDDEN","Generator is reserved.");
+    if (!isRepairable(entity, isIndustryTrial(w))) {
       return failedAction(w, principal, request_id, "FORBIDDEN",
         "That is not repairable here.", "That is not repairable here.", "repair");
     }
@@ -736,15 +758,7 @@ export async function applyResourceCommand(
     const quality = repairConditionDelta(pl.practice, entity.entity_id, w.cycle, activeFocusTrackIds(pl.focus));
     debit(payFrom, fuel);
     if (payFrom === pl.budgets) {
-      if (cargoNeed > 0) {
-        const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
-        const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
-        pl.material_lots = consumeGenericCargoLots(reconciled, cargoNeed).lots;
-      }
-      consumeCargo(pl.budgets, cargoNeed, storageCap);
-      const remaining = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
-      pl.lot_grades = spendLot(pl.lot_grades, remaining, "storage");
-      pl.lot_origins = spendOrigin(pl.lot_origins, remaining, "storage");
+      consumeMaintenanceCargo(w, principal.player_id, pl, cargoNeed, storageCap);
     } else {
       debit(payFrom, { storage: cargoNeed });
     }
@@ -782,13 +796,18 @@ export async function applyResourceCommand(
       entity.last_repair_handle = plateHandle;
     }
     if (acting_for) noteInstitutionPulse(w, "Institution infrastructure was repaired.", room.room_id);
-    pushEvent("BUDGET_CONSUMED", {
+    const debitEvent = pushEvent("BUDGET_CONSUMED", {
       player_id: principal.player_id,
       cost_paid: repairCost,
       reason: "REPAIR",
       acting_for: acting_for || null,
       office_id: grantOfficeId || null,
     });
+    const personalRepair = w.repair_credit_version === "repair-credit/1" &&
+      !acting_for && !office_id && !action.arguments.emergency_scope_id &&
+      entity.entity_type === "INFRASTRUCTURE" && Number.isSafeInteger(before) && before >= 0 &&
+      Number.isSafeInteger(entity.condition) && entity.condition > before;
+    if (personalRepair) await settleEv(debitEvent);
     const ev = pushEvent("ENTITY_UPDATE", {
       entity_id: entity.entity_id,
       field: "condition",
@@ -803,6 +822,14 @@ export async function applyResourceCommand(
       last_repair_handle: entity.last_repair_handle ?? null,
     });
     await settleEv(ev);
+    // settleEv accumulates failures, including any tool wear and debit.
+    // Award after computing the outcome so this repair cannot improve itself.
+    if (personalRepair && batch.settled && !w.unsettled.length) {
+      pl.practice = applyPracticeCredits(pl.practice, [
+        { track_id: ENGINEER_TRACK, unit: ev.event_id, recognition_unit: entity.entity_id },
+      ], w.cycle);
+    }
+    if (batch.settled && !acting_for) notePower(w,entity.entity_id,principal.player_id,"REPAIR",ev.sequence,entity.condition);
     const practiced =
       quality.bonus > 0
         ? ` ${PRACTICED_REPAIR_LINE.replace("{label}", titleCaseLabel(entity.label))}`
@@ -859,6 +886,17 @@ export async function applyResourceCommand(
       }
       debit(pl.budgets, COSTS.HARVEST);
       entity.stock_amount = (entity.stock_amount ?? 0) - amount;
+      if (cooperativeService(w)) {
+        const org = w.organizations[grant.org_id];
+        const source = isHiddenRoom(room) ? undefined : room;
+        const grade = harvestGrade(entity.condition);
+        const incoming = {
+          material_lots: creditMaterialLot([], roomMaterialArchetype(room.room_id), grade, amount, source?.room_id),
+          lot_origins: { storage: publicHarvestOrigin(source, principal.player_id) },
+        };
+        const cargo = org.treasury_cargo ??= {};
+        planPersonalCargoTrade(incoming, amount, amount, cargo, vault.storage, 0)();
+      }
       vault.storage = (vault.storage ?? 0) + amount;
       pushEvent("BUDGET_CONSUMED", { player_id: principal.player_id, cost_paid: COSTS.HARVEST, reason: "HARVEST" });
       pushEvent("RESOURCE_TRANSFER", {
@@ -876,10 +914,8 @@ export async function applyResourceCommand(
       return result;
     }
     const plasmaCutter = equippedOperationalItem(w.items, principal.player_id, "plasma_cutter");
-    const harvestCost = plasmaCutter
-      ? { ...COSTS.HARVEST, energy: Math.max(1, (COSTS.HARVEST.energy || 2) - 1) }
-      : COSTS.HARVEST;
-    if ((pl.budgets.storage ?? 0) < amount) {
+    const { cost: harvestCost, space, wear } = personalHarvestQuote(pl.budgets, plasmaCutter, foundryTrial(w));
+    if (space < amount) {
       return failedAction(w, principal, request_id, "BUDGET_EXCEEDED",
         "You do not have enough free storage.",
         "You do not have enough free storage.", "harvest");
@@ -892,43 +928,40 @@ export async function applyResourceCommand(
     const stockKind = (entity.stock_resource || "energy").toLowerCase();
     const fillsHoldOnly = stockKind === "materials" || stockKind === "cargo" || stockKind === "storage";
     const cutterBonus = plasmaCutter
-      ? Math.min(2, Math.max(0, (entity.stock_amount ?? 0) - amount), Math.max(0, (pl.budgets.storage ?? 0) - amount))
+      ? Math.min(2, Math.max(0, (entity.stock_amount ?? 0) - amount), Math.max(0, space - amount))
       : 0;
-    const actualAmount = amount + cutterBonus;
+    // Regeneration is fractional, while cargo slots and material lots are whole units.
+    const typedHarvest = fillsHoldOnly && isIndustryTrial(w);
+    const actualAmount = amount + (typedHarvest ? Math.floor(cutterBonus) : cutterBonus);
     debit(pl.budgets, harvestCost);
     entity.stock_amount = (entity.stock_amount ?? 0) - actualAmount;
 
-    pl.budgets.storage = (pl.budgets.storage ?? 0) - actualAmount;
+    const incoming = harvestGrade(entity.condition, Boolean(plasmaCutter));
+    const source = isHiddenRoom(room) ? undefined : room;
+    const origin = publicHarvestOrigin(source, principal.player_id);
     const credited = (
       fillsHoldOnly ? "storage" : stockKind in pl.budgets ? stockKind : "energy"
     ) as keyof Budgets;
-    const incoming = harvestGrade(entity.condition, Boolean(plasmaCutter));
-    if (!fillsHoldOnly) {
-      if (credited === "influence") {
+    const freeBefore = pl.budgets.storage ?? 0;
+    pl.budgets.storage = freeBefore - actualAmount;
+    if (typedHarvest) {
+      creditPersonalCargoLot(pl, occupiedCargoExcludingItems(freeBefore, w.items, principal.player_id), {
+        material: roomMaterialArchetype(room.room_id), grade: incoming, amount: actualAmount, origin_room_id: source?.room_id,
+      }, origin);
+    } else {
+      if (fillsHoldOnly) {
+        pl.material_lots = creditMaterialLot(pl.material_lots, roomMaterialArchetype(room.room_id), incoming,
+          actualAmount, source?.room_id);
+      } else if (credited === "influence") {
         creditBoundedInfluence(pl.budgets, actualAmount, MAX_INFLUENCE);
       } else {
         pl.budgets[credited] = (pl.budgets[credited] ?? 0) + actualAmount;
       }
-    } else {
-      const archetype = roomMaterialArchetype(room.room_id);
-      pl.material_lots = creditMaterialLot(
-        pl.material_lots,
-        archetype,
-        incoming,
-        actualAmount,
-        isHiddenRoom(room) ? undefined : room.room_id,
-      );
+      pl.lot_grades = creditLot(pl.lot_grades, pl.budgets, credited, actualAmount, incoming);
+      pl.lot_origins = creditOrigin(pl.lot_origins, pl.budgets, credited, actualAmount, origin);
     }
-    pl.lot_grades = creditLot(pl.lot_grades, pl.budgets, credited, actualAmount, incoming);
-    pl.lot_origins = creditOrigin(
-      pl.lot_origins,
-      pl.budgets,
-      credited,
-      actualAmount,
-      publicHarvestOrigin(isHiddenRoom(room) ? undefined : room, principal.player_id),
-    );
     if (plasmaCutter) {
-      const wres = applyItemWear(w.items!, plasmaCutter, 3, pl.budgets);
+      const wres = applyItemWear(w.items!, plasmaCutter, wear, pl.budgets);
       const toolEv = pushEvent(
         "ENTITY_UPDATE",
         itemEntityUpdatePayload(plasmaCutter.item_id, {

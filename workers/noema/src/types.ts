@@ -160,6 +160,8 @@ export interface CommandEnvelope {
   client_action_sequence?: number;
 }
 
+export type DestinationKind = "workshop" | "solar_yard" | "transit" | "foundry" | "entry" | "other";
+
 export interface ObservationTrace {
   kind: "scar" | "construction" | "notice";
   text: string;
@@ -251,10 +253,15 @@ export interface ObservationAffordance {
   rule_id?: string;
   /** RFC-0139: portable items, crafting, refining, equipment. */
   recipe_id?: string;
+  craft_lots?: Partial<Record<import("./lots").MaterialArchetype, number>>;
   item_id?: string;
   slot?: string;
   material?: string;
   grade?: string;
+  /** Fixed personal terms on the isolated counter offer only. */
+  offered?: { energy: number };
+  requested?: { storage: number };
+  expires_cycle?: number;
   /** RFC-0140: storefront barter phases & listings. */
   phase?: string;
   stall_id?: string;
@@ -274,6 +281,17 @@ export interface ObservationAffordance {
   reason?: string;
   hint?: string;
   kind: string;
+}
+
+/** Private settlement evidence. Sequence identifies the final transfer. */
+export interface TradeDelivery {
+  trade_id: string;
+  proposer_id: string;
+  counterparty_id: string;
+  offered: Record<string, number>;
+  requested: Record<string, number>;
+  sequence: number;
+  cycle: number;
 }
 
 export interface Observation {
@@ -297,7 +315,7 @@ export interface Observation {
     description: string;
     /** Short local condition derived for UI (presentation only). */
     condition?: string;
-    exits: Array<{ direction: string; to_room_id: string; to_room_name?: string }>;
+    exits: Array<{ direction: string; to_room_id: string; to_room_name?: string; two_way?: boolean; destination_kind?: DestinationKind }>;
     entities: ObservationEntity[];
     traces?: ObservationTrace[];
     co_evolution?: { harvest_pressure?: number; regen_mod?: number; protocol_strength?: number };
@@ -350,6 +368,8 @@ export interface Observation {
     text: string;
     delivered_cycle: number;
   }>;
+  /** Personal deliveries, oldest to newest. An absent record does not imply rejection. */
+  trade_deliveries?: TradeDelivery[];
   /** Open trades involving self. */
   trades?: Array<{
     trade_id: string;

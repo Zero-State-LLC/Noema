@@ -1,3 +1,6 @@
+import { permitsServiceWork } from "./power-service";
+import { planPersonalCargoTrade } from "./trade-materials";
+import { cooperativeService } from "./world-actions/trials";
 import {
   COSTS,
   allocateOrgId,
@@ -491,6 +494,12 @@ export async function applyCommit(
       return fail(request_id, "BUDGET_EXCEEDED", "You need compute 1.");
     }
     debit(pl.budgets, COSTS.ORG_OFFICE_ACT);
+    if (res === "storage" && cooperativeService(w)) {
+      const org = w.organizations[grant.org_id];
+      const cargo = org.treasury_cargo ??= {};
+      planPersonalCargoTrade(cargo, treasury.storage, amount, to,
+        occupiedCargoExcludingItems(to.budgets.storage, w.items, toId), 0)();
+    }
     treasury[res] = (treasury[res] ?? 0) - amount;
     if (res === "energy") {
       to.budgets.energy = (to.budgets.energy ?? 0) + amount;
@@ -918,6 +927,8 @@ export async function applyCommit(
       return fail(request_id, "INVALID_REQUEST", "convert_mode must be power or compute.");
     }
     const ents = roomEntities(room);
+    if (!permitsServiceWork(w,principal.player_id,"CONVERT",undefined,false,mode))
+      return fail(request_id,"FORBIDDEN","Generator is reserved.");
     const requiredClass = mode === "power" ? "generator" : "archive_annex";
     const infra = ents.find(
       (e) => infraClassOf(e) === requiredClass && !e.in_progress && !e.scar && (e.condition ?? 0) >= 50,

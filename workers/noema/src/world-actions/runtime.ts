@@ -1,3 +1,7 @@
+import { type PowerService } from "../power-service";
+import { type FieldService } from "../field-service";
+import { type YardNeed } from "../yard";
+import type { Annex } from "../annex";
 import {
   cloneBudgets,
   enrichEntity,
@@ -31,7 +35,7 @@ import { type PendingMessage } from "../communication";
 import { type BarterStallState, type ClearingTapeEntry } from "../shops";
 import { type PortableItem } from "../items";
 import { type OpenContest } from "../contest";
-import { type Checkpoint, type CommandResult } from "../types";
+import { type TradeDelivery, type Checkpoint, type CommandResult } from "../types";
 
 /** P2: Checkpoint API - lightweight snapshot for causal experiments / SAR.
  *  Captures sufficient state to resume with interventions (modified params, injected events).
@@ -155,6 +159,31 @@ export type RoomState = {
 };
 
 export type WorldRuntime = {
+  trade_delivery_version?: "trade-delivery/1";
+  trade_deliveries?: Record<string, TradeDelivery[]>;
+  repair_credit_version?: "repair-credit/1";
+  yard_upkeep_version?: "yard-upkeep/1";
+  yard_contact_version?: "yard-contact/1";
+  relay_version?: "relay/1";
+  power_version?: "reserve/1";
+  power_service?: PowerService;
+  power_restores?: number[];
+  field_service?: FieldService;
+  handover_version?: "handover/1";
+  yard_version?: "yard/1";
+  yard_need?: YardNeed;
+  yard?: Omit<Annex, "industry_cycle">;
+  commons_version?: "commons/1";
+  rambler_version?: "rambler/1";
+  paths_version?: "paths/1";
+  counter_version?: "counter/1";
+  grid_version?: "grid/1";
+  foundry_version?: "foundry/1";
+  industry_version?: "industry/1";
+  service_version?: "coop/1";
+  participation_version?: "field/1";
+  frontier_version?: "annex/1";
+  annex?: Annex;
   world_id: string;
   world_name?: string;
   world_seed?: string;

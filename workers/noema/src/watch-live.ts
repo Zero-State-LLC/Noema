@@ -1,3 +1,7 @@
+import { isRelayEntity, longRangeBand } from "./communication";
+import { mutualDelivery, type MutualEvidence, type PublicDelivery, type ServiceOrganization } from "./mutual-watch";
+import { usablePath } from "./paths";
+import { yardGenerator, yardRoom } from "./yard";
 /**
  * Public WATCH live snapshot — watch-live/1.0
  * Derived projection only. Never world truth. Never a writer.
@@ -5,7 +9,9 @@
 
 import { isResidentAgent, isWatchResidentId, type WatchResidentBinding, type WatchResidentId } from "./watch-resident";
 import { sanitizePublicAppearance, type AppearanceGenome } from "./appearance";
-import { isHiddenRoom } from "./construction";
+import { RECHARGE_ENERGY_GRANT, RECHARGE_GENERATOR_WEAR, RECHARGE_MIN_GENERATOR_CONDITION } from "./actions";
+import { gantry, workshop } from "./annex";
+import { isHiddenEntity, isHiddenRoom } from "./construction";
 import { hasSecretOrEmail, leakCheckViews } from "./leak-patterns";
 import { ensureCulture, siteMarks, traditionStatus, type CultureState, type TraditionStatus } from "./culture";
 import { isPresentNow, isPublicActivityPlayer, type PresencePlayer } from "./ops";
@@ -15,7 +21,10 @@ import { watchPublicDescriptorLines, type SocialEvent } from "./social-memory";
 import { aggregatePublicReconstructionFidelity, pressureBand, scarBand } from "./watch-map";
 import { roomMarketBand, type BarterStallState } from "./shops";
 import { roomCrimeBand, type CrimeDetectionRecord, type CrimeResidue } from "./crime";
-import { equippedCategoriesForWatch, type PortableItem } from "./items";
+import type { CommandResult } from "./types";
+import { isolatedLedgerEventId } from "./test-world";
+import { canonicalJson } from "./contest";
+import { ITEM_REPAIR_WORKSHOP, equippedCategoriesForWatch, itemSpec, type PortableItem } from "./items";
 import {
   glyphForEntity,
   glyphForExit,
@@ -72,6 +81,7 @@ export type WatchOrganizationOfficeSummary = {
 };
 
 export type WatchOrganizationSummary = {
+  service?: PublicDelivery;
   org_id: string;
   name: string;
   office_count: number;
@@ -661,7 +671,7 @@ export function phraseWatchEvent(
     case "TRADE_REJECTED":
       return `${who} refused a trade`;
     case "TRADE_ACCEPTED":
-      return `${who} settled a trade`;
+      return `${who} accepted a trade`;
     case "TRADE_CANCELLED":
       return `${who} withdrew a trade`;
     case "MESSAGE_DELIVERED":
@@ -1877,7 +1887,252 @@ const PUBLIC_AGREEMENT_TYPES = new Set([
   "MUTUAL_DEFENSE",
 ]);
 
-export function buildWatchLive(input: {
+// A missing, stale or ambiguous scheduled record conveys no claim of service.
+// Publish rounded output on the producer alone, never costs, identifiers or exact health.
+function deliveredService(input: {
+  world_id: string; cycle: number; sequence: number; events: WatchSourceEvent[];
+  industry_version?: "industry/1";
+}) {
+  if (input.world_id !== "test.hosted-canonical.ewm-cutover" ||
+      input.industry_version !== "industry/1" || !Number.isSafeInteger(input.cycle) ||
+      input.cycle < 1) return;
+  const records = input.events.filter(e => e.event_type === "ENTITY_UPDATE" &&
+    e.payload?.operation === "INDUSTRY_WEAR" && e.payload.cycle === input.cycle);
+  if (records.length !== 1) return;
+  const event = records[0];
+  const p = event.payload!;
+  if (!Number.isSafeInteger(event.sequence) || event.sequence < 1 || event.sequence > input.sequence ||
+      p.authorizer !== "schedule" || p.field !== "condition" || typeof p.entity_id !== "string" ||
+      !p.entity_id || typeof p.delivered !== "number" || !Number.isFinite(p.delivered) ||
+      p.delivered < 0.0005 || p.delivered > 2) return;
+  return { producer: p.entity_id, summary: {
+    cycle: input.cycle, delivered_milli: Math.round(p.delivered * 1000),
+  } };
+}
+
+function withheld(record: Record<string, unknown>) {
+  return record.hidden === true || record.visibility !== undefined && record.visibility !== "PUBLIC";
+}
+
+// Only authoritative committed events belong here. This is a sliding-window
+// count, not a cycle total or a delta. Repeated frames must not be added.
+// Two distinct receipt rows per completion bound the count to 40.
+type WorkshopWindow = {
+  cycle: number; sequence: number; rooms: Record<string, WatchRoomIn>; events: WatchSourceEvent[];
+  settlement_pending?: boolean;
+};
+
+function commissionedWorkshop(input: WorkshopWindow, allowUnclaimed = false) {
+  if (input.settlement_pending || !Number.isSafeInteger(input.cycle) || input.cycle < 0 ||
+      !Number.isSafeInteger(input.sequence)) return;
+  const rooms = Object.values(input.rooms);
+  const projects = rooms.flatMap(r => r.entities.filter(e => e.entity_id === gantry).map(e => ({ r, e })));
+  if (projects.length !== 1) return;
+  const { r: parent, e: project } = projects[0];
+  const id = parent.room_id + ".annex";
+  const room = input.rooms[id];
+  if (!room || room.room_id !== id || input.rooms[parent.room_id] !== parent ||
+      rooms.filter(r => r.room_id === id || r.room_id === parent.room_id).length !== 2 ||
+      isHiddenRoom(parent) || isHiddenRoom(room) || isHiddenEntity(project) ||
+      project.entity_type !== "PROJECT" || project.in_progress || project.scar || project.unclaimed || !project.owner_id) return;
+  const up = parent.exits.filter(x => x.direction.toLowerCase() === "up");
+  const down = room.exits.filter(x => x.direction.toLowerCase() === "down");
+  if (up.length !== 1 || up[0].hidden || up[0].to_room_id !== id ||
+      down.length !== 1 || down[0].hidden || down[0].to_room_id !== parent.room_id) return;
+  const shops = room.entities.filter(e => e.infra_type === "workshop");
+  const shop = shops[0];
+  if (shops.length !== 1 || shop.entity_id !== workshop || shop.entity_type !== "INFRASTRUCTURE" ||
+      shop.in_progress || shop.scar || (!allowUnclaimed && shop.unclaimed) || isHiddenEntity(shop) ||
+      rooms.flatMap(r => r.entities.filter(e => e.entity_id === workshop)).length !== 1) return;
+
+  return { shop, id, room, project };
+}
+
+export function privateToolEvent(e: WatchSourceEvent) {
+  return (e.event_type === "BUDGET_CONSUMED" && e.payload?.reason === "REPAIR_ITEM") ||
+    (e.event_type === "ENTITY_UPDATE" && typeof e.payload?.entity_id === "string" &&
+      e.payload.entity_id.startsWith("item.") && !!e.payload.set && typeof e.payload.set === "object" &&
+      Object.keys(e.payload.set).length === 1 && Object.hasOwn(e.payload.set, "condition"));
+}
+
+// The digest knows the player but not where the tool was serviced. Bind its
+// paired rows to the settled receipt at that time, never to current occupancy.
+function workshopService(input: WorkshopWindow & {
+  world_id: string; field_repairs?: Record<string, CommandResult>;
+}) {
+  if (input.settlement_pending !== false || !input.field_repairs) return;
+  const site = commissionedWorkshop(input, true);
+  if (!site || site.id !== "room.civic-exchange.annex" || site.shop.label !== "workshop" ||
+      site.shop.owner_id !== site.project.owner_id) return;
+  const events = input.events.slice(-80);
+  const bySequence = new Map<number, WatchSourceEvent>();
+  let last = 0;
+  for (const e of events) {
+    if (!Number.isSafeInteger(e.sequence) || e.sequence <= last || e.sequence > input.sequence) return;
+    bySequence.set(e.sequence, e);
+    last = e.sequence;
+  }
+  const completed = new Set<number>();
+  const price = { ...ITEM_REPAIR_WORKSHOP.budget_cost, storage: ITEM_REPAIR_WORKSHOP.lot_cost };
+  for (const [key, receipt] of Object.entries(input.field_repairs)) {
+    const view = receipt?.observation;
+    const actor = receipt?.provenance?.player_id;
+    if (!actor || !receipt.request_id || key !== actor + "::" + receipt.request_id ||
+        receipt.ok !== true || receipt.error || receipt.settled !== true || receipt.events?.length !== 2 ||
+        !view || view.player_id !== actor || view.location?.room_id !== site.id || view.cycle !== input.cycle) continue;
+    const sequence = view.sequence;
+    const item = view.equipment?.TOOL_SLOT;
+    if (!item || typeof item.item_id !== "string" || !item.item_id.startsWith("item.") ||
+        typeof item.archetype_id !== "string" || itemSpec(item.archetype_id)?.category !== "TOOL" ||
+        !Number.isSafeInteger(item.condition) || item.condition < ITEM_REPAIR_WORKSHOP.condition_delta ||
+        item.max_condition !== 100 || item.condition > item.max_condition) continue;
+    const pair = [
+      { event_type: "BUDGET_CONSUMED", sequence: sequence - 1,
+        payload: { player_id: actor, reason: "REPAIR_ITEM", cost_paid: price } },
+      { event_type: "ENTITY_UPDATE", sequence,
+        payload: { entity_id: item.item_id, set: { condition: item.condition }, unset: [] } },
+    ];
+    if (!pair.every((row, i) => {
+      const digest = bySequence.get(row.sequence);
+      if (!digest || digest.event_type !== row.event_type || digest.player_id !== actor ||
+          digest.cycle !== input.cycle || !digest.payload) return false;
+      const { room_name, ...payload } = digest.payload;
+      return (room_name === undefined || room_name === site.room.name) &&
+        canonicalJson(payload) === canonicalJson(row.payload) &&
+        canonicalJson(receipt.events![i]) === canonicalJson({ ...row, event_id: isolatedLedgerEventId(input.world_id, row.sequence) });
+    })) continue;
+    if (completed.has(sequence)) return;
+    completed.add(sequence);
+  }
+  if (completed.size) return { shop: site.shop,
+    summary: { cycle: input.cycle, completed: completed.size, sequence: Math.max(...completed) } };
+}
+
+function workshopFabrication(input: WorkshopWindow) {
+  const site = commissionedWorkshop(input);
+  if (!site) return;
+  const { shop, id } = site;
+  const recent = input.events.slice(-80);
+  const bySequence = new Map<number, WatchSourceEvent>();
+  const objects = new Set<string>();
+  for (const ev of recent) {
+    if (bySequence.has(ev.sequence)) return;
+    bySequence.set(ev.sequence, ev);
+    if (ev.event_type !== "ENTITY_CREATE" || typeof ev.payload?.entity_id !== "string") continue;
+    if (objects.has(ev.payload.entity_id)) return;
+    objects.add(ev.payload.entity_id);
+  }
+  let completed = 0, sequence = 0;
+  for (const ev of recent) {
+    const p = ev.payload;
+    if (ev.event_type !== "ENTITY_CREATE" || p?.entity_type !== "OBJECT" ||
+        ev.cycle !== input.cycle || !Number.isSafeInteger(ev.sequence) ||
+        ev.sequence < 2 || ev.sequence > input.sequence || typeof p.entity_id !== "string" || !p.entity_id ||
+        typeof p.owner_id !== "string" || !p.owner_id || ev.player_id && ev.player_id !== p.owner_id) continue;
+    const props = p.properties as Record<string, unknown> | undefined;
+    const loc = p.location as Record<string, unknown> | undefined;
+    if (props?.origin_room_id !== id || props.forged_cycle !== input.cycle || withheld(p) || withheld(props) ||
+        props.creator_id !== p.owner_id || props.category !== "TOOL" || typeof props.archetype !== "string" ||
+        loc?.kind !== "CONTAINER" || loc.container_entity_id !== p.owner_id) continue;
+    const spec = itemSpec(props.archetype);
+    if (spec?.category !== "TOOL" || !spec.requires_infra?.includes("workshop")) continue;
+    const debit = bySequence.get(ev.sequence - 1);
+    if (debit?.event_type !== "BUDGET_CONSUMED" || debit.cycle !== input.cycle ||
+        debit.payload?.reason !== "CRAFT" || debit.payload.player_id !== p.owner_id ||
+        debit.player_id && debit.player_id !== p.owner_id ||
+        withheld(debit.payload) || !Array.isArray(debit.payload.consumed_lots) ||
+        !debit.payload.consumed_lots.length) continue;
+    const paid = debit.payload.cost_paid as Record<string, unknown> | undefined;
+    if (!Object.entries(spec.craft_budgets).every(([key, amount]) => paid?.[key] === amount)) continue;
+    completed++;
+    sequence = Math.max(sequence, ev.sequence);
+  }
+  if (completed) return { shop, summary: { cycle: input.cycle, completed, sequence } };
+}
+
+// The isolated grid permits one generator per service site. Count distinct
+// paid service events, never add a repeated snapshot to a previous total.
+function sitePower(input: {
+  cycle: number; sequence: number; rooms: Record<string, WatchRoomIn>;
+  events: WatchSourceEvent[]; settlement_pending?: boolean;
+}, roomId: string) {
+  if (input.settlement_pending || !Number.isSafeInteger(input.sequence) ||
+      !Number.isSafeInteger(input.cycle) || input.cycle < 0) return;
+  const room = input.rooms[roomId];
+  if (!room || room.room_id !== roomId || isHiddenRoom(room)) return;
+  const generators = room.entities.filter(e => e.infra_type === "generator");
+  const generator = generators[0];
+  if (generators.length !== 1 || generator.entity_type !== "INFRASTRUCTURE" ||
+      generator.label !== "generator" || !generator.entity_id || isHiddenEntity(generator) ||
+      generator.in_progress || generator.unclaimed || generator.scar) return;
+  if (roomId === yardRoom) {
+    const entry_room_id = "room.civic-exchange";
+    if (generator.entity_id !== yardGenerator || !room.exits.some(e =>
+      e.direction === "north" && e.to_room_id === entry_room_id &&
+      usablePath({ rooms: input.rooms, entry_room_id }, room, e))) return;
+  }
+  if (Object.values(input.rooms).flatMap(r => r.entities)
+    .filter(e => e.entity_id === generator.entity_id).length !== 1) return;
+  let sequence = 0, condition: number | undefined;
+  const actors = new Set<string>();
+  let last = 0;
+  for (const ev of input.events.slice(-80)) {
+    if (!Number.isSafeInteger(ev.sequence) || ev.sequence <= last || ev.sequence > input.sequence) return;
+    last = ev.sequence;
+    const p = ev.payload;
+    if (ev.cycle !== input.cycle || ev.event_type !== "ENTITY_UPDATE" ||
+        p?.entity_id !== generator.entity_id || p.operation !== "RECHARGE") continue;
+    if (withheld(p) || p.field !== "condition" || typeof p.actor_id !== "string" || !p.actor_id ||
+        (ev.player_id && ev.player_id !== p.actor_id) || actors.has(p.actor_id) ||
+        typeof p.from !== "number" || !Number.isSafeInteger(p.from) || p.from < RECHARGE_MIN_GENERATOR_CONDITION || p.from > 100 ||
+        (condition !== undefined && condition !== p.from) || p.to !== p.from - RECHARGE_GENERATOR_WEAR ||
+        typeof p.energy_delta !== "number" || !Number.isSafeInteger(p.energy_delta) ||
+        p.energy_delta < 1 || p.energy_delta > RECHARGE_ENERGY_GRANT) return;
+    condition = p.from - RECHARGE_GENERATOR_WEAR;
+    actors.add(p.actor_id);
+    sequence = ev.sequence;
+  }
+  if (sequence && condition === generator.condition)
+    return { generator, summary: { cycle: input.cycle, sequence, draws: actors.size } };
+}
+
+// This cue describes only the visible seed asset. Never consult the global
+// routing maximum, private traffic or hidden competitors to decide its value.
+function visibleRelay(rooms: Record<string, WatchRoomIn>) {
+  const site = "room.relay-quarter";
+  const id = "entity.relay-7";
+  let relay: WatchRoomIn["entities"][number] | undefined;
+  for (const [key, room] of Object.entries(rooms)) {
+    if (!room || isHiddenRoom(room) || withheld(room)) continue;
+    if (room.room_id === site && key !== site) return;
+    for (const e of room.entities || []) {
+      if (isHiddenEntity(e) || withheld(e)) continue;
+      if (e.entity_id !== id && e.infra_type !== "relay" && !isRelayEntity(e)) continue;
+      if (relay || key !== site || room.room_id !== site || e.entity_id !== id ||
+          e.entity_type !== "INFRASTRUCTURE" || typeof e.label !== "string" || !e.label.trim() ||
+          (e.infra_type !== undefined && e.infra_type !== "relay") ||
+          [e.hidden, e.scar, e.in_progress, e.unclaimed].some(flag => flag !== undefined && flag !== false)) return;
+      relay = e;
+    }
+  }
+  const condition = relay?.condition;
+  if (!relay || typeof condition !== "number" || !Number.isSafeInteger(condition) ||
+      condition < 0 || condition > 100) return;
+  return { entity: relay, band: longRangeBand(condition) };
+}
+
+export function buildWatchLive(input: MutualEvidence & {
+  /** Local DO evidence only. Never included in the public projection. */
+  field_repairs?: Record<string, CommandResult>;
+  yard_version?: "yard/1";
+  relay_version?: "relay/1";
+  grid_version?: "grid/1";
+  foundry_version?: "foundry/1";
+  settlement_pending?: boolean;
+  industry_version?: "industry/1";
+  // Scheduled production is independent of who cast the final wait.
+  // This evidence never enters history, actor attribution or headlines.
+  field_industry?: WatchSourceEvent[];
   world_id: string;
   cycle: number;
   sequence: number;
@@ -1892,12 +2147,9 @@ export function buildWatchLive(input: {
   now?: number;
   rumor?: LaterTraceRumor;
   organizations?: Array<
-    LaterTraceOrg & {
-      status?: string;
-      charter?: string;
+    LaterTraceOrg & ServiceOrganization & {
       public_notice?: string;
       active_agreement_count?: number;
-      offices?: Record<string, { status?: string; display_name?: string; holder_player_id?: string }>;
     }
   >;
   agreements?: Array<{
@@ -1941,6 +2193,28 @@ export function buildWatchLive(input: {
   const locatedPulses = normalizePublicPulses(input.public_pulses);
   const pulses = locatedPulses.map((p) => p.text);
 
+  const foundry = input.world_id === "test.hosted-canonical.ewm-cutover" &&
+    input.foundry_version === "foundry/1" && input.industry_version === "industry/1";
+  const grid = foundry && input.grid_version === "grid/1";
+  const exchange = grid ? sitePower(input, "room.civic-exchange") : undefined;
+  const yard = grid && input.yard_version === "yard/1" ? sitePower(input, yardRoom) : undefined;
+  const relay = input.world_id === "test.hosted-canonical.ewm-cutover" &&
+    input.relay_version === "relay/1" && !input.settlement_pending ? visibleRelay(input.rooms) : undefined;
+  const service = mutualDelivery(input);
+  const fabrication = foundry ? workshopFabrication(input) : undefined;
+  const job = foundry ? workshopService(input) : undefined;
+  // No attributed craft lines, even if the origin is hidden or the pair is incomplete.
+  if (foundry) input = { ...input, events: input.events.filter(e =>
+    !(input.field_repairs && privateToolEvent(e)) &&
+    !(grid && e.event_type === "ENTITY_UPDATE" && e.payload?.operation === "RECHARGE") &&
+    !(e.event_type === "ENTITY_CREATE" && String(e.payload?.entity_type).toUpperCase() === "OBJECT") &&
+    !(e.event_type === "BUDGET_CONSUMED" && e.payload?.reason === "CRAFT")) };
+  const delivery = input.settlement_pending ? undefined : deliveredService({
+    world_id: input.world_id, cycle: input.cycle, sequence: input.sequence,
+    industry_version: input.industry_version, events: input.field_industry ?? input.events,
+  });
+  const uniqueProducer = delivery && Object.values(input.rooms).reduce((count, room) =>
+    count + (room.entities || []).filter(e => e.entity_id === delivery.producer).length, 0) === 1;
   const publicRooms: Record<string, WatchRoomIn> = {};
   for (const r of Object.values(input.rooms || {})) {
     if (!r || isHiddenRoom(r)) continue;
@@ -2075,6 +2349,7 @@ export function buildWatchLive(input: {
   const infraBands = { ok: 0, degraded: 0, failed: 0 };
   let traditionsActiveCount = 0;
   const roomsOut = Object.values(publicRooms).map((r) => {
+    const power = r.room_id === yardRoom ? yard : exchange;
     const occupants = byRoom.get(r.room_id) || [];
     const here = occupants.filter((p) => liveIds.has(p.player_id));
     const labels = here.map(rosterLabel).filter((h): h is string => Boolean(h));
@@ -2082,7 +2357,7 @@ export function buildWatchLive(input: {
     const publicEntities = (r.entities || []).filter(isPublicEntity);
     // WATCH-LIGHTWEIGHT-SPECTATOR pins this projection to public entity fields
     // and separately forbids entity ids on `rooms[].traces[]`. Only band-redacted
-    // condition and public lifecycle flags leave the Worker — never integers or ids.
+    // condition, lifecycle flags and opted-in service totals leave the Worker.
     const entities = publicEntities.map((e) => {
       const condBand =
         typeof e.condition === "number" && Number.isFinite(e.condition)
@@ -2095,6 +2370,13 @@ export function buildWatchLive(input: {
         label: e.label,
         entity_type: e.entity_type,
         glyph: glyphForEntity(e.entity_type),
+        ...(relay?.entity === e ? { relay: { band: relay.band } } : {}),
+        ...(power?.generator === e ? { power: power.summary } : {}),
+        ...(fabrication?.shop === e ? { fabrication: fabrication.summary } : {}),
+        ...(job?.shop === e ? { service_job: job.summary } : {}),
+        ...(delivery && uniqueProducer && delivery.producer === e.entity_id &&
+          e.infra_type === "production_node" && e.entity_type === "INFRASTRUCTURE" &&
+          !e.scar && !e.in_progress && !e.unclaimed ? { industry: delivery.summary } : {}),
         ...(condBand ? { condition_band: condBand } : {}),
         ...(e.in_progress === true ? { in_progress: true as const } : {}),
         ...(e.unclaimed === true ? { unclaimed: true as const } : {}),
@@ -2290,6 +2572,7 @@ export function buildWatchLive(input: {
         org_id: o.org_id,
         name,
         office_count,
+        ...(service && o.name === "Maintenance Mutual" ? { service } : {}),
         active_agreement_count,
         ...(public_notice ? { public_notice } : {}),
         ...(charter ? { charter } : {}),

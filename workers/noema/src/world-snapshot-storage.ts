@@ -1,3 +1,5 @@
+import { immutableReplay } from "./immutable-replay";
+import { saveDigestInTransaction } from "./digest-storage";
 import type { CommandResult } from "./types";
 import type { WorldRuntime } from "./world-actions";
 import {
@@ -28,6 +30,9 @@ type SnapshotPointer = {
 };
 type StoredWorld = WorldRuntime | SnapshotPointer;
 type PreparedBlob = { ref: BlobRef; json: string; size: number; bytes?: Uint8Array };
+// Identity reuse is valid only for a detached immutable receipt and
+// its own prepared entry. A renamed key changes the JSON and its digest.
+const preparedReceipts = new WeakMap<CommandResult, PreparedBlob>();
 type Player = WorldRuntime["players"][string];
 type Presence = Record<string, Pick<Player, "last_seen_ms" | "controlling_session_id">>;
 type Snapshot = {
@@ -109,30 +114,41 @@ function batch<T>(values: T[]): T[][] {
   return batches;
 }
 
+async function digestBytes(bytes: Uint8Array): Promise<string> {
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
 async function prepare(value: unknown, previous?: PreparedBlob): Promise<PreparedBlob> {
   const json = JSON.stringify(value);
   if (json === previous?.json) return previous;
   const bytes = encoder.encode(json);
   const parts = Math.ceil(bytes.length / CHUNK_BYTES);
   if (bytes.length > MAX_BYTES) throw new Error("TOOBIG world snapshot component");
-  const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) =>
-    b.toString(16).padStart(2, "0"),
-  ).join("");
+  const digest = await digestBytes(bytes);
   return { ref: { digest, parts }, json, size: bytes.length, bytes };
 }
 
-function readBlob(ref: BlobRef, stored: Map<string, Uint8Array>): PreparedBlob {
+async function readBlob(ref: BlobRef, stored: Map<string, Uint8Array>): Promise<PreparedBlob> {
   const keys = keysFor(ref);
-  let json = "";
-  let size = 0;
-  // UTF-8 characters can straddle chunks.
-  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-  for (const [index, key] of keys.entries()) {
+  const parts = keys.map(key => {
     const part = stored.get(key);
     if (!part) throw new Error("Missing world snapshot chunk");
-    size += part.length;
-    json += text.decode(part, { stream: index < keys.length - 1 });
+    return part;
+  });
+  // Hash original bytes. Only multi-part values require a contiguous copy.
+  const size = parts.reduce((n, part) => n + part.length, 0);
+  const bytes = parts.length === 1 ? parts[0] : new Uint8Array(size);
+  if (parts.length > 1) {
+    let offset = 0;
+    for (const part of parts) {
+      bytes.set(part, offset);
+      offset += part.length;
+    }
   }
+  if (await digestBytes(bytes) !== ref.digest) throw new Error("World snapshot digest mismatch");
+  const json = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   return { ref, json, size };
 }
 
@@ -156,16 +172,19 @@ async function readSnapshot(tx: DurableObjectTransaction, pointer: SnapshotPoint
     }
   }
   const replay = new Map<string, PreparedBlob>();
-  for (const ref of pointer.replay) {
-    const blob = readBlob(ref, chunks);
-    const [key] = JSON.parse(blob.json) as [string, CommandResult];
-    if (typeof key !== "string" || replay.has(key)) throw new Error("Invalid world replay entry");
-    replay.set(key, blob);
+  // Bound concurrent hashes and preserve FIFO order regardless of completion.
+  for (let i = 0; i < pointer.replay.length; i += 8) {
+    const verified = await Promise.all(pointer.replay.slice(i, i + 8).map(ref => readBlob(ref, chunks)));
+    for (const blob of verified) {
+      const [key] = JSON.parse(blob.json) as [string, CommandResult];
+      if (typeof key !== "string" || replay.has(key)) throw new Error("Invalid world replay entry");
+      replay.set(key, blob);
+    }
   }
   return {
     generation: pointer.generation,
-    state: readBlob(pointer.state, chunks),
-    presence: readBlob(pointer.presence, chunks),
+    state: await readBlob(pointer.state, chunks),
+    presence: await readBlob(pointer.presence, chunks),
     replay,
   };
 }
@@ -345,7 +364,10 @@ export class WorldSnapshotStorage {
       }
       await saveWorldSnapshotInTransaction(tx, world);
       if (meta !== undefined) await tx.put("world_meta", meta);
-      for (const [key, value] of extraEntries) await tx.put(key, value);
+      for (const [key, value] of extraEntries) {
+        if (key === "digest_events") await saveDigestInTransaction(tx, value);
+        else await tx.put(key, value);
+      }
       if (currentPointer) for (const group of batch(pointerKeys(currentPointer))) await tx.delete(group);
     });
     this.generation = undefined;
@@ -379,7 +401,11 @@ export class WorldSnapshotStorage {
     let size = snapshot.size + presenceBlob.size;
     const entries: PreparedBlob[] = [];
     for (const entry of replay) {
-      const prepared = await prepare(entry, cached?.replay.get(entry[0]));
+      const previous = cached?.replay.get(entry[0]);
+      const stable = immutableReplay(entry[1]);
+      const prepared = previous && stable && preparedReceipts.get(entry[1]) === previous
+        ? previous : await prepare(entry, previous);
+      if (stable) preparedReceipts.set(entry[1], prepared);
       size += prepared.size;
       if (size > MAX_BYTES) throw new Error("TOOBIG world snapshot and replay");
       entries.push(prepared);
@@ -427,7 +453,10 @@ export class WorldSnapshotStorage {
         currentPointer.replay.every((ref, index) => ref.digest === next.replay[index].digest);
       if (!samePointer) puts.world = next;
       if (meta !== undefined) puts.world_meta = meta;
-      if (extra) Object.assign(puts, extra);
+      for (const [key, value] of Object.entries(extra ?? {})) {
+        if (key === "digest_events") await saveDigestInTransaction(tx, value);
+        else puts[key] = value;
+      }
       for (const group of batch(Object.entries(puts))) await tx.put(Object.fromEntries(group));
       const obsolete = [...previousKeys].filter((key) => !allKeys.has(key)).concat(nativeKeys);
       for (const group of batch(obsolete)) await tx.delete(group);

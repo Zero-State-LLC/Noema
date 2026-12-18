@@ -250,7 +250,9 @@ export function recordPractice(
   }
   const byPlayer = new Map<string, PracticeCredit[]>();
   for (const ev of events) {
-    for (const credit of creditsFromEvent(ev as PracticeEvent, { actingPlayerId, trades })) {
+    for (const credit of creditsFromEvent(ev as PracticeEvent, {
+      actingPlayerId, trades, repairCreditVersion: w.repair_credit_version,
+    })) {
       const list = byPlayer.get(credit.player_id) || [];
       list.push({
         track_id: credit.track_id,

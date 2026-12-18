@@ -1,3 +1,4 @@
+import { recordPersonalDelivery } from "./world-actions/trials";
 import {
   COSTS,
   MAX_INFLUENCE,
@@ -1377,6 +1378,7 @@ export async function applyTrade(
     await settleEv(evT1);
     await settleEv(evT2);
     if (!trade.acting_for && !acceptActingFor) {
+      if (batch.settled && !acceptOfficeId) recordPersonalDelivery(w, trade, evT2.sequence);
       recordTradeCommitmentLegs(w, principal.player_id, trade.proposer_id, evT1.event_id, trade.requested);
       recordTradeCommitmentLegs(w, trade.proposer_id, principal.player_id, evT2.event_id, trade.offered);
     }
@@ -1385,7 +1387,7 @@ export async function applyTrade(
       principal,
       request_id,
       events,
-      `Trade ${trade.trade_id} settled.`,
+      batch.settled ? `Trade ${trade.trade_id} settled.` : `Trade ${trade.trade_id} settlement pending.`,
       batch.settled,
     );
     w.seen_idempotency[idem] = result;

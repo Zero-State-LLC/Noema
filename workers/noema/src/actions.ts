@@ -71,9 +71,10 @@ import { RULE_MEMBER_ORDER } from "./succession";
 import { evidenceAccessible, type ReconstructionRecord } from "./reconstruction";
 import { type DiscoveryState } from "./discovery";
 import { moveEnergyCost } from "./transport";
-import { canConsumeCargo, reservedCargoFromTrades } from "./cargo";
+import { ENERGY_GRANT, canConsumeCargo, reservedCargoFromTrades } from "./cargo";
 import { roomHasSupersedingStall, WS02_EMERGENCY_SWAPS, type BarterStallState } from "./shops";
 import {
+  itemSpec,
   ITEM_CATALOG,
   ITEM_REPAIR_WORKSHOP,
   ITEM_SCRAP,
@@ -88,6 +89,7 @@ import {
   type PortableItem,
 } from "./items";
 import {
+  constructStorageCost,
   MATERIAL_ARCHETYPES,
   consumeMaterialLots,
   materialCount,
@@ -217,6 +219,34 @@ function officeTrackFor(req: NonNullable<OfficeRecord["requires_track"]>) {
   return BROKER_TRACK;
 }
 
+/** Apply material quality before the workshop discount, matching construction. */
+export function restoreCost(classId: ConstructibleClass, grade: LotGrade | undefined, discount: number) {
+  const base = CONSTRUCT_COSTS[classId];
+  const storage = constructStorageCost(base.storage || 0, grade);
+  return withWorkshopStorage({ ...base, storage: storage || undefined }, discount);
+}
+
+/** A tool which breaks during harvest occupies its full carried bulk. */
+export function personalHarvestQuote(budgets: Budgets, cutter: PortableItem | undefined, foundry = false) {
+  const cost = cutter
+    ? { ...COSTS.HARVEST, energy: Math.max(1, (COSTS.HARVEST.energy || 2) - 1) }
+    : COSTS.HARVEST;
+  const wear = foundry && cutter ? itemSpec("plasma_cutter")!.wear_per_use : 3;
+  const extraBulk = foundry && cutter && cutter.condition <= wear
+    ? Math.max(0, cutter.bulk - cutter.equipped_bulk) : 0;
+  return { cost, wear, space: Math.max(0, (budgets.storage ?? 0) - extraBulk) };
+}
+
+export function rechargeCap(grid: boolean | undefined): number {
+  return grid ? ENERGY_GRANT : RECHARGE_ENERGY_CAP;
+}
+
+export function activeGenerator(e: EntityRuntime, grid: boolean | undefined): boolean {
+  return infraClassOf(e) === "generator" && !e.in_progress && !e.scar &&
+    (e.condition ?? 0) >= RECHARGE_MIN_GENERATOR_CONDITION &&
+    (!grid || (!e.unclaimed && Number.isSafeInteger(e.condition) && (e.condition ?? 0) <= 100));
+}
+
 export function deriveAffordances(input: {
   entities: EntityRuntime[];
   exits: Array<{ direction: string; to_room_name?: string; to_room_id?: string; two_way?: boolean }>;
@@ -230,6 +260,12 @@ export function deriveAffordances(input: {
   }>;
   openTrades: OpenTrade[];
   organizations?: Organization[];
+  cooperativeService?: boolean;
+  industryTrial?: boolean;
+  foundryTrial?: boolean;
+  gridTrial?: boolean;
+  /** Only the local field trial quotes a paid unreserved material lot. */
+  fieldRepairCargo?: boolean;
   selfId: string;
   cautionToward?: Record<string, boolean>;
   practice?: PracticeState | null;
@@ -284,7 +320,8 @@ export function deriveAffordances(input: {
     organizations.some((org) => org.status === "ACTIVE" && isOrgMember(org, selfId) && isOrgMember(org, p.player_id));
 
   const hasWelder = Boolean(equippedOperationalItem(input.items, selfId, "arc_welder"));
-  const hasCutter = Boolean(equippedOperationalItem(input.items, selfId, "plasma_cutter"));
+  const cutter = equippedOperationalItem(input.items, selfId, "plasma_cutter");
+  const harvest = personalHarvestQuote(budgets, cutter, input.foundryTrial);
   const hasLens = Boolean(equippedOperationalItem(input.items, selfId, "chrono_lens"));
   const hasRig = Boolean(equippedOperationalItem(input.items, selfId, "cargo_rig"));
   const storageCap = effectiveStorageCapacity(input.items, selfId);
@@ -315,7 +352,7 @@ export function deriveAffordances(input: {
       reason: canPay(budgets, inspectCost) ? undefined : "You do not have enough attention.",
       kind: "primary",
     });
-    if (isRepairable(e)) {
+    if (isRepairable(e, input.industryTrial)) {
       const baseRepair = { ...COSTS.REPAIR };
       if (hasWelder && (baseRepair.energy || 0) > 1) baseRepair.energy = (baseRepair.energy || 0) - 1;
       const repairCost = withWorkshopStorage(baseRepair, workshopStorageDiscount(entities));
@@ -369,16 +406,11 @@ export function deriveAffordances(input: {
         });
       }
     }
-    if (
-      infraClassOf(e) === "generator" &&
-      !e.in_progress &&
-      !e.scar &&
-      (e.condition ?? 0) >= RECHARGE_MIN_GENERATOR_CONDITION
-    ) {
+    if (activeGenerator(e, input.gridTrial)) {
       const nowCycle = input.cycle ?? 0;
       const onCooldown =
         input.last_recharge_cycle != null && nowCycle - input.last_recharge_cycle < RECHARGE_COOLDOWN_CYCLES;
-      const atCap = (budgets.energy ?? 0) >= RECHARGE_ENERGY_CAP;
+      const atCap = (budgets.energy ?? 0) >= rechargeCap(input.gridTrial);
       const ok = !onCooldown && !atCap;
       out.push({
         action: "RECHARGE",
@@ -398,12 +430,9 @@ export function deriveAffordances(input: {
       });
     }
     if (e.stock_resource) {
-      const harvestCost = hasCutter
-        ? { ...COSTS.HARVEST, energy: Math.max(1, (COSTS.HARVEST.energy || 2) - 1) }
-        : COSTS.HARVEST;
       const hasStock = (e.stock_amount ?? 0) >= 1;
-      const hasStorage = (budgets.storage ?? 0) >= 1;
-      const canFuel = canPay(budgets, harvestCost);
+      const hasStorage = harvest.space >= 1;
+      const canFuel = canPay(budgets, harvest.cost);
       const ok = hasStock && hasStorage && canFuel;
       const reason = ok
         ? undefined
@@ -411,7 +440,7 @@ export function deriveAffordances(input: {
           ? "Not enough stock available."
           : !hasStorage
             ? "You do not have enough free storage."
-            : "You need energy 2 and compute 1 to harvest.";
+            : `You need energy ${input.foundryTrial ? harvest.cost.energy : 2} and compute 1 to harvest.`;
       out.push({
         action: "HARVEST",
         verb: "COMMIT",
@@ -420,7 +449,7 @@ export function deriveAffordances(input: {
         cmd: `harvest ${e.label} 1`,
         target_id: e.entity_id,
         target_label: e.label,
-        requires: COSTS.HARVEST,
+        requires: input.foundryTrial ? harvest.cost : COSTS.HARVEST,
         available: ok,
         reason,
         hint: (input.harvestPressure || 0) > 4 ? "compact grounded signal preferred" : undefined,
@@ -573,20 +602,27 @@ export function deriveAffordances(input: {
         });
       }
       const createOk = canPay(budgets, COSTS.ORG_OFFICE_CREATE);
-      out.push({
-        action: "ORG_OFFICE_CREATE",
-        verb: "COMMIT",
-        operation: "ORG_OFFICE_CREATE",
-        label: `Create notice office in ${org.name}`,
-        cmd: `office create ${org.org_id} name="Notice" profile=PUBLISH_NOTICE`,
-        org_id: org.org_id,
-        display_name: "Notice",
-        profile: "PUBLISH_NOTICE",
-        target_id: org.org_id,
-        requires: COSTS.ORG_OFFICE_CREATE,
-        available: createOk,
-        kind: "org",
-      });
+      const options = [{ display_name: "Notice", profile: "PUBLISH_NOTICE" }];
+      if (input.cooperativeService && !Object.values(org.offices || {}).some(o =>
+          o.status !== "RETIRED" && o.authority_profile === "OPERATE_RESOURCE_ACCOUNT")) {
+        options.push({ display_name: "Works", profile: "OPERATE_RESOURCE_ACCOUNT" });
+      }
+      for (const { display_name, profile } of options) {
+        out.push({
+          action: "ORG_OFFICE_CREATE",
+          verb: "COMMIT",
+          operation: "ORG_OFFICE_CREATE",
+          label: `Create ${display_name.toLowerCase()} office in ${org.name}`,
+          cmd: `office create ${org.org_id} name="${display_name}" profile=${profile}`,
+          org_id: org.org_id,
+          display_name,
+          profile,
+          target_id: org.org_id,
+          requires: COSTS.ORG_OFFICE_CREATE,
+          available: createOk,
+          kind: "org",
+        });
+      }
     }
     for (const office of Object.values(org.offices || {})) {
       if (office.status === "RETIRED") continue;
@@ -1269,7 +1305,10 @@ export function deriveAffordances(input: {
     for (const classId of CONSTRUCTIBLE_CLASSES) {
       if (liveClassInRoom(entities, classId)) continue;
       const base = CONSTRUCT_COSTS[classId];
-      const cost = withWorkshopStorage({ ...base }, workshopStorageDiscount(entities));
+      const discount = workshopStorageDiscount(entities);
+      const cost = input.gridTrial && classId === "generator"
+        ? restoreCost(classId, input.legacyMaterialGrade, discount)
+        : withWorkshopStorage({ ...base }, discount);
       const cargoNeed = cost.storage || 0;
       const fuel = { ...cost, storage: undefined };
       const hasCargo = canConsumeCargo(
@@ -1468,8 +1507,8 @@ export function deriveAffordances(input: {
         !e.scar &&
         (e.entity_type || "").toUpperCase() !== "RUIN"
       ) {
-        const base = CONSTRUCT_COSTS[classId];
-        const cost = withWorkshopStorage({ ...base }, workshopStorageDiscount(entities));
+        const cost = restoreCost(classId, input.industryTrial ? input.legacyMaterialGrade : undefined,
+          workshopStorageDiscount(entities));
         const need = cost.storage || 0;
         const fuel = { ...cost, storage: undefined };
         const ok = canPay(budgets, fuel) && cargoOk(need);
@@ -1900,9 +1939,14 @@ export function deriveAffordances(input: {
       (e) => infraClassOf(e) === "generator" && !e.in_progress && !e.scar && (e.condition ?? 0) >= 50,
     );
     if (hasReadyWorkshop || hasReadyGenerator50) {
+      const reserved = input.foundryTrial ? reservedCargoFromTrades(openTrades, selfId) : 0;
       for (const spec of ITEM_CATALOG) {
         const infra = hasRequiredCraftInfra(spec, entities);
         if (!infra.ok) continue;
+        if (reserved) {
+          const requiredUnits = Object.values(spec.craft_lots).reduce((n, count) => n + count, 0);
+          if (!canConsumeCargo(budgets.storage, requiredUnits, reserved, storageCap, playerItemBulk)) continue;
+        }
         const canLots = Object.entries(spec.craft_lots).every(
           ([mat, qty]) => materialCount(input.materialLots, mat as MaterialArchetype, "WORN") >= (qty || 0),
         );
@@ -1915,6 +1959,7 @@ export function deriveAffordances(input: {
           label: `Craft ${spec.label}`,
           cmd: `craft ${spec.archetype}`,
           recipe_id: spec.archetype,
+          ...(input.foundryTrial && { craft_lots: { ...spec.craft_lots } }),
           requires: spec.craft_budgets,
           available: ok,
           reason: ok ? undefined : !canLots ? "You lack the required regional material lots." : "You lack energy or compute to craft.",
@@ -2001,7 +2046,11 @@ export function deriveAffordances(input: {
       }
       if (it.condition < it.max_condition && it.archetype !== "depleted_cell" && hasReadyWorkshop) {
         const repairFuel = ITEM_REPAIR_WORKSHOP.budget_cost;
-        const ok = canPay(budgets, repairFuel);
+        const field = input.fieldRepairCargo !== undefined;
+        // Match the executor's room-first lookup. Never quote a colliding tool ID.
+        const exact = !field || (input.items?.[it.item_id] === it && !entities.some(e =>
+          e.entity_id.toLowerCase() === it.item_id.toLowerCase() || e.label.toLowerCase() === it.item_id.toLowerCase()));
+        const ok = exact && canPay(budgets, repairFuel) && input.fieldRepairCargo !== false;
         out.push({
           action: "REPAIR",
           verb: "COMMIT",
@@ -2010,7 +2059,7 @@ export function deriveAffordances(input: {
           cmd: `repair ${it.item_id}`,
           target_id: it.item_id,
           item_id: it.item_id,
-          requires: repairFuel,
+          requires: field ? { ...repairFuel, storage: ITEM_REPAIR_WORKSHOP.lot_cost } : repairFuel,
           available: ok,
           kind: "utility",
         });

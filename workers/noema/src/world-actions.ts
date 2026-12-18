@@ -1,3 +1,15 @@
+import { expirePower, powerDeadline } from "./power-service";
+import { yardEnabled } from "./field-profile";
+import { holdYardMaterial, yardSite, yardProject } from "./yard";
+import { cloneWithReplay } from "./immutable-replay";
+import { permitsCommandReceipt } from "./auth";
+import { reconcileMaterialLots, totalMaterialLots } from "./lots";
+import { spendPersonalCargoLots } from "./trade-materials";
+import { isIndustryTrial, gantry } from "./annex";
+import { counterOpen, fieldParticipant, fieldCommand, fieldClaim } from "./participant";
+import { attestationEntities, fieldRepairCargo, fieldToolCare, gridTrial, foundryTrial, cooperativeService } from "./world-actions/trials";
+export { installPaths, validatePaths } from "./paths";
+export { installFoundry } from "./world-actions/trials";
 /** Hosted command admission, tempo resolution and public world action API. */
 import {
   DEFAULT_BUDGETS,
@@ -31,7 +43,7 @@ import {
   sortAcceptedActions,
   type TempoErrorDetail,
 } from "./player-tempo";
-import { HEAD_READ_RESYNC_MESSAGE } from "./settle";
+import { commandReceiptBinding, HEAD_READ_RESYNC_MESSAGE } from "./settle";
 import { applyLockoutRest } from "./resource-production";
 import { inspectAttentionCost, lookAttentionCost } from "./practice";
 import { orgCreateExtraInfluence } from "./deep-time";
@@ -46,7 +58,7 @@ import {
   itemEntityUpdatePayload,
 } from "./items";
 import { moveEnergyCost } from "./transport";
-import { applyCargoFuel, ENERGY_GRANT } from "./cargo";
+import { occupiedHold, applyCargoFuel, ENERGY_GRANT } from "./cargo";
 import { isHiddenRoom, readyClassInRoom, withAnnexAttention } from "./construction";
 import { hasPrivateCognition } from "./cognition";
 import {
@@ -85,14 +97,14 @@ import {
   isAccessDenied,
 } from "./world-actions/rooms";
 import { emptyPlayObservation, buildObservation } from "./world-actions/observation";
-import { applyTrade } from "./world-action-trade";
+import { reservedCargoFor, applyTrade } from "./world-action-trade";
 import { runCommittedCycleWorldOps } from "./world-action-cycle";
 import { applyMessage } from "./world-action-messages";
 import {
   type SettleFn,
   type CommandContext,
   appendCommittedEvent,
-  commandEvents,
+  commandReceiptBatch,
 } from "./world-actions/events";
 import { applyCommit } from "./world-action-commit";
 import { applyBuild } from "./world-action-build";
@@ -331,14 +343,121 @@ export async function applyWorldCommand(
   settle: SettleFn,
   opts?: ApplyWorldCommandOptions,
 ): Promise<CommandResult> {
+  if (fieldClaim(w, principal)) {
+    const deny = () => fail(typeof envl?.request_id === "string" ? envl.request_id : "", "FORBIDDEN", "Field action denied.");
+    if (opts !== undefined || !fieldParticipant(w, principal) || !fieldCommand(w, envl, gantry)) return deny();
+
+    const handover = envl.command === "BUILD" && envl.arguments?.entity_id === yardProject;
+    if (handover && isPlayerTempoPinned(w)) return deny();
+    // Test harness serializes actions. Isolate incidental observation, migration and presence writes on failures.
+    principal = structuredClone(principal);
+    envl = structuredClone(envl);
+    const key = principal.player_id + "::" + envl.request_id;
+    const binding = await commandReceiptBinding(w.world_id, principal.player_id, envl);
+    const cached = w.seen_idempotency?.[key];
+    if (cached) return cached.receipt_intent_digest === binding.intent_digest ? withoutReceiptBinding(cached) : deny();
+
+    const entered = w.players?.[principal.player_id]?.entered;
+    if (envl.command === "ENTER_WORLD" ? entered : !entered) return deny();
+    if (envl.command === "LEAVE_WORLD" && counterOpen(w)) return deny();
+    const candidate = cloneWithReplay(w);
+    let requestedGenerator: string | undefined;
+    if (envl.command !== "ENTER_WORLD" && envl.command !== "LEAVE_WORLD") {
+      const args = envl.arguments;
+      const target = args?.direction ?? args?.entity_id ?? args?.counterparty_id ?? args?.trade_id ?? args?.recipient_id;
+      const offered = buildObservation(candidate, principal).affordances?.find(a =>
+        a.available && a.verb === envl.command && a.operation === envl.arguments?.operation &&
+        (a.verb === "WAIT" || a.target_id === target) &&
+        (a.verb !== "MESSAGE" || (a.subject_id && a.cmd === "MESSAGE " + target + " " + args?.text)) &&
+        (a.verb !== "TRADE" || (a.phase === args?.phase && a.expires_cycle === args?.expires_cycle)));
+      if (!offered) return deny();
+      if (envl.command === "MESSAGE") requestedGenerator = offered.subject_id;
+    }
+    const result = await applyWorldCommandOnce(candidate, principal, envl, settle);
+    if (envl.command === "MESSAGE" && result.ok) {
+      const [sent, delivered] = result.events ?? [];
+      if (!result.settled || !candidate.field_service || !requestedGenerator || sent?.event_type !== "MESSAGE" ||
+          sent.payload?.sender_id !== principal.player_id || sent.payload.recipient_id !== envl.arguments?.recipient_id ||
+          sent.payload.text !== envl.arguments?.text || delivered?.event_type !== "MESSAGE_DELIVERED" ||
+          delivered.payload?.message_id !== sent.payload.message_id || delivered.sequence !== candidate.sequence)
+        return fail(envl.request_id, "SETTLEMENT_FAILED", "Service request was not delivered.");
+      const service = candidate.field_service;
+      service.visits++;
+      service.generator_id = requestedGenerator;
+      service.requested = candidate.sequence;
+      delete service.charged;
+      delete service.lapsed;
+    }
+    if (handover && result.ok && !result.settled) {
+      return fail(envl.request_id, "SETTLEMENT_FAILED", "Yard work was not committed.");
+    }
+    if (envl.command === "COMMIT" && envl.arguments?.operation === "RECHARGE" && result.ok && !result.settled) {
+      return fail(envl.request_id, "SETTLEMENT_FAILED", "Field recharge was not committed.");
+    }
+    if (envl.command === "MOVE" && w.rambler_version === "rambler/1" && result.ok && !result.settled) {
+      return fail(envl.request_id, "SETTLEMENT_FAILED", "Field travel was not committed.");
+    }
+    if (envl.command === "TRADE" && result.ok && !result.settled) {
+      return fail(envl.request_id, "SETTLEMENT_FAILED", "Field trade was not committed.");
+    }
+    if (result.ok) {
+      candidate.seen_idempotency[key] = { ...result, receipt_intent_digest: binding.intent_digest };
+      Object.assign(w, candidate);
+    }
+    return result;
+  }
+  // A site is a single atomic write. The host stages the matching settlement
+  // rows in the same transaction and rolls them back on a refused receipt.
+  if ((w.yard_version || w.yard || w.yard_need) && envl.command === "BUILD" &&
+      (envl.arguments?.entity_id === yardSite || envl.arguments?.entity_id === yardProject ||
+       envl.arguments?.entity_id === "solar gantry")) {
+    if (!yardEnabled(w) || !permitsCommandReceipt(principal, w.world_id, envl) || !envl.request_id || isPlayerTempoPinned(w))
+      return fail(envl.request_id, "FORBIDDEN", "Yard admission denied.");
+    const key = principal.player_id + "::" + (envl.idempotency_key || envl.request_id);
+    const binding = await commandReceiptBinding(w.world_id, principal.player_id, envl);
+    const previous = w.seen_idempotency[key];
+    if (previous) return previous.receipt_intent_digest === binding.intent_digest
+      ? withoutReceiptBinding(previous) : fail(envl.request_id, "FORBIDDEN", "Conflicting yard request.");
+    const candidate = cloneWithReplay(w);
+    const result = await applyWorldCommandOnce(candidate, principal, envl, settle, opts);
+    if (!result.ok) return result;
+    if (!result.settled) return fail(envl.request_id, "SETTLEMENT_FAILED", "Yard work was not committed.");
+    candidate.seen_idempotency[key] = { ...result, receipt_intent_digest: binding.intent_digest };
+    Object.assign(w, candidate);
+    return result;
+  }
   const resolvedEvents: NonNullable<CommandResult["events"]> = [];
-  const result = await applyWorldCommandOnce(w, principal, envl, settle, {
+  // As in the field participant path, stage the deadline WAIT so a refused
+  // cycle effect cannot consume the last chance to commit this transition.
+  const candidate = envl.command === "WAIT" && powerDeadline(w) ? cloneWithReplay(w) : w;
+  const result = await applyWorldCommandOnce(candidate, principal, envl, settle, {
     ...opts,
     onTempoResolved: (outcomes, events) => {
       resolvedEvents.push(...events);
       opts?.onTempoResolved?.(outcomes, events);
     },
   });
+  if (candidate !== w) {
+    if (!result.ok) return result;
+    Object.assign(w, candidate);
+  }
+  // Non-service treasury paths (trade, construction) move scalar units only.
+  // Consume typed units on debit. New untyped cargo cannot inherit a known source.
+  if (cooperativeService(w)) {
+    for (const org of Object.values(w.organizations || {})) {
+      const cargo = org.treasury_cargo;
+      if (!cargo) continue;
+      const tracked = totalMaterialLots(cargo.material_lots);
+      const actual = org.treasury?.storage ?? 0;
+      if (tracked > actual) spendPersonalCargoLots(cargo, tracked, tracked - actual);
+      if (tracked < actual) {
+        org.treasury_cargo = {
+          material_lots: reconcileMaterialLots(cargo.material_lots, actual)
+            .map(({ material, grade, amount }) => ({ material, grade, amount })),
+        };
+      }
+    }
+  }
   // Overdue resolution precedes admission of the triggering command. Its events
   // belong to this candidate even if the new command waits, reads, or fails.
   if (!resolvedEvents.length) return result;
@@ -375,7 +494,18 @@ async function applyWorldCommandOnce(
   if (!w.players || typeof w.players !== "object") w.players = {};
   if (w.players[principal.player_id]) principal = rebindDeviceAgentOccupancy(w, principal);
   const idem = `${principal.player_id}::${envl.idempotency_key || request_id}`;
-  if (!opts?.tempoResolve && w.seen_idempotency[idem]) return withoutReceiptBinding(w.seen_idempotency[idem]);
+  const previous = w.seen_idempotency[idem];
+  if (!opts?.tempoResolve && previous) {
+    // Hosted admission is agent-only. Direct historical simulation can also
+    // replay its own legacy controller type, never downgrade an Agent receipt.
+    const controller = w.players[principal.player_id]?.controller_type ?? "agent";
+    if ((previous.receipt_intent_digest && previous.events?.some(e => e.payload?.site_id === yardSite || e.payload?.entity_id === yardProject)) ||
+        principal.controller_type !== controller ||
+        !permitsCommandReceipt(principal, w.world_id, envl, previous)) {
+      return fail(request_id, "FORBIDDEN", "Current authority does not permit this receipt.");
+    }
+    return withoutReceiptBinding(previous);
+  }
 
   if (hasPrivateCognition(envl)) {
     return fail(request_id, "INVALID_REQUEST", "private cognition fields are not accepted");
@@ -648,6 +778,14 @@ async function applyWorldCommandOnce(
         })),
         openTrades: Object.values(w.trades || {}).filter((t) => t.status === "OPEN"),
         organizations: Object.values(w.organizations || {}).filter((o) => o.status === "ACTIVE"),
+        cooperativeService: cooperativeService(w),
+        industryTrial: isIndustryTrial(w),
+        foundryTrial: foundryTrial(w),
+        gridTrial: gridTrial(w),
+        fieldRepairCargo: fieldToolCare(w) ? fieldRepairCargo(w, principal.player_id) : undefined,
+        last_recharge_cycle: gridTrial(w) ? pl.last_recharge_cycle : undefined,
+        ...(foundryTrial(w) && { items: w.items, materialLots: pl.material_lots }),
+        legacyMaterialGrade: isIndustryTrial(w) ? pl.lot_grades?.storage : undefined,
         orgCreateExtraInfluence: orgCreateExtraInfluence(w),
         selfId: principal.player_id,
         practice: pl.practice,
@@ -664,7 +802,7 @@ async function applyWorldCommandOnce(
         reconstructions: Object.values(w.reconstructions || {}).filter((r) => r.status === "RECORDED"),
         attestSubjects: Object.values(w.rooms || {})
           .filter((r) => !isHiddenRoom(r))
-          .flatMap((r) => roomEntities(r))
+          .flatMap((r) => attestationEntities(w, r))
           .filter((e) => (e.entity_type || "").toUpperCase() === "INFRASTRUCTURE"),
       });
       const text = helpText(topic, aff.filter(executableSuggestion));
@@ -735,7 +873,7 @@ async function applyWorldCommandOnce(
     );
     if (gated) return gated;
   }
-  const batch = commandEvents(w, principal, settle);
+  const batch = commandReceiptBatch(w, principal, settle);
   const { events, pushEvent, settleEv } = batch;
   const entry = w.entry_room_id || "room.relay-quarter";
 
@@ -877,9 +1015,10 @@ async function applyWorldCommandOnce(
     pl.wait_until_cycle = w.cycle + waitCycles;
     pl.budgets.attention = Math.min(DEFAULT_BUDGETS.attention, pl.budgets.attention + 2);
     pl.budgets.compute = Math.min(DEFAULT_BUDGETS.compute, pl.budgets.compute + 4);
+    const deadline = powerDeadline(w);
     const committed = isPlayerTempoPinned(w) ? false : commitCycleIfReady(w);
     const ledgerWait = isPlayerTempoPinned(w) || committed;
-    pushEvent(
+    const waitEvent = pushEvent(
       "WAIT",
       {
         player_id: principal.player_id,
@@ -893,14 +1032,33 @@ async function applyWorldCommandOnce(
     if (committed) {
       await runCommittedCycleWorldOps(w, pushEvent, settleEv);
     }
-    const locked = applyLockoutRest(pl.budgets);
-    if (!locked) {
-      applyCargoFuel(
-        pl.budgets,
-        effectiveStorageCapacity(w.items, principal.player_id),
-        ENERGY_GRANT,
-        carriedItemBulk(w.items, principal.player_id),
-      );
+    // Measure only the slot released by this WAIT, after any cycle spoilage.
+    const cap = effectiveStorageCapacity(w.items, principal.player_id);
+    const bulk = carriedItemBulk(w.items, principal.player_id);
+    const reserved = reservedCargoFor(w, principal.player_id);
+    const free = pl.budgets.storage;
+    const energyBeforeFuel = pl.budgets.energy;
+    if (!applyLockoutRest(pl.budgets, cap, bulk, reserved) &&
+        !holdYardMaterial(w, principal.player_id, occupiedHold(free, cap) - bulk, reserved)) {
+      applyCargoFuel(pl.budgets, cap, ENERGY_GRANT, bulk, reserved);
+    }
+    const spent = pl.budgets.storage - free;
+    let fuelSettled = false;
+    if (spent > 0) {
+      spendPersonalCargoLots(pl, occupiedHold(free, cap) - bulk, spent);
+      if (isIndustryTrial(w)) {
+        // This debit has a ledger sequence even when the WAIT itself did not reach quorum.
+        await settleEv(pushEvent("BUDGET_CONSUMED", {
+          player_id: principal.player_id, reason: "WAIT_FUEL", cost_paid: { storage: spent },
+          energy_gained: pl.budgets.energy - energyBeforeFuel,
+        }));
+        fuelSettled = batch.settled;
+      }
+    }
+    if (deadline) {
+      if (batch.failed || w.unsettled?.length)
+        return fail(request_id, "SETTLEMENT_FAILED", "Power deadline WAIT was not committed.");
+      if (committed) expirePower(w, waitEvent.sequence);
     }
     const spoilNote = (pl.spoil_lines || []).join(" ");
     const currentSpoilNote = committed ? spoilNote : "";
@@ -912,7 +1070,7 @@ async function applyWorldCommandOnce(
       request_id,
       events,
       currentSpoilNote ? `You wait. ${currentSpoilNote}` : "You wait.",
-      false,
+      fuelSettled,
       "wait",
       currentSpoilNote ? `${waitChange} ${currentSpoilNote}` : waitChange,
     );
@@ -1086,7 +1244,7 @@ async function applyWorldCommandOnce(
     return result;
   }
 
-  const ctx: CommandContext = { w, principal, request_id, idem, pl, batch };
+  const ctx: CommandContext = { w, principal, request_id, idem, pl, batch, envl };
   switch (action.verb) {
     case "MESSAGE": return applyMessage(ctx, action);
     case "TRADE": return applyTrade(ctx, action);

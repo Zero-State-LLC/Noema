@@ -1,4 +1,11 @@
+import { recordFrontierReceipt } from "./world-action-frontier";
+import { notePower, permitsServiceWork } from "./power-service";
+import { yardEnabled } from "./field-profile";
+import { yardSite, yardProject, noteCivicService, nextYard, exactYardBuild, commissionYard } from "./yard";
+import { consumeMaintenanceCargo } from "./world-actions/trials";
+import { isIndustryTrial, commissionAnnex, gantry, nextAnnex, prices, site } from "./annex";
 import {
+  restoreCost,
   COSTS,
   canPay,
   debit,
@@ -69,11 +76,65 @@ export async function applyBuild(
   ctx: CommandContext,
   action: Extract<CanonicalAction, { verb: "BUILD" }>,
 ): Promise<CommandResult> {
-  const { w, principal, request_id, idem, pl, batch } = ctx;
+  const { w, principal, request_id, idem, pl, batch, envl } = ctx;
   const { events, pushEvent, settleEv } = batch;
   const room = w.rooms[pl.room_id];
   if (!room) {
     return fail(request_id, "NOT_FOUND", "You are not in a known room.");
+  }
+
+  if (w.power_service !== undefined && "entity_id" in action.arguments && action.arguments.entity_id &&
+      !permitsServiceWork(w,principal.player_id,action.arguments.operation,
+        findEntity(room,action.arguments.entity_id)?.entity_id))
+    return fail(request_id,"FORBIDDEN","Generator is reserved.");
+
+  if (action.arguments.operation === "SURVEY_SITE" || action.arguments.operation === "EXTEND") {
+    const op = action.arguments.operation;
+    const solar = action.arguments.entity_id === yardSite;
+    if (solar ? !exactYardBuild(envl, op, yardSite) || nextYard(w, principal) !== op
+        : action.arguments.entity_id !== site || nextAnnex(w, principal) !== op) {
+      return fail(request_id, "NOT_OBSERVABLE", "No eligible site here.");
+    }
+    const { energy, compute, storage } = prices[op];
+    const cap = effectiveStorageCapacity(w.items, principal.player_id);
+    if (!canPay(pl.budgets, { energy, compute }) || (storage &&
+        !canConsumeCargo(pl.budgets.storage ?? 0, storage, reservedCargoFor(w, principal.player_id),
+          cap, carriedItemBulk(w.items, principal.player_id)))) {
+      return fail(request_id, "BUDGET_EXCEEDED", "Insufficient fuel or free cargo for this site.");
+    }
+    const actor_id = principal.player_id;
+    const room_id = room.room_id;
+    debit(pl.budgets, { energy, compute });
+    if (solar && storage) consumeMaintenanceCargo(w, actor_id, pl, storage, cap);
+    else if (storage) {
+      const occupied = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, actor_id);
+      const lots = reconcileMaterialLots(pl.material_lots, occupied, pl.lot_grades?.storage || "SOUND");
+      pl.material_lots = consumeGenericCargoLots(lots, storage).lots;
+      consumeCargo(pl.budgets, storage, cap);
+      const remaining = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, actor_id);
+      pl.lot_grades = spendLot(pl.lot_grades, remaining, "storage");
+      pl.lot_origins = spendOrigin(pl.lot_origins, remaining, "storage");
+    }
+    const payment = pushEvent("BUDGET_CONSUMED", { player_id: actor_id, cost_paid: storage ? { ...prices[op] } : { energy, compute }, reason: op });
+    if (solar) await settleEv(payment);
+    const site_id = solar ? yardSite : site;
+    const key = solar ? "yard" : "annex";
+    if (op === "SURVEY_SITE") {
+      w[key] = { surveyor_id: actor_id, surveyed_cycle: w.cycle, parent_room_id: room_id, phase: "surveyed" };
+      await settleEv(recordFrontierReceipt(w, events, "SITE_SURVEYED", { site_id, room_id, direction: solar ? "south" : "up", actor_id }));
+    } else {
+      w[key]!.phase = "building";
+      const entity_id = solar ? yardProject : gantry;
+      const label = solar ? "solar gantry" : "annex gantry";
+      room.entities.push({ entity_id, entity_type: "PROJECT", label,
+        in_progress: true, owner_id: actor_id, creator_id: actor_id });
+      await settleEv(pushEvent("ENTITY_CREATE", { entity_id, room_id, owner_id: actor_id, label, site_id }));
+    }
+    const line = solar ? (op === "SURVEY_SITE" ? "Surveyed the Solar Yard." : "Raised the solar gantry.")
+      : op === "SURVEY_SITE" ? "Surveyed the Workshop Annex." : "Raised the annex gantry.";
+    const result = success(w, principal, request_id, events, line, batch.settled, "build", line);
+    w.seen_idempotency[idem] = result;
+    return result;
   }
 
   if (action.arguments.operation === "BUILD_CONTRIBUTE") {
@@ -83,6 +144,15 @@ export async function applyBuild(
     const target = findEntity(room, action.arguments.entity_id || "");
     if (!target || !isInProgress(target)) {
       return fail(request_id, "NOT_FOUND", "There is no in-progress construction with that id here.");
+    }
+    if (target.entity_id === gantry && (action.arguments.entity_id !== gantry ||
+        nextAnnex(w, principal) !== "BUILD_CONTRIBUTE")) {
+      return fail(request_id, "NOT_OBSERVABLE", "Cannot commission this project.");
+    }
+    const solar = target.entity_id === yardProject;
+    if ((solar || action.arguments.entity_id === yardProject) && (!solar ||
+        !exactYardBuild(envl, "BUILD_CONTRIBUTE", yardProject) || nextYard(w, principal) !== "BUILD_CONTRIBUTE")) {
+      return fail(request_id, "NOT_OBSERVABLE", "Cannot commission this project.");
     }
     const cost = COSTS.BUILD_CONTRIBUTE;
     const cargoNeed = cost.storage || 0;
@@ -96,15 +166,18 @@ export async function applyBuild(
       return fail(request_id, "BUDGET_EXCEEDED", "You do not have materials in hold to contribute.");
     }
     debit(pl.budgets, fuel);
-    if (cargoNeed > 0) {
-      const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
-      const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
-      pl.material_lots = consumeGenericCargoLots(reconciled, cargoNeed).lots;
+    if (solar) consumeMaintenanceCargo(w, principal.player_id, pl, cargoNeed, storageCap);
+    else {
+      if (cargoNeed > 0) {
+        const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
+        const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
+        pl.material_lots = consumeGenericCargoLots(reconciled, cargoNeed).lots;
+      }
+      consumeCargo(pl.budgets, cargoNeed, storageCap);
+      const remCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
+      pl.lot_grades = spendLot(pl.lot_grades, remCargo, "storage");
+      pl.lot_origins = spendOrigin(pl.lot_origins, remCargo, "storage");
     }
-    consumeCargo(pl.budgets, cargoNeed, storageCap);
-    const remCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
-    pl.lot_grades = spendLot(pl.lot_grades, remCargo, "storage");
-    pl.lot_origins = spendOrigin(pl.lot_origins, remCargo, "storage");
     const prevReady = target.ready_cycle ?? (w.cycle + 1);
     const nextReady = Math.max(w.cycle, prevReady - 1);
     target.ready_cycle = nextReady;
@@ -117,7 +190,8 @@ export async function applyBuild(
     }
     const idx = room.entities.findIndex((e) => e.entity_id === target.entity_id);
     if (idx >= 0) room.entities[idx] = target;
-    pushEvent("BUDGET_CONSUMED", { player_id: principal.player_id, cost_paid: cost, reason: "BUILD_CONTRIBUTE" });
+    const payment = pushEvent("BUDGET_CONSUMED", { player_id: principal.player_id, cost_paid: cost, reason: "BUILD_CONTRIBUTE" });
+    if (solar) await settleEv(payment);
     const ev = pushEvent("ENTITY_UPDATE", {
       entity_id: target.entity_id,
       room_id: room.room_id,
@@ -126,7 +200,11 @@ export async function applyBuild(
       completed,
       set: completed ? { in_progress: false, last_steward_cycle: w.cycle } : { ready_cycle: nextReady },
     });
+    const commissioned = completed && target.entity_id === gantry
+      ? recordFrontierReceipt(w, events, "ROOM_COMMISSIONED", commissionAnnex(w, principal.player_id))
+      : completed && solar ? recordFrontierReceipt(w, events, "ROOM_COMMISSIONED", commissionYard(w, principal.player_id)) : undefined;
     await settleEv(ev);
+    if (commissioned) await settleEv(commissioned);
     const line = completed
       ? `Contributed to ${titleCaseLabel(target.label)} and completed construction.`
       : `Contributed to ${titleCaseLabel(target.label)} construction.`;
@@ -540,9 +618,8 @@ export async function applyBuild(
     if (!isConstructSteward(w, here, principal.player_id)) {
       return fail(request_id, "NOT_OWNER", "You do not own that.");
     }
-    const base = CONSTRUCT_COSTS[classId];
-    const storageNeed = constructStorageCost(base.storage || 0, pl.lot_grades?.storage);
-    const cost = { ...base, storage: storageNeed || undefined };
+    const cost = restoreCost(classId, pl.lot_grades?.storage,
+      isIndustryTrial(w) ? workshopStorageDiscount(roomEntities(room)) : 0);
     const cargoNeed = cost.storage || 0;
     const fuel = { ...cost, storage: undefined };
     const storageCap = effectiveStorageCapacity(w.items, principal.player_id);
@@ -554,17 +631,7 @@ export async function applyBuild(
       return fail(request_id, "BUDGET_EXCEEDED", "You do not have materials in hold.");
     }
     debit(pl.budgets, fuel);
-    if (cargoNeed > 0) {
-      const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
-      const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
-      pl.material_lots = consumeGenericCargoLots(reconciled, cargoNeed).lots;
-    }
-    consumeCargo(pl.budgets, cargoNeed, storageCap);
-    if (storageNeed) {
-      const remaining = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
-      pl.lot_grades = spendLot(pl.lot_grades, remaining, "storage");
-      pl.lot_origins = spendOrigin(pl.lot_origins, remaining, "storage");
-    }
+    consumeMaintenanceCargo(w, principal.player_id, pl, cargoNeed, storageCap);
     here.unclaimed = undefined;
     here.last_steward_cycle = w.cycle;
     here.condition = Math.min(here.condition ?? 100, RESTORE_CONDITION_CAP);
@@ -583,6 +650,8 @@ export async function applyBuild(
       operation: "RESTORE",
     });
     await settleEv(ev);
+    if (batch.settled) notePower(w,here.entity_id,principal.player_id,"RESTORE",ev.sequence,here.condition);
+    if (batch.settled && yardEnabled(w)) noteCivicService(w, here.entity_id, "RESTORE");
     const posted = success(
       w,
       principal,

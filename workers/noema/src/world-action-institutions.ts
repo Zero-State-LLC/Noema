@@ -1,3 +1,4 @@
+import { cooperativeService } from "./world-actions/trials";
 import {
   COSTS,
   canPay,
@@ -747,14 +748,14 @@ export async function applyOfficeCommand(
       inventory: [],
       state: {},
     });
-    await settleEv(ev);
+    const settled = await settleEv(ev);
     const result = success(
       w,
       principal,
       request_id,
       events,
       `Office ${display_name} created (${office_id}).`,
-      false,
+      cooperativeService(w) && settled === true,
     );
     w.seen_idempotency[idem] = result;
     return result;
@@ -814,14 +815,14 @@ export async function applyOfficeCommand(
       },
       unset: [],
     });
-    await settleEv(ev);
+    const settled = await settleEv(ev);
     const result = success(
       w,
       principal,
       request_id,
       events,
       `Assigned ${office.display_name} to ${target.handle || agent_id}.`,
-      false,
+      cooperativeService(w) && settled === true,
     );
     w.seen_idempotency[idem] = result;
     return result;

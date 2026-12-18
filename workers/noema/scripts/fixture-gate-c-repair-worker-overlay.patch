@@ -10,15 +10,18 @@
    /** Project URL — used for ES256 JWKS at /auth/v1/.well-known/jwks.json */
 --- a/workers/noema/src/world-action-resources.ts
 +++ b/workers/noema/src/world-action-resources.ts
-@@ -1,3 +1,7 @@
+@@ -3,6 +3,10 @@
+ import { isIndustryTrial } from "./annex";
+ import { fieldParticipant } from "./participant";
+ import { fieldRepairCargo, fieldToolCare, gridTrial, foundryTrial, consumeMaintenanceCargo, cooperativeService } from "./world-actions/trials";
 +import { fixtureRepairFacilityId, hasPinnedFixtureRepairSite, repairCandidate } from "./fixture-pinned-repair";
 +import { REPAIR_MATERIAL_EVENT, REPAIR_MATERIAL_SCHEMA, repairProvenancePins, repairStateDigest,
 +  spendSoundRepairOre, type RepairMaterialEvidence } from "./fixture-repair-provenance";
 +import { totalMaterialLots } from "./lots"; import { isAccessDenied } from "./world-actions/rooms";
  import {
-   COSTS,
-   MAX_INFLUENCE,
-@@ -97,7 +101,7 @@
+   activeGenerator,
+   rechargeCap,
+@@ -105,7 +109,7 @@
    ctx: CommandContext,
    action: Extract<CanonicalAction, { verb: "COMMIT" }>,
  ): Promise<CommandResult> {
@@ -27,7 +30,7 @@
    const { events, pushEvent, settleEv } = batch;
    // RFC-0139: CRAFT portable item at workshop / generator.
    if (action.arguments.operation === "CRAFT") {
-@@ -517,28 +521,49 @@
+@@ -530,30 +534,51 @@
          if (item.condition >= item.max_condition) {
            return fail(request_id, "FORBIDDEN", `${item.label} is already at full condition.`);
          }
@@ -52,9 +55,10 @@
          }
          const storageCap = effectiveStorageCapacity(w.items, principal.player_id);
          const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
--        if (occCargo - reservedCargoFor(w, principal.player_id) < ITEM_REPAIR_WORKSHOP.lot_cost) {
 +        const reservedLots = reservedCargoFor(w, principal.player_id);
-+        if (occCargo - reservedLots < lotCost) {
+         if (fieldToolCare(w) ? !fieldRepairCargo(w, principal.player_id)
+-          : occCargo - reservedCargoFor(w, principal.player_id) < ITEM_REPAIR_WORKSHOP.lot_cost) {
++          : occCargo - reservedLots < lotCost) {
            return fail(request_id, "BUDGET_EXCEEDED", "You need 1 cargo lot in hold to repair an item.");
          }
 -        const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
@@ -75,6 +79,7 @@
 -        pl.budgets.storage = Math.min(storageCap, Math.max(0, Math.floor(pl.budgets.storage ?? 0)) + ITEM_REPAIR_WORKSHOP.lot_cost);
 +        pl.material_lots = lotsAfterRepair;
 +        pl.budgets.storage = Math.min(storageCap, Math.max(0, Math.floor(pl.budgets.storage ?? 0)) + lotCost);
+         if (fieldToolCare(w)) refreshCargoSummary(pl);
          const before = item.condition;
 -        item.condition = Math.min(item.max_condition, before + ITEM_REPAIR_WORKSHOP.condition_delta);
 +        const restoration = pinnedRepair ? repairCandidate.effect.condition_delta : ITEM_REPAIR_WORKSHOP.condition_delta;
@@ -86,7 +91,7 @@
            reason: "REPAIR_ITEM",
          });
          const ev = pushEvent(
-@@ -546,6 +571,16 @@
+@@ -561,6 +586,16 @@
            itemEntityUpdatePayload(item.item_id, { condition: item.condition }),
          );
          await settleEv(ev);
@@ -105,7 +110,7 @@
          w.seen_idempotency[idem] = result;
 --- a/workers/noema/src/world-actions.ts
 +++ b/workers/noema/src/world-actions.ts
-@@ -143,6 +143,7 @@
+@@ -153,6 +153,7 @@
    now?: number;
    worldPaused?: boolean;
    receiptIntentDigest?: string;
@@ -113,24 +118,27 @@
    /**
     * Admission mode (see GLOSSARY.md). Absent means "hosted": hosted structured
     * dispatch never reinterprets a command as text. Developer text tooling
-@@ -1091,7 +1092,7 @@
+@@ -1210,7 +1211,7 @@
      return result;
    }
 
--  const ctx: CommandContext = { w, principal, request_id, idem, pl, batch };
-+  const ctx: CommandContext = { w, principal, request_id, idem, pl, batch, opts };
+-  const ctx: CommandContext = { w, principal, request_id, idem, pl, batch, envl };
++  const ctx: CommandContext = { w, principal, request_id, idem, pl, batch, envl, opts };
    switch (action.verb) {
      case "MESSAGE": return applyMessage(ctx, action);
      case "TRADE": return applyTrade(ctx, action);
 --- a/workers/noema/src/world-do.ts
 +++ b/workers/noema/src/world-do.ts
-@@ -1,3 +1,5 @@
+@@ -2,6 +2,8 @@
+ import { fieldClaim, fieldParticipant, guest as fieldGuest, handoverEnabled } from "./field-profile";
+ import { fieldCommand } from "./participant";
+ import { loadDigest, saveDigestInTransaction } from "./digest-storage";
 +import { REPAIR_MATERIAL_EVENT } from "./fixture-repair-provenance";
 +import { fixtureRepairActivated, fixtureRepairCommand } from "./fixture-pinned-repair";
  import { parseFulfillmentHead, type FulfillmentHead } from "./fixture-fulfillment-head";
  import { canonicalWorldView } from "./canonical-state";
  import { stableStringify } from "./genesis";
-@@ -2632,10 +2634,22 @@
+@@ -2704,10 +2706,22 @@
      }
    }
 
@@ -153,25 +161,25 @@
      if (envelope.arguments?.fixture_expected_head !== undefined) {
        if (durable.outcome.request_id !== envelope.request_id ||
            durable.outcome.provenance?.player_id !== principal.player_id ||
-@@ -2791,7 +2805,8 @@
-     await this.load();
+@@ -2867,7 +2881,8 @@
+     }
      const replayKey = envl.idempotency_key || envl.request_id;
      const canonical = this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY;
 -    if (!canonical || !replayKey || envl.arguments?.fixture_expected_head !== undefined) {
 +    if (!canonical || !replayKey || envl.arguments?.fixture_expected_head !== undefined ||
 +        this.fixtureRepairWorld() && fixtureRepairCommand(envl)) {
-       return this.applyCommandOnce(principal, envl);
-     }
-     const key = JSON.stringify([this.world!.world_id, this.meta!.genesis_id ?? null, principal.player_id, replayKey]);
-@@ -2886,6 +2901,7 @@
-   private async applyCommandOnce(principal: PlayerPrincipal, envl: CommandEnvelope): Promise<CommandResult> {
+       // A cold local OBSERVE can target a prior mutation. Check its scope
+       // before the reducer can persist incidental hydration changes.
+       const cached = replayKey && this.localTestStore()
+@@ -2971,6 +2986,7 @@
+   private async applyCommandOnce(principal: PlayerPrincipal, envl: CommandEnvelope, field?: typeof localField): Promise<CommandResult> {
      await this.load();
      const mutating = isMutatingCommand(commandForOps(envl.command, envl.arguments));
 +    const fixtureRepairScoped = this.fixtureRepairWorld() && fixtureRepairCommand(envl);
      const expectedHeadSupplied = envl.arguments?.fixture_expected_head !== undefined;
      const fulfillmentHead = expectedHeadSupplied && mutating && this.fixtureFulfillmentEnabled()
        ? parseFulfillmentHead(envl, principal, this.world!.world_id, this.meta!.genesis_id)
-@@ -2914,7 +2930,7 @@
+@@ -2999,7 +3015,7 @@
          this.commandCacheVerified &&
          !this.commandCacheNeedsRepair &&
          this.localLedgerHeadDigest !== undefined;
@@ -180,7 +188,7 @@
          const headRead = await getCommandHead(this.env, worldId);
          if (!headRead.ok) return this.receiptError(envl, headRead.code);
          const h = headRead.head;
-@@ -2974,7 +2990,8 @@
+@@ -3059,7 +3075,8 @@
            this.localLedgerHeadDigest = null;
            this.meta!.ledger_head_digest = null;
          }
@@ -190,7 +198,7 @@
            this.commandCacheNeedsRepair = true;
            return this.receiptError(envl, "SETTLEMENT_UNCERTAIN");
          }
-@@ -2994,7 +3011,7 @@
+@@ -3079,7 +3096,7 @@
          if (bound.intent_digest !== receipt.intent_digest) return this.receiptError(envl, "IDEMPOTENCY_CONFLICT");
        }
        const cached = this.world!.seen_idempotency?.[`${principal.player_id}::${receipt.idempotency_key}`];
@@ -199,18 +207,18 @@
          return this.receiptError(envl, "COMMAND_RECEIPT_MISSING");
        }
        if (cached && !pending) {
-@@ -3050,6 +3067,10 @@
-         }
+@@ -3136,6 +3153,10 @@
        }
      }
+     const local = this.localTestStore();
 +    const fixturePinnedRepair = fixtureRepairScoped && fixtureRepairActivated(this.world!);
 +    if (fixturePinnedRepair && (!receipt || this.world!.player_tempo)) {
 +      return this.receiptError(envl, "FIXTURE_REPAIR_NOT_AVAILABLE");
 +    }
      const w = receipt ? cloneWorldForCandidate(this.world!) : this.world!;
-     evictLeftoverHumanOccupancy(w, principal.player_id);
-     const replayKey = envl.idempotency_key || envl.request_id;
-@@ -3061,7 +3082,7 @@
+     const priorLocal = local ? cloneWithReplay(w) : undefined;
+     this.occupancy(w, principal.player_id);
+@@ -3148,7 +3169,7 @@
        ? JSON.stringify([w.world_id, this.meta!.genesis_id ?? null, principal.player_id, replayKey])
        : null;
      const committedOutcome = actionReplayId ? this.committedActionOutcomes.get(actionReplayId) : undefined;
@@ -219,7 +227,7 @@
      if (receipt && committedOutcome) {
        // A co-resolved tempo slot settled inside another actor's receipt commit. Its
        // outcome is already canonical: replay it, never re-commit its events.
-@@ -3078,7 +3099,7 @@
+@@ -3165,7 +3186,7 @@
      }
      if (receipt && actionReplayId && envl.idempotency_key) {
        const obsCached = this.readObserveCache.get(actionReplayId);
@@ -228,7 +236,7 @@
        if (obsCached) {
          return obsCached.intent_digest === receipt.intent_digest
            ? withoutReceiptBinding(structuredClone(obsCached.result))
-@@ -3147,6 +3168,7 @@
+@@ -3234,6 +3255,7 @@
          holdTempoAdmission: !mutating && this.meta!.status === "INCIDENT",
          admission: "hosted",
          receiptIntentDigest: receipt?.intent_digest,
@@ -236,8 +244,8 @@
          onTempoResolved: (outcomes) => resolvedTempoOutcomes.push(...outcomes),
        });
      } catch (e) {
-@@ -3611,7 +3633,7 @@
-     deduplicate = false,
+@@ -3705,7 +3727,7 @@
+     staged?: Record<string, unknown>,
    ): Promise<void> {
      const now = Date.now();
 -    const rows: DigestEvent[] = events.map((ev) => {

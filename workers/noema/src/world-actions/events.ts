@@ -27,6 +27,7 @@ export type CommandContext = {
   idem: string;
   pl: PlayerRuntime;
   batch: ReturnType<typeof commandEvents>;
+  envl: import("../types").CommandEnvelope;
 };
 
 const OBS_EVENT_TYPES = new Set(["LOOK", "OBSERVATION_GENERATED", "INSPECT", "WAIT"]);
@@ -66,12 +67,14 @@ export function commandEvents(
 ) {
   const events: NonNullable<CommandResult["events"]> = [];
   let settled = false;
+  let failed = false;
   const pushEvent: PushEv = (type, payload, opts) => {
     // Keep the callback's event object separate from the command result.
     return { ...appendCommittedEvent(w, events, type, payload, opts) };
   };
   const settleEv: SettleFn = async (ev) => {
     const ok = await settle(ev);
+    if (!ok) failed = true;
     const next = nextSettlement(settled, ok, w.unsettled, ev.event_id);
     if (next.enqueue) {
       w.unsettled.push({
@@ -88,5 +91,21 @@ export function commandEvents(
     settled = next.settled;
     return ok;
   };
-  return { events, pushEvent, settleEv, get settled() { return settled; } };
+  return { events, pushEvent, settleEv, get settled() { return settled; }, get failed() { return failed; } };
+}
+
+/** A command receipt covers every attempted event. Keep individual callbacks
+ * and the retry queue in commandEvents so later successes cannot hide a refusal. */
+export function commandReceiptBatch(...args: Parameters<typeof commandEvents>): ReturnType<typeof commandEvents> {
+  const attempts = commandEvents(...args);
+  return {
+    events: attempts.events,
+    pushEvent: attempts.pushEvent,
+    get failed() { return attempts.failed; },
+    get settled() { return attempts.settled && !attempts.failed; },
+    async settleEv(event) {
+      const acknowledged = await attempts.settleEv(event);
+      return acknowledged && !attempts.failed;
+    },
+  };
 }

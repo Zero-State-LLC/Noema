@@ -1,6 +1,6 @@
 import { type FocusId } from "../focus";
 import { type ActionSignal } from "../signal";
-import { type ConstructibleClass } from "../construction";
+import { infraClassOf, type ConstructibleClass } from "../construction";
 import { type ContestForm, type ContestTarget } from "../contest";
 import { type AgreementTerms } from "../diplomacy";
 import { type OfficeProfile, type OfficeRecord } from "../offices";
@@ -257,6 +257,8 @@ export type Organization = {
   channel?: { text: string; cycle: number };
   /** GC4-S2 institution resource account. Not officer personal lots. */
   treasury?: import("../offices").Treasury;
+  /** Trial-only metadata. The treasury's scalar storage remains authoritative. */
+  treasury_cargo?: Pick<PlayerRuntime, "material_lots" | "lot_grades" | "lot_origins">;
   emergency_templates?: import("../emergency").EmergencyTemplate[];
   emergency_scopes?: import("../emergency").EmergencyScope[];
   /** Published office_id order. Earlier wins exclusive overlap. */
@@ -534,6 +536,7 @@ export type CanonicalAction =
       verb: "BUILD";
       arguments:
         | { operation: "CONSTRUCT"; class: ConstructibleClass; room_id?: string; acting_for?: string; office_id?: string }
+        | { operation: "SURVEY_SITE" | "EXTEND"; entity_id: string }
         | { operation: "DISMANTLE"; entity_id: string }
         | { operation: "UPGRADE"; entity_id: string }
         | { operation: "REPURPOSE"; entity_id: string }
@@ -598,6 +601,7 @@ export type Affordance = {
   rule_id?: string;
   /** RFC-0139: portable item crafting, refining, equipment, use, and scrap fields. */
   recipe_id?: string;
+  craft_lots?: Partial<Record<MaterialArchetype, number>>;
   item_id?: string;
   slot?: EquipSlot;
   material?: MaterialArchetype;
@@ -829,7 +833,8 @@ export function enrichEntity(e: {
   };
 }
 
-export function isRepairable(e: EntityRuntime): boolean {
+export function isRepairable(e: EntityRuntime, industryTrial = false): boolean {
+  if (industryTrial && e.unclaimed && infraClassOf(e) === "production_node") return false;
   if (e.scar === true) return false;
   // ARTIFACT ledgers/archives with condition wear (e.g. Cold Ledger) are conservable.
   if (

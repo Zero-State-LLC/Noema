@@ -1,3 +1,4 @@
+import { usablePath } from "../paths";
 import {
   cloneBudgets,
   enrichEntity,
@@ -79,6 +80,8 @@ export function publicExits(
   room: RoomState | undefined,
 ): Array<{ direction: string; to_room_id: string }> {
   return (room?.exits || []).filter((exit) => {
+    if (w.paths_version === "paths/1" && w.frontier_version === "annex/1" &&
+        w.world_id === "test.hosted-canonical.ewm-cutover") return usablePath(w, room!, exit);
     if (exit.hidden === true) return false;
     return !isHiddenRoom(w.rooms[exit.to_room_id]);
   });

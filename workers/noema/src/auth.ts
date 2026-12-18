@@ -1,6 +1,6 @@
 import { JwtError, mintHs256, supabaseIssuer, supabaseJwksUrl, verifyHs256, verifyJwt } from "./jwt";
 import { parseOperatorId } from "./ops";
-import type { ControllerType, Env, HumanPrincipal, PlayerPrincipal, Principal } from "./types";
+import type { CommandEnvelope, CommandResult, ControllerType, Env, HumanPrincipal, PlayerPrincipal, Principal } from "./types";
 import { isAgentPlayerPrincipal, isHumanPrincipal } from "./types";
 import { durableRevocationStore, isControllerRevoked } from "./controller-revocation";
 
@@ -381,6 +381,23 @@ export async function mintDevControllerToken(
     agent_id: m.agent_id,
     scopes: m.scopes,
   };
+}
+
+// A stored result is not authority. Match the hosted protocol's LOOK/OBSERVE
+// distinction without pinning a retry to the original transport session.
+// A read-shaped request cannot turn an evented action receipt into an observation.
+export function permitsCommandReceipt(
+  principal: PlayerPrincipal, worldId: string, command: CommandEnvelope, cached?: CommandResult,
+): boolean {
+  if (!isAgentPlayerPrincipal(principal) ||
+      !Array.isArray(principal.scopes) || (command.player_id && command.player_id !== principal.player_id) ||
+      enforcePrincipalWorldScope(principal, worldId, command.world_id)) return false;
+  const verb = String(command.arguments?.line || command.command).trim().toUpperCase();
+  if (verb === "OBSERVE" || verb === "LOOK") {
+    if (!principal.scopes.includes("noema.world.observe")) return false;
+    if (!cached?.events?.some(e => e.event_type !== "LOOK" && e.event_type !== "OBSERVATION_GENERATED")) return true;
+  }
+  return principal.scopes.includes("noema.action.submit");
 }
 
 export function requireScope(principal: PlayerPrincipal, scope: string): Response | null {

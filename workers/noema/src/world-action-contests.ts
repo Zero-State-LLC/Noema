@@ -808,7 +808,8 @@ export async function resolveDueContests(
     }
 
     // RFC-0144 §1.3: Legal CONTEST_DEFEND on an unfavorable or partial contest grants 1 maintenance unit (0 recognition).
-    if (!expired && activelyDefended && contest.defender_id && (outcome === "SUCCESS" || outcome === "PARTIAL_SUCCESS")) {
+    if (w.repair_credit_version === undefined && !expired && activelyDefended && contest.defender_id &&
+        (outcome === "SUCCESS" || outcome === "PARTIAL_SUCCESS")) {
       const defPlayer = w.players[contest.defender_id];
       if (defPlayer) {
         defPlayer.practice = creditMaintenanceOnly(defPlayer.practice, ENGINEER_TRACK, w.cycle);

@@ -1,3 +1,14 @@
+import { permitsServiceWork, permitsPower } from "../power-service";
+import { destinationKind } from "../wayfinding";
+import { serviceOffer } from "../field-service";
+import { yardSite, yardProject, nextYard, yardGenerator, yardContact } from "../yard";
+import { counterDetails, fieldParticipant, fieldOffer, fieldClaim } from "../participant";
+import { personalDeliveries, attestationEntities, fieldRepairCargo, fieldToolCare, gridTrial, foundryTrial, cooperativeService } from "../world-actions/trials";
+import { isIndustryTrial, nextAnnex, gantry, site, prices } from "../annex";
+import { canPay } from "../actions";
+import { canConsumeCargo } from "../cargo";
+import { reservedCargoFor } from "../world-action-trade";
+import { carriedItemBulk } from "../items";
 import {
   cloneBudgets,
   deriveAffordances,
@@ -111,6 +122,8 @@ export function buildObservation(
     budgets: cloneBudgets(null),
   };
   const entities = roomEntities(room);
+  const wayfinding = cooperativeService(w) && foundryTrial(w) && w.paths_version === "paths/1" &&
+    w.entry_room_id === "room.civic-exchange";
   const exits = publicExits(w, room).map((e) => ({
     direction: e.direction,
     to_room_id: e.to_room_id,
@@ -189,6 +202,11 @@ export function buildObservation(
     otherPlayers,
     openTrades,
     organizations: orgs,
+    cooperativeService: cooperativeService(w),
+    industryTrial: isIndustryTrial(w),
+    foundryTrial: foundryTrial(w),
+    gridTrial: gridTrial(w),
+    fieldRepairCargo: fieldToolCare(w) ? fieldRepairCargo(w, principal.player_id) : undefined,
     orgCreateExtraInfluence: orgCreateExtraInfluence(w),
     selfId: principal.player_id,
     cautionToward,
@@ -207,7 +225,7 @@ export function buildObservation(
     reconstructions: Object.values(w.reconstructions || {}).filter((r) => r.status === "RECORDED"),
     attestSubjects: Object.values(w.rooms || {})
       .filter((r) => !isHiddenRoom(r))
-      .flatMap((r) => roomEntities(r))
+      .flatMap((r) => attestationEntities(w, r))
       .filter((e) => (e.entity_type || "").toUpperCase() === "INFRASTRUCTURE"),
     proposerImage: Object.fromEntries(
       Object.entries(w.players).map(([id, p]) => [id, p.image_score || 0]),
@@ -225,7 +243,35 @@ export function buildObservation(
     loreAttractors: w.lore_attractors,
     evidenceFragments: w.evidence_fragments,
   });
+  const step = nextAnnex(w, principal);
+  const yardStep = nextYard(w, principal);
+  const buildStep = yardStep ?? step;
+  if (buildStep === "SURVEY_SITE" || buildStep === "EXTEND") {
+    const step = buildStep;
+    const target = yardStep ? yardSite : site;
+    const { energy, compute, storage } = prices[step];
+    const available = canPay(pl.budgets, { energy, compute }) && (!storage ||
+      canConsumeCargo(pl.budgets.storage ?? 0, storage, reservedCargoFor(w, principal.player_id),
+        effectiveStorageCapacity(w.items, principal.player_id), carriedItemBulk(w.items, principal.player_id)));
+    rawAffordances.push({
+      verb: "BUILD", action: "BUILD", operation: step, target_id: target, target_label: yardStep ? "Solar Yard" : "Workshop Annex",
+      label: yardStep ? (step === "EXTEND" ? "Build solar gantry" : "Survey solar site")
+        : step === "EXTEND" ? "Build annex gantry" : "Survey workshop site",
+      cmd: `BUILD.${step} ${target}`, direction: yardStep ? "south" : "up", kind: "utility", available,
+      requires: storage ? { ...prices[step] } : { energy, compute },
+    });
+  }
+  const field = fieldClaim(w, principal);
+  const participant = field && fieldParticipant(w, principal);
   const affordances = rawAffordances
+    .filter(a => w.power_service === undefined || permitsServiceWork(w,principal.player_id,a.operation,a.target_id,
+      !!(a.acting_for || a.office_id),a.convert_mode))
+    .filter(a => a.operation !== "RECHARGE" || permitsPower(w,principal.player_id,!!a.item_id))
+    .filter(a => !field || (participant && fieldOffer(w, a, gantry, playerNames[a.target_id || ""])))
+    .filter(a => a.target_id !== gantry || step === "BUILD_CONTRIBUTE" && a.operation === step)
+    .map(a => a.target_id === gantry ? { ...a, direction: "up", player_id: w.annex?.surveyor_id } : a)
+    .filter(a => !w.yard || a.target_id !== yardProject || yardStep === "BUILD_CONTRIBUTE" && a.operation === yardStep)
+    .map(a => w.yard && a.target_id === yardProject ? { ...a, direction: "south", player_id: w.yard?.surveyor_id } : a)
     .filter((a) => !isAdvisoryRuleDecisionAffordance(a))
     .map((a) => {
       // Keep visible routes discoverable, but use the executor's access decision
@@ -236,6 +282,18 @@ export function buildObservation(
       }
       return a;
     });
+  const request = participant && w.power_version === undefined && w.power_service === undefined && serviceOffer(w);
+  if (request) affordances.push(request);
+  const contact = yardContact(w, principal);
+  if (contact && !isAccessDenied(w, principal.player_id, room.room_id, "south") &&
+      !isAccessDenied(w, contact, room.room_id, "south")) {
+    const offers = affordances.filter(a => a.verb === "MESSAGE" && a.target_id === contact);
+    const offer = offers[0];
+    if (offers.length === 1 && offer.available === true && offer.action === "MESSAGE" &&
+        offer.acting_for === undefined && offer.office_id === undefined && offer.subject_id === undefined) {
+      offer.subject_id = yardGenerator;
+    }
+  }
   const available_actions = [
     ...new Set(
       affordances.filter((a) => a.available).map((a) => a.operation || a.verb),
@@ -261,7 +319,7 @@ export function buildObservation(
       name: room.name,
       description: room.description,
       condition: roomCondition,
-      exits,
+      exits: wayfinding ? exits.map(e => ({ ...e, destination_kind: destinationKind(w, room.room_id, e) })) : exits,
       entities: entities.map((e) => ({
         entity_id: e.entity_id,
         label: e.label,
@@ -269,7 +327,7 @@ export function buildObservation(
         condition: e.condition,
         stock_resource: e.stock_resource,
         stock_amount: e.stock_amount,
-        repairable: isRepairable(e),
+        repairable: isRepairable(e, isIndustryTrial(w)),
         harvestable: isHarvestable(e),
         scar: e.scar === true ? true : undefined,
       })),
@@ -318,6 +376,7 @@ export function buildObservation(
     player_id: principal.player_id,
     budgets: { ...pl.budgets },
     messages: inbox,
+    ...(w.trade_delivery_version === "trade-delivery/1" ? { trade_deliveries: personalDeliveries(w, principal) } : {}),
     trades: openTrades.map((t) => ({
       trade_id: t.trade_id,
       proposer_id: t.proposer_id,
@@ -407,7 +466,7 @@ export function buildObservation(
         condition: e.condition,
         harvestable: isHarvestable(e),
         stock_amount: e.stock_amount,
-        repairable: isRepairable(e),
+        repairable: isRepairable(e, isIndustryTrial(w)),
       })),
       has_stocked_barter_stall: roomHasSupersedingStall(w.stalls, entities),
       local_clearing_tape: recentLocalClearingTape(w.clearing_tape, room.room_id, w.cycle),
@@ -470,11 +529,13 @@ export function buildObservation(
       successors: a.successors,
       rule_id: a.rule_id,
       recipe_id: a.recipe_id,
+      ...(a.craft_lots && { craft_lots: { ...a.craft_lots } }),
       item_id: a.item_id,
       slot: a.slot,
       material: a.material,
       grade: a.grade,
       phase: a.phase,
+      ...(participant && a.verb === "TRADE" && counterDetails(w, a)),
       stall_id: a.stall_id,
       listing_id: a.listing_id,
       listing_kind: a.listing_kind,

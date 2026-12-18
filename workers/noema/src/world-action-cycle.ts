@@ -1,3 +1,9 @@
+import { notePower } from "./power-service";
+import { noteFieldLapse } from "./field-service";
+import { yardEnabled } from "./field-profile";
+import { noteCivicService } from "./yard";
+import { refreshCargoSummary } from "./trade-materials";
+import { annexIndustry, isIndustryTrial } from "./annex";
 import { MAX_INFLUENCE, clampInfluence } from "./actions";
 import { expireDueContracts } from "./contracts";
 import {
@@ -31,6 +37,7 @@ import {
   selectScheduleRelay,
 } from "./pressure";
 import {
+  isAuthorizedHarvestNode,
   MAX_NODE_STOCK,
   NODE_STOCK_CAPACITY,
   previewStockRegen,
@@ -84,6 +91,8 @@ export async function runCommittedCycleWorldOps(
     if (hasWornMaterialLots) {
       const matSpoil = spoilPersonalMaterialLots(player.material_lots, player.budgets, cap, false);
       player.material_lots = matSpoil.lots;
+      // Legacy spoilage temporarily suppresses the storage grade to avoid a duplicate debit.
+      if (isIndustryTrial(w)) refreshCargoSummary(player);
       extraSpoilLines.push(...matSpoil.lines);
       if (matSpoil.spoiledUnits > 0) {
         const spoilEv = pushEvent("BUDGET_CONSUMED", {
@@ -118,7 +127,7 @@ export async function runCommittedCycleWorldOps(
     })) {
       commissioningRooms.push(room);
     } else {
-      await applyResourceProduction(room, entities, pushEvent, settleEv);
+      await applyResourceProduction(w, room, entities, pushEvent, settleEv);
     }
   }
   await deliverDelayedMessages(w, pushEvent, settleEv);
@@ -136,7 +145,12 @@ export async function runCommittedCycleWorldOps(
         unset: [],
         operation: "ABANDON",
       });
-      await settleEv(ev);
+      const acknowledged = await settleEv(ev);
+      if (acknowledged && yardEnabled(w) && !w.unsettled.length) {
+        noteCivicService(w, ent.entity_id, "ABANDON");
+        notePower(w,ent.entity_id,"","ABANDON",ev.sequence);
+        if (w.field_service) noteFieldLapse(w, ent.entity_id, ev.sequence);
+      }
     }
   }
   for (const room of Object.values(w.rooms)) {
@@ -158,7 +172,7 @@ export async function runCommittedCycleWorldOps(
     }
   }
   for (const room of commissioningRooms) {
-    await applyResourceProduction(room, roomEntities(room), pushEvent, settleEv);
+    await applyResourceProduction(w, room, roomEntities(room), pushEvent, settleEv);
   }
   for (const room of Object.values(w.rooms)) {
     if (isHiddenRoom(room)) continue;
@@ -219,13 +233,18 @@ export async function runCommittedCycleWorldOps(
 }
 
 async function applyResourceProduction(
+  w: WorldRuntime,
   room: RoomState,
   ents: EntityRuntime[],
   pushEvent: PushEv,
   settleEv: SettleEv,
 ): Promise<void> {
   const mod = productionModifier(ents);
-  for (const entity of ents) {
+  const industry = room === w.rooms[w.entry_room_id] && mod > 0 ? annexIndustry(w) : undefined;
+  let delivered = 0;
+  // Resolve competing deficits in stable identifier order without reordering world entities.
+  const targets = industry ? [...ents].sort((a, b) => a.entity_id < b.entity_id ? -1 : a.entity_id > b.entity_id ? 1 : 0) : ents;
+  for (const entity of targets) {
     if (!entity.stock_resource) continue;
     if (typeof entity.regen_rate !== "number" || entity.regen_rate <= 0) continue;
     const rawCap =
@@ -235,8 +254,12 @@ async function applyResourceProduction(
     const cap = Math.min(MAX_NODE_STOCK, rawCap);
     const regen = entity.regen_rate;
     const before = Math.max(0, Number.isFinite(entity.stock_amount) ? (entity.stock_amount as number) : 0);
-    const after = previewStockRegen(before, mod, regen, cap);
-    if (after <= before) continue;
+    const ordinary = previewStockRegen(before, mod, regen, cap);
+    if (ordinary <= before) continue;
+    const bonus = industry && entity.stock_resource === "materials" && isAuthorizedHarvestNode(entity.entity_id)
+      ? Math.min(cap - ordinary, industry.capacity - delivered) : 0;
+    const after = bonus > 1e-9 ? ordinary + bonus : ordinary;
+    if (after > ordinary) delivered += bonus;
     entity.stock_amount = after;
     const idx = room.entities.findIndex((e) => e.entity_id === entity.entity_id);
     if (idx >= 0) room.entities[idx] = entity;
@@ -247,8 +270,18 @@ async function applyResourceProduction(
       to: after,
       authorizer: "schedule",
       operation: "PRODUCTION",
+      ...(industry && after > ordinary ? { industry_bonus: bonus, producer_id: industry.node.entity_id } : {}),
     });
     await settleEv(ev);
+  }
+  if (industry && delivered > 0) {
+    const { node, condition } = industry;
+    node.condition = condition - 5;
+    w.annex!.industry_cycle = w.cycle;
+    await settleEv(pushEvent("ENTITY_UPDATE", {
+      entity_id: node.entity_id, field: "condition", from: condition, to: node.condition,
+      operation: "INDUSTRY_WEAR", authorizer: "schedule", cycle: w.cycle, delivered,
+    }));
   }
 }
 
