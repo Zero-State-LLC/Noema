@@ -1,3 +1,5 @@
+import { planPersonalCargoTrade } from "./trade-materials";
+import { cooperativeService } from "./world-actions/trials";
 import {
   COSTS,
   MAX_INFLUENCE,
@@ -859,6 +861,17 @@ export async function applyResourceCommand(
       }
       debit(pl.budgets, COSTS.HARVEST);
       entity.stock_amount = (entity.stock_amount ?? 0) - amount;
+      if (cooperativeService(w)) {
+        const org = w.organizations[grant.org_id];
+        const source = isHiddenRoom(room) ? undefined : room;
+        const grade = harvestGrade(entity.condition);
+        const incoming = {
+          material_lots: creditMaterialLot([], roomMaterialArchetype(room.room_id), grade, amount, source?.room_id),
+          lot_origins: { storage: publicHarvestOrigin(source, principal.player_id) },
+        };
+        const cargo = org.treasury_cargo ??= {};
+        planPersonalCargoTrade(incoming, amount, amount, cargo, vault.storage, 0)();
+      }
       vault.storage = (vault.storage ?? 0) + amount;
       pushEvent("BUDGET_CONSUMED", { player_id: principal.player_id, cost_paid: COSTS.HARVEST, reason: "HARVEST" });
       pushEvent("RESOURCE_TRANSFER", {

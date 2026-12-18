@@ -1,6 +1,8 @@
+import { reconcileMaterialLots, totalMaterialLots } from "./lots";
 import { spendPersonalCargoLots } from "./trade-materials";
 import { gantry } from "./annex";
 import { fieldParticipant, fieldCommand, fieldClaim } from "./participant";
+import { cooperativeService } from "./world-actions/trials";
 /** Hosted command admission, tempo resolution and public world action API. */
 import {
   DEFAULT_BUDGETS,
@@ -371,6 +373,23 @@ export async function applyWorldCommand(
       opts?.onTempoResolved?.(outcomes, events);
     },
   });
+  // Non-service treasury paths (trade, construction) move scalar units only.
+  // Consume typed units on debit. New untyped cargo cannot inherit a known source.
+  if (cooperativeService(w)) {
+    for (const org of Object.values(w.organizations || {})) {
+      const cargo = org.treasury_cargo;
+      if (!cargo) continue;
+      const tracked = totalMaterialLots(cargo.material_lots);
+      const actual = org.treasury?.storage ?? 0;
+      if (tracked > actual) spendPersonalCargoLots(cargo, tracked, tracked - actual);
+      if (tracked < actual) {
+        org.treasury_cargo = {
+          material_lots: reconcileMaterialLots(cargo.material_lots, actual)
+            .map(({ material, grade, amount }) => ({ material, grade, amount })),
+        };
+      }
+    }
+  }
   // Overdue resolution precedes admission of the triggering command. Its events
   // belong to this candidate even if the new command waits, reads, or fails.
   if (!resolvedEvents.length) return result;
@@ -680,6 +699,7 @@ async function applyWorldCommandOnce(
         })),
         openTrades: Object.values(w.trades || {}).filter((t) => t.status === "OPEN"),
         organizations: Object.values(w.organizations || {}).filter((o) => o.status === "ACTIVE"),
+        cooperativeService: cooperativeService(w),
         orgCreateExtraInfluence: orgCreateExtraInfluence(w),
         selfId: principal.player_id,
         practice: pl.practice,

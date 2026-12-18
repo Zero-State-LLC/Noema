@@ -257,6 +257,8 @@ export type Organization = {
   channel?: { text: string; cycle: number };
   /** GC4-S2 institution resource account. Not officer personal lots. */
   treasury?: import("../offices").Treasury;
+  /** Trial-only metadata. The treasury's scalar storage remains authoritative. */
+  treasury_cargo?: Pick<PlayerRuntime, "material_lots" | "lot_grades" | "lot_origins">;
   emergency_templates?: import("../emergency").EmergencyTemplate[];
   emergency_scopes?: import("../emergency").EmergencyScope[];
   /** Published office_id order. Earlier wins exclusive overlap. */

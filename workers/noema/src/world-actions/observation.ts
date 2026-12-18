@@ -1,4 +1,5 @@
 import { fieldParticipant, fieldOffer, fieldClaim } from "../participant";
+import { cooperativeService } from "../world-actions/trials";
 import { nextAnnex, gantry, site, prices } from "../annex";
 import { canPay } from "../actions";
 import { canConsumeCargo } from "../cargo";
@@ -195,6 +196,7 @@ export function buildObservation(
     otherPlayers,
     openTrades,
     organizations: orgs,
+    cooperativeService: cooperativeService(w),
     orgCreateExtraInfluence: orgCreateExtraInfluence(w),
     selfId: principal.player_id,
     cautionToward,

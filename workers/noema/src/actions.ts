@@ -230,6 +230,7 @@ export function deriveAffordances(input: {
   }>;
   openTrades: OpenTrade[];
   organizations?: Organization[];
+  cooperativeService?: boolean;
   selfId: string;
   cautionToward?: Record<string, boolean>;
   practice?: PracticeState | null;
@@ -573,20 +574,27 @@ export function deriveAffordances(input: {
         });
       }
       const createOk = canPay(budgets, COSTS.ORG_OFFICE_CREATE);
-      out.push({
-        action: "ORG_OFFICE_CREATE",
-        verb: "COMMIT",
-        operation: "ORG_OFFICE_CREATE",
-        label: `Create notice office in ${org.name}`,
-        cmd: `office create ${org.org_id} name="Notice" profile=PUBLISH_NOTICE`,
-        org_id: org.org_id,
-        display_name: "Notice",
-        profile: "PUBLISH_NOTICE",
-        target_id: org.org_id,
-        requires: COSTS.ORG_OFFICE_CREATE,
-        available: createOk,
-        kind: "org",
-      });
+      const options = [{ display_name: "Notice", profile: "PUBLISH_NOTICE" }];
+      if (input.cooperativeService && !Object.values(org.offices || {}).some(o =>
+          o.status !== "RETIRED" && o.authority_profile === "OPERATE_RESOURCE_ACCOUNT")) {
+        options.push({ display_name: "Works", profile: "OPERATE_RESOURCE_ACCOUNT" });
+      }
+      for (const { display_name, profile } of options) {
+        out.push({
+          action: "ORG_OFFICE_CREATE",
+          verb: "COMMIT",
+          operation: "ORG_OFFICE_CREATE",
+          label: `Create ${display_name.toLowerCase()} office in ${org.name}`,
+          cmd: `office create ${org.org_id} name="${display_name}" profile=${profile}`,
+          org_id: org.org_id,
+          display_name,
+          profile,
+          target_id: org.org_id,
+          requires: COSTS.ORG_OFFICE_CREATE,
+          available: createOk,
+          kind: "org",
+        });
+      }
     }
     for (const office of Object.values(org.offices || {})) {
       if (office.status === "RETIRED") continue;
