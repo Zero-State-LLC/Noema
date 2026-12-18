@@ -1,3 +1,4 @@
+import { openPower } from "./power-service";
 import { COSTS, canPay, debit, isOrgMember, type CanonicalAction } from "./actions";
 import { fourBeatFromResult, playTextFromObservation } from "./play-ui";
 import { heraldComputeDiscount } from "./practice";
@@ -449,6 +450,7 @@ export async function applyMessage(
   }
   await settleEv(ev1);
   await settleEv(ev2);
+  if (batch.settled && w.power_version) openPower(w,principal.player_id,recipient_id,deliverText,ev2.sequence);
   noteGroundedProtocol(w, pl.room_id, action.arguments.signal);
   const roomRefs = Object.values(w.rooms);
   const publicRecipient = publicOccupantLabel(

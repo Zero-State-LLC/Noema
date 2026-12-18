@@ -1,4 +1,5 @@
 import { recordFrontierReceipt } from "./world-action-frontier";
+import { notePower, permitsServiceWork } from "./power-service";
 import { yardEnabled } from "./field-profile";
 import { yardSite, yardProject, noteCivicService, nextYard, exactYardBuild, commissionYard } from "./yard";
 import { consumeMaintenanceCargo } from "./world-actions/trials";
@@ -81,6 +82,11 @@ export async function applyBuild(
   if (!room) {
     return fail(request_id, "NOT_FOUND", "You are not in a known room.");
   }
+
+  if (w.power_service && "entity_id" in action.arguments && action.arguments.entity_id &&
+      !permitsServiceWork(w,principal.player_id,action.arguments.operation,
+        findEntity(room,action.arguments.entity_id)?.entity_id))
+    return fail(request_id,"FORBIDDEN","Generator is reserved.");
 
   if (action.arguments.operation === "SURVEY_SITE" || action.arguments.operation === "EXTEND") {
     const op = action.arguments.operation;
@@ -644,6 +650,7 @@ export async function applyBuild(
       operation: "RESTORE",
     });
     await settleEv(ev);
+    if (batch.settled) notePower(w,here.entity_id,principal.player_id,"RESTORE",ev.sequence,here.condition);
     if (batch.settled && yardEnabled(w)) noteCivicService(w, here.entity_id, "RESTORE");
     const posted = success(
       w,

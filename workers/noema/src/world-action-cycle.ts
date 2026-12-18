@@ -1,3 +1,4 @@
+import { notePower } from "./power-service";
 import { noteFieldLapse } from "./field-service";
 import { yardEnabled } from "./field-profile";
 import { noteCivicService } from "./yard";
@@ -147,6 +148,7 @@ export async function runCommittedCycleWorldOps(
       const acknowledged = await settleEv(ev);
       if (acknowledged && yardEnabled(w) && !w.unsettled.length) {
         noteCivicService(w, ent.entity_id, "ABANDON");
+        notePower(w,ent.entity_id,"","ABANDON",ev.sequence);
         if (w.field_service) noteFieldLapse(w, ent.entity_id, ev.sequence);
       }
     }

@@ -1,3 +1,4 @@
+import { notePower, permitsServiceWork, permitsPower } from "./power-service";
 import { noteGuestCharge } from "./field-service";
 import { creditPersonalCargoLot, refreshCargoSummary, planPersonalCargoTrade } from "./trade-materials";
 import { isIndustryTrial } from "./annex";
@@ -472,7 +473,7 @@ export async function applyResourceCommand(
               (e.condition ?? 0) >= 50,
           )
         : undefined;
-      if (!gen) {
+      if (!gen || !permitsPower(w,principal.player_id,true)) {
         return fail(request_id, "FORBIDDEN", "Recharging a depleted cell requires an operational generator (condition >= 50) here.");
       }
       if (!canPay(pl.budgets, DEPLETED_CELL_SPEC.recharge_cost)) {
@@ -583,6 +584,7 @@ export async function applyResourceCommand(
   if (action.arguments.operation === "RECHARGE") {
     const grid = gridTrial(w);
     const cap = rechargeCap(grid);
+    if (!permitsPower(w,principal.player_id)) return fail(request_id,"FORBIDDEN","No power allocation available.");
     if (!activeGenerator(entity, grid)) {
       return failedAction(
         w,
@@ -640,6 +642,7 @@ export async function applyResourceCommand(
       energy_delta: energyDelta,
     });
     await settleEv(ev);
+    if (batch.settled) notePower(w,entity.entity_id,principal.player_id,"RECHARGE",ev.sequence,condAfter);
     if (batch.settled && w.field_service && fieldParticipant(w, principal) && energyDelta > 0)
       noteGuestCharge(w, entity.entity_id, ev.sequence);
     const line = `You draw +${energyDelta} energy from ${titleCaseLabel(entity.label)} (energy ${energyAfter}/${cap}).`;
@@ -649,6 +652,9 @@ export async function applyResourceCommand(
   }
 
   if (action.arguments.operation === "REPAIR") {
+    if (!permitsServiceWork(w,principal.player_id,"REPAIR",entity.entity_id,
+        !!(action.arguments.acting_for || action.arguments.office_id)))
+      return fail(request_id,"FORBIDDEN","Generator is reserved.");
     if (!isRepairable(entity, isIndustryTrial(w))) {
       return failedAction(w, principal, request_id, "FORBIDDEN",
         "That is not repairable here.", "That is not repairable here.", "repair");
@@ -810,6 +816,7 @@ export async function applyResourceCommand(
       last_repair_handle: entity.last_repair_handle ?? null,
     });
     await settleEv(ev);
+    if (batch.settled && !acting_for) notePower(w,entity.entity_id,principal.player_id,"REPAIR",ev.sequence,entity.condition);
     const practiced =
       quality.bonus > 0
         ? ` ${PRACTICED_REPAIR_LINE.replace("{label}", titleCaseLabel(entity.label))}`

@@ -49,7 +49,7 @@ const requestText = (id: string, visits: number) =>
 
 // Each new visit consumes a distinct receipt chain. Never upgrade an earlier
 // one-shot checkpoint or infer a draw from energy or an absent machine.
-function currentService(w: WorldRuntime) {
+export function currentService(w: WorldRuntime) {
   const s = w.field_service;
   if (!handoverEnabled(w) || w.service_version !== "coop/1" || isPlayerTempoPinned(w) ||
       !s || !Number.isSafeInteger(s.visits) || s.visits < 0 || s.visits > 3 ||

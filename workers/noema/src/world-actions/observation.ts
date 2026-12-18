@@ -1,3 +1,4 @@
+import { permitsServiceWork, permitsPower } from "../power-service";
 import { destinationKind } from "../wayfinding";
 import { serviceOffer } from "../field-service";
 import { yardSite, yardProject, nextYard } from "../yard";
@@ -263,6 +264,9 @@ export function buildObservation(
   const field = fieldClaim(w, principal);
   const participant = field && fieldParticipant(w, principal);
   const affordances = rawAffordances
+    .filter(a => !w.power_service || permitsServiceWork(w,principal.player_id,a.operation,a.target_id,
+      !!(a.acting_for || a.office_id),a.convert_mode))
+    .filter(a => a.operation !== "RECHARGE" || permitsPower(w,principal.player_id,!!a.item_id))
     .filter(a => !field || (participant && fieldOffer(w, a, gantry, playerNames[a.target_id || ""])))
     .filter(a => a.target_id !== gantry || step === "BUILD_CONTRIBUTE" && a.operation === step)
     .map(a => a.target_id === gantry ? { ...a, direction: "up", player_id: w.annex?.surveyor_id } : a)
@@ -278,7 +282,7 @@ export function buildObservation(
       }
       return a;
     });
-  const request = participant && serviceOffer(w);
+  const request = participant && w.power_version === undefined && w.power_service === undefined && serviceOffer(w);
   if (request) affordances.push(request);
   const available_actions = [
     ...new Set(

@@ -1,3 +1,4 @@
+import { permitsServiceWork } from "./power-service";
 import { planPersonalCargoTrade } from "./trade-materials";
 import { cooperativeService } from "./world-actions/trials";
 import {
@@ -926,6 +927,8 @@ export async function applyCommit(
       return fail(request_id, "INVALID_REQUEST", "convert_mode must be power or compute.");
     }
     const ents = roomEntities(room);
+    if (!permitsServiceWork(w,principal.player_id,"CONVERT",undefined,false,mode))
+      return fail(request_id,"FORBIDDEN","Generator is reserved.");
     const requiredClass = mode === "power" ? "generator" : "archive_annex";
     const infra = ents.find(
       (e) => infraClassOf(e) === requiredClass && !e.in_progress && !e.scar && (e.condition ?? 0) >= 50,
