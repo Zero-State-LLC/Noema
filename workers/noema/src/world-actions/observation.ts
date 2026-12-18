@@ -1,3 +1,4 @@
+import { destinationKind } from "../wayfinding";
 import { serviceOffer } from "../field-service";
 import { yardSite, yardProject, nextYard } from "../yard";
 import { counterDetails, fieldParticipant, fieldOffer, fieldClaim } from "../participant";
@@ -120,6 +121,8 @@ export function buildObservation(
     budgets: cloneBudgets(null),
   };
   const entities = roomEntities(room);
+  const wayfinding = cooperativeService(w) && foundryTrial(w) && w.paths_version === "paths/1" &&
+    w.entry_room_id === "room.civic-exchange";
   const exits = publicExits(w, room).map((e) => ({
     direction: e.direction,
     to_room_id: e.to_room_id,
@@ -302,7 +305,7 @@ export function buildObservation(
       name: room.name,
       description: room.description,
       condition: roomCondition,
-      exits,
+      exits: wayfinding ? exits.map(e => ({ ...e, destination_kind: destinationKind(w, room.room_id, e) })) : exits,
       entities: entities.map((e) => ({
         entity_id: e.entity_id,
         label: e.label,

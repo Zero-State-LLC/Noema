@@ -160,6 +160,8 @@ export interface CommandEnvelope {
   client_action_sequence?: number;
 }
 
+export type DestinationKind = "workshop" | "solar_yard" | "transit" | "foundry" | "entry" | "other";
+
 export interface ObservationTrace {
   kind: "scar" | "construction" | "notice";
   text: string;
@@ -302,7 +304,7 @@ export interface Observation {
     description: string;
     /** Short local condition derived for UI (presentation only). */
     condition?: string;
-    exits: Array<{ direction: string; to_room_id: string; to_room_name?: string }>;
+    exits: Array<{ direction: string; to_room_id: string; to_room_name?: string; two_way?: boolean; destination_kind?: DestinationKind }>;
     entities: ObservationEntity[];
     traces?: ObservationTrace[];
     co_evolution?: { harvest_pressure?: number; regen_mod?: number; protocol_strength?: number };

@@ -1,11 +1,11 @@
 --- a/workers/noema/src/types.ts
 +++ b/workers/noema/src/types.ts
-@@ -298,7 +298,7 @@
+@@ -305,7 +305,7 @@
      description: string;
      /** Short local condition derived for UI (presentation only). */
      condition?: string;
--    exits: Array<{ direction: string; to_room_id: string; to_room_name?: string }>;
-+    exits: Array<{ direction: string; to_room_id: string; to_room_name?: string; exit_id?: string }>;
+-    exits: Array<{ direction: string; to_room_id: string; to_room_name?: string; two_way?: boolean; destination_kind?: DestinationKind }>;
++    exits: Array<{ direction: string; to_room_id: string; to_room_name?: string; exit_id?: string; two_way?: boolean; destination_kind?: DestinationKind }>;
      entities: ObservationEntity[];
      traces?: ObservationTrace[];
      co_evolution?: { harvest_pressure?: number; regen_mod?: number; protocol_strength?: number };
@@ -101,7 +101,7 @@
      const direction = canonicalizeDirection(raw) || raw;
 --- a/workers/noema/src/world-actions/observation.ts
 +++ b/workers/noema/src/world-actions/observation.ts
-@@ -3,6 +3,7 @@
+@@ -8,6 +8,7 @@
  import { canConsumeCargo } from "../cargo";
  import { reservedCargoFor } from "../world-action-trade";
  import { carriedItemBulk } from "../items";
@@ -109,10 +109,10 @@
  import {
    cloneBudgets,
    deriveAffordances,
-@@ -116,12 +117,24 @@
-     budgets: cloneBudgets(null),
-   };
+@@ -123,12 +124,24 @@
    const entities = roomEntities(room);
+   const wayfinding = cooperativeService(w) && foundryTrial(w) && w.paths_version === "paths/1" &&
+     w.entry_room_id === "room.civic-exchange";
 -  const exits = publicExits(w, room).map((e) => ({
 -    direction: e.direction,
 -    to_room_id: e.to_room_id,
