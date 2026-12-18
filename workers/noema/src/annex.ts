@@ -1,7 +1,7 @@
 import { fieldParticipant } from "./participant";
 import type { WorldRuntime } from "./world-actions";
 import type { PlayerPrincipal } from "./types";
-import { isHiddenRoom } from "./construction";
+import { isHiddenRoom, isHiddenEntity } from "./construction";
 
 export const gantry = "project.entry.annex";
 const workshop = "infra.entry.annex.workshop";
@@ -14,6 +14,7 @@ export type Annex = {
   surveyor_id: string;
   surveyed_cycle: number;
   parent_room_id: string;
+  industry_cycle?: number;
   phase: "surveyed" | "building" | "open";
 };
 
@@ -61,4 +62,38 @@ export function commissionAnnex(w: WorldRuntime, actor_id: string) {
   parent.exits.push({ direction: "up", to_room_id: room_id });
   w.annex!.phase = "open";
   return { room_id, parent_room_id: parent.room_id, direction: "up", project_id: gantry, actor_id };
+}
+
+// A single optional feed from the commissioned annex into its original parent.
+// Never infer a producer from a display name or from an arbitrary adjacent room.
+export function annexIndustry(w: WorldRuntime) {
+  const a = w.annex;
+  if (w.industry_version !== "industry/1" || w.frontier_version !== "annex/1" ||
+      w.world_id !== "test.hosted-canonical.ewm-cutover" || a?.phase !== "open" ||
+      a.parent_room_id !== w.entry_room_id || !a.surveyor_id ||
+      (a.industry_cycle !== undefined && a.industry_cycle >= w.cycle)) return;
+
+  const parent = w.rooms[w.entry_room_id];
+  const id = w.entry_room_id + ".annex";
+  const room = w.rooms[id];
+  if (!parent || parent.room_id !== w.entry_room_id || !room || room.room_id !== id ||
+      isHiddenRoom(room) || isHiddenRoom(parent)) return;
+  const up = parent.exits.filter(e => e.direction.toLowerCase() === "up");
+  const down = room.exits.filter(e => e.direction.toLowerCase() === "down");
+  if (up.length !== 1 || up[0].direction !== "up" || up[0].hidden || up[0].to_room_id !== id ||
+      down.length !== 1 || down[0].direction !== "down" || down[0].hidden || down[0].to_room_id !== parent.room_id) return;
+  const projects = parent.entities.filter(e => e.entity_id === gantry);
+  const project = projects[0];
+  if (projects.length !== 1 || project.entity_type !== "PROJECT" || project.owner_id !== a.surveyor_id ||
+      project.in_progress || isHiddenEntity(project) || !project.contributors?.some(p => p && p !== a.surveyor_id)) return;
+  const producers = room.entities.filter(e => e.infra_type === "production_node");
+  const node = producers[0];
+  if (producers.length !== 1 || node.entity_type !== "INFRASTRUCTURE" || !node.creator_id ||
+      !node.entity_id || node.in_progress || node.unclaimed || node.scar || isHiddenEntity(node) ||
+      (node.ready_cycle != null && node.ready_cycle > w.cycle)) return;
+  // An ambiguous identity would make the wear record impossible to replay.
+  if (Object.values(w.rooms).some(r => r.entities.some(e => e !== node && e.entity_id === node.entity_id))) return;
+  const condition = node.condition;
+  if (condition === undefined || !Number.isFinite(condition) || condition < 25 || condition > 100) return;
+  return { node, condition, capacity: condition >= 75 ? 2 : 1 };
 }

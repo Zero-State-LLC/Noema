@@ -349,3 +349,109 @@ describe("Isolated Workshop Annex", () => {
     }
   });
 });
+
+async function industryTrial() {
+  const { t, id } = await started();
+  const { run } = t;
+  const w: WorldRuntime = t.w;
+  Object.assign(w, { industry_version: "industry/1" });
+  expect((await run(partner, "assist", "BUILD", { operation: "BUILD_CONTRIBUTE", entity_id: id })).ok).toBe(true);
+  expect((await run(partner, "parts", "HARVEST", { entity_id: "entity.production-node-ewm", amount: 3 })).ok).toBe(true);
+  expect((await run(partner, "up", "MOVE", { direction: "up" })).ok).toBe(true);
+  expect((await run(partner, "construct", "BUILD", { operation: "CONSTRUCT", class: "production_node" })).ok).toBe(true);
+  const annex = () => w.rooms[w.entry_room_id + ".annex"];
+  const unit = () => annex().entities.find(e => e.infra_type === "production_node")!;
+  const parent = () => w.rooms[w.entry_room_id];
+  const materials = () => parent().entities.filter(e => e.stock_resource === "materials");
+  async function tick() {
+    const cycle = w.cycle;
+    await run(maker, "wait-" + cycle, "WAIT");
+    const result = await run(partner, "wait-" + cycle, "WAIT");
+    expect(w.cycle).toBe(cycle + 1);
+    const updates = result.events!.filter(e => e.event_type === "ENTITY_UPDATE").map(e => e.payload!);
+    const bonus = updates.filter(e => e.operation === "PRODUCTION" && e.industry_bonus);
+    const wear = updates.filter(e => e.operation === "INDUSTRY_WEAR");
+    return { bonus, wear, result };
+  }
+  expect(unit().in_progress).toBe(true);
+  expect(await tick()).toMatchObject({ bonus: [], wear: [] });
+  expect(unit().in_progress).toBeFalsy();
+  return { w, run, tick, unit, annex, parent, materials };
+}
+
+describe("Industry trial", () => {
+  it("delivers bounded extra stock over the matched baseline, charges wear once and allows normal repair", async () => {
+    const { w, tick, run, unit, materials } = await industryTrial();
+    const reference: WorldRuntime = JSON.parse(JSON.stringify(w));
+    Reflect.deleteProperty(reference, "industry_version");
+    for (const p of [maker, partner]) {
+      const r = await applyWorldCommand(reference, p, { request_id: "control", command: "WAIT" }, async () => true);
+      expect(r.events!.some(e => e.payload?.industry_bonus || e.payload?.operation === "INDUSTRY_WEAR")).toBe(false);
+    }
+    const before = reference.rooms[reference.entry_room_id].entities.filter(e => e.stock_resource === "materials");
+    const total = (rows: typeof before) => rows.reduce((n, e) => n + e.stock_amount!, 0);
+    const { bonus, wear, result } = await tick();
+    expect(total(materials()) - total(before)).toBeCloseTo(2);
+    expect(bonus).toMatchObject([{ producer_id: unit().entity_id, industry_bonus: 2, entity_id: "entity.production-node-ewm" }]);
+    expect(wear).toMatchObject([{ entity_id: unit().entity_id, field: "condition", from: 100, to: 95, delivered: 2 }]);
+    expect(unit().condition).toBe(95);
+    expect((await run(partner, "wait-1", "WAIT")).events).toEqual(result.events);
+    expect(unit().condition).toBe(95);
+    Object.assign(w, JSON.parse(JSON.stringify(w)));
+    expect((await run(partner, "service", "COMMIT", { operation: "REPAIR", entity_id: unit().entity_id })).ok).toBe(true);
+    expect(unit().condition).toBe(100);
+  });
+
+  it("shares a single quality budget, charges no idle wear, clips at stock caps and stops below 25", async () => {
+    const { tick, unit, materials } = await industryTrial();
+    for (const e of materials()) { e.stock_amount = e.max_stock; e.regen_rate = 1; }
+    expect(await tick()).toMatchObject({ bonus: [], wear: [] });
+    expect(unit().condition).toBe(100);
+    for (const e of materials()) { e.stock_amount = 198.5; e.max_stock = 900; e.regen_rate = 1; }
+    const clipped = await tick();
+    expect(materials().every(e => e.stock_amount === 200)).toBe(true);
+    expect(clipped.bonus.map(e => e.industry_bonus)).toEqual([0.5, 0.5]);
+    expect(clipped.wear).toMatchObject([{ delivered: 1, from: 100, to: 95 }]);
+    for (const [condition, expected] of [[75, 2], [74, 1], [25, 1], [24, 0]]) {
+      unit().condition = condition;
+      for (const e of materials()) { e.stock_amount = 0; e.max_stock = 8; }
+      const { bonus, wear } = await tick();
+      expect(bonus.reduce((n, e) => n + Number(e.industry_bonus), 0)).toBe(expected);
+      expect(wear).toHaveLength(expected ? 1 : 0);
+      expect(unit().condition).toBe(condition - (expected ? 5 : 0));
+    }
+  });
+
+  it("fails closed for damaged topology, forged infrastructure, disabled producers and unrelated worlds", async () => {
+    const { w, tick, unit, annex, parent } = await industryTrial();
+    const original = JSON.stringify(w);
+    const invalid = [
+      () => { w.world_id = "world.other"; },
+      () => { delete w.frontier_version; },
+      () => { w.annex!.phase = "building"; },
+      () => { w.annex!.industry_cycle = w.cycle + 1; },
+      () => { parent().entities.find(e => e.entity_id === "project.entry.annex")!.contributors = []; },
+      () => { parent().entities.push({ ...unit() }); },
+      () => { annex().exits[0].direction = "DOWN"; },
+      () => { w.annex!.parent_room_id = "room.archive"; },
+      () => { parent().exits = parent().exits.filter(e => e.direction !== "up"); },
+      () => { annex().exits[0].to_room_id = "room.archive"; },
+      () => { annex().exits[0].hidden = true; },
+      () => { annex().exits.push({ ...annex().exits[0] }); },
+      () => { annex().hidden = true; },
+      () => { annex().entities.push({ ...unit(), entity_id: "other" }); },
+      () => { unit().in_progress = true; },
+      () => { unit().hidden = true; },
+      () => { unit().unclaimed = true; },
+      () => { unit().scar = true; },
+      () => { unit().condition = 101; },
+      () => { parent().entities.push({ ...unit(), entity_id: "broken", infra_type: "generator", condition: 5 }); },
+    ];
+    for (const change of invalid) {
+      Object.assign(w, JSON.parse(original));
+      change();
+      const { bonus, wear } = await tick();
+      expect({ bonus, wear }, String(change)).toEqual({ bonus: [], wear: [] });
+    }
+  });
+});
