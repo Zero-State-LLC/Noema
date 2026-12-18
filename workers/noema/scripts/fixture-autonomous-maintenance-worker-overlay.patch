@@ -10,21 +10,20 @@
    events?: Array<{ event_id: string; event_type: string; sequence: number; payload?: Record<string, unknown> }>;
 --- a/workers/noema/src/world-actions.ts
 +++ b/workers/noema/src/world-actions.ts
-@@ -5,6 +5,13 @@
+@@ -5,6 +5,12 @@
  import { fieldParticipant, fieldCommand, fieldClaim } from "./participant";
  import { gridTrial, foundryTrial, cooperativeService } from "./world-actions/trials";
  export { installFoundry } from "./world-actions/trials";
 +import { fixtureCanHarvestSource, fixtureHarvestActive, fixtureHarvestSources } from "./fixture-harvest-provenance";
 +import { fixtureRepairGrantee, hasPinnedFixtureRepairSite, repairCandidate } from "./fixture-pinned-repair";
 +import { spendSoundRepairOre } from "./fixture-repair-provenance";
-+import { totalMaterialLots, harvestGrade, roomMaterialArchetype } from "./lots";
-+import { reservedCargoFor } from "./world-action-trade";
++import { harvestGrade, roomMaterialArchetype } from "./lots";
 +import { occupiedCargoExcludingItems } from "./items";
 +import type { Observation } from "./types";
  import { topologyExitSelectionEnabled, exactPublicExit } from "./world-actions/rooms";
  /** Hosted command admission, tempo resolution and public world action API. */
  import {
-@@ -1185,3 +1192,37 @@
+@@ -1185,3 +1191,37 @@
      default: return unknownAction(request_id, action);
    }
  }
