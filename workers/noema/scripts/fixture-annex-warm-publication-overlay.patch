@@ -1,0 +1,469 @@
+diff --git a/workers/noema/src/fixture-annex-commission.ts b/workers/noema/src/fixture-annex-commission.ts
+--- a/workers/noema/src/fixture-annex-commission.ts
++++ b/workers/noema/src/fixture-annex-commission.ts
+@@ -1,15 +1,15 @@
+ /** Loaded only by the isolated signed commission verification bundle. */
+ import { requireAgentPlayer, resolvePrincipal } from "./auth";
+ import { applyPlayerCommand } from "./protocol-ws";
+-import type { Env } from "./types";
++import type { Env, PlayerPrincipal, Principal } from "./types";
+ 
+-type FixtureEnv = Env & { FIXTURE_ANNEX_COMMISSION?: string };
++export type FixtureEnv = Env & { FIXTURE_ANNEX_COMMISSION?: string };
+ 
+ const route = "/v1/fixture/annex-commission";
+ const lifecycleRoute = "/v1/fixture/annex-lifecycle";
+ const initiativeRoute = "/v1/fixture/annex-initiative";
+ const fixtureWorld = /^test\.hosted-canonical\.fixture-commission-[a-f0-9]{10}$/;
+-const fixtureGenesis = "fixture.genesis.annex";
++export const fixtureGenesis = "fixture.genesis.annex";
+ const fixtureProject = "project.test.1";
+ const headers = { "Cache-Control": "private, no-store" };
+ const fields = [
+@@ -22,7 +22,7 @@
+   "TASK_ASSIGN", "TASK_ACCEPT", "TASK_PROGRESS", "TASK_COMPLETE", "PROJECT_VALIDATE", "TASK_REASSIGN",
+ ]);
+ 
+-function refusal(status: number, code: string) {
++export function fixtureAnnexRefusal(status: number, code: string) {
+   return Response.json({ ok: false, error: { code } }, { status, headers });
+ }
+ 
+@@ -38,7 +38,20 @@
+   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+ }
+ 
+-async function readPacket(request: Request, expectedWorld: string, lifecycle: boolean) {
++export const fixtureAnnexDoPath = "/do/fixture/annex";
++
++export function fixtureAnnexWorld(env: FixtureEnv): string | null {
++  return env.NOEMA_ENV === "local" && env.FIXTURE_ANNEX_COMMISSION === "1"
++    && env.DEFAULT_WORLD_ID && fixtureWorld.test(env.DEFAULT_WORLD_ID) ? env.DEFAULT_WORLD_ID : null;
++}
++
++function canAccessAnnex(agent: PlayerPrincipal, write: boolean): boolean {
++  return agent.authentication_context === "controller_token"
++    && agent.scopes.includes("noema.world.observe")
++    && (!write || agent.scopes.includes("noema.action.submit"));
++}
++
++async function readPacket(request: Request) {
+   if (request.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+     return null;
+   }
+@@ -50,6 +63,10 @@
+   } catch {
+     return null;
+   }
++  return parsed;
++}
++
++function validatedPacket(parsed: unknown, expectedWorld: string, lifecycle: boolean) {
+   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+   const value = parsed as Record<string, unknown>;
+   const expectedFields = lifecycle ? lifecycleFields : fields;
+@@ -80,92 +97,144 @@
+   };
+ }
+ 
++type AnnexPacket = NonNullable<ReturnType<typeof validatedPacket>>;
++
++export async function fixtureAnnexDoCommand(request: Request, worldId: string) {
++  if (request.headers.get("x-noema-world-id") !== worldId) return null;
++  const raw = await request.json().catch(() => null);
++  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
++  const body = raw as Record<string, unknown>;
++  if (body.world_id !== worldId || !body.envelope || typeof body.envelope !== "object") return null;
++  if (!body.principal || typeof body.principal !== "object") return null;
++  const agent = requireAgentPlayer(body.principal as Principal);
++  if (!(agent instanceof Response) && (!Array.isArray(agent.scopes)
++      || typeof agent.controller_id !== "string" || !agent.controller_id)) return null;
++  if (agent instanceof Response || !canAccessAnnex(agent, true)) return null;
++  const envelope = body.envelope as Record<string, unknown>;
++  const lifecycle = envelope.command === "FIXTURE_ANNEX_LIFECYCLE";
++  if (!lifecycle && envelope.command !== "FIXTURE_ANNEX_COMMISSION") return null;
++  const packet = validatedPacket(envelope.arguments, worldId, lifecycle);
++  if (!packet || envelope.world_id !== worldId || envelope.request_id !== packet.key
++      || envelope.idempotency_key !== packet.key) return null;
++  return { agent, packet };
++}
++
++export function fixtureAnnexAcknowledged(raw: unknown, packet: AnnexPacket) {
++  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
++  const ack = raw as Record<string, unknown>;
++  const outcome = ack.outcome as Record<string, unknown> | undefined;
++  if (ack.ok !== true || typeof ack.idempotent !== "boolean"
++      || !safeCounter(ack.revision) || ack.revision !== packet.revision + 1
++      || !safeCounter(ack.sequence) || ack.sequence !== packet.sequence + 1
++      || !outcome || outcome.ok !== true || typeof outcome.event_id !== "string" || !outcome.event_id) return null;
++  if (packet.operation
++      ? outcome.operation !== packet.operation || outcome.project_id !== fixtureProject
++        || outcome.project_revision !== packet.projectRevision + 1
++      : outcome.commission_id !== "commission.test.1") return null;
++  return { revision: ack.revision, sequence: ack.sequence, eventId: outcome.event_id };
++}
++
++export async function callFixtureAnnexWriter(env: Env, worldId: string, agent: PlayerPrincipal, packet: AnnexPacket | null) {
++  const initiative = packet === null;
++  const lifecycle = packet?.operation !== undefined;
++  const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
++  let url: URL;
++  try {
++    url = new URL(env.SUPABASE_URL || "");
++  } catch {
++    return fixtureAnnexRefusal(503, "FIXTURE_ANNEX_WRITER_UNAVAILABLE");
++  }
++  if (!serviceKey || url.protocol !== "https:" || !url.hostname.endsWith(".invalid")
++      || url.port || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
++    return fixtureAnnexRefusal(503, "FIXTURE_ANNEX_WRITER_UNAVAILABLE");
++  }
++  try {
++    const rpc = initiative ? "fixture_read_annex_initiative"
++      : lifecycle ? "fixture_apply_annex_lifecycle" : "fixture_commit_annex_commission";
++    const identity = { p_world: worldId, p_actor: agent.player_id, p_controller: agent.controller_id };
++    const writer = await fetch(new URL("/rest/v1/rpc/" + rpc, url).href, {
++      method: "POST",
++      headers: {
++        apikey: serviceKey, Authorization: `Bearer ${serviceKey}`,
++        "Content-Type": "application/json", Accept: "application/json",
++      },
++      body: JSON.stringify(packet ? {
++        ...identity, p_genesis: fixtureGenesis, p_revision: packet.revision, p_sequence: packet.sequence,
++        p_project_revision: packet.projectRevision, p_topology_revision: packet.topologyRevision,
++        p_key: packet.key,
++        ...(lifecycle ? { p_operation: packet.operation } : {}),
++      } : identity),
++    });
++    if (!writer.ok) {
++      return writer.status >= 500 ? fixtureAnnexRefusal(503, "FIXTURE_ANNEX_SETTLEMENT_UNCERTAIN")
++        : fixtureAnnexRefusal(409, "FIXTURE_ANNEX_WRITER_REFUSED");
++    }
++    const body: unknown = await writer.json();
++    if (initiative && body === null) return fixtureAnnexRefusal(404, "FIXTURE_ANNEX_OBSERVATION_UNAVAILABLE");
++    if (!body || typeof body !== "object" || Array.isArray(body)) {
++      return fixtureAnnexRefusal(503, "FIXTURE_ANNEX_SETTLEMENT_UNCERTAIN");
++    }
++    if (initiative) {
++      const observation = body as Record<string, unknown>;
++      if (observation.schema !== "annex-initiative-observation/1"
++          || observation.world_id !== worldId || observation.genesis_id !== fixtureGenesis
++          || observation.player_id !== agent.player_id || observation.controller_id !== agent.controller_id
++          || !safeCounter(observation.revision) || !safeCounter(observation.sequence)
++          || !safeCounter(observation.topology_revision)) return fixtureAnnexRefusal(503, "FIXTURE_ANNEX_OBSERVATION_UNAVAILABLE");
++    }
++    return Response.json(body, { headers });
++  } catch (error) {
++    const message = error instanceof Error ? error.message : "";
++    console.warn("ANNEX_FIXTURE_WRITER_TRANSPORT", JSON.stringify({
++      redirect: /redirect/i.test(message),
++      network: /network|fetch|connect|DNS|resolve/i.test(message),
++      internal: /internal|unexpected/i.test(message),
++      request: /request|stream|body/i.test(message),
++    }));
++    return fixtureAnnexRefusal(503, "FIXTURE_ANNEX_SETTLEMENT_UNCERTAIN");
++  }
++}
++
+ export async function fixtureAnnexCommission(request: Request, env: FixtureEnv): Promise<Response | null> {
+   const requestUrl = new URL(request.url);
+   const path = requestUrl.pathname;
+   const lifecycle = path === lifecycleRoute;
+   const initiative = path === initiativeRoute;
+   if (!lifecycle && !initiative && path !== route) return null;
+-  if (request.method !== (initiative ? "GET" : "POST") || env.NOEMA_ENV !== "local" || env.FIXTURE_ANNEX_COMMISSION !== "1"
+-      || !env.DEFAULT_WORLD_ID || !fixtureWorld.test(env.DEFAULT_WORLD_ID)) {
+-    return refusal(404, "FIXTURE_ANNEX_UNAVAILABLE");
++  const expectedWorld = fixtureAnnexWorld(env);
++  if (!expectedWorld || request.method !== (initiative ? "GET" : "POST")) {
++    return fixtureAnnexRefusal(404, "FIXTURE_ANNEX_UNAVAILABLE");
+   }
+ 
+   const principal = await resolvePrincipal(request, env);
+   if (principal instanceof Response) return privateResponse(principal);
+   const agent = requireAgentPlayer(principal);
+   if (agent instanceof Response) return privateResponse(agent);
+-  if (agent.authentication_context !== "controller_token"
+-      || !agent.scopes.includes("noema.world.observe")
+-      || (!initiative && !agent.scopes.includes("noema.action.submit"))) {
+-    return refusal(403, "FIXTURE_ANNEX_AUTH_REFUSED");
+-  }
+-  const packet = initiative ? null : await readPacket(request, env.DEFAULT_WORLD_ID, lifecycle);
+-  if ((!initiative && !packet) || (initiative && requestUrl.search)) return refusal(400, "FIXTURE_ANNEX_REQUEST_REFUSED");
+-  const expectedWorld = env.DEFAULT_WORLD_ID;
++  if (!canAccessAnnex(agent, !initiative)) return fixtureAnnexRefusal(403, "FIXTURE_ANNEX_AUTH_REFUSED");
++  const raw = initiative ? null : await readPacket(request);
++  const packet = initiative ? null : validatedPacket(raw, expectedWorld, lifecycle);
++  if ((!initiative && !packet) || (initiative && requestUrl.search)) {
++    return fixtureAnnexRefusal(400, "FIXTURE_ANNEX_REQUEST_REFUSED");
++  }
+ 
+   const result = await applyPlayerCommand(env, request, agent, {
+     world_id: expectedWorld,
+     command: initiative ? "OBSERVE" : lifecycle ? "FIXTURE_ANNEX_LIFECYCLE" : "FIXTURE_ANNEX_COMMISSION",
+     request_id: packet?.key ?? "fixture.annex.initiative",
+     ...(packet ? { idempotency_key: packet.key } : {}), arguments: {},
+-  }, async (boundEnv, worldId) => {
+-    if (worldId !== expectedWorld) return refusal(403, "FIXTURE_ANNEX_SCOPE_REFUSED");
+-    const serviceKey = boundEnv.SUPABASE_SERVICE_ROLE_KEY;
+-    let url: URL;
++  }, async (boundEnv, worldId, verified, envelope) => {
++    if (worldId !== expectedWorld) return fixtureAnnexRefusal(403, "FIXTURE_ANNEX_SCOPE_REFUSED");
++    if (!packet) return callFixtureAnnexWriter(boundEnv, worldId, agent, null);
++    const stub = boundEnv.WORLD_DO.get(boundEnv.WORLD_DO.idFromName(worldId));
+     try {
+-      url = new URL(boundEnv.SUPABASE_URL || "");
+-    } catch {
+-      return refusal(503, "FIXTURE_ANNEX_WRITER_UNAVAILABLE");
+-    }
+-    if (!serviceKey || url.protocol !== "https:" || !url.hostname.endsWith(".invalid")
+-        || url.port || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+-      return refusal(503, "FIXTURE_ANNEX_WRITER_UNAVAILABLE");
+-    }
+-    try {
+-      const rpc = initiative ? "fixture_read_annex_initiative"
+-        : lifecycle ? "fixture_apply_annex_lifecycle" : "fixture_commit_annex_commission";
+-      const identity = { p_world: worldId, p_actor: agent.player_id, p_controller: agent.controller_id };
+-      const writer = await fetch(new URL("/rest/v1/rpc/" + rpc, url).href, {
++      return await stub.fetch("https://do" + fixtureAnnexDoPath, {
+         method: "POST",
+-        headers: {
+-          apikey: serviceKey, Authorization: `Bearer ${serviceKey}`,
+-          "Content-Type": "application/json", Accept: "application/json",
+-        },
+-        body: JSON.stringify(packet ? {
+-          ...identity, p_genesis: fixtureGenesis, p_revision: packet.revision, p_sequence: packet.sequence,
+-          p_project_revision: packet.projectRevision, p_topology_revision: packet.topologyRevision,
+-          p_key: packet.key,
+-          ...(lifecycle ? { p_operation: packet.operation } : {}),
+-        } : identity),
++        headers: { "content-type": "application/json", "x-noema-world-id": worldId },
++        body: JSON.stringify({ principal: verified, world_id: worldId,
++          envelope: { ...envelope, arguments: raw } }),
+       });
+-      if (!writer.ok) {
+-        return writer.status >= 500 ? refusal(503, "FIXTURE_ANNEX_SETTLEMENT_UNCERTAIN")
+-          : refusal(409, "FIXTURE_ANNEX_WRITER_REFUSED");
+-      }
+-      const body: unknown = await writer.json();
+-      if (initiative && body === null) return refusal(404, "FIXTURE_ANNEX_OBSERVATION_UNAVAILABLE");
+-      if (!body || typeof body !== "object" || Array.isArray(body)) {
+-        return refusal(503, "FIXTURE_ANNEX_SETTLEMENT_UNCERTAIN");
+-      }
+-      if (initiative) {
+-        const observation = body as Record<string, unknown>;
+-        if (observation.schema !== "annex-initiative-observation/1"
+-            || observation.world_id !== worldId || observation.genesis_id !== fixtureGenesis
+-            || observation.player_id !== agent.player_id || observation.controller_id !== agent.controller_id
+-            || !safeCounter(observation.revision) || !safeCounter(observation.sequence)
+-            || !safeCounter(observation.topology_revision)) return refusal(503, "FIXTURE_ANNEX_OBSERVATION_UNAVAILABLE");
+-      }
+-      return Response.json(body, { headers });
+-    } catch (error) {
+-      const message = error instanceof Error ? error.message : "";
+-      console.warn("ANNEX_FIXTURE_WRITER_TRANSPORT", JSON.stringify({
+-        redirect: /redirect/i.test(message),
+-        network: /network|fetch|connect|DNS|resolve/i.test(message),
+-        internal: /internal|unexpected/i.test(message),
+-        request: /request|stream|body/i.test(message),
+-      }));
+-      return refusal(503, "FIXTURE_ANNEX_SETTLEMENT_UNCERTAIN");
++    } catch {
++      return fixtureAnnexRefusal(503, "FIXTURE_ANNEX_SETTLEMENT_UNCERTAIN");
+     }
+   });
+   return privateResponse(result);
+diff --git a/workers/noema/src/world-do.ts b/workers/noema/src/world-do.ts
+--- a/workers/noema/src/world-do.ts
++++ b/workers/noema/src/world-do.ts
+@@ -4,6 +4,10 @@
+ import { projectFixtureMaintenance } from "./world-actions";
+ import { parseFulfillmentHead, type FulfillmentHead } from "./fixture-fulfillment-head";
+ import { canonicalWorldView } from "./canonical-state";
++import {
++  callFixtureAnnexWriter, fixtureAnnexAcknowledged, fixtureAnnexDoCommand, fixtureAnnexDoPath,
++  fixtureAnnexRefusal, fixtureAnnexWorld, fixtureGenesis,
++} from "./fixture-annex-commission";
+ import { stableStringify } from "./genesis";
+ import { RESIDENT_IDS, isResidentAgent, isWatchResidentId, type WatchResidentBinding } from "./watch-resident";
+ import { publishObservationIdentity } from "./observation-identity";
+@@ -378,6 +382,7 @@
+   private commandQueue: Promise<void> = Promise.resolve();
+   private commandCacheNeedsRepair = false;
+   private commandCacheVerified = false;
++  private annexProjectionFloor: { revision: number; sequence: number; eventId: string } | null = null;
+   /** Single-flight and backoff for projection checks, so WATCH cannot amplify a DB incident. */
+   private commandVerification: Promise<boolean> | null = null;
+   private commandVerifyFailures = 0;
+@@ -431,7 +436,9 @@
+   /** §4A hold: last served headline, presentation-only. WATCH stays non-mutating (no storage write). */
+   private watchHeld: HeldHeadline | null = null;
+   /** Share unfinished builds AND reuse completed snapshots for identical (sequence, freshness, epoch). */
+-  private watchSnapshotInFlight: Promise<ReturnType<typeof buildWatchLive>> | null = null;
++  private watchSnapshotInFlight: {
++    epoch: number; pending: Promise<ReturnType<typeof buildWatchLive>>;
++  } | null = null;
+   private watchSnapshotCache: {
+     sequence: number;
+     freshness: string | undefined;
+@@ -497,7 +504,7 @@
+       this.world !== null &&
+       this.meta !== null &&
+       (!this.commandReceiptsEnabled() ||
+-        (this.commandCacheVerified && !this.commandCacheNeedsRepair));
++        (this.commandCacheVerified && !this.commandCacheNeedsRepair && !this.annexProjectionFloor));
+     if (canServeCompleted && this.watchSnapshotCache) {
+       const marker = this.watchFreshnessMarker(this.meta!);
+       if (
+@@ -510,11 +517,15 @@
+         return Promise.resolve(this.watchSnapshotCache.snapshot);
+       }
+     }
+-    if (this.watchSnapshotInFlight) return this.watchSnapshotInFlight;
+-    const pending = this.buildWatchSnapshot().finally(() => {
+-      if (this.watchSnapshotInFlight === pending) this.watchSnapshotInFlight = null;
++    const epoch = this.watchCacheEpoch;
++    if (this.watchSnapshotInFlight?.epoch === epoch) return this.watchSnapshotInFlight.pending;
++    const pending = this.buildWatchSnapshot().then(snapshot => {
++      if (this.watchCacheEpoch === epoch) return snapshot;
++      return this.watchSnapshot();
++    }).finally(() => {
++      if (this.watchSnapshotInFlight?.pending === pending) this.watchSnapshotInFlight = null;
+     });
+-    this.watchSnapshotInFlight = pending;
++    this.watchSnapshotInFlight = { epoch, pending };
+     return pending;
+   }
+ 
+@@ -747,11 +758,11 @@
+       crime_detections: this.world!.crime_detections,
+       items: this.world!.items,
+     });
+-    this.watchHeld = heldFromSnapshot(snap);
++    if (this.watchCacheEpoch === startEpoch) this.watchHeld = heldFromSnapshot(snap);
+     if (
+       this.watchCacheEpoch === startEpoch &&
+       (!this.commandReceiptsEnabled() ||
+-        (this.commandCacheVerified && !this.commandCacheNeedsRepair))
++        (this.commandCacheVerified && !this.commandCacheNeedsRepair && !this.annexProjectionFloor))
+     ) {
+       this.watchSnapshotCache = {
+         sequence: this.world!.sequence,
+@@ -960,7 +971,7 @@
+ 
+   private async tryReadOnlyObserveRequest(request: Request, url: URL): Promise<Response | null> {
+     if (!this.world || !this.meta) return null;
+-    if (this.commandReceiptsEnabled() && (!this.commandCacheVerified || this.commandCacheNeedsRepair)) {
++    if (this.commandReceiptsEnabled() && (!this.commandCacheVerified || this.commandCacheNeedsRepair || this.annexProjectionFloor)) {
+       return null;
+     }
+     if (isPlayerTempoPinned(this.world) || (this.world.unsettled && this.world.unsettled.length > 0)) {
+@@ -1119,10 +1130,15 @@
+     const url = new URL(request.url);
+     const path = url.pathname;
+ 
++    if (request.method === "POST" && path === fixtureAnnexDoPath) {
++      return this.handleFixtureAnnexWrite(request);
++    }
+     if (request.method === "POST" && (path === "/isolated-instance/probe" || path === "/isolated-instance/evict")) {
+       const requested = request.headers.get("x-noema-world-id") || "";
+-      const admitted = isolatedWatchWorldId(this.env.NOEMA_ENV, requested, this.env.DEFAULT_WORLD_ID);
+-      if (!admitted || admitted !== this.env.ISOLATED_WATCH_WORLD_ID) {
++      const isolated = isolatedWatchWorldId(this.env.NOEMA_ENV, requested, this.env.DEFAULT_WORLD_ID);
++      const fixture = path === "/isolated-instance/probe" ? fixtureAnnexWorld(this.env) : null;
++      const admitted = isolated === this.env.ISOLATED_WATCH_WORLD_ID ? isolated : fixture;
++      if (!admitted || requested !== admitted) {
+         return Response.json({ ok: false }, { status: 403 });
+       }
+       const stored = await this.snapshotStorage.identity();
+@@ -2693,7 +2709,63 @@
+     }
+   }
+ 
+-  private async repairCommandCache(worldId: string, minimumRevision: number): Promise<boolean> {
++  private async handleFixtureAnnexWrite(request: Request): Promise<Response> {
++    const worldId = fixtureAnnexWorld(this.env);
++    if (!worldId || !this.commandReceiptsEnabled() || Number(this.env.NOEMA_CHECKPOINT_INTERVAL || 1) !== 1) {
++      return fixtureAnnexRefusal(404, "FIXTURE_ANNEX_UNAVAILABLE");
++    }
++    const command = await fixtureAnnexDoCommand(request, worldId);
++    const stored = await this.snapshotStorage.identity();
++    if (!command || stored && stored.world_id !== worldId || this.world && this.world.world_id !== worldId) {
++      return fixtureAnnexRefusal(403, "FIXTURE_ANNEX_SCOPE_REFUSED");
++    }
++    const denied = enforcePrincipalWorldScope(command.agent, worldId, worldId);
++    if (denied) return denied;
++    this.requestedWorldId = worldId;
++    await this.load();
++    if (this.world?.world_id !== worldId || this.meta?.genesis_id !== fixtureGenesis || this.world.player_tempo) {
++      return fixtureAnnexRefusal(403, "FIXTURE_ANNEX_SCOPE_REFUSED");
++    }
++
++    const response = await callFixtureAnnexWriter(this.env, worldId, command.agent, command.packet);
++    if (response.status === 409) return response;
++    this.commandCacheNeedsRepair = true;
++    this.invalidateWatchCache();
++    if (!response.ok) return response;
++    const ack = fixtureAnnexAcknowledged(await response.clone().json().catch(() => null), command.packet);
++    if (!ack) return fixtureAnnexRefusal(503, "FIXTURE_ANNEX_SETTLEMENT_UNCERTAIN");
++    if (!this.annexProjectionFloor || this.annexProjectionFloor.revision < ack.revision) {
++      this.annexProjectionFloor = ack;
++    }
++    // An already-running proof may predate this commit. A successful
++    // publication requires the floor itself to have been verified.
++    if (!(await this.verifyCommandProjection())
++        || (this.annexProjectionFloor && !(await this.verifyCommandProjection()))
++        || this.annexProjectionFloor) {
++      return fixtureAnnexRefusal(503, "FIXTURE_ANNEX_PROJECTION_UNAVAILABLE");
++    }
++    return response;
++  }
++
++  private async repairFixtureAnnexProjection(worldId: string): Promise<boolean> {
++    const floor = this.annexProjectionFloor!;
++    const repaired = await this.repairCommandCache(worldId, floor.revision, async head => {
++      if (head.genesis_id !== fixtureGenesis || head.writer_generation !== (this.meta!.writer_generation || "do.1")
++          || head.status !== "ACTIVE" || head.settlement_health !== "HEALTHY" || head.state_json.player_tempo
++          || head.state_json.sequence !== head.sequence || head.state_json.cycle !== head.cycle
++          || head.sequence < Math.max(this.world!.sequence, floor.sequence)
++          || (head.revision === floor.revision &&
++            (head.sequence !== floor.sequence || head.ledger_head_event_id !== floor.eventId))) return false;
++      return (await canonicalStateDigestView(head.state_json)).state_digest === head.state_digest;
++    });
++    if (!repaired || this.commandCacheNeedsRepair || this.annexProjectionFloor !== floor) return false;
++    this.annexProjectionFloor = null;
++    return true;
++  }
++
++  private async repairCommandCache(
++    worldId: string, minimumRevision: number, accept?: (head: WorldHead) => Promise<boolean>,
++  ): Promise<boolean> {
+     try {
+       const read = await readWorldHead(this.env, worldId, { mode: "state", strict: true });
+       if (read.ok && !read.head && minimumRevision === 0 && !this.meta!.revision &&
+@@ -2701,7 +2773,8 @@
+         this.commandCacheVerified = true;
+         return true;
+       }
+-      if (!read.ok || !read.head || read.head.revision! < Math.max(minimumRevision, this.meta!.revision ?? 0)) {
++      if (!read.ok || !read.head || read.head.revision! < Math.max(minimumRevision, this.meta!.revision ?? 0)
++          || (accept && !(await accept(read.head)))) {
+         this.commandCacheNeedsRepair = true;
+         return false;
+       }
+@@ -2734,7 +2807,7 @@
+   }
+ 
+   private async verifyCommandProjection(): Promise<boolean> {
+-    if (!this.commandReceiptsEnabled() || (this.commandCacheVerified && !this.commandCacheNeedsRepair)) {
++    if (!this.commandReceiptsEnabled() || (this.commandCacheVerified && !this.commandCacheNeedsRepair && !this.annexProjectionFloor)) {
+       return true;
+     }
+     // Concurrent readers share one check; after a failed check, fail fast until
+@@ -2755,6 +2828,7 @@
+ 
+   private async checkCommandProjection(): Promise<boolean> {
+     const worldId = this.world!.world_id;
++    if (this.annexProjectionFloor) return this.repairFixtureAnnexProjection(worldId);
+     const read = await getCommandHead(this.env, worldId);
+     if (!read.ok) return false;
+     const revision = this.meta!.revision ?? 0;
