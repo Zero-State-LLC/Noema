@@ -1,0 +1,143 @@
+import { publicEmergencyPulseRoom, WATCH_EMERGENCY_PULSE } from "./emergency";
+import type { DigestEvent } from "./operator-digests";
+import { inferActorKind } from "./ops";
+import type { WatchSourceEvent } from "./watch-live";
+import type { WorldRuntime } from "./world-actions";
+
+export function locateInstitutionWatchPulse(
+  world: WorldRuntime,
+  text: string,
+): string | { text: string; room_id: string } {
+  const stored = world.institution_pulse_sites?.[text];
+  const live =
+    text === WATCH_EMERGENCY_PULSE
+      ? publicEmergencyPulseRoom(
+          world.organizations,
+          world.cycle,
+          world.rooms,
+          Object.entries(world.players || {}).map(([player_id, p]) => ({
+            player_id,
+            room_id: p.room_id,
+          })),
+        )
+      : undefined;
+  const room_id = stored || live;
+  return room_id ? { text, room_id } : text;
+}
+
+export function toWatchSourceEvents(
+  world: Pick<WorldRuntime, "messages" | "players">,
+  windowEvents: DigestEvent[],
+): WatchSourceEvent[] {
+  const msgById = new Map<string, { sender_id?: string; recipient_id?: string; text?: string }>();
+  for (const m of world.messages || []) {
+    if (m && typeof m.message_id === "string" && m.message_id) {
+      msgById.set(m.message_id, {
+        sender_id: m.sender_id,
+        recipient_id: m.recipient_id,
+        text: m.text,
+      });
+    }
+  }
+  for (const ev of windowEvents) {
+    if (String(ev.event_type || "").toUpperCase() === "MESSAGE" && typeof ev.payload?.message_id === "string") {
+      const mid = ev.payload.message_id;
+      if (!msgById.has(mid)) {
+        msgById.set(mid, {
+          sender_id: typeof ev.payload.sender_id === "string" ? ev.payload.sender_id : ev.player_id,
+          recipient_id: typeof ev.payload.recipient_id === "string"
+            ? ev.payload.recipient_id
+            : typeof ev.payload.to_player_id === "string"
+              ? ev.payload.to_player_id
+              : undefined,
+          text: typeof ev.payload.text === "string" ? ev.payload.text : undefined,
+        });
+      }
+    }
+  }
+  return windowEvents.map((ev) => {
+    const playerRec = ev.player_id ? world.players[ev.player_id] : undefined;
+    const evType = String(ev.event_type || "").toUpperCase();
+    let payload = ev.payload;
+    if (evType === "MESSAGE_DELIVERED" || evType === "MESSAGE") {
+      const mid = typeof ev.payload?.message_id === "string" ? ev.payload.message_id : undefined;
+      const known = mid ? msgById.get(mid) : undefined;
+      const recipientId =
+        (typeof ev.payload?.to_player_id === "string" && ev.payload.to_player_id) ||
+        (typeof ev.payload?.recipient_id === "string" && ev.payload.recipient_id) ||
+        known?.recipient_id;
+      const senderId =
+        (typeof ev.payload?.sender_id === "string" && ev.payload.sender_id) ||
+        known?.sender_id ||
+        ev.player_id;
+      const text =
+        (typeof ev.payload?.text === "string" ? ev.payload.text : undefined) ?? known?.text;
+      payload = {
+        ...(ev.payload || {}),
+        ...(senderId ? { sender_id: senderId } : {}),
+        ...(recipientId ? { to_player_id: recipientId, recipient_id: recipientId } : {}),
+        ...(typeof text === "string" ? { text } : {}),
+      };
+    }
+    return {
+      event_type: ev.event_type,
+      sequence: ev.sequence,
+      cycle: ev.cycle,
+      handle: ev.handle || playerRec?.handle,
+      player_id: ev.player_id,
+      actor_kind: inferActorKind(
+        ev.player_id || "",
+        playerRec?.actor_kind,
+        playerRec?.controller_type,
+      ),
+      at: ev.at,
+      payload,
+    };
+  });
+}
+
+export function resolveDigestEventPlayerId(
+  world: Pick<WorldRuntime, "players"> | null,
+  ev: { event_type: string; payload?: Record<string, unknown> },
+  fallbackPlayerId: string,
+): string | undefined {
+  const p = ev.payload || {};
+  const strPlayer = (v: unknown): string | undefined =>
+    typeof v === "string" && v.startsWith("player.") ? v : undefined;
+  for (const key of [
+    "player_id",
+    "actor_id",
+    "accepted_by",
+    "proposer_id",
+    "rejected_by",
+    "cancelled_by",
+    "declarer_id",
+    "sender_id",
+    "attester_id",
+    "broken_by",
+    "founder_id",
+    "creator_id",
+    "agent_id",
+  ]) {
+    const hit = strPlayer(p[key]);
+    if (hit) return hit;
+  }
+  if (String(ev.event_type || "").toUpperCase() === "RESOURCE_TRANSFER") {
+    if (p.kind === "harvest") {
+      const harvester = strPlayer(p.to_id);
+      if (harvester) return harvester;
+    }
+    const fromPlayer = strPlayer(p.from_id);
+    if (fromPlayer) return fromPlayer;
+    const toPlayer = strPlayer(p.to_id);
+    if (toPlayer) return toPlayer;
+  }
+  if (typeof p.last_repair_handle === "string" && p.last_repair_handle.trim()) {
+    const targetHandle = p.last_repair_handle.trim();
+    for (const [id, rec] of Object.entries(world?.players || {})) {
+      if (rec.handle === targetHandle) return id;
+    }
+  }
+  if (fallbackPlayerId === "player.system-tempo") return undefined;
+  return fallbackPlayerId || undefined;
+}

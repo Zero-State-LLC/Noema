@@ -61,6 +61,15 @@ async function run(w: WorldRuntime, p: PlayerPrincipal, command: string, args: R
 }
 
 describe("RESOURCE-ECONOMY production mapper", () => {
+  it("ignores unfinished facilities without masking a live facility's condition", () => {
+    const pending = { infra_type: "production_node", in_progress: true, condition: 100 };
+    const live = { infra_type: "generator", condition: 50 };
+    expect(productionModifier([pending])).toBe(1);
+    expect(productionModifier([live, { ...pending, condition: 0 }])).toBe(2);
+    expect(productionModifier([{ ...pending, in_progress: false }])).toBe(3);
+    expect(productionModifier([{ ...live, condition: 0 }, pending])).toBe(0);
+  });
+
   it("regens 1 on a bare node and stays put when production infra is broken", () => {
     expect(previewStockRegen(0, productionModifier([]))).toBe(1);
     expect(

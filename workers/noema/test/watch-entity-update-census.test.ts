@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -39,7 +40,7 @@ const RFC_0126_SILENT = ["HARVEST", "ATTEST", "INFORMATION_CONTEST", "PRESENCE_P
  * GC4-S8 fixtures.
  */
 const RFC_0126_CONTRACT = join(
-  new URL(".", import.meta.url).pathname,
+  fileURLToPath(new URL(".", import.meta.url).href),
   "../../../../Noema-Specs/specs/watch-entity-update-exposure.rfc-0126.json",
 );
 
