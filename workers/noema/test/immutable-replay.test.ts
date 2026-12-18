@@ -96,3 +96,42 @@ it("checks permission before warm and cold replay and preserves committed histor
   expect(await send(cold(),"ENTER_WORLD","enter")).toEqual(entry);
   expect(Object.keys((await store().load())!.seen_idempotency)).toHaveLength(2);
 });
+
+it("rejects valid JSON corruption in every component before cold recovery",async()=>{
+  const {w,store,rows}=await fixture();
+  w.players.test={last_seen_ms:8181} as WorldRuntime["players"][string];
+  w.sequence=8181;
+  w.seen_idempotency={r:{ok:true,request_id:"8181",observation:{cycle:8181}} as CommandResult};
+  await store().save(w);
+  const pointer=rows.get("world") as {state:{digest:string};presence:{digest:string};replay:{digest:string}[]};
+  for(const ref of [pointer.state,pointer.presence,...pointer.replay]){
+    const key="world.snapshot."+ref.digest+".0";
+    const original=rows.get(key) as Uint8Array;
+    const before=new TextDecoder().decode(original);
+    const after=before.replace("8181","8182");
+    expect(after).not.toBe(before);
+    expect(JSON.parse(after)).toBeDefined();
+    rows.set(key,new TextEncoder().encode(after));
+    const reader=store();
+    await expect(reader.load()).rejects.toThrow("digest mismatch");
+    await expect(reader.inspect()).rejects.toThrow("digest mismatch");
+    rows.set(key,original);
+    expect((await reader.load())!.sequence).toBe(8181);
+  }
+});
+
+it("validates the whole byte stream when a UTF-8 character crosses a part boundary",async()=>{
+  const {w,store,rows}=await fixture();
+  const key="unicode";
+  const prefix='["unicode",{"request_id":"';
+  const value="x".repeat(96*1024-prefix.length-1)+"🌌";
+  w.seen_idempotency={[key]:{request_id:value,ok:true} as CommandResult};
+  await store().save(w);
+  const ref=(rows.get("world") as {replay:{digest:string;parts:number}[]}).replay[0];
+  expect(ref.parts).toBe(2);
+  expect((await store().load())!.seen_idempotency[key].request_id===value).toBe(true);
+  const tail=rows.get("world.snapshot."+ref.digest+".1") as Uint8Array;
+  expect(tail[0]).toBe(0x9f);
+  tail[2]^=1;
+  await expect(store().load()).rejects.toThrow("digest mismatch");
+});
