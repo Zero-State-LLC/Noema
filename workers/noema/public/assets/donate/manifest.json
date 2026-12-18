@@ -1,0 +1,26 @@
+[
+  {
+    "file": "assets/donate/noema-guru-address.png",
+    "amount_usd": null,
+    "payload": "0xA7E95738bCC917A65F14cBC6e7638E686FBAab05",
+    "bytes": 500
+  },
+  {
+    "file": "assets/donate/noema-guru-1usd.png",
+    "amount_usd": 1,
+    "payload": "ethereum:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913@8453/transfer?address=0xA7E95738bCC917A65F14cBC6e7638E686FBAab05&uint256=1000000",
+    "bytes": 1117
+  },
+  {
+    "file": "assets/donate/noema-guru-5usd.png",
+    "amount_usd": 5,
+    "payload": "ethereum:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913@8453/transfer?address=0xA7E95738bCC917A65F14cBC6e7638E686FBAab05&uint256=5000000",
+    "bytes": 1124
+  },
+  {
+    "file": "assets/donate/noema-guru-20usd.png",
+    "amount_usd": 20,
+    "payload": "ethereum:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913@8453/transfer?address=0xA7E95738bCC917A65F14cBC6e7638E686FBAab05&uint256=20000000",
+    "bytes": 1103
+  }
+]

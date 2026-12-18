@@ -1,0 +1,116 @@
+--- a/src/noema_client/actions.py
++++ b/src/noema_client/actions.py
+@@ -342,6 +342,21 @@
+     if action in _DIRECT:
+         command, mutating = _DIRECT[action]
+         if action == "MOVE":
++            if "exit_id" in args:
++                exit_id = args["exit_id"]
++                if (set(args) != {"exit_id"} or not isinstance(exit_id, str)
++                        or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", exit_id)
++                        or target not in (None, exit_id)):
++                    raise NoemaActionRejected("INVALID_PROPOSAL", "MOVE requires one valid exit selector",
++                                              failure=FailureClass.INVALID_PROPOSAL)
++                exits = (obs.location or {}).get("exits")
++                matching = [
++                    route for route in exits if isinstance(route, dict) and route.get("exit_id") == exit_id
++                ] if isinstance(exits, list) else []
++                if len(matching) != 1 or matching[0].get("hidden") is True:
++                    raise NoemaActionRejected("INVALID_PROPOSAL", "MOVE exit is not uniquely visible",
++                                              failure=FailureClass.INVALID_PROPOSAL)
++                return ValidatedAction(command=command, arguments=args, mutating=mutating)
+             direction = args.get("direction") or target
+             if not direction:
+                 raise NoemaActionRejected("INVALID_PROPOSAL", "MOVE requires direction", failure=FailureClass.INVALID_PROPOSAL)
+--- /dev/null
++++ b/tests/test_exact_move_exit.py
+@@ -0,0 +1,89 @@
++from __future__ import annotations
++
++import pytest
++
++from noema_client import ActionProposal, NoemaClient
++from noema_client.actions import validate_proposal
++from noema_client.errors import NoemaActionRejected
++from noema_client.observations import to_observation
++from noema_client.policy import ClientPolicy
++from noema_client.transport import HttpGateway
++
++
++EXIT_ID = "edge.origin.annex"
++
++
++def observation(exits=None):
++    return to_observation({
++        "available_actions": ["MOVE"], "location": {"room_id": "room.origin", "exits": exits if exits is not None else [
++            {"direction": "east", "to_room_id": "room.hall"},
++            {"direction": "east", "to_room_id": "room.annex", "exit_id": EXIT_ID},
++        ]},
++    })
++
++
++def test_exact_exit_passes_through_public_act_to_http_envelope(tmp_path, monkeypatch):
++    sent = []
++
++    class FixtureToken:
++        def reveal(self):
++            return "fixture-controller-token"
++
++    def fake_http(method, url, body, _token, **_kwargs):
++        sent.append((method, url, body))
++        return {"ok": True, "settled": True, "request_id": body["request_id"], "observation": {}}
++
++    server = "https://fixture.invalid"
++    gateway = HttpGateway(server, FixtureToken(), http=fake_http)
++    client = NoemaClient(server=server, config_home=tmp_path, transport="http")
++    monkeypatch.setattr(client, "_require_gateway", lambda: gateway)
++    client.observation = observation()
++    proposal = ActionProposal(action="MOVE", arguments={"exit_id": EXIT_ID})
++    result = client.act(proposal, request_id="request.exact", idempotency_key="idem.exact")
++
++    assert result.ok is True
++    method, url, packet = sent[0]
++    assert (method, url) == ("POST", f"{server}/v1/command")
++    assert packet["command"] == "MOVE"
++    assert packet["arguments"] == {"exit_id": EXIT_ID}
++    assert packet["request_id"] == "request.exact"
++    assert packet["idempotency_key"] == "idem.exact"
++
++
++@pytest.mark.parametrize(("arguments", "target"), [
++    ({"exit_id": EXIT_ID, "direction": "east"}, None),
++    ({"exit_id": EXIT_ID, "direction": None}, None),
++    ({"exit_id": EXIT_ID, "target_id": EXIT_ID}, None),
++    ({"exit_id": EXIT_ID, "target": EXIT_ID}, None),
++    ({"exit_id": EXIT_ID}, "edge.other"),
++    ({"exit_id": ""}, None),
++    ({"exit_id": 5}, None),
++    ({"exit_id": "edge.invalid/id"}, None),
++    ({"exit_id": "edge.origin.other"}, None),
++])
++def test_exact_exit_refuses_conflicting_invalid_or_unseen_selectors(arguments, target):
++    with pytest.raises(NoemaActionRejected, match="exit"):
++        validate_proposal(ActionProposal(action="MOVE", target_id=target, arguments=arguments), observation(), ClientPolicy())
++
++
++@pytest.mark.parametrize("exits", [[], [{"exit_id": EXIT_ID}, {"exit_id": EXIT_ID}], [{"exit_id": EXIT_ID, "hidden": True}]])
++def test_exact_exit_refuses_missing_or_duplicate_observation(exits):
++    with pytest.raises(NoemaActionRejected, match="exit"):
++        validate_proposal(ActionProposal(action="MOVE", arguments={"exit_id": EXIT_ID}), observation(exits), ClientPolicy())
++
++
++def test_direction_fallback_and_client_policy_are_preserved():
++    view = observation()
++    for proposal in (ActionProposal(action="MOVE", target_id="east"),
++                     ActionProposal(action="MOVE", arguments={"direction": "east"})):
++        validated = validate_proposal(proposal, view, ClientPolicy())
++        assert validated.command == "MOVE" and validated.mutating
++        assert validated.arguments == {"direction": "east"}
++    with pytest.raises(NoemaActionRejected, match="policy"):
++        validate_proposal(ActionProposal(action="MOVE", arguments={"exit_id": EXIT_ID}), view,
++                          ClientPolicy(denied_actions=["MOVE"]))
++
++
++def test_exact_move_accepts_matching_local_proposal_target_without_serializing_it():
++    proposal = ActionProposal(action="MOVE", target_id=EXIT_ID, arguments={"exit_id": EXIT_ID})
++    assert validate_proposal(proposal, observation(), ClientPolicy()).arguments == {"exit_id": EXIT_ID}
