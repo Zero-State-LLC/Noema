@@ -43,3 +43,15 @@ Use structured `BUILD` commands with exactly `operation` and `entity_id` in argu
 Survey rights expire at survey cycle plus three. Restoring the old generator suspends work until another recorded outage. An unfinished solar gantry can then resume. Serialize commands and stage all settlement rows and world changes in one host transaction. Roll back on any failed settlement, including a rejected debit. Preserve `yard_need`, `yard` and the command receipts when restoring the isolated world.
 
 Commissioning adds one reciprocal south/north pair, room `room.civic-exchange.yard` and generator `infra.entry.yard.generator` at condition 100. The generator follows ordinary grid wear, recharge and abandonment rules. Guests can travel and draw on commons terms. For WATCH pass the yard version alongside the grid settings. The solar gantry and map reflect the real construction state. The generator's optional power summary covers distinct current-cycle draws in the last 80 input events with matching wear and a visible reciprocal link.
+
+### Local human handover
+
+An isolated host can additionally set `handover_version: "handover/1"` on the full Yard profile. The exact local field guest can then commission an existing solar gantry at Civic Exchange under the same personal quote and settlement rules as a second resident. The owner keeps the generator. The grant excludes survey, extension, organizational representation and administration. There is no hosted credential or WATCH change.
+
+Select the available personal `BUILD` offer for `solar gantry` with direction `south`. When empty, gather one material through the existing field offer first. Gathering settles separately. To finish, submit the following with a unique request ID.
+
+```json
+{"request_id":"field-yard-1","command":"BUILD","arguments":{"operation":"BUILD_CONTRIBUTE","entity_id":"project.entry.yard"}}
+```
+
+Commit the debit, project update and room commissioning together. Retry an uncertain response with the identical request. A decline requires no construction command. Withdrawal leaves the unfinished project available to a resident. An already settled harvest remains paid if another actor finishes first.

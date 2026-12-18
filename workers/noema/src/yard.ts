@@ -1,6 +1,6 @@
 import { CHAMBER_MAP_ENTRY_ROOM_ID as home } from "./chamber-map-graph";
 import { ABANDON_AFTER_CYCLES, infraClassOf, isHiddenEntity, isHiddenRoom } from "./construction";
-import { yardEnabled } from "./field-profile";
+import { fieldParticipant, handoverEnabled, yardEnabled } from "./field-profile";
 import { usablePath, validatePaths } from "./paths";
 import type { CommandEnvelope, PlayerPrincipal } from "./types";
 import type { WorldRuntime } from "./world-actions";
@@ -49,14 +49,15 @@ export function noteCivicService(w: WorldRuntime, id: string, operation: "RESTOR
 }
 
 export function nextYard(w: WorldRuntime, p: PlayerPrincipal) {
+  const participant = handoverEnabled(w) && w.yard?.phase === "building" && fieldParticipant(w, p);
   const need = w.yard_need;
   if (!need || need.lost_cycle === undefined || !Number.isSafeInteger(need.restored_cycle) ||
       !Number.isSafeInteger(need.lost_cycle) || need.restored_cycle < 0 ||
       need.lost_cycle < need.restored_cycle + ABANDON_AFTER_CYCLES || need.lost_cycle > w.cycle ||
-      p.controller_type !== "agent" || !p.scopes?.includes("noema.action.submit") ||
+      (!participant && p.controller_type !== "agent") || !p.scopes?.includes("noema.action.submit") ||
       (p.world_id !== undefined && p.world_id !== w.world_id)) return;
   const actor = w.players[p.player_id];
-  if (!actor?.entered || actor.room_id !== home || actor.controller_type !== "agent" ||
+  if (!actor?.entered || actor.room_id !== home || actor.controller_type !== p.controller_type ||
       actor.lifecycle_status !== "ACTIVE" || (actor.disabled_until_cycle ?? 0) > w.cycle) return;
   const g = civicGenerator(w);
   if (!g?.unclaimed || g.entity_id !== need.generator_id || g.owner_id !== need.owner_id ||

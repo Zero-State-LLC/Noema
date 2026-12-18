@@ -585,6 +585,105 @@ describe("isolated Guest counter", () => {
     return { ...t, quote };
   }
 
+  async function handover() {
+    const t = await outage();
+    const { w, run, deny, gather, quote } = t;
+    w.handover_version = "handover/1";
+    await deny(survey);
+    expect(quote(guest)).toBeUndefined();
+    expect(await run(survey, maker)).toMatchObject({ ok: true, settled: true });
+    await gather("gantry-material", 5);
+    await deny(extend);
+    expect(await run(extend, maker)).toMatchObject({ ok: true, settled: true });
+    expect(quote(guest)).toMatchObject({ verb: "BUILD", operation: "BUILD_CONTRIBUTE",
+      direction: "south", target_id: project, target_label: "solar gantry", available: false,
+      requires: { energy: 2, compute: 1, storage: 1 } });
+    await deny(finish);
+    return t;
+  }
+
+  it("accepts only the last paid personal handover and atomically replays its authenticated receipt", async () => {
+    const { w, run, deny, gather, quote, settled } = await handover();
+    await gather("carry", 1, guest);
+    expect(quote(guest)?.available).toBe(true);
+    const budgets = w.players[guest.player_id].budgets;
+    for (const key of ["energy", "compute", "storage"] as const) {
+      const saved = budgets[key];
+      budgets[key] = key === "storage" ? -1 : 0;
+      await deny(finish);
+      budgets[key] = saved;
+    }
+    const wrong = { ...guest, session_id: "sess.Other" };
+    expect(quote(wrong)).toBeUndefined();
+    await deny(finish, wrong);
+    await deny(finish, { ...guest, scopes: [...guest.scopes, "admin"] });
+    await deny(finish, { ...guest, controller_type: "agent" });
+    await deny(finish, { ...guest, authentication_context: "jwt" });
+    await deny(finish, guest, {});
+    await deny(solar("BUILD_CONTRIBUTE", "solar gantry"));
+    await deny({ ...finish, command: "COMMIT" });
+    await deny({ ...finish, arguments: { ...finish.arguments, acting_for: "org.test" } });
+    await deny(solar("DISMANTLE", project));
+    for (const key of ["yard_version", "handover_version", "commons_version"] as const) {
+      const versions = { [key]: w[key] };
+      delete w[key];
+      expect(quote(guest)).toBeUndefined();
+      await deny(finish);
+      Object.assign(w, versions);
+    }
+    const before = structuredClone(w);
+    for (const refused of ["BUDGET_CONSUMED", "ENTITY_UPDATE", "ROOM_COMMISSIONED"]) {
+      const result = await applyWorldCommand(w, guest, finish, async e => e.event_type !== refused);
+      expect(result).toMatchObject({ ok: false, error: { code: "SETTLEMENT_FAILED" } });
+      expect(w).toEqual(before);
+    }
+    const done = await run(finish);
+    expect(done).toMatchObject({ ok: true, settled: true, events: [
+      { event_type: "BUDGET_CONSUMED", payload: { reason: "BUILD_CONTRIBUTE", player_id: guest.player_id,
+        cost_paid: { energy: 2, compute: 1, storage: 1 } } },
+      { event_type: "ENTITY_UPDATE", payload: { entity_id: project, completed: true, actor_id: guest.player_id } },
+      { event_type: "ROOM_COMMISSIONED", payload: { room_id: yardId, project_id: project, actor_id: guest.player_id } },
+    ] });
+    const b = before.players[guest.player_id].budgets;
+    expect(w.players[guest.player_id].budgets).toEqual({ ...b, energy: b.energy - 2, compute: b.compute - 1,
+      storage: b.storage + 1 });
+    expect(w.players[guest.player_id].material_lots).toEqual([]);
+    expect(w.rooms[yardId].entities[0].owner_id).toBe(maker.player_id);
+    expect(validatePaths(w)).toEqual([]);
+    expect(quote(guest)).toBeUndefined();
+    Object.assign(w, JSON.parse(JSON.stringify(w)));
+    const committed = structuredClone({ w, settled });
+    expect((await run(finish)).events).toEqual(done.events);
+    expect({ w, settled }).toEqual(committed);
+    await deny(finish, wrong);
+    await deny({ request_id: finish.request_id, command: "WAIT" });
+    await deny({ ...finish, request_id: "duplicate" });
+    delete w.handover_version;
+    await deny(finish);
+    const view = buildWatchLive({ world_id: w.world_id, industry_version: w.industry_version,
+      foundry_version: w.foundry_version, grid_version: w.grid_version, yard_version: w.yard_version,
+      cycle: w.cycle, sequence: w.sequence, rooms: w.rooms,
+      players: Object.entries(w.players).map(([player_id,p]) => ({ ...p, player_id })),
+      events: done.events!.map(e => ({ ...e, cycle: w.cycle })),
+    });
+    expect(JSON.stringify(view)).toContain("Solar Yard");
+    expect(JSON.stringify(view)).not.toMatch(/Guest|actor_id|player_id|cost_paid|BUDGET_CONSUMED|contributors|session_id|receipt_intent_digest/i);
+  });
+
+  it("allows a guest to decline without payment and another resident to finish", async () => {
+    const { w, run, deny, gather } = await handover();
+    const before = structuredClone(w.players[guest.player_id].budgets);
+    expect((await run(leave)).ok).toBe(true);
+    expect(w.players[guest.player_id].budgets).toEqual(before);
+    expect(w.yard?.phase).toBe("building");
+    expect(w.rooms[yardId]).toBeUndefined();
+    await deny(finish);
+    expect((await run(enter, helper)).ok).toBe(true);
+    await gather("assist", 1, helper);
+    expect(await run(finish, helper)).toMatchObject({ ok: true, settled: true });
+    expect(w.yard?.phase).toBe("open");
+  });
+
   it("commissions one reciprocal Solar Yard with settled work, real traversal and anonymous grid delivery", async () => {
     const { w, run, deny, gather, quote, settled, offers } = await outage();
     const view = (events: Parameters<typeof buildWatchLive>[0]["events"] = []) =>

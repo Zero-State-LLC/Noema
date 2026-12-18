@@ -157,6 +157,7 @@ export type RoomState = {
 };
 
 export type WorldRuntime = {
+  handover_version?: "handover/1";
   yard_version?: "yard/1";
   yard_need?: YardNeed;
   yard?: Omit<Annex, "industry_cycle">;
