@@ -44,23 +44,30 @@ export function previewStockRegen(
   return Math.min(cap, stock + regen * mod);
 }
 
-import { occupiedHold } from "./cargo";
+import { canConsumeCargo, occupiedHold } from "./cargo";
 
 /** RFC-0117 + #907: zero-energy with full hold OR empty hold is not a permanent lock.
  *  Empty hold also rests below LOCKOUT_REST_ENERGY: every MOVE lands at 1, which no WAIT could lift (#907 follow-up). */
 export const LOCKOUT_REST_ENERGY = 2;
 export const LOCKOUT_REST_STORAGE = 1;
 
-export function applyLockoutRest<T extends { energy?: number; storage?: number }>(budgets: T): boolean {
+export function applyLockoutRest<T extends { energy?: number; storage?: number }>(
+  budgets: T,
+  cap?: number,
+  itemBulk = 0,
+  reserved = 0,
+): boolean {
   const energy = budgets.energy ?? 0;
   if (energy >= LOCKOUT_REST_ENERGY) return false;
   const freeStorage = budgets.storage ?? 0;
   const fullHold = freeStorage === 0;
-  const emptyHold = occupiedHold(freeStorage) === 0;
+  // Equipped gear occupies space but cannot be used as fuel.
+  const emptyHold = occupiedHold(freeStorage, cap) <= itemBulk;
   if (energy !== 0 && !emptyHold) return false;
   if (!fullHold && !emptyHold) return false;
   budgets.energy = LOCKOUT_REST_ENERGY;
-  if (fullHold) {
+  // Emergency energy still applies when the entire hold is protected.
+  if (fullHold && canConsumeCargo(freeStorage, LOCKOUT_REST_STORAGE, reserved, cap, itemBulk)) {
     budgets.storage = LOCKOUT_REST_STORAGE;
   }
   return true;

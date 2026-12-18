@@ -1,3 +1,4 @@
+import { spendPersonalCargoLots } from "./trade-materials";
 /** Hosted command admission, tempo resolution and public world action API. */
 import {
   DEFAULT_BUDGETS,
@@ -46,7 +47,7 @@ import {
   itemEntityUpdatePayload,
 } from "./items";
 import { moveEnergyCost } from "./transport";
-import { applyCargoFuel, ENERGY_GRANT } from "./cargo";
+import { occupiedHold, applyCargoFuel, ENERGY_GRANT } from "./cargo";
 import { isHiddenRoom, readyClassInRoom, withAnnexAttention } from "./construction";
 import { hasPrivateCognition } from "./cognition";
 import {
@@ -85,7 +86,7 @@ import {
   isAccessDenied,
 } from "./world-actions/rooms";
 import { emptyPlayObservation, buildObservation } from "./world-actions/observation";
-import { applyTrade } from "./world-action-trade";
+import { reservedCargoFor, applyTrade } from "./world-action-trade";
 import { runCommittedCycleWorldOps } from "./world-action-cycle";
 import { applyMessage } from "./world-action-messages";
 import {
@@ -893,14 +894,17 @@ async function applyWorldCommandOnce(
     if (committed) {
       await runCommittedCycleWorldOps(w, pushEvent, settleEv);
     }
-    const locked = applyLockoutRest(pl.budgets);
-    if (!locked) {
-      applyCargoFuel(
-        pl.budgets,
-        effectiveStorageCapacity(w.items, principal.player_id),
-        ENERGY_GRANT,
-        carriedItemBulk(w.items, principal.player_id),
-      );
+    // Measure only the slot released by this WAIT, after any cycle spoilage.
+    const cap = effectiveStorageCapacity(w.items, principal.player_id);
+    const bulk = carriedItemBulk(w.items, principal.player_id);
+    const reserved = reservedCargoFor(w, principal.player_id);
+    const free = pl.budgets.storage;
+    if (!applyLockoutRest(pl.budgets, cap, bulk, reserved)) {
+      applyCargoFuel(pl.budgets, cap, ENERGY_GRANT, bulk, reserved);
+    }
+    const spent = pl.budgets.storage - free;
+    if (spent > 0) {
+      spendPersonalCargoLots(pl, occupiedHold(free, cap) - bulk, spent);
     }
     const spoilNote = (pl.spoil_lines || []).join(" ");
     const currentSpoilNote = committed ? spoilNote : "";

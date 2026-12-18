@@ -1,7 +1,7 @@
 import type { PlayerRuntime } from "./actions";
 import {
   consumeGenericCargoLots, mixGrade, normalizeMaterialLots, reconcileMaterialLots,
-  type LotGrade,
+  type LotGrade, type LotOrigin, type MaterialLot,
 } from "./lots";
 
 type Pack = Pick<PlayerRuntime, "material_lots" | "lot_grades" | "lot_origins">;
@@ -21,7 +21,14 @@ function split(pack: Pack, occupied: number, units: number) {
 type Split = ReturnType<typeof split>;
 
 function merge(retained: Split, incoming: Split) {
-  const all = [...retained.lots, ...incoming.sent];
+  const source = retained.lots.length ? retained.origin : incoming.origin;
+  const mixed = retained.lots.length && incoming.sent.length &&
+    (retained.origin?.room_id !== incoming.origin?.room_id ||
+     retained.origin?.producer_id !== incoming.origin?.producer_id);
+  return summarize([...retained.lots, ...incoming.sent], mixed ? undefined : source);
+}
+
+function summarize(all: MaterialLot[], source?: LotOrigin) {
   const lots = normalizeMaterialLots(all);
   let count = 0;
   let grade: LotGrade | undefined;
@@ -33,16 +40,12 @@ function merge(retained: Split, incoming: Split) {
     grade = mixGrade(count, grade, lot.amount, lot.grade);
     count += lot.amount;
   }
-  const source = retained.lots.length ? retained.origin : incoming.origin;
-  const mixed = retained.lots.length && incoming.sent.length &&
-    (retained.origin?.room_id !== incoming.origin?.room_id ||
-     retained.origin?.producer_id !== incoming.origin?.producer_id);
-  const origin = count && source && !mixed && lots.every(l => l.origin_room_id === source.room_id)
+  const origin = count && source && lots.every(l => l.origin_room_id === source.room_id)
     ? { ...source } : undefined;
   return { lots, grade, origin };
 }
 
-function install(pack: Pack, next: ReturnType<typeof merge>) {
+function install(pack: Pack, next: ReturnType<typeof summarize>) {
   pack.material_lots = next.lots;
   pack.lot_grades = { ...pack.lot_grades };
   pack.lot_origins = { ...pack.lot_origins };
@@ -50,6 +53,13 @@ function install(pack: Pack, next: ReturnType<typeof merge>) {
   else delete pack.lot_grades.storage;
   if (next.origin) pack.lot_origins.storage = next.origin;
   else delete pack.lot_origins.storage;
+}
+
+/** Account for a personal cargo debit using occupancy before the storage change. */
+export function spendPersonalCargoLots(pack: Pack, occupied: number, units: number): void {
+  const before = reconcileMaterialLots(pack.material_lots, occupied, pack.lot_grades?.storage);
+  const { lots } = consumeGenericCargoLots(before, units);
+  install(pack, summarize(lots, pack.lot_origins?.storage));
 }
 
 /** Called after capacity and reservation checks, before budgets move.
