@@ -1,6 +1,6 @@
 --- a/workers/noema/src/types.ts
 +++ b/workers/noema/src/types.ts
-@@ -518,6 +518,7 @@
+@@ -532,6 +532,7 @@
  export interface CommandResult {
    ok: boolean;
    fixture_expected_head?: import("./fixture-fulfillment-head").FulfillmentHead;
@@ -10,19 +10,22 @@
    events?: Array<{ event_id: string; event_type: string; sequence: number; payload?: Record<string, unknown> }>;
 --- a/workers/noema/src/world-actions.ts
 +++ b/workers/noema/src/world-actions.ts
-@@ -1,6 +1,6 @@
--import { fixtureCanHarvestSource, fixtureHarvestSources, HARVEST_PROVENANCE_EVENT,
-+import { fixtureCanHarvestSource, fixtureHarvestActive, fixtureHarvestSources, HARVEST_PROVENANCE_EVENT,
-   HARVEST_PROVENANCE_SCHEMA, projectUnannotatedLot, recordFixtureHarvestLot } from "./fixture-harvest-provenance";
--import { fixtureRepairFacilityId, hasPinnedFixtureRepairSite, repairCandidate } from "./fixture-pinned-repair";
-+import { fixtureRepairFacilityId, fixtureRepairGrantee, hasPinnedFixtureRepairSite, repairCandidate } from "./fixture-pinned-repair";
- import { REPAIR_MATERIAL_EVENT, REPAIR_MATERIAL_SCHEMA, repairProvenancePins, repairStateDigest,
-   spendSoundRepairOre, type RepairMaterialEvidence } from "./fixture-repair-provenance";
- /**
-@@ -1079,6 +1079,40 @@
-   return `${label} is here.`;
+@@ -1,3 +1,10 @@
++import { fixtureCanHarvestSource, fixtureHarvestActive, fixtureHarvestSources } from "./fixture-harvest-provenance";
++import { fixtureRepairGrantee, hasPinnedFixtureRepairSite, repairCandidate } from "./fixture-pinned-repair";
++import { spendSoundRepairOre } from "./fixture-repair-provenance";
++import { totalMaterialLots, harvestGrade, roomMaterialArchetype } from "./lots";
++import { reservedCargoFor } from "./world-action-trade";
++import { occupiedCargoExcludingItems } from "./items";
++import type { Observation } from "./types";
+ import { topologyExitSelectionEnabled, exactPublicExit } from "./world-actions/rooms";
+ /** Hosted command admission, tempo resolution and public world action API. */
+ import {
+@@ -1102,3 +1109,37 @@
+     default: return unknownAction(request_id, action);
+   }
  }
- 
++
 +export function projectFixtureMaintenance(w: WorldRuntime, principal: PlayerPrincipal, observation: Observation) {
 +  const player = w.players[principal.player_id];
 +  const room = w.rooms[player?.room_id];
@@ -56,10 +59,6 @@
 +  if (sources.length > 16) return undefined;
 +  return { schema: "annex-maintenance-observation/1", room_id: room.room_id, sources, ...(repair ? { repair } : {}) };
 +}
-+
- export function buildObservation(
-   w: WorldRuntime,
-   principal: PlayerPrincipal,
 --- a/workers/noema/src/world-do.ts
 +++ b/workers/noema/src/world-do.ts
 @@ -1,6 +1,7 @@
@@ -70,7 +69,7 @@
  import { parseFulfillmentHead, type FulfillmentHead } from "./fixture-fulfillment-head";
  import { canonicalWorldView } from "./canonical-state";
  import { stableStringify } from "./genesis";
-@@ -975,6 +976,7 @@
+@@ -776,6 +777,7 @@
      const { principal, envelope: command, world_id, allow_bootstrap } = raw;
      if (!principal?.player_id || !command || command.command !== "OBSERVE" || allow_bootstrap === true ||
        command.arguments?.fixture_fulfillment_observe !== undefined ||
@@ -78,17 +77,17 @@
        command.arguments?.fixture_expected_head !== undefined) {
        return null;
      }
-@@ -2382,7 +2384,8 @@
+@@ -2213,7 +2215,8 @@
          }, { status: 403 });
        }
- 
+
 -      const fulfillmentObserve = command.arguments?.fixture_fulfillment_observe !== undefined;
 +      const fulfillmentObserve = command.arguments?.fixture_fulfillment_observe !== undefined ||
 +        command.arguments?.fixture_maintenance_observe !== undefined;
        const applied = fulfillmentObserve
          ? await this.observeFixtureFulfillmentHead(agent, command)
          : await this.applyCommand(agent, body.envelope);
-@@ -3043,6 +3046,8 @@
+@@ -2866,6 +2869,8 @@
    ): Promise<CommandResult> {
      if (!this.fixtureFulfillmentEnabled() || envelope.command !== "OBSERVE" ||
          envelope.arguments?.fixture_fulfillment_observe !== true ||
@@ -97,7 +96,7 @@
          envelope.arguments?.fixture_expected_head !== undefined ||
          (envelope.player_id && envelope.player_id !== principal.player_id) ||
          !principal.scopes.includes("noema.action.submit") || !principal.scopes.includes("noema.world.observe")) {
-@@ -3069,8 +3074,13 @@
+@@ -2892,8 +2897,13 @@
      const result = await applyWorldCommand(view, principal, envelope, async () => true, {
        holdTempoAdmission: true, admission: "hosted",
      });

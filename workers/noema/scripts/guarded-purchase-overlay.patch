@@ -1,9 +1,130 @@
+--- a/src/actions.ts
++++ b/src/actions.ts
+@@ -80,6 +80,7 @@
+   REFINE_INPUT_SOUND,
+   carriedItemBulk,
+   effectiveStorageCapacity,
++  equippedItemsMap,
+   equippedOperationalItem,
+   hasRequiredCraftInfra,
+   occupiedCargoExcludingItems,
+@@ -1903,11 +1904,18 @@
+       for (const spec of ITEM_CATALOG) {
+         const infra = hasRequiredCraftInfra(spec, entities);
+         if (!infra.ok) continue;
+-        const canLots = Object.entries(spec.craft_lots).every(
+-          ([mat, qty]) => materialCount(input.materialLots, mat as MaterialArchetype, "WORN") >= (qty || 0),
+-        );
++        const minGrade = "WORN";
++        const deficits = MATERIAL_ARCHETYPES.flatMap<NonNullable<Affordance["material_deficits"]>[number]>(material => {
++          const amount = (spec.craft_lots[material] || 0) - materialCount(reconciledMaterialLots, material, minGrade);
++          return amount > 0 ? [{ material, min_grade: minGrade, amount }] : [];
++        });
++        const canLots = deficits.length === 0;
+         const canBud = canPay(budgets, spec.craft_budgets);
+-        const ok = canLots && canBud;
++        const consumedUnits = Object.values(spec.craft_lots).reduce((sum, amount) => sum + amount, 0);
++        const freeAfterLots = Math.min(storageCap, Math.max(0, Math.floor(budgets.storage ?? 0)) + consumedUnits);
++        const slotEmpty = Boolean(spec.equip_slot && !equippedItemsMap(input.items, selfId)[spec.equip_slot]);
++        const canCarry = freeAfterLots >= (slotEmpty ? spec.equipped_bulk : spec.bulk);
++        const ok = canLots && canBud && canCarry;
+         out.push({
+           action: "CRAFT",
+           verb: "COMMIT",
+@@ -1915,9 +1923,13 @@
+           label: `Craft ${spec.label}`,
+           cmd: `craft ${spec.archetype}`,
+           recipe_id: spec.archetype,
++          material_deficits: deficits,
+           requires: spec.craft_budgets,
+           available: ok,
+-          reason: ok ? undefined : !canLots ? "You lack the required regional material lots." : "You lack energy or compute to craft.",
++          reason: ok ? undefined
++            : !canLots ? "You lack the required regional material lots."
++            : !canBud ? "You lack energy or compute to craft."
++            : "You do not have enough free storage to carry the crafted item.",
+           kind: "utility",
+         });
+       }
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -1,3 +1,4 @@
++import { fixtureTempoReceipt } from "./fixture-tempo-receipt";
+ /**
+  * Noema Stage 0 Agent Gateway (Cloudflare Worker).
+  * Spec: Noema-Specs docs/PLATFORM.md · AGENT-GATEWAY.md · GENESIS.md
+@@ -357,6 +358,8 @@
+     }
+
+     try {
++      const fixtureReceipt = await fixtureTempoReceipt(request, env);
++      if (fixtureReceipt) return cors(fixtureReceipt);
+       if (path === "/admin/studies" || path.startsWith("/study-admin/invites/")) {
+         const uiRes = handleStudyAdminUiRequest(request, env.STUDY_ADMIN_UI_ENABLED);
+         if (uiRes) {
+@@ -1372,7 +1375,11 @@
+         const envelope = (await request.json()) as CommandEnvelope;
+         const doRes = await applyPlayerCommand(env, request, principal, envelope, routeToWorld);
+         const data = await doRes.json();
+-        return cors(json(data, doRes.status));
++        const response = json(data, doRes.status);
++        if (doRes.headers.get("Cache-Control") === "private, no-store") {
++          response.headers.set("Cache-Control", "private, no-store");
++        }
++        return cors(response);
+       }
+
+       if (request.method === "POST" && path === "/v1/operator/player/public-activity") {
+--- a/src/mini-chamber.ts
++++ b/src/mini-chamber.ts
+@@ -78,6 +78,32 @@
+   for (const room of Object.values(rooms)) {
+     room.entities = room.entities.map((e) => enrichEntity(e));
+   }
++  const hostedSupplyFixture = world_id.startsWith("test.hosted-canonical.fixture-genesis-");
++  if (hostedSupplyFixture) {
++    const marketId = "room.generator-hall";
++    rooms[MINI_ENTRY_ROOM_ID].exits.push({ direction: "north", to_room_id: marketId });
++    rooms[marketId] = {
++      room_id: marketId,
++      name: "Generator Hall",
++      description: "A silica source, workshop and two independent barter stalls. South returns to the Anchor.",
++      exits: [{ direction: "south", to_room_id: MINI_ENTRY_ROOM_ID }],
++      entities: [
++        enrichEntity({
++          entity_id: "entity.fixture-silica-source", label: "silica cache", entity_type: "NODE",
++          condition: 100, stock_resource: "materials", stock_amount: 8, max_stock: 8, regen_rate: 0,
++        }),
++        enrichEntity({
++          entity_id: "entity.fixture-supply-workshop", label: "workshop", entity_type: "INFRASTRUCTURE",
++          infra_type: "workshop", condition: 100,
++        }),
++        ...(["a", "b"] as const).map((suffix, index) => enrichEntity({
++          entity_id: `entity.fixture-silica-stall-${suffix}`, label: `silica stall ${suffix}`,
++          entity_type: "INFRASTRUCTURE", infra_type: "barter_stall", condition: 100,
++          owner_id: `player.receipt-${index + 3}`,
++        })),
++      ],
++    };
++  }
+   // Acceptance (#733 G2 + AC17) seed: one harvest source holding exactly two units of materials (HARVEST
+   // costs energy 2 / compute 1 and fills one unit of hold) and one worn relay. REPAIR costs energy 3 /
+   // compute 2 / 1 unit of cargo (COSTS.REPAIR), so each harvest funds one repair: G2's first repairer, then
+@@ -88,7 +114,7 @@
+       label: "parts-cache",
+       entity_type: "NODE",
+       stock_resource: "materials",
+-      stock_amount: 2,
++      stock_amount: hostedSupplyFixture ? 12 : 2,
+     }),
+     enrichEntity({
+       entity_id: "entity.acceptance-relay",
 --- a/src/settle.ts
 +++ b/src/settle.ts
 @@ -904,9 +904,108 @@
    return canonicalizePeerReceipts(peers);
  }
- 
+
 +const fixtureRefusalCodes = new Set([
 +  "FIXTURE_PURCHASE_RESOLVE_REFUSED", "FIXTURE_PURCHASE_TERMS_REFUSED", "NOT_FOUND", "FORBIDDEN", "BUDGET_EXCEEDED",
 +]);
@@ -110,7 +231,7 @@
    genesis_id?: string | null;
    status: string;
 @@ -936,6 +1035,7 @@
- 
+
  type CanonicalCommandReceiptArg = {
    binding: CommandReceiptBinding;
 +  fixture_purchase_sequence?: number;
@@ -235,17 +356,218 @@
        if (
          body.revision !== input.expected_revision + 1 ||
          body.sequence !== events.at(-1)?.sequence
+--- a/src/types.ts
++++ b/src/types.ts
+@@ -16,6 +16,7 @@
+   ASSETS: Fetcher;
+   /** Shared with Python IdentityService for controller access tokens. */
+   TOKEN_SIGNING_SECRET?: string;
++  FIXTURE_PURCHASE_QUOTE_SECRET?: string;
+   /** Legacy Supabase JWT secret (HS256). Optional when the project signs with ES256 JWKS. */
+   SUPABASE_JWT_SECRET?: string;
+   /** Project URL — used for ES256 JWKS at /auth/v1/.well-known/jwks.json */
+@@ -251,6 +252,7 @@
+   rule_id?: string;
+   /** RFC-0139: portable items, crafting, refining, equipment. */
+   recipe_id?: string;
++  material_deficits?: import("./actions").Affordance["material_deficits"];
+   item_id?: string;
+   slot?: string;
+   material?: string;
+@@ -529,6 +531,7 @@
+
+ export interface CommandResult {
+   ok: boolean;
++  fixture_purchase_quote?: string;
+   request_id: string;
+   observation?: Observation;
+   events?: Array<{ event_id: string; event_type: string; sequence: number; payload?: Record<string, unknown> }>;
+--- a/src/world-action-trade.ts
++++ b/src/world-action-trade.ts
+@@ -217,7 +217,7 @@
+   ctx: CommandContext,
+   action: Extract<CanonicalAction, { verb: "TRADE" }>,
+ ): Promise<CommandResult> {
+-  const { w, principal, request_id, idem, pl, batch } = ctx;
++  const { w, principal, request_id, idem, pl, batch, opts } = ctx;
+   const { events, pushEvent, settleEv } = batch;
+   const phase = action.arguments.phase;
+
+@@ -667,6 +667,20 @@
+     if (!canPay(pl.budgets, { compute: computeFee })) {
+       return fail(request_id, "BUDGET_EXCEEDED", `You need compute ${computeFee} to fulfill that listing.`);
+     }
++    const guard = opts?.fixturePurchaseGuard;
++    if (guard && (
++      room.room_id !== guard.room_id || stall.stall_id !== guard.stall_id || sellerId !== guard.seller_id ||
++      listing.offer_asset.kind !== "LOT" || listing.offer_asset.material !== guard.material ||
++      listing.offer_asset.grade !== guard.grade || listing.offer_asset.amount !== guard.quantity ||
++      listing.ask_asset.kind !== "RESOURCE" || listing.ask_asset.resource !== "energy" ||
++      listing.ask_asset.amount !== guard.price ||
++      typeof guard.energy_floor !== "number" || !Number.isSafeInteger(guard.energy_floor) || guard.energy_floor < 0 ||
++      typeof guard.compute_floor !== "number" || !Number.isSafeInteger(guard.compute_floor) || guard.compute_floor < 0 ||
++      pl.budgets.energy - listing.ask_asset.amount < guard.energy_floor ||
++      pl.budgets.compute - computeFee < guard.compute_floor
++    )) {
++      return fail(request_id, "FIXTURE_PURCHASE_TERMS_REFUSED", "The live terms or post-fill reserves do not match the purchase guard.");
++    }
+
+     const storageCap = effectiveStorageCapacity(w.items, principal.player_id);
+     const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
+--- a/src/world-actions.ts
++++ b/src/world-actions.ts
+@@ -31,7 +31,7 @@
+   sortAcceptedActions,
+   type TempoErrorDetail,
+ } from "./player-tempo";
+-import { HEAD_READ_RESYNC_MESSAGE } from "./settle";
++import { canonicalEventsForCommit, HEAD_READ_RESYNC_MESSAGE } from "./settle";
+ import { applyLockoutRest } from "./resource-production";
+ import { inspectAttentionCost, lookAttentionCost } from "./practice";
+ import { orgCreateExtraInfluence } from "./deep-time";
+@@ -125,6 +125,7 @@
+
+ export type ResolvedTempoOutcome = {
+   player_id: string;
++  fixture_controller_id?: string;
+   idempotency_key: string;
+   receipt_intent_digest?: string;
+   envelope?: CommandEnvelope;
+@@ -142,6 +143,12 @@
+   now?: number;
+   worldPaused?: boolean;
+   receiptIntentDigest?: string;
++  fixturePurchaseGuard?: Record<string, unknown>;
++  verifyFixtureTempoHead?: (batch: WorldRuntime) => Promise<boolean>;
++  verifyFixtureTempoPurchase?: (
++    principal: PlayerPrincipal, envelope: CommandEnvelope, intent: string | undefined,
++    batch: { cycle: number; sequence: number }, now: number,
++  ) => Promise<Record<string, unknown> | null>;
+   /**
+    * Admission mode (see GLOSSARY.md). Absent means "hosted": hosted structured
+    * dispatch never reinterprets a command as text. Developer text tooling
+@@ -178,10 +185,14 @@
+   now: number,
+   commit?: (events: NonNullable<CommandResult["events"]>, outcomes: ResolvedTempoOutcome[]) => Promise<boolean | "SETTLEMENT_RESYNC">,
+   /** Admission mode forwarded to every replayed command. Absent means "hosted". */
+-  opts: Pick<ApplyWorldCommandOptions, "admission" | "onTempoResolved"> = {},
++  opts: Pick<ApplyWorldCommandOptions, "admission" | "onTempoResolved" | "verifyFixtureTempoHead" | "verifyFixtureTempoPurchase"> = {},
+ ): Promise<{ ok: true; events: NonNullable<CommandResult["events"]> } | { ok: false; result: CommandResult }> {
+   const outcomes: ResolvedTempoOutcome[] = [];
+   const snapshot = structuredClone(w);
++  const guardedBatch = snapshot.player_tempo?.accepted.some(slot => slot.envelope.arguments?.fixture_purchase_guard !== undefined);
++  if (guardedBatch && !await opts.verifyFixtureTempoHead?.(snapshot)) {
++    return { ok: false, result: fail("tempo.resolve", "SETTLEMENT_RESYNC", HEAD_READ_RESYNC_MESSAGE) };
++  }
+   markTempoResolveOpen(w, now, "freeze");
+   const allEvents: NonNullable<CommandResult["events"]> = [];
+   const failClosed = (message: string): { ok: false; result: CommandResult } => {
+@@ -207,13 +218,19 @@
+       return true;
+     };
+     for (const slot of sortAcceptedActions(w.player_tempo?.accepted || [])) {
+-      const result = await applyWorldCommand(
+-        w,
+-        slot.principal,
+-        slot.envelope,
+-        settleEv,
+-        { tempoResolve: true, now, admission: opts.admission ?? "hosted" },
+-      );
++      const guarded = slot.envelope.arguments?.fixture_purchase_guard !== undefined;
++      const proof = guarded
++        ? await opts.verifyFixtureTempoPurchase?.(slot.principal, slot.envelope, slot.receipt_intent_digest, snapshot, now)
++        : undefined;
++      const result = guarded && !proof
++        ? fail(slot.envelope.request_id, "FIXTURE_PURCHASE_RESOLVE_REFUSED", "The queued purchase quote is no longer executable.")
++        : await applyWorldCommand(
++            w,
++            slot.principal,
++            slot.envelope,
++            settleEv,
++            { tempoResolve: true, now, admission: opts.admission ?? "hosted", fixturePurchaseGuard: proof ?? undefined },
++          );
+       allEvents.push(...(result.events || []));
+       const idem = `${slot.principal.player_id}::${slot.idempotency_key}`;
+       w.seen_idempotency[idem] = result;
+@@ -222,6 +239,7 @@
+         idempotency_key: slot.idempotency_key,
+         ...(slot.receipt_intent_digest ? { receipt_intent_digest: slot.receipt_intent_digest } : {}),
+         envelope: structuredClone(slot.envelope),
++        ...(guarded ? { fixture_controller_id: slot.principal.controller_id } : {}),
+         result: structuredClone(result),
+       });
+     }
+@@ -237,6 +255,13 @@
+       settleEv,
+     );
+     recordTradeMemory(w, cycleOpsEvents);
++    if (guardedBatch && !canonicalEventsForCommit(allEvents).length) {
++      // Hold the fixture's canonical clock to the same transaction boundary.
++      const advanced = appendCommittedEvent(w, allEvents, "FIXTURE_TEMPO_BATCH_ADVANCED", {
++        prior_cycle: snapshot.cycle, cycle: w.cycle,
++      });
++      await settleEv(advanced);
++    }
+     markTempoPresent(w, now);
+     if (commit) {
+       let committed: boolean | "SETTLEMENT_RESYNC" = false;
+@@ -297,7 +322,11 @@
+   const now = opts.now ?? Date.now();
+   let adv = advanceTempoAdmissionClock(w, now);
+   if (adv.should_resolve) {
+-    const resolved = await runPinnedTempoResolve(w, settle, now, undefined, { admission: opts.admission, onTempoResolved: opts.onTempoResolved });
++    const resolved = await runPinnedTempoResolve(w, settle, now, undefined, {
++      admission: opts.admission, onTempoResolved: opts.onTempoResolved,
++      verifyFixtureTempoHead: opts.verifyFixtureTempoHead,
++      verifyFixtureTempoPurchase: opts.verifyFixtureTempoPurchase,
++    });
+     if (!resolved.ok) return resolved.result;
+     adv = advanceTempoAdmissionClock(w, now);
+   }
+@@ -318,7 +347,11 @@
+   const pending = success(w, principal, request_id, [], "Action accepted for this cycle.", false);
+   w.seen_idempotency[idem] = pending;
+   if (!shouldFreezeTempo(w, now)) return pending;
+-  const resolved = await runPinnedTempoResolve(w, settle, now, undefined, { admission: opts.admission, onTempoResolved: opts.onTempoResolved });
++  const resolved = await runPinnedTempoResolve(w, settle, now, undefined, {
++    admission: opts.admission, onTempoResolved: opts.onTempoResolved,
++    verifyFixtureTempoHead: opts.verifyFixtureTempoHead,
++    verifyFixtureTempoPurchase: opts.verifyFixtureTempoPurchase,
++  });
+   if (!resolved.ok) return resolved.result;
+   const applied = w.seen_idempotency[idem] || pending;
+   return { ...applied, events: resolved.events };
+@@ -359,6 +392,9 @@
+   opts?: ApplyWorldCommandOptions,
+ ): Promise<CommandResult> {
+   const request_id = envl.request_id || crypto.randomUUID();
++  if (envl.arguments?.fixture_purchase_guard !== undefined && !opts?.fixturePurchaseGuard) {
++    return fail(request_id, "FIXTURE_PURCHASE_RESOLVE_REFUSED", "A verified purchase guard is required.");
++  }
+   if (hasPrototypePollutionKey(envl) || hasPrototypePollutionKey(envl.arguments)) {
+     return fail(request_id, "INVALID_REQUEST", "prototype-pollution keys are not accepted");
+   }
+@@ -1086,7 +1122,7 @@
+     return result;
+   }
+
+-  const ctx: CommandContext = { w, principal, request_id, idem, pl, batch };
++  const ctx: CommandContext = { w, principal, request_id, idem, pl, batch, opts };
+   switch (action.verb) {
+     case "MESSAGE": return applyMessage(ctx, action);
+     case "TRADE": return applyTrade(ctx, action);
 --- a/src/world-do.ts
 +++ b/src/world-do.ts
-@@ -1,9 +1,10 @@
+@@ -1,10 +1,11 @@
 +import { issueFixturePurchaseQuote, verifyFixturePurchaseQuote } from "./fixture-purchase-quote";
  import { RESIDENT_IDS, isResidentAgent, isWatchResidentId, type WatchResidentBinding } from "./watch-resident";
  import { publishObservationIdentity } from "./observation-identity";
- import { enrichEntity, normalizeStructuredCommand } from "./actions";
+ import { normalizeStructuredCommand } from "./actions";
  import { isHiddenRoom } from "./construction";
- import { persistDeepTime } from "./deep-time";
--import type { Cycle0World, GenesisResult } from "./genesis";
-+import { stableStringify, type Cycle0World, type GenesisResult } from "./genesis";
+ import { bootstrapWorldState, cycle0ToWorld, demoState } from "./world-bootstrap";
+ import { locateInstitutionWatchPulse, resolveDigestEventPlayerId, toWatchSourceEvents } from "./world-projections";
+-import type { GenesisResult } from "./genesis";
++import { stableStringify, type GenesisResult } from "./genesis";
  import {
    MAX_WATCH_HISTORY_LIMIT,
    buildWatchLive,
@@ -270,7 +592,7 @@
  import {
    buildCompactionReceipt,
    COMPACTION_RECEIPTS_STORAGE_KEY,
-@@ -967,7 +973,8 @@
+@@ -768,7 +774,8 @@
      } | null;
      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
      const { principal, envelope: command, world_id, allow_bootstrap } = raw;
@@ -280,8 +602,8 @@
        return null;
      }
      const headerWorld = url.searchParams.get("world_id") || request.headers.get("x-noema-world-id");
-@@ -1084,6 +1091,8 @@
- 
+@@ -885,6 +892,8 @@
+
    async fetch(request: Request): Promise<Response> {
      try {
 +      // The isolated journal also fences projections that can repair/write the DO.
@@ -289,10 +611,10 @@
        if (request.method === "POST" && this.serializesWorldWrites()) {
          const url = new URL(request.url);
          if (url.pathname === "/do/command") {
-@@ -1105,10 +1114,100 @@
+@@ -906,9 +915,99 @@
      }
    }
- 
+
 +  private readonly fixtureBatchKey = "fixture_guarded_batch_proof";
 +  private confirmedAlarmBatch = false;
 +
@@ -366,13 +688,13 @@
 +    this.readObserveCache.clear();
 +    this.committedActionOutcomes.clear();
 +    this.invalidateWatchCache();
-+    await this.scheduleTempoAlarm(Date.now(), { rearmHeld: true });
++    await this.scheduleTempoAlarm(Date.now(), "rearm");
 +  }
 +
    private async handleRequest(request: Request): Promise<Response> {
      const url = new URL(request.url);
      const path = url.pathname;
- 
++
 +    if (request.method === "GET" && path === "/__fixture/recovery-state" && this.isRecoveryFixture()) {
 +      const stored = await this.snapshotStorage.load();
 +      const meta = await this.state.storage.get<WorldMeta>("world_meta");
@@ -386,11 +708,10 @@
 +    if (await this.pendingFixtureBatch()) {
 +      return Response.json({ ok: false, error: { code: "SETTLEMENT_UNCERTAIN" } }, { status: 503 });
 +    }
-+
+
      if (request.method === "POST" && (path === "/isolated-instance/probe" || path === "/isolated-instance/evict")) {
        const requested = request.headers.get("x-noema-world-id") || "";
-       const admitted = isolatedWatchWorldId(this.env.NOEMA_ENV, requested, this.env.DEFAULT_WORLD_ID);
-@@ -1936,7 +2035,11 @@
+@@ -1769,7 +1868,11 @@
              async () => true,
              now,
              (events, outcomes) => this.commitTempoResolution(events, outcomes),
@@ -403,10 +724,10 @@
            );
            if (!resolved.ok) {
              this.afterTempoContention(now);
-@@ -2374,13 +2477,19 @@
+@@ -2205,13 +2308,19 @@
          }, { status: 403 });
        }
- 
+
 -      const applied = await this.applyCommand(agent, body.envelope);
 +      const quoteRequested = command.arguments?.fixture_quote_request !== undefined;
 +      const applied = quoteRequested
@@ -425,7 +746,7 @@
      } catch (e) {
        if (e instanceof WorldHeadUnavailableError) {
          return Response.json(settlementResyncResult(body.envelope?.request_id), { status: 200 });
-@@ -2420,7 +2529,12 @@
+@@ -2251,7 +2360,12 @@
    private async loadMeta(): Promise<void> {
      if (this.meta) return;
      const stored = await this.state.storage.get<WorldMeta>("world_meta");
@@ -439,7 +760,7 @@
      if (this.meta.force_next_checkpoint === true) {
        this.forceNextCheckpoint = true;
      }
-@@ -2798,6 +2912,13 @@
+@@ -2621,6 +2735,13 @@
      principal: PlayerPrincipal, envelope: CommandEnvelope, receipt: CommandReceiptBinding,
      durable: { revision: number; outcome: CommandResult },
    ): Promise<CommandResult> {
@@ -453,7 +774,7 @@
      // The SQL receipt alone proves the outcome. While head reads are failing,
      // skip the full repair read and leave the projection for a later check.
      if (this.commandVerificationBackingOff()) {
-@@ -2820,6 +2941,10 @@
+@@ -2643,6 +2764,10 @@
      skipHeadRecheck = false,
    ): Promise<CommandResult> {
      const meta = this.meta!;
@@ -464,7 +785,7 @@
      let head: Pick<WorldHead, "revision" | "writer_generation" | "sequence" | "ledger_head_digest"> | null;
      if (skipHeadRecheck) {
        head = firstHead;
-@@ -2854,6 +2979,10 @@
+@@ -2677,6 +2802,10 @@
      let nextStateDigest: string | null = this.localStateDigest;
      const beforeCycle = this.world?.cycle ?? world.cycle;
      const peerReceipts = await buildPeerCommandReceipts(world.world_id, receipt, resolvedTempoOutcomes);
@@ -475,7 +796,7 @@
      const committed = await commitCanonicalSettlement(this.env, {
        settlement_id: receipt.settlement_id,
        expected_revision: head?.revision ?? 0,
-@@ -2868,7 +2997,8 @@
+@@ -2691,7 +2820,8 @@
        events: bootstrap ? withIsolatedBootstrapEvent(ledgerEvents, world.world_id, meta.genesis_id) : ledgerEvents,
        previous_digest: head?.ledger_head_digest ?? null,
        allow_bootstrap: bootstrap,
@@ -485,14 +806,14 @@
        on_committed_head: ({ ledger_head_digest, state_digest }) => {
          nextLedgerDigest = ledger_head_digest;
          if (state_digest) nextStateDigest = state_digest;
-@@ -2876,10 +3006,16 @@
+@@ -2699,10 +2829,16 @@
      }, {
        binding: receipt,
        outcome: result,
 +      fixture_purchase_sequence: guardedSequence,
        ...(peerReceipts.length ? { peer_receipts: peerReceipts } : {}),
      });
- 
+
      if (!committed.ok) {
 +      if (batch) {
 +        this.commandCacheNeedsRepair = true;
@@ -502,7 +823,7 @@
        if (committed.code === "IDEMPOTENCY_CONFLICT") return this.receiptError(envelope, committed.code);
        // Transport failure can occur after Postgres commits. Prove the exact
        // outcome using the independent receipt before returning any success.
-@@ -2922,7 +3058,7 @@
+@@ -2745,7 +2881,7 @@
      await this.load();
      const replayKey = envl.idempotency_key || envl.request_id;
      const canonical = this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -511,10 +832,10 @@
        return this.applyCommandOnce(principal, envl);
      }
      const key = JSON.stringify([this.world!.world_id, this.meta!.genesis_id ?? null, principal.player_id, replayKey]);
-@@ -2955,9 +3091,104 @@
+@@ -2778,9 +2914,104 @@
      }
    }
- 
+
 +  private fixturePurchaseSecret(): string | undefined {
 +    const secret = this.env.FIXTURE_PURCHASE_QUOTE_SECRET;
 +    if (this.env.NOEMA_ENV === "local" && this.world?.world_id === this.env.DEFAULT_WORLD_ID &&
@@ -616,7 +937,7 @@
      let receipt: CommandReceiptBinding | undefined;
      let firstHead: WorldHead | null = null;
      let usedWarmHead = false;
-@@ -2971,14 +3202,31 @@
+@@ -2794,14 +3025,31 @@
        }
        const worldId = this.world!.world_id;
        receipt = await commandReceiptBinding(worldId, principal.player_id, envl);
@@ -649,7 +970,7 @@
          const headRead = await getCommandHead(this.env, worldId);
          if (!headRead.ok) return this.receiptError(envl, headRead.code);
          const h = headRead.head;
-@@ -3019,6 +3267,13 @@
+@@ -2842,6 +3090,13 @@
          const read = await readWorldHead(this.env, worldId, { mode: "state", strict: true });
          if (!read.ok) return this.receiptError(envl, read.code);
          firstHead = read.head;
@@ -663,7 +984,7 @@
          if (!firstHead && (!this.allowCanonicalBootstrap && this.env.NOEMA_ALLOW_PROD_BOOTSTRAP !== "1")) {
            return this.receiptError(envl, "MISSING_HEAD");
          }
-@@ -3102,7 +3357,8 @@
+@@ -2925,7 +3180,8 @@
          }
        }
      }
@@ -673,7 +994,7 @@
      evictLeftoverHumanOccupancy(w, principal.player_id);
      const replayKey = envl.idempotency_key || envl.request_id;
      if (!mutating && this.commandReceiptsEnabled() &&
-@@ -3197,6 +3453,9 @@
+@@ -3020,6 +3276,9 @@
          holdTempoAdmission: !mutating && this.meta!.status === "INCIDENT",
          admission: "hosted",
          receiptIntentDigest: receipt?.intent_digest,
@@ -683,7 +1004,7 @@
          onTempoResolved: (outcomes) => resolvedTempoOutcomes.push(...outcomes),
        });
      } catch (e) {
-@@ -3232,6 +3491,31 @@
+@@ -3055,6 +3314,31 @@
          principal, envl, w, result, receipt, firstHead, ledgerEvents, resolvedTempoOutcomes, usedWarmHead,
        );
      }
@@ -715,7 +1036,7 @@
      if (receipt) {
        this.world = w;
        if (result.ok && !ledgerEvents.length) {
-@@ -3254,6 +3538,11 @@
+@@ -3077,6 +3361,11 @@
          return settlementResyncResult(envl.request_id);
        }
        const durable = durableRead.head;
@@ -727,7 +1048,7 @@
        // Fail closed: a missing durable head must never auto-bootstrap the
        // production world (a Postgres outage/restore window would otherwise
        // re-emit a sequence-0 WORLD_BOOTSTRAP over live history). Bootstrapping
-@@ -3280,12 +3569,18 @@
+@@ -3103,12 +3392,18 @@
          previous_digest: durable?.ledger_head_digest ?? null,
          allow_bootstrap: bootstrapEmpty,
          force_checkpoint: bootstrapEmpty || w.cycle > beforeCycle || this.forceNextCheckpoint,
@@ -746,21 +1067,21 @@
          // Soft-restore sequence drift (PR #363). Contention races stay ACTIVE with resync.
          // Other durable failures still INCIDENT via resolveSoftSettlementFailure.
          if (isContentionSettlementFail(committed.code) || isTransientStoreSettlementFail(committed.code)) {
-@@ -3449,6 +3744,10 @@
+@@ -3272,6 +3567,10 @@
    }
- 
-   private async scheduleTempoAlarm(now: number, opts?: { retryHeadRead?: boolean; rearmHeld?: boolean }): Promise<void> {
+
+   private async scheduleTempoAlarm(now: number, event: TempoAlarmEvent = "refresh"): Promise<void> {
 +    if (await this.pendingFixtureBatch()) {
 +      await this.state.storage.setAlarm(now + 1_000);
 +      return;
 +    }
      if (!this.world || !isPlayerTempoPinned(this.world)) return;
-     if (this.meta?.status === "INCIDENT") {
-       await this.state.storage.deleteAlarm();
-@@ -3503,12 +3802,27 @@
+     const plan = planTempoAlarm(this.world.player_tempo, now, event, this.meta?.status);
+     const storage = this.state.storage;
+@@ -3308,12 +3607,27 @@
      }
    }
- 
+
 -  private async commitTempoResolution(events: NonNullable<CommandResult["events"]>, outcomes: ResolvedTempoOutcome[] = []): Promise<boolean | "SETTLEMENT_RESYNC"> {
 +  private async holdUnprovenFixtureBatch(): Promise<void> {
 +    this.meta!.settlement_ok = false;
@@ -786,7 +1107,7 @@
      const operatorLatch =
        (this.env as { NOEMA_ALLOW_PROD_BOOTSTRAP?: string }).NOEMA_ALLOW_PROD_BOOTSTRAP === "1";
      const bootstrapEmpty = !durable && (this.allowCanonicalBootstrap || operatorLatch);
-@@ -3539,6 +3853,8 @@
+@@ -3344,6 +3658,8 @@
        previous_digest: durable?.ledger_head_digest ?? null,
        allow_bootstrap: bootstrapEmpty,
        force_checkpoint: true,
@@ -795,7 +1116,7 @@
        on_committed_head: ({ ledger_head_digest, state_digest }: { ledger_head_digest: string | null; state_digest?: string }) => {
          nextTempoDigest = ledger_head_digest;
          if (state_digest) nextTempoStateDigest = state_digest;
-@@ -3571,6 +3887,9 @@
+@@ -3376,6 +3692,9 @@
        });
      }
      if (!committed.ok) {
@@ -805,7 +1126,7 @@
        const head = isContentionSettlementFail(committed.code)
          ? await getWorldHead(this.env, this.world!.world_id) : null;
        const plan = planTempoCommitFailure(committed.code, head?.state_json ? head : null);
-@@ -3591,12 +3910,16 @@
+@@ -3396,12 +3715,16 @@
        await this.state.storage.put("world_meta", this.meta);
        return false;
      }
@@ -822,7 +1143,7 @@
      this.meta!.ledger_head_digest = nextTempoDigest;
      this.invalidateWatchCache();
      await this.state.storage.put("world_meta", this.meta);
-@@ -3615,6 +3938,9 @@
+@@ -3420,6 +3743,9 @@
        await sweepRateLimitRows(this.state.storage, Date.now());
        return;
      }
@@ -832,7 +1153,7 @@
      try {
        await this.load();
      } catch (e) {
-@@ -3636,8 +3962,12 @@
+@@ -3441,8 +3767,12 @@
          this.world,
          async () => true,
          now,
@@ -847,7 +1168,7 @@
        );
        if (!resolved.ok) {
          this.afterTempoContention(now);
-@@ -3662,7 +3992,10 @@
+@@ -3465,7 +3795,10 @@
          await this.pushWatchSnapshot().catch(() => {});
        }
      }
@@ -858,19 +1179,30 @@
 +    }
      await this.scheduleTempoAlarm(now);
    }
- 
---- a/src/world-actions.ts
-+++ b/src/world-actions.ts
-@@ -116,7 +116,7 @@
-   sortAcceptedActions,
-   type TempoErrorDetail,
- } from "./player-tempo";
--import { HEAD_READ_RESYNC_MESSAGE } from "./settle";
-+import { canonicalEventsForCommit, HEAD_READ_RESYNC_MESSAGE } from "./settle";
- import {
-   ACCESS_CLASS,
-   ACCESS_DURATION_CYCLES,
-@@ -1425,6 +1425,7 @@
+
+--- a/src/actions/model.ts
++++ b/src/actions/model.ts
+@@ -598,6 +598,7 @@
+   rule_id?: string;
+   /** RFC-0139: portable item crafting, refining, equipment, use, and scrap fields. */
+   recipe_id?: string;
++  material_deficits?: Array<{ material: MaterialArchetype; min_grade: LotGrade; amount: number }>;
+   item_id?: string;
+   slot?: EquipSlot;
+   material?: MaterialArchetype;
+--- a/src/world-actions/events.ts
++++ b/src/world-actions/events.ts
+@@ -21,6 +21,7 @@
+ ) => CommandEvent;
+
+ export type CommandContext = {
++  opts?: import("../world-actions").ApplyWorldCommandOptions;
+   w: WorldRuntime;
+   principal: PlayerPrincipal;
+   request_id: string;
+--- a/src/world-actions/observation.ts
++++ b/src/world-actions/observation.ts
+@@ -470,6 +470,7 @@
        successors: a.successors,
        rule_id: a.rule_id,
        recipe_id: a.recipe_id,
@@ -878,220 +1210,6 @@
        item_id: a.item_id,
        slot: a.slot,
        material: a.material,
-@@ -2049,6 +2050,7 @@
- 
- export type ResolvedTempoOutcome = {
-   player_id: string;
-+  fixture_controller_id?: string;
-   idempotency_key: string;
-   receipt_intent_digest?: string;
-   envelope?: CommandEnvelope;
-@@ -2066,6 +2068,12 @@
-   now?: number;
-   worldPaused?: boolean;
-   receiptIntentDigest?: string;
-+  fixturePurchaseGuard?: Record<string, unknown>;
-+  verifyFixtureTempoHead?: (batch: WorldRuntime) => Promise<boolean>;
-+  verifyFixtureTempoPurchase?: (
-+    principal: PlayerPrincipal, envelope: CommandEnvelope, intent: string | undefined,
-+    batch: { cycle: number; sequence: number }, now: number,
-+  ) => Promise<Record<string, unknown> | null>;
-   /**
-    * Admission mode (see GLOSSARY.md). Absent means "hosted": hosted structured
-    * dispatch never reinterprets a command as text. Developer text tooling
-@@ -2324,10 +2332,14 @@
-   now: number,
-   commit?: (events: NonNullable<CommandResult["events"]>, outcomes: ResolvedTempoOutcome[]) => Promise<boolean | "SETTLEMENT_RESYNC">,
-   /** Admission mode forwarded to every replayed command. Absent means "hosted". */
--  opts: Pick<ApplyWorldCommandOptions, "admission" | "onTempoResolved"> = {},
-+  opts: Pick<ApplyWorldCommandOptions, "admission" | "onTempoResolved" | "verifyFixtureTempoHead" | "verifyFixtureTempoPurchase"> = {},
- ): Promise<{ ok: true; events: NonNullable<CommandResult["events"]> } | { ok: false; result: CommandResult }> {
-   const outcomes: ResolvedTempoOutcome[] = [];
-   const snapshot = structuredClone(w);
-+  const guardedBatch = snapshot.player_tempo?.accepted.some(slot => slot.envelope.arguments?.fixture_purchase_guard !== undefined);
-+  if (guardedBatch && !await opts.verifyFixtureTempoHead?.(snapshot)) {
-+    return { ok: false, result: fail("tempo.resolve", "SETTLEMENT_RESYNC", HEAD_READ_RESYNC_MESSAGE) };
-+  }
-   markTempoResolveOpen(w, now, "freeze");
-   const allEvents: NonNullable<CommandResult["events"]> = [];
-   const failClosed = (message: string): { ok: false; result: CommandResult } => {
-@@ -2344,21 +2356,27 @@
-   };
-   try {
-     for (const slot of sortAcceptedActions(w.player_tempo?.accepted || [])) {
--      const result = await applyWorldCommand(
--        w,
--        slot.principal,
--        slot.envelope,
--        async (ev) => {
--          const ok = await settle(ev);
--          if (!ok) {
--            const err = new Error("TEMPO_SETTLEMENT_FAILED");
--            (err as Error & { code?: string }).code = "TEMPO_SETTLEMENT_FAILED";
--            throw err;
--          }
--          return true;
--        },
--        { tempoResolve: true, now, admission: opts.admission ?? "hosted" },
--      );
-+      const guarded = slot.envelope.arguments?.fixture_purchase_guard !== undefined;
-+      const proof = guarded
-+        ? await opts.verifyFixtureTempoPurchase?.(slot.principal, slot.envelope, slot.receipt_intent_digest, snapshot, now)
-+        : undefined;
-+      const result = guarded && !proof
-+        ? fail(slot.envelope.request_id, "FIXTURE_PURCHASE_RESOLVE_REFUSED", "The queued purchase quote is no longer executable.")
-+        : await applyWorldCommand(
-+            w,
-+            slot.principal,
-+            slot.envelope,
-+            async (ev) => {
-+              const ok = await settle(ev);
-+              if (!ok) {
-+                const err = new Error("TEMPO_SETTLEMENT_FAILED");
-+                (err as Error & { code?: string }).code = "TEMPO_SETTLEMENT_FAILED";
-+                throw err;
-+              }
-+              return true;
-+            },
-+            { tempoResolve: true, now, admission: opts.admission ?? "hosted", fixturePurchaseGuard: proof ?? undefined },
-+          );
-       allEvents.push(...(result.events || []));
-       const idem = `${slot.principal.player_id}::${slot.idempotency_key}`;
-       w.seen_idempotency[idem] = result;
-@@ -2367,6 +2385,7 @@
-         idempotency_key: slot.idempotency_key,
-         ...(slot.receipt_intent_digest ? { receipt_intent_digest: slot.receipt_intent_digest } : {}),
-         envelope: structuredClone(slot.envelope),
-+        ...(guarded ? { fixture_controller_id: slot.principal.controller_id } : {}),
-         result: structuredClone(result),
-       });
-     }
-@@ -2396,6 +2415,13 @@
-       settleEv,
-     );
-     recordTradeMemory(w, cycleOpsEvents);
-+    if (guardedBatch && !canonicalEventsForCommit(allEvents).length) {
-+      // Hold the fixture's canonical clock to the same transaction boundary.
-+      const advanced = appendCommittedEvent(w, allEvents, "FIXTURE_TEMPO_BATCH_ADVANCED", {
-+        prior_cycle: snapshot.cycle, cycle: w.cycle,
-+      });
-+      await settleEv(advanced);
-+    }
-     markTempoPresent(w, now);
-     if (commit) {
-       let committed: boolean | "SETTLEMENT_RESYNC" = false;
-@@ -2456,7 +2482,11 @@
-   const now = opts.now ?? Date.now();
-   let adv = advanceTempoAdmissionClock(w, now);
-   if (adv.should_resolve) {
--    const resolved = await runPinnedTempoResolve(w, settle, now, undefined, { admission: opts.admission, onTempoResolved: opts.onTempoResolved });
-+    const resolved = await runPinnedTempoResolve(w, settle, now, undefined, {
-+      admission: opts.admission, onTempoResolved: opts.onTempoResolved,
-+      verifyFixtureTempoHead: opts.verifyFixtureTempoHead,
-+      verifyFixtureTempoPurchase: opts.verifyFixtureTempoPurchase,
-+    });
-     if (!resolved.ok) return resolved.result;
-     adv = advanceTempoAdmissionClock(w, now);
-   }
-@@ -2477,7 +2507,11 @@
-   const pending = success(w, principal, request_id, [], "Action accepted for this cycle.", false);
-   w.seen_idempotency[idem] = pending;
-   if (!shouldFreezeTempo(w, now)) return pending;
--  const resolved = await runPinnedTempoResolve(w, settle, now, undefined, { admission: opts.admission, onTempoResolved: opts.onTempoResolved });
-+  const resolved = await runPinnedTempoResolve(w, settle, now, undefined, {
-+    admission: opts.admission, onTempoResolved: opts.onTempoResolved,
-+    verifyFixtureTempoHead: opts.verifyFixtureTempoHead,
-+    verifyFixtureTempoPurchase: opts.verifyFixtureTempoPurchase,
-+  });
-   if (!resolved.ok) return resolved.result;
-   const applied = w.seen_idempotency[idem] || pending;
-   return { ...applied, events: resolved.events };
-@@ -2518,6 +2552,9 @@
-   opts?: ApplyWorldCommandOptions,
- ): Promise<CommandResult> {
-   const request_id = envl.request_id || crypto.randomUUID();
-+  if (envl.arguments?.fixture_purchase_guard !== undefined && !opts?.fixturePurchaseGuard) {
-+    return fail(request_id, "FIXTURE_PURCHASE_RESOLVE_REFUSED", "A verified purchase guard is required.");
-+  }
-   if (hasPrototypePollutionKey(envl) || hasPrototypePollutionKey(envl.arguments)) {
-     return fail(request_id, "INVALID_REQUEST", "prototype-pollution keys are not accepted");
-   }
-@@ -4103,6 +4140,20 @@
-       if (!canPay(pl.budgets, { compute: computeFee })) {
-         return fail(request_id, "BUDGET_EXCEEDED", `You need compute ${computeFee} to fulfill that listing.`);
-       }
-+      const guard = opts?.fixturePurchaseGuard;
-+      if (guard && (
-+        room.room_id !== guard.room_id || stall.stall_id !== guard.stall_id || sellerId !== guard.seller_id ||
-+        listing.offer_asset.kind !== "LOT" || listing.offer_asset.material !== guard.material ||
-+        listing.offer_asset.grade !== guard.grade || listing.offer_asset.amount !== guard.quantity ||
-+        listing.ask_asset.kind !== "RESOURCE" || listing.ask_asset.resource !== "energy" ||
-+        listing.ask_asset.amount !== guard.price ||
-+        typeof guard.energy_floor !== "number" || !Number.isSafeInteger(guard.energy_floor) || guard.energy_floor < 0 ||
-+        typeof guard.compute_floor !== "number" || !Number.isSafeInteger(guard.compute_floor) || guard.compute_floor < 0 ||
-+        pl.budgets.energy - listing.ask_asset.amount < guard.energy_floor ||
-+        pl.budgets.compute - computeFee < guard.compute_floor
-+      )) {
-+        return fail(request_id, "FIXTURE_PURCHASE_TERMS_REFUSED", "The live terms or post-fill reserves do not match the purchase guard.");
-+      }
- 
-       const storageCap = effectiveStorageCapacity(w.items, principal.player_id);
-       const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
---- a/src/types.ts
-+++ b/src/types.ts
-@@ -16,6 +16,7 @@
-   ASSETS: Fetcher;
-   /** Shared with Python IdentityService for controller access tokens. */
-   TOKEN_SIGNING_SECRET?: string;
-+  FIXTURE_PURCHASE_QUOTE_SECRET?: string;
-   /** Legacy Supabase JWT secret (HS256). Optional when the project signs with ES256 JWKS. */
-   SUPABASE_JWT_SECRET?: string;
-   /** Project URL — used for ES256 JWKS at /auth/v1/.well-known/jwks.json */
-@@ -237,6 +238,7 @@
-   rule_id?: string;
-   /** RFC-0139: portable items, crafting, refining, equipment. */
-   recipe_id?: string;
-+  material_deficits?: import("./actions").Affordance["material_deficits"];
-   item_id?: string;
-   slot?: string;
-   material?: string;
-@@ -515,6 +517,7 @@
- 
- export interface CommandResult {
-   ok: boolean;
-+  fixture_purchase_quote?: string;
-   request_id: string;
-   observation?: Observation;
-   events?: Array<{ event_id: string; event_type: string; sequence: number; payload?: Record<string, unknown> }>;
---- a/src/index.ts
-+++ b/src/index.ts
-@@ -1,3 +1,4 @@
-+import { fixtureTempoReceipt } from "./fixture-tempo-receipt";
- /**
-  * Noema Stage 0 Agent Gateway (Cloudflare Worker).
-  * Spec: Noema-Specs docs/PLATFORM.md · AGENT-GATEWAY.md · GENESIS.md
-@@ -355,6 +356,8 @@
-     }
- 
-     try {
-+      const fixtureReceipt = await fixtureTempoReceipt(request, env);
-+      if (fixtureReceipt) return cors(fixtureReceipt);
-       if (path === "/admin/studies" || path.startsWith("/study-admin/invites/")) {
-         const uiRes = handleStudyAdminUiRequest(request, env.STUDY_ADMIN_UI_ENABLED);
-         if (uiRes) {
-@@ -1355,7 +1358,11 @@
-         const envelope = (await request.json()) as CommandEnvelope;
-         const doRes = await applyPlayerCommand(env, request, principal, envelope, routeToWorld);
-         const data = await doRes.json();
--        return cors(json(data, doRes.status));
-+        const response = json(data, doRes.status);
-+        if (doRes.headers.get("Cache-Control") === "private, no-store") {
-+          response.headers.set("Cache-Control", "private, no-store");
-+        }
-+        return cors(response);
-       }
- 
-       if (request.method === "POST" && path === "/v1/operator/player/public-activity") {
 --- /dev/null
 +++ b/src/fixture-purchase-quote.ts
 @@ -0,0 +1,62 @@
@@ -1203,113 +1321,3 @@
 +      : Response.json({ status: "unavailable" }, { status: 503, headers });
 +  });
 +}
---- a/src/actions.ts
-+++ b/src/actions.ts
-@@ -94,6 +94,7 @@
-   REFINE_INPUT_SOUND,
-   carriedItemBulk,
-   effectiveStorageCapacity,
-+  equippedItemsMap,
-   equippedOperationalItem,
-   hasRequiredCraftInfra,
-   occupiedCargoExcludingItems,
-@@ -747,6 +748,7 @@
-   rule_id?: string;
-   /** RFC-0139: portable item crafting, refining, equipment, use, and scrap fields. */
-   recipe_id?: string;
-+  material_deficits?: Array<{ material: MaterialArchetype; min_grade: LotGrade; amount: number }>;
-   item_id?: string;
-   slot?: EquipSlot;
-   material?: MaterialArchetype;
-@@ -5778,21 +5780,32 @@
-       for (const spec of ITEM_CATALOG) {
-         const infra = hasRequiredCraftInfra(spec, entities);
-         if (!infra.ok) continue;
--        const canLots = Object.entries(spec.craft_lots).every(
--          ([mat, qty]) => materialCount(input.materialLots, mat as MaterialArchetype, "WORN") >= (qty || 0),
--        );
--        const canBud = canPay(budgets, spec.craft_budgets);
--        const ok = canLots && canBud;
--        out.push({
--          action: "CRAFT",
--          verb: "COMMIT",
--          operation: "CRAFT",
--          label: `Craft ${spec.label}`,
--          cmd: `craft ${spec.archetype}`,
--          recipe_id: spec.archetype,
--          requires: spec.craft_budgets,
--          available: ok,
--          reason: ok ? undefined : !canLots ? "You lack the required regional material lots." : "You lack energy or compute to craft.",
-+        const minGrade = "WORN";
-+        const deficits = MATERIAL_ARCHETYPES.flatMap<NonNullable<Affordance["material_deficits"]>[number]>(material => {
-+          const amount = (spec.craft_lots[material] || 0) - materialCount(reconciledMaterialLots, material, minGrade);
-+          return amount > 0 ? [{ material, min_grade: minGrade, amount }] : [];
-+        });
-+        const canLots = deficits.length === 0;
-+        const canBud = canPay(budgets, spec.craft_budgets);
-+        const consumedUnits = Object.values(spec.craft_lots).reduce((sum, amount) => sum + amount, 0);
-+        const freeAfterLots = Math.min(storageCap, Math.max(0, Math.floor(budgets.storage ?? 0)) + consumedUnits);
-+        const slotEmpty = Boolean(spec.equip_slot && !equippedItemsMap(input.items, selfId)[spec.equip_slot]);
-+        const canCarry = freeAfterLots >= (slotEmpty ? spec.equipped_bulk : spec.bulk);
-+        const ok = canLots && canBud && canCarry;
-+        out.push({
-+          action: "CRAFT",
-+          verb: "COMMIT",
-+          operation: "CRAFT",
-+          label: `Craft ${spec.label}`,
-+          cmd: `craft ${spec.archetype}`,
-+          recipe_id: spec.archetype,
-+          material_deficits: deficits,
-+          requires: spec.craft_budgets,
-+          available: ok,
-+          reason: ok ? undefined
-+            : !canLots ? "You lack the required regional material lots."
-+            : !canBud ? "You lack energy or compute to craft."
-+            : "You do not have enough free storage to carry the crafted item.",
-           kind: "utility",
-         });
-       }
---- a/src/mini-chamber.ts
-+++ b/src/mini-chamber.ts
-@@ -78,6 +78,32 @@
-   for (const room of Object.values(rooms)) {
-     room.entities = room.entities.map((e) => enrichEntity(e));
-   }
-+  const hostedSupplyFixture = world_id.startsWith("test.hosted-canonical.fixture-genesis-");
-+  if (hostedSupplyFixture) {
-+    const marketId = "room.generator-hall";
-+    rooms[MINI_ENTRY_ROOM_ID].exits.push({ direction: "north", to_room_id: marketId });
-+    rooms[marketId] = {
-+      room_id: marketId,
-+      name: "Generator Hall",
-+      description: "A silica source, workshop and two independent barter stalls. South returns to the Anchor.",
-+      exits: [{ direction: "south", to_room_id: MINI_ENTRY_ROOM_ID }],
-+      entities: [
-+        enrichEntity({
-+          entity_id: "entity.fixture-silica-source", label: "silica cache", entity_type: "NODE",
-+          condition: 100, stock_resource: "materials", stock_amount: 8, max_stock: 8, regen_rate: 0,
-+        }),
-+        enrichEntity({
-+          entity_id: "entity.fixture-supply-workshop", label: "workshop", entity_type: "INFRASTRUCTURE",
-+          infra_type: "workshop", condition: 100,
-+        }),
-+        ...(["a", "b"] as const).map((suffix, index) => enrichEntity({
-+          entity_id: `entity.fixture-silica-stall-${suffix}`, label: `silica stall ${suffix}`,
-+          entity_type: "INFRASTRUCTURE", infra_type: "barter_stall", condition: 100,
-+          owner_id: `player.receipt-${index + 3}`,
-+        })),
-+      ],
-+    };
-+  }
-   // Acceptance (#733 G2 + AC17) seed: one harvest source holding exactly two units of materials (HARVEST
-   // costs energy 2 / compute 1 and fills one unit of hold) and one worn relay. REPAIR costs energy 3 /
-   // compute 2 / 1 unit of cargo (COSTS.REPAIR), so each harvest funds one repair: G2's first repairer, then
-@@ -88,7 +114,7 @@
-       label: "parts-cache",
-       entity_type: "NODE",
-       stock_resource: "materials",
--      stock_amount: 2,
-+      stock_amount: hostedSupplyFixture ? 12 : 2,
-     }),
-     enrichEntity({
-       entity_id: "entity.acceptance-relay",

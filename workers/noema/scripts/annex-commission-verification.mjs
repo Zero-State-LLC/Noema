@@ -5,7 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { cp, mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { build } from 'esbuild';
@@ -370,10 +370,15 @@ async function stageFixtureCheckpoint(head, state, actorId, action) {
 }
 
 async function bootWorker() {
-  const overlay = ['actions.ts', 'index.ts', 'settle.ts', 'types.ts', 'world-actions.ts', 'world-do.ts'];
+  const overlay = ['actions.ts', 'index.ts', 'settle.ts', 'types.ts', 'world-actions.ts', 'world-do.ts',
+    'actions/model.ts', 'actions/structured.ts', 'world-actions/events.ts', 'world-actions/observation.ts', 'world-actions/rooms.ts', 'world-actions/runtime.ts', 'world-action-resources.ts'];
   if (workshopOnly) overlay.push('watch-live.ts');
   await mkdir(join(staged, 'src'), { recursive: true });
-  await Promise.all(overlay.map(file => cp(join(root, 'src', file), join(staged, 'src', file))));
+  await Promise.all(overlay.map(async file => {
+    const target = join(staged, 'src', file);
+    await mkdir(dirname(target), { recursive: true });
+    await cp(join(root, 'src', file), target);
+  }));
   await cp(fileURLToPath(new URL('./fixture-annex-commission.ts', import.meta.url)),
     join(staged, 'src', 'fixture-annex-commission.ts'));
   for (const [patch, cwd] of [['fixture-fulfillment-worker-overlay.patch', tmp],
@@ -423,16 +428,16 @@ async function bootWorker() {
   const overlays = [{ name: 'isolated-annex-overlay', setup(context) {
       context.onResolve({ filter: /^\.\/fixture-annex-commission$/ }, () =>
         ({ path: join(staged, 'src', 'fixture-annex-commission.ts') }));
-      context.onResolve({ filter: /^\.\/fixture-(?:fulfillment-head|pinned-repair|repair-provenance|repair-replay|harvest-provenance)$/ }, ({ path }) =>
+      context.onResolve({ filter: /^\.\.?\/fixture-(?:fulfillment-head|pinned-repair|repair-provenance|repair-replay|harvest-provenance)$/ }, ({ path }) =>
         ({ path: join(staged, 'src', basename(path) + '.ts') }));
       context.onResolve({ filter: /^\.\/topology-functional-facility-candidate-1\.json$/ }, () =>
         ({ path: join(staged, 'src', 'topology-functional-facility-candidate-1.json') }));
-      context.onLoad({ filter: /(?:actions|world-do|world-actions|types|settle|index|watch-live|fixture-annex-commission|fixture-fulfillment-head|fixture-pinned-repair|fixture-repair-provenance|fixture-repair-replay|fixture-harvest-provenance)\.ts$/ }, async ({ path }) => {
-        const file = basename(path);
-        if (dirname(path) === join(staged, 'src') && file.startsWith('fixture-')) {
+      context.onLoad({ filter: /\.ts$/ }, async ({ path }) => {
+        const file = relative(join(root, 'src'), path).split(sep).join('/');
+        if (dirname(path) === join(staged, 'src') && basename(path).startsWith('fixture-')) {
           return { contents: await readFile(path, 'utf8'), loader: 'ts', resolveDir: join(root, 'src') };
         }
-        if (dirname(path) !== join(root, 'src') || !overlay.includes(file)) return undefined;
+        if (!overlay.includes(file)) return undefined;
         return { contents: file === 'world-do.ts' ? worldDoFixture : await readFile(join(staged, 'src', file), 'utf8'),
           loader: 'ts', resolveDir: dirname(path) };
       });

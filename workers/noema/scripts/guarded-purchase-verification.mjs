@@ -5,7 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { cp, mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { build } from 'esbuild';
@@ -182,9 +182,14 @@ async function main() {
   for (const sql of ['guarded_purchase.sql', 'tempo_batch.sql']) {
     await pool.query(await readFile(new URL('../../../supabase/tests/guarded_purchase/' + sql, import.meta.url), 'utf8'));
   }
-  const overlay = ['actions.ts', 'mini-chamber.ts', 'world-do.ts', 'world-actions.ts', 'settle.ts', 'types.ts', 'index.ts'];
+  const overlay = ['actions.ts', 'mini-chamber.ts', 'world-do.ts', 'world-actions.ts', 'settle.ts', 'types.ts', 'index.ts',
+    'actions/model.ts', 'world-actions/events.ts', 'world-actions/observation.ts', 'world-action-trade.ts'];
   await mkdir(join(tmp, 'src'));
-  await Promise.all(overlay.map(file => cp(join(root, 'src', file), join(tmp, 'src', file))));
+  await Promise.all(overlay.map(async file => {
+    const target = join(tmp, 'src', file);
+    await mkdir(dirname(target), { recursive: true });
+    await cp(join(root, 'src', file), target);
+  }));
   execFileSync('patch', ['-p1', '--batch', '--forward', '--fuzz=0', '-i', fileURLToPath(new URL('./guarded-purchase-overlay.patch', import.meta.url))],
     { cwd: tmp, stdio: 'pipe' });
   await build({
@@ -201,12 +206,11 @@ async function main() {
         observed.presentation_hold_ms = 200;
         return { contents: JSON.stringify(catalog), loader: 'json', resolveDir: dirname(path) };
       });
-      context.onLoad({ filter: /(?:actions|world-do|world-actions|settle|types|index|fixture-purchase-quote|fixture-tempo-receipt|mini-chamber)\.ts$/ }, async ({ path }) => {
-        const file = basename(path);
-        if (file === 'fixture-purchase-quote.ts' || file === 'fixture-tempo-receipt.ts') {
+      context.onLoad({ filter: /\.ts$/ }, async ({ path }) => {
+        const file = relative(join(root, 'src'), path).split(sep).join('/');
+        if (dirname(path) === join(tmp, 'src') && basename(path).startsWith('fixture-')) {
           return { contents: await readFile(path, 'utf8'), loader: 'ts', resolveDir: join(root, 'src') };
         }
-        if (dirname(path) !== join(root, "src")) return undefined;
         if (overlay.includes(file)) {
           return { contents: await readFile(join(tmp, 'src', file), 'utf8'), loader: 'ts', resolveDir: dirname(path) };
         }
