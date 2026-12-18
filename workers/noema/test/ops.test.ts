@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -498,7 +499,7 @@ describe("OPERATIONS.md health surfaces: /health, /ready, /version", () => {
     }) as unknown as Parameters<typeof worker.fetch>[1];
 
   const HOSTED_LIVE = (
-    JSON.parse(readFileSync(join(new URL(".", import.meta.url).pathname, "../../../spec-compat.json"), "utf8")) as {
+    JSON.parse(readFileSync(join(fileURLToPath(new URL(".", import.meta.url).href), "../../../spec-compat.json"), "utf8")) as {
       hosted_live: { official_client: string; specs_git: string };
     }
   ).hosted_live;
