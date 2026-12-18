@@ -15,12 +15,13 @@
        if (request.method === "POST" && path === "/v1/operator/player/public-activity") {
 --- a/workers/noema/src/settle.ts
 +++ b/workers/noema/src/settle.ts
-@@ -1,3 +1,4 @@
+@@ -1,4 +1,5 @@
+ import { hasLocalFrontier, isFrontierReceipt } from "./world-action-frontier";
 +import type { FulfillmentHead } from "./fixture-fulfillment-head";
  import type { CommandEnvelope, CommandResult, Env, PlayerPrincipal } from "./types";
  import { withoutReceiptBinding } from "./types";
  import type { ResolvedTempoOutcome, UnsettledEvent, WorldRuntime } from "./world-actions";
-@@ -723,17 +724,33 @@
+@@ -725,17 +726,33 @@
 
  export async function getCommandReceipt(
    env: Env, worldId: string, receipt: CommandReceiptBinding,
@@ -57,7 +58,7 @@
      return body === null ? { ok: true, missing: true } : parseReceipt(body, true);
    } catch {
      return { ok: false, code: "SETTLEMENT_UNCERTAIN" };
-@@ -937,6 +954,7 @@
+@@ -939,6 +956,7 @@
  type CanonicalCommandReceiptArg = {
    binding: CommandReceiptBinding;
    outcome: CommandResult;
@@ -65,7 +66,7 @@
    peer_receipts?: PeerCommandReceipt[];
  };
 
-@@ -1014,7 +1032,9 @@
+@@ -1020,7 +1038,9 @@
        events,
        peer_receipts: canonicalPeers,
      });
@@ -76,7 +77,7 @@
      const requestPayload = JSON.stringify({
        p_settlement_id: input.settlement_id,
        p_world_id: input.world.world_id,
-@@ -1031,6 +1051,9 @@
+@@ -1037,6 +1057,9 @@
        ...(command && {
          ...receiptArgs(command.binding),
          p_outcome: command.outcome,
