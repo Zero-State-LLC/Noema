@@ -1,3 +1,4 @@
+import { serviceOffer } from "../field-service";
 import { yardSite, yardProject, nextYard } from "../yard";
 import { counterDetails, fieldParticipant, fieldOffer, fieldClaim } from "../participant";
 import { gridTrial, foundryTrial, cooperativeService } from "../world-actions/trials";
@@ -273,6 +274,8 @@ export function buildObservation(
       }
       return a;
     });
+  const request = participant && serviceOffer(w);
+  if (request) affordances.push(request);
   const available_actions = [
     ...new Set(
       affordances.filter((a) => a.available).map((a) => a.operation || a.verb),

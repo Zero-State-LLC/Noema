@@ -1,3 +1,4 @@
+import { requestText } from "./field-service";
 import { yardEnabled } from "./field-profile";
 import { yardSite, yardProject } from "./yard";
 import { cloneWithReplay } from "./immutable-replay";
@@ -362,14 +363,24 @@ export async function applyWorldCommand(
     const candidate = cloneWithReplay(w);
     if (envl.command !== "ENTER_WORLD" && envl.command !== "LEAVE_WORLD") {
       const args = envl.arguments;
-      const target = args?.direction ?? args?.entity_id ?? args?.counterparty_id ?? args?.trade_id;
+      const target = args?.direction ?? args?.entity_id ?? args?.counterparty_id ?? args?.trade_id ?? args?.recipient_id;
       const offered = buildObservation(candidate, principal).affordances?.some(a =>
         a.available && a.verb === envl.command && a.operation === envl.arguments?.operation &&
         (a.verb === "WAIT" || a.target_id === target) &&
+        (a.verb !== "MESSAGE" || (a.subject_id && requestText(a.subject_id) === args?.text)) &&
         (a.verb !== "TRADE" || (a.phase === args?.phase && a.expires_cycle === args?.expires_cycle)));
       if (!offered) return deny();
     }
     const result = await applyWorldCommandOnce(candidate, principal, envl, settle);
+    if (envl.command === "MESSAGE" && result.ok) {
+      const [sent, delivered] = result.events ?? [];
+      if (!result.settled || !candidate.field_service || sent?.event_type !== "MESSAGE" ||
+          sent.payload?.sender_id !== principal.player_id || sent.payload.recipient_id !== envl.arguments?.recipient_id ||
+          sent.payload.text !== envl.arguments?.text || delivered?.event_type !== "MESSAGE_DELIVERED" ||
+          delivered.payload?.message_id !== sent.payload.message_id || delivered.sequence !== candidate.sequence)
+        return fail(envl.request_id, "SETTLEMENT_FAILED", "Service request was not delivered.");
+      candidate.field_service.requested = candidate.sequence;
+    }
     if (handover && result.ok && !result.settled) {
       return fail(envl.request_id, "SETTLEMENT_FAILED", "Yard work was not committed.");
     }

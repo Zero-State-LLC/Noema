@@ -20,7 +20,7 @@ export function openYard(w: WorldRuntime) {
 
 // Bind the need to one resident-built machine. A stale marker cannot transfer
 // to another generator, another steward or a shared asset.
-function civicGenerator(w: WorldRuntime) {
+export function civicGenerator(w: WorldRuntime) {
   if (!yardEnabled(w) || w.annex?.phase !== "open" || w.annex.parent_room_id !== home) return;
   const room = w.rooms[home];
   if (!room || room.room_id !== home || isHiddenRoom(room) ||

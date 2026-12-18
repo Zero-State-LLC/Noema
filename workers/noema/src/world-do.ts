@@ -1,3 +1,4 @@
+import { noteFieldDelivery } from "./field-service";
 import { cloneWithReplay, detachReplay } from "./immutable-replay";
 import { fieldClaim, fieldParticipant, guest as fieldGuest, handoverEnabled } from "./field-profile";
 import { fieldCommand } from "./participant";
@@ -3313,6 +3314,7 @@ export class NoemaWorldDO {
     let prepared = false;
     try {
       if (publish) {
+        if (local && envl.arguments?.operation === "SUPPLY" && this.fieldStudy(w)) noteFieldDelivery(w, result);
         await this.recordDigestEvents(principal, result.events!, w.cycle, false, staged);
         if (!local) await this.pushWatchSnapshot().catch(() => {});
       }

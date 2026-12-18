@@ -1,3 +1,4 @@
+import { type FieldService } from "../field-service";
 import { type YardNeed } from "../yard";
 import type { Annex } from "../annex";
 import {
@@ -157,6 +158,7 @@ export type RoomState = {
 };
 
 export type WorldRuntime = {
+  field_service?: FieldService;
   handover_version?: "handover/1";
   yard_version?: "yard/1";
   yard_need?: YardNeed;
