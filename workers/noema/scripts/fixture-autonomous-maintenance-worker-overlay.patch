@@ -1,0 +1,115 @@
+--- a/workers/noema/src/types.ts
++++ b/workers/noema/src/types.ts
+@@ -532,6 +532,7 @@
+ export interface CommandResult {
+   ok: boolean;
+   fixture_expected_head?: import("./fixture-fulfillment-head").FulfillmentHead;
++  fixture_maintenance?: ReturnType<typeof import("./world-actions").projectFixtureMaintenance>;
+   request_id: string;
+   observation?: Observation;
+   events?: Array<{ event_id: string; event_type: string; sequence: number; payload?: Record<string, unknown> }>;
+--- a/workers/noema/src/world-actions.ts
++++ b/workers/noema/src/world-actions.ts
+@@ -10,6 +10,12 @@
+ import { attestationEntities, fieldRepairCargo, fieldToolCare, gridTrial, foundryTrial, cooperativeService } from "./world-actions/trials";
+ export { installPaths, validatePaths } from "./paths";
+ export { installFoundry } from "./world-actions/trials";
++import { fixtureCanHarvestSource, fixtureHarvestActive, fixtureHarvestSources } from "./fixture-harvest-provenance";
++import { fixtureRepairGrantee, hasPinnedFixtureRepairSite, repairCandidate } from "./fixture-pinned-repair";
++import { spendSoundRepairOre } from "./fixture-repair-provenance";
++import { harvestGrade, roomMaterialArchetype } from "./lots";
++import { occupiedCargoExcludingItems } from "./items";
++import type { Observation } from "./types";
+ import { topologyExitSelectionEnabled, exactPublicExit } from "./world-actions/rooms";
+ /** Hosted command admission, tempo resolution and public world action API. */
+ import {
+@@ -1259,3 +1265,37 @@
+     default: return unknownAction(request_id, action);
+   }
+ }
++
++export function projectFixtureMaintenance(w: WorldRuntime, principal: PlayerPrincipal, observation: Observation) {
++  const player = w.players[principal.player_id];
++  const room = w.rooms[player?.room_id];
++  if (!player?.entered || !room || room.room_id !== observation.location?.room_id ||
++      !fixtureHarvestActive(w) || !fixtureRepairGrantee(w, principal) || isHiddenRoom(room) ||
++      isAccessDenied(w, principal.player_id, room.room_id)) return undefined;
++  const occupied = occupiedCargoExcludingItems(player.budgets.storage, w.items, principal.player_id);
++  const repairCost = repairCandidate.cost;
++  const cargoValid = totalMaterialLots(player.material_lots) === occupied;
++  const needsMaterial = !spendSoundRepairOre(player.material_lots, fixtureHarvestSources(w));
++  const canService = canPay(player.budgets, { energy: repairCost.energy, compute: repairCost.compute }) &&
++    reservedCargoFor(w, principal.player_id) === 0 && cargoValid;
++  const eligibleItems = (observation.inventory || []).filter(item => item.archetype_id === "arc_welder" &&
++    w.items?.[item.item_id]?.owner_id === principal.player_id && item.condition < item.max_condition);
++  const repair = hasPinnedFixtureRepairSite(w, principal, room) && eligibleItems.length <= 16
++    ? {
++      item_ids: eligibleItems.map(item => item.item_id).sort(),
++      restoration: repairCandidate.effect.condition_delta,
++      material: repairCost.material, grade: repairCost.grade, amount: repairCost.amount,
++      ready: canService && !needsMaterial,
++      can_seek_material: canService && needsMaterial && (player.budgets.storage ?? 0) >= repairCost.amount,
++    } : undefined;
++  const sources = room.entities.filter(entity => fixtureCanHarvestSource(w, principal, room, entity) &&
++    observation.affordances?.some(offer => offer.operation === "HARVEST" && offer.target_id === entity.entity_id &&
++      offer.available && !offer.acting_for) &&
++    ["materials", "cargo", "storage"].includes((entity.stock_resource || "").toLowerCase()) &&
++    (entity.stock_amount ?? 0) >= 1 && harvestGrade(entity.condition, false) === "SOUND" &&
++    roomMaterialArchetype(room.room_id) === "FERROUS_ORE" &&
++    !equippedOperationalItem(w.items, principal.player_id, "plasma_cutter") &&
++    cargoValid).map(entity => entity.entity_id).sort();
++  if (sources.length > 16) return undefined;
++  return { schema: "annex-maintenance-observation/1", room_id: room.room_id, sources, ...(repair ? { repair } : {}) };
++}
+--- a/workers/noema/src/world-do.ts
++++ b/workers/noema/src/world-do.ts
+@@ -2,6 +2,7 @@
+ import { fixtureHarvestActive, fixtureHarvestCommand, HARVEST_PROVENANCE_EVENT } from "./fixture-harvest-provenance";
+ import { REPAIR_MATERIAL_EVENT } from "./fixture-repair-provenance";
+ import { fixtureRepairActivated, fixtureRepairCommand } from "./fixture-pinned-repair";
++import { projectFixtureMaintenance } from "./world-actions";
+ import { parseFulfillmentHead, type FulfillmentHead } from "./fixture-fulfillment-head";
+ import { canonicalWorldView } from "./canonical-state";
+ import { stableStringify } from "./genesis";
+@@ -786,6 +787,7 @@
+     const { principal, envelope: command, world_id, allow_bootstrap } = raw;
+     if (!principal?.player_id || !command || command.command !== "OBSERVE" || allow_bootstrap === true ||
+       command.arguments?.fixture_fulfillment_observe !== undefined ||
++      command.arguments?.fixture_maintenance_observe !== undefined ||
+       command.arguments?.fixture_expected_head !== undefined) {
+       return null;
+     }
+@@ -2240,7 +2242,8 @@
+         }, { status: 403 });
+       }
+
+-      const fulfillmentObserve = command.arguments?.fixture_fulfillment_observe !== undefined;
++      const fulfillmentObserve = command.arguments?.fixture_fulfillment_observe !== undefined ||
++        command.arguments?.fixture_maintenance_observe !== undefined;
+       const applied = fulfillmentObserve
+         ? await this.observeFixtureFulfillmentHead(agent, command)
+         : await this.applyCommand(agent, body.envelope);
+@@ -2902,6 +2905,8 @@
+   ): Promise<CommandResult> {
+     if (!this.fixtureFulfillmentEnabled() || envelope.command !== "OBSERVE" ||
+         envelope.arguments?.fixture_fulfillment_observe !== true ||
++        (envelope.arguments?.fixture_maintenance_observe !== undefined &&
++          (envelope.arguments.fixture_maintenance_observe !== true || !this.fixtureRepairWorld())) ||
+         envelope.arguments?.fixture_expected_head !== undefined ||
+         (envelope.player_id && envelope.player_id !== principal.player_id) ||
+         !principal.scopes.includes("noema.action.submit") || !principal.scopes.includes("noema.world.observe")) {
+@@ -2928,8 +2933,13 @@
+     const result = await applyWorldCommand(view, principal, envelope, async () => true, {
+       holdTempoAdmission: true, admission: "hosted",
+     });
++    const maintenance = result.ok && result.observation && envelope.arguments?.fixture_maintenance_observe === true
++      ? projectFixtureMaintenance(view, principal, result.observation) : undefined;
++    if (envelope.arguments?.fixture_maintenance_observe === true && !maintenance) {
++      return this.receiptError(envelope, "FIXTURE_FULFILLMENT_SCOPE_REFUSED");
++    }
+     return result.ok && result.observation ? {
+-      ...result, fixture_expected_head: {
++      ...result, ...(maintenance ? { fixture_maintenance: maintenance } : {}), fixture_expected_head: {
+         world_id: head.world_id, genesis_id: head.genesis_id,
+         player_id: principal.player_id, controller_id: principal.controller_id,
+         revision: head.revision, sequence: head.sequence,

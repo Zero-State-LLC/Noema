@@ -7,6 +7,7 @@
 import catalogJson from "./player-tempo-catalog.1.0.json";
 import { isAdmittedTestWorldId } from "./test-world";
 import type { CommandEnvelope, PlayerPrincipal } from "./types";
+import type { WorldOpStatus } from "./ops";
 import { presentPlayerIds } from "./world-time";
 
 export const PLAYER_TEMPO_POLICY_VERSION = "player-tempo/1.0" as const;
@@ -362,15 +363,48 @@ export function redactedTempoState(tempo: PlayerTempoState | undefined): Record<
   };
 }
 
-export function nextTempoAlarmAt(tempo: PlayerTempoState | undefined, now: number): number | null {
-  if (!tempo) return null;
-  if (tempo.phase === "COLLECT" && typeof tempo.collect_deadline_ms === "number" && tempo.collect_deadline_ms > now) {
-    return tempo.collect_deadline_ms;
-  }
-  if (tempo.phase === "PRESENT" && typeof tempo.presentation_not_before_ms === "number" && tempo.presentation_not_before_ms > now) {
-    return tempo.presentation_not_before_ms;
-  }
+type AlarmClock = Pick<PlayerTempoState, "phase" | "collect_deadline_ms" | "presentation_not_before_ms"> & {
+  accepted: readonly unknown[];
+};
+
+export type TempoAlarmEvent = "restore" | "refresh" | "rearm" | "retry";
+type TempoAlarmPlan =
+  | { kind: "keep" | "cancel" | "backoff" }
+  | { kind: "set" | "ensure"; at: number };
+
+function phaseDeadline(tempo: AlarmClock | undefined): number | null {
+  if (tempo?.phase === "COLLECT") return tempo.collect_deadline_ms ?? null;
+  if (tempo?.phase === "PRESENT") return tempo.presentation_not_before_ms ?? null;
   return null;
+}
+
+export function nextTempoAlarmAt(tempo: AlarmClock | undefined, now: number): number | null {
+  const deadline = phaseDeadline(tempo);
+  return typeof deadline === "number" && deadline > now ? deadline : null;
+}
+
+/** RFC-0147. Plan only the storage wakeup. Neither a timer nor a local
+ * snapshot grants settlement authority. Restore runs after a missing alarm.
+ */
+export function planTempoAlarm(
+  tempo: AlarmClock | undefined,
+  now: number,
+  event: TempoAlarmEvent,
+  status: WorldOpStatus | undefined,
+): TempoAlarmPlan {
+  const inactive = event === "restore" ? "keep" : "cancel";
+  if (status === "INCIDENT") return { kind: inactive };
+  const future = nextTempoAlarmAt(tempo, now);
+  if (future !== null) return { kind: "set", at: future };
+  if (event === "retry") return { kind: "backoff" };
+
+  const deadline = phaseDeadline(tempo);
+  const work = tempo?.phase === "PRESENT" || (tempo?.phase === "COLLECT" && tempo.accepted.length > 0);
+  if (work && typeof deadline === "number" && deadline <= now) {
+    // A cached response must preserve an existing alarm, including backoff.
+    return { kind: event === "refresh" ? "ensure" : "set", at: now + 1 };
+  }
+  return { kind: inactive };
 }
 
 export function paceLimitedError(
