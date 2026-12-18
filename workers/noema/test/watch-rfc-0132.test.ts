@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -146,7 +147,7 @@ function feed(events: WatchSourceEvent[]): FeedItem[] {
 }
 
 const RFC_0132_CONTRACT = join(
-  new URL(".", import.meta.url).pathname,
+  fileURLToPath(new URL(".", import.meta.url).href),
   "../../../../Noema-Specs/specs/watch-entity-update-exposure-decisions.rfc-0132.json",
 );
 
