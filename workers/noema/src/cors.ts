@@ -5,7 +5,15 @@
  */
 
 export const CORS_ALLOW_HEADERS =
-  "Authorization, Content-Type, X-Noema-Access-Token, X-Noema-Admin-Token, X-Noema-Seal";
+  "Authorization, Content-Type, X-Noema-Access-Token, X-Noema-Admin-Token, X-Noema-Seal, PAYMENT-SIGNATURE";
+
+/**
+ * None of the x402 response headers is CORS-safelisted, so a browser cannot read a
+ * 402's price unless the response names them (the v1 spellings too, while the
+ * public facilitator still answers only v1). `*` does not cover them on a
+ * credentialed request.
+ */
+export const CORS_EXPOSE_HEADERS = "PAYMENT-REQUIRED, PAYMENT-RESPONSE";
 export const CORS_ALLOW_METHODS = "GET, POST, PUT, OPTIONS";
 
 const PINNED_ORIGINS = new Set([
@@ -61,6 +69,7 @@ export function applyCors(res: Response, request: Request, env?: { NOEMA_ENV?: s
   const h = new Headers(res.headers);
   h.set("Access-Control-Allow-Headers", CORS_ALLOW_HEADERS);
   h.set("Access-Control-Allow-Methods", CORS_ALLOW_METHODS);
+  h.set("Access-Control-Expose-Headers", CORS_EXPOSE_HEADERS);
   h.append("Vary", "Origin");
   const allow = allowOriginValue(request, env);
   if (allow) h.set("Access-Control-Allow-Origin", allow);
