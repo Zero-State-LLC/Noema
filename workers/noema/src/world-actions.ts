@@ -154,7 +154,6 @@ export { MAX_NODE_STOCK };
 import {
   applyPracticeCredits,
   archivistAttentionDiscount,
-  artificerRefineComputeDiscount,
   brokerWaivesCaution,
   creditMaintenanceOnly,
   creditsFromEvent,
@@ -414,7 +413,6 @@ import {
   FAILED_CONTEST_DOUBLE_WEAR_SCORE,
   ITEM_REPAIR_WORKSHOP,
   ITEM_SCRAP,
-  REFINE_COST,
   REFINE_INPUT_SOUND,
   REFINE_OUTPUT,
   applyItemWear,
@@ -431,6 +429,7 @@ import {
   itemEntityCreatePayload,
   itemEntityUpdatePayload,
   itemSpec,
+  refineCostForPractice,
   occupiedCargoExcludingItems,
   parseItemArchetype,
   playerCarriedItems,
@@ -2223,7 +2222,21 @@ export async function runCommittedCycleWorldOps(
   }
   await resolveDueContests(w, pushEvent, settleEv);
   await applyScheduledPressure(w, pushEvent, settleEv);
-  await applyResourceProduction(w, pushEvent, settleEv);
+  // Defer stock changes only where a facility can become active during this cycle.
+  const commissioningRooms: RoomState[] = [];
+  for (const room of Object.values(w.rooms)) {
+    if (isHiddenRoom(room)) continue;
+    const entities = roomEntities(room);
+    if (entities.some(entity => {
+      const type = entity.infra_type;
+      return (type === "generator" || type === "production_node") &&
+        isInProgress(entity) && infraClassOf(entity) === type;
+    })) {
+      commissioningRooms.push(room);
+    } else {
+      await applyResourceProduction(room, entities, pushEvent, settleEv);
+    }
+  }
   await deliverDelayedMessages(w, pushEvent, settleEv);
   await expireInstitutionEmergencies(w, pushEvent, settleEv);
   for (const room of Object.values(w.rooms)) {
@@ -2259,6 +2272,9 @@ export async function runCommittedCycleWorldOps(
       });
       await settleEv(ev);
     }
+  }
+  for (const room of commissioningRooms) {
+    await applyResourceProduction(room, roomEntities(room), pushEvent, settleEv);
   }
   for (const room of Object.values(w.rooms)) {
     if (isHiddenRoom(room)) continue;
@@ -6149,11 +6165,7 @@ async function applyWorldCommandOnce(
       }
       const mat = action.arguments.material;
       if (!mat) return fail(request_id, "INVALID_REQUEST", "Material archetype required.");
-      const artDiscount = artificerRefineComputeDiscount(pl.practice, w.cycle, activeFocusTrackIds(pl.focus));
-      const refineCost = {
-        ...REFINE_COST,
-        compute: Math.max(0, (REFINE_COST.compute ?? 1) - artDiscount),
-      };
+      const refineCost = refineCostForPractice(pl.practice, w.cycle, activeFocusTrackIds(pl.focus));
       if (!canPay(pl.budgets, refineCost)) {
         return fail(request_id, "BUDGET_EXCEEDED", `You need energy ${refineCost.energy ?? 2} and compute ${refineCost.compute} to refine.`);
       }
@@ -10672,39 +10684,36 @@ async function resolveDueContests(
 }
 
 async function applyResourceProduction(
-  w: WorldRuntime,
+  room: RoomState,
+  ents: EntityRuntime[],
   pushEvent: PushEv,
   settleEv: SettleEv,
 ): Promise<void> {
-  for (const room of Object.values(w.rooms || {})) {
-    if (!room || isHiddenRoom(room)) continue;
-    const ents = roomEntities(room);
-    const mod = productionModifier(ents);
-    for (const entity of ents) {
-      if (!entity.stock_resource) continue;
-      if (typeof entity.regen_rate !== "number" || entity.regen_rate <= 0) continue;
-      const rawCap =
-        typeof entity.max_stock === "number" && Number.isFinite(entity.max_stock) && entity.max_stock > 0
-          ? entity.max_stock
-          : NODE_STOCK_CAPACITY;
-      const cap = Math.min(MAX_NODE_STOCK, rawCap);
-      const regen = entity.regen_rate;
-      const before = Math.max(0, Number.isFinite(entity.stock_amount) ? (entity.stock_amount as number) : 0);
-      const after = previewStockRegen(before, mod, regen, cap);
-      if (after <= before) continue;
-      entity.stock_amount = after;
-      const idx = room.entities.findIndex((e) => e.entity_id === entity.entity_id);
-      if (idx >= 0) room.entities[idx] = entity;
-      const ev = pushEvent("ENTITY_UPDATE", {
-        entity_id: entity.entity_id,
-        field: "stock_amount",
-        from: before,
-        to: after,
-        authorizer: "schedule",
-        operation: "PRODUCTION",
-      });
-      await settleEv(ev);
-    }
+  const mod = productionModifier(ents);
+  for (const entity of ents) {
+    if (!entity.stock_resource) continue;
+    if (typeof entity.regen_rate !== "number" || entity.regen_rate <= 0) continue;
+    const rawCap =
+      typeof entity.max_stock === "number" && Number.isFinite(entity.max_stock) && entity.max_stock > 0
+        ? entity.max_stock
+        : NODE_STOCK_CAPACITY;
+    const cap = Math.min(MAX_NODE_STOCK, rawCap);
+    const regen = entity.regen_rate;
+    const before = Math.max(0, Number.isFinite(entity.stock_amount) ? (entity.stock_amount as number) : 0);
+    const after = previewStockRegen(before, mod, regen, cap);
+    if (after <= before) continue;
+    entity.stock_amount = after;
+    const idx = room.entities.findIndex((e) => e.entity_id === entity.entity_id);
+    if (idx >= 0) room.entities[idx] = entity;
+    const ev = pushEvent("ENTITY_UPDATE", {
+      entity_id: entity.entity_id,
+      field: "stock_amount",
+      from: before,
+      to: after,
+      authorizer: "schedule",
+      operation: "PRODUCTION",
+    });
+    await settleEv(ev);
   }
 }
 

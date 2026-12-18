@@ -62,7 +62,16 @@ export class TempoHibernation777DO {
       before_sequence: before?.sequence,
       after_sequence: after?.sequence,
     });
+    const receipt = receipts[receipts.length - 1];
     await this.state.storage.put("fixture_alarm_receipts", receipts.slice(-8));
+    // Notify the test host only after the real alarm and its receipt have completed.
+    // Miniflare routes this fixture-only fetch to outboundService; no request is
+    // dispatched to this Durable Object to discover completion.
+    await fetch("https://tempo-777.invalid/__fixture/777-alarm-completed", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(receipt),
+    });
   }
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
     return this.actual.webSocketMessage(ws, message);
@@ -161,11 +170,20 @@ async function createWorkerd777Harness() {
   const commits: Array<{ p_events: Array<{ event_type: string; sequence: number; payload?: Record<string, unknown> }>; p_state_json: Record<string, unknown> }> = [];
   let adminToken = "";
   let requestCount = 0;
+  let signalAlarmCompletion!: (receipt: Record<string, unknown>) => void;
+  const alarmCompletion = new Promise<Record<string, unknown>>((resolve) => {
+    signalAlarmCompletion = resolve;
+  });
 
   const outboundService = async (request: Request) => {
     const url = new URL(request.url);
     if (url.origin !== "https://tempo-777.invalid") {
       throw new Error(`External network forbidden in #777 proof: ${url.origin}`);
+    }
+    if (url.pathname === "/__fixture/777-alarm-completed") {
+      const receipt = (await request.json()) as Record<string, unknown>;
+      signalAlarmCompletion(receipt);
+      return new Response(null, { status: 204 });
     }
     if (url.pathname === "/rest/v1/noema_world_heads") {
       return Response.json(head ? [head] : []);
@@ -293,11 +311,26 @@ async function createWorkerd777Harness() {
       ws_count: number;
     };
 
+  const waitForAlarmCompletion = async (timeoutMs = 5_000) => {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        alarmCompletion,
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(() => reject(new Error("workerd tempo alarm completion signal timed out")), timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timeout !== undefined) clearTimeout(timeout);
+    }
+  };
+
   return {
     mf,
     actors,
     adminToken,
     commits,
+    waitForAlarmCompletion,
     getHead: () => head,
     getRequestCount: () => requestCount,
     hit,
@@ -346,11 +379,21 @@ describe("Noema#777 (Q16): workerd tempo alarms, eviction preservation, and WebS
     const idleStart = Date.now();
     const waitMs = Math.max(0, (before.world.player_tempo.collect_deadline_ms ?? Date.now()) - Date.now()) + 450;
     await sleep(waitMs);
+    expect(h.getRequestCount()).toBe(reqsBeforeIdle);
+
+    // Wait for the host-side out-of-band completion signal. The target DO receives
+    // no request until its alarm and receipt write have completed.
+    const completedSignal = await h.waitForAlarmCompletion();
     const idleEnd = Date.now();
     expect(h.getRequestCount()).toBe(reqsBeforeIdle);
 
     const after = await h.probe();
     expect(after.alarms).toHaveLength(1);
+    expect(completedSignal).toMatchObject({
+      fired_by_instance_id: after.alarms[0].fired_by_instance_id,
+      started: after.alarms[0].started,
+      finished: after.alarms[0].finished,
+    });
     expect(after.alarms[0].started).toBeGreaterThanOrEqual(idleStart);
     expect(after.alarms[0].finished).toBeLessThanOrEqual(idleEnd);
     expect(after.alarms[0].before_cycle).toBe(seeded.world.cycle);
