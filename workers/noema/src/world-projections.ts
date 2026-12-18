@@ -26,8 +26,30 @@ export function locateInstitutionWatchPulse(
   return room_id ? { text, room_id } : text;
 }
 
+// An acceptance alone is not evidence that both transfers committed.
+// Use only the ordered digest window. A truncated page or pending queue
+// may under-report completion but cannot turn an acceptance into settlement.
+function completeTrade(rows: DigestEvent[], index: number): boolean {
+  const accepted = rows[index];
+  const requested = rows[index + 1];
+  const offered = rows[index + 2];
+  const id = accepted?.payload?.trade_id;
+  const buyer = accepted?.payload?.accepted_by;
+  const seller = requested?.payload?.to_id;
+  return accepted?.event_type === "TRADE_ACCEPTED" &&
+    typeof id === "string" && id.length > 0 &&
+    typeof buyer === "string" && buyer.length > 0 &&
+    typeof seller === "string" && seller.length > 0 && seller !== buyer &&
+    requested?.event_type === "RESOURCE_TRANSFER" && offered?.event_type === "RESOURCE_TRANSFER" &&
+    requested.sequence === accepted.sequence + 1 && offered.sequence === accepted.sequence + 2 &&
+    requested.cycle === accepted.cycle && offered.cycle === accepted.cycle &&
+    requested.payload?.leg === "requested" && offered.payload?.leg === "offered" &&
+    requested.payload.trade_id === id && offered.payload.trade_id === id &&
+    requested.payload.from_id === buyer && offered.payload.from_id === seller && offered.payload.to_id === buyer;
+}
+
 export function toWatchSourceEvents(
-  world: Pick<WorldRuntime, "messages" | "players"> & Partial<Pick<WorldRuntime, "world_id" | "relay_version">>,
+  world: Pick<WorldRuntime, "messages" | "players"> & Partial<Pick<WorldRuntime, "unsettled" | "world_id" | "relay_version">>,
   windowEvents: DigestEvent[],
   fieldView = false,
 ): WatchSourceEvent[] {
@@ -80,7 +102,7 @@ export function toWatchSourceEvents(
       }
     }
   }
-  return windowEvents.map((ev) => {
+  return windowEvents.map((ev, index) => {
     if (fieldView && ev.event_type === "ENTITY_UPDATE" && ev.payload?.operation === "RECHARGE") {
       // Only the aggregate meter consumes this evidence. Never attach a handle.
       return {event_type:ev.event_type, sequence:ev.sequence, cycle:ev.cycle, at:ev.at,
@@ -110,6 +132,8 @@ export function toWatchSourceEvents(
       };
     }
     return {
+      ...(evType === "TRADE_ACCEPTED" && world.unsettled?.length === 0 && completeTrade(windowEvents, index)
+        ? { trade_settled: true } : {}),
       event_type: ev.event_type,
       sequence: ev.sequence,
       cycle: ev.cycle,
