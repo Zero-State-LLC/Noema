@@ -1,10 +1,11 @@
+import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { haveSpecsArtifacts, resolveSpecsRepo } from "./specs-checkout";
 
-const HERE = new URL(".", import.meta.url).pathname;
+const HERE = fileURLToPath(new URL(".", import.meta.url).href);
 const REPO_ROOT = resolve(HERE, "../../..");
 const COMPAT = JSON.parse(readFileSync(join(REPO_ROOT, "spec-compat.json"), "utf8")) as {
   specs: { commit: string; ref: string };
