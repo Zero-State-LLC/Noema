@@ -13,12 +13,11 @@
  * controls honestly, and enforces a fail-closed recursive zero-secret guard.
  */
 
-import { enrichEntity } from "./actions";
+import { preparePsr2Checkpoint } from "./psr2-checkpoint";
 import { canonicalStateMaterial } from "./canonical-state";
 import { sha256Hex, stableStringify } from "./genesis";
 import { EMAIL_SOURCE, hasSecretPattern, leakCheckViews } from "./leak-patterns";
 import {
-  createResearchCheckpoint,
   createScriptedController,
   runCounterfactualTrial,
   type CheckpointInput,
@@ -28,11 +27,10 @@ import {
   type LabControllerAction,
   type LabIntervention,
   type LabTrajectoryMetrics,
-  type ResearchCheckpoint,
 } from "./research-lab";
-import type { Checkpoint, PlayerPrincipal } from "./types";
+import type { PlayerPrincipal } from "./types";
 import { isSafeInWorldOwnerId } from "./study-export-policy";
-import { resumeFromCheckpoint, type ApplyWorldCommandOptions, type WorldRuntime } from "./world-actions";
+import type { ApplyWorldCommandOptions, WorldRuntime } from "./world-actions";
 import { isPlainObject } from "./guards";
 
 export const LAB_RESULT_SCHEMA_VERSION = "lab-result/0.4" as const;
@@ -388,22 +386,6 @@ export function assertSafeLabFilename(filePath: string, label = "filename"): voi
   }
 }
 
-function hydrateWorldEntities(world: WorldRuntime): WorldRuntime {
-  const cloned = structuredClone(world);
-  if (isPlainObject(cloned.rooms)) {
-    for (const room of Object.values(cloned.rooms)) {
-      if (!room || !Array.isArray(room.entities)) continue;
-      room.entities = room.entities.map((ent) => {
-        if (ent && typeof ent === "object" && !("affordances" in ent && Array.isArray(ent.affordances))) {
-          return enrichEntity(ent);
-        }
-        return ent;
-      });
-    }
-  }
-  return cloned;
-}
-
 function resolveControllers(inputs: LabControllerInput[]): LabController[] {
   if (!Array.isArray(inputs) || inputs.length === 0) {
     throw new Error("PSR-2 TS Lab ablation requires at least one controller.");
@@ -512,64 +494,8 @@ export async function runPsr2TsLabAblation(spec: TsLabAblationSpec): Promise<TsL
   const includeAblation = spec.controls?.include_ablation !== false && rawInterventions.length > 0;
   const verifyReplication = spec.controls?.verify_replication !== false;
 
-  // 2. Preserve supplied Checkpoint verbatim (or capture a fresh immutable ResearchCheckpoint
-  // when only a WorldRuntime is supplied). Never overwrite a supplied Checkpoint's snapshot
-  // with a later `world_state`.
-  let checkpoint: ResearchCheckpoint;
-  let originalWorldBeforeDigest: string | null = null;
-  let originalWorldRef: WorldRuntime | null = null;
-
-  async function preserveSuppliedCheckpoint(
-    suppliedCp: Checkpoint,
-    baseWorld: WorldRuntime,
-  ): Promise<ResearchCheckpoint> {
-    const preservedCp = structuredClone(suppliedCp);
-    const hydratedWorld = hydrateWorldEntities(baseWorld);
-    const previewWorld = structuredClone(hydratedWorld);
-    resumeFromCheckpoint(previewWorld, preservedCp);
-    const { state_digest: restoredStateDigest } = await canonicalStateMaterial(previewWorld);
-    return {
-      checkpoint: preservedCp,
-      world: hydratedWorld,
-      source_state_digest: restoredStateDigest,
-    };
-  }
-
-  if (spec.checkpoint) {
-    if ("world" in spec.checkpoint && "checkpoint" in spec.checkpoint && spec.checkpoint.world) {
-      originalWorldRef = spec.checkpoint.world;
-      originalWorldBeforeDigest = (await canonicalStateMaterial(originalWorldRef)).state_digest;
-      checkpoint = await preserveSuppliedCheckpoint(
-        spec.checkpoint.checkpoint,
-        spec.checkpoint.world,
-      );
-    } else if ("rooms" in spec.checkpoint && "players" in spec.checkpoint) {
-      originalWorldRef = spec.checkpoint as WorldRuntime;
-      originalWorldBeforeDigest = (await canonicalStateMaterial(originalWorldRef)).state_digest;
-      checkpoint = await createResearchCheckpoint(
-        hydrateWorldEntities(originalWorldRef),
-        "psr2-ts-lab-checkpoint",
-      );
-    } else {
-      const cp = spec.checkpoint as Checkpoint & { world_state?: WorldRuntime };
-      const ws = cp.world_state ?? spec.world_state;
-      if (!ws) {
-        throw new Error("PSR-2 TS Lab ablation requires world_state or ResearchCheckpoint.");
-      }
-      originalWorldRef = ws;
-      originalWorldBeforeDigest = (await canonicalStateMaterial(ws)).state_digest;
-      checkpoint = await preserveSuppliedCheckpoint(cp, ws);
-    }
-  } else if (spec.world_state) {
-    originalWorldRef = spec.world_state;
-    originalWorldBeforeDigest = (await canonicalStateMaterial(spec.world_state)).state_digest;
-    checkpoint = await createResearchCheckpoint(
-      hydrateWorldEntities(spec.world_state),
-      "psr2-ts-lab-checkpoint",
-    );
-  } else {
-    throw new Error("PSR-2 TS Lab ablation requires either `checkpoint` or `world_state`.");
-  }
+  const { checkpoint, originalWorldRef, originalWorldBeforeDigest } =
+    await preparePsr2Checkpoint(spec, "lab");
 
   const experimentSeedDigest = await sha256Digest({
     source_state_digest: checkpoint.source_state_digest,
