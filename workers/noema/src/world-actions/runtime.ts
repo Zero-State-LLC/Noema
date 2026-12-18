@@ -156,6 +156,7 @@ export type RoomState = {
 };
 
 export type WorldRuntime = {
+  rambler_version?: "rambler/1";
   paths_version?: "paths/1";
   counter_version?: "counter/1";
   grid_version?: "grid/1";
