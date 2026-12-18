@@ -1,0 +1,152 @@
+import { describe, expect, it } from "vitest";
+import type { PlayerPrincipal } from "../src/types";
+import type { MaterialLot } from "../src/lots";
+import { applyWorldCommand, type WorldRuntime } from "../src/world-actions";
+
+function resident(name: string): PlayerPrincipal {
+  return {
+    player_id: "player." + name,
+    agent_id: "agent." + name,
+    controller_id: "ctrl." + name,
+    session_id: "sess." + name,
+    controller_type: "agent",
+    authentication_context: "agent-token",
+    protocol_version: "1",
+    scopes: ["noema.player.read", "noema.world.observe", "noema.action.submit"],
+  };
+}
+
+const proposer = resident("quartz");
+const buyer = resident("feldspar");
+const ore: MaterialLot = {
+  material: "FERROUS_ORE", grade: "REFINED", amount: 2, origin_room_id: "room.foundry-corridor",
+};
+const cell: MaterialLot = {
+  material: "SILICA_CELL", grade: "WORN", amount: 1, origin_room_id: "room.generator-hall",
+};
+
+async function offer(offered: Record<string, number>, requested: Record<string, number>) {
+  const w: WorldRuntime = {
+    world_id: "test.hosted-canonical.lots", cycle: 1, sequence: 0, entry_room_id: "room.hub",
+    rooms: { "room.hub": { room_id: "room.hub", name: "Exchange", description: "Hall.", exits: [], entities: [] } },
+    players: {}, messages: [], trades: {}, organizations: {}, seen_idempotency: {}, unsettled: [],
+  };
+  let settlements = 0;
+  const settle = async () => { settlements++; return true; };
+  for (const [person, lot] of [[proposer, ore], [buyer, cell]] as const) {
+    const entry = await applyWorldCommand(w, person, { command: "ENTER_WORLD", request_id: "enter" }, settle);
+    expect(entry.ok).toBe(true);
+    const p = w.players[person.player_id];
+    p.budgets.storage = 16 - lot.amount;
+    p.material_lots = [{ ...lot }];
+    p.lot_grades = { storage: lot.grade };
+    p.lot_origins = { storage: { room_id: lot.origin_room_id!, room_name: "Source", producer_id: person.player_id } };
+  }
+  const proposal = await applyWorldCommand(w, proposer, {
+    request_id: "offer", command: "TRADE", arguments: {
+      phase: "propose", counterparty_id: buyer.player_id, offered, requested,
+    },
+  }, settle);
+  expect(proposal.ok).toBe(true);
+  const [trade] = Object.values(w.trades);
+  const seller = w.players[proposer.player_id];
+  const recipient = w.players[buyer.player_id];
+  expect(seller.material_lots).toEqual([ore]);
+  expect(recipient.material_lots).toEqual([cell]);
+  const accept = () => applyWorldCommand(w, buyer, {
+    request_id: "accept", command: "TRADE", arguments: { phase: "accept", trade_id: trade.trade_id },
+  }, settle);
+  const snapshot = () => structuredClone({
+    // Presence timestamps may refresh even on rejection. Compare all economic state.
+    players: Object.values(w.players).map(({ budgets, material_lots, lot_grades, lot_origins }) =>
+      ({ budgets, material_lots, lot_grades, lot_origins })),
+    trades: w.trades, sequence: w.sequence, settlements,
+  });
+  return { seller, recipient, accept, snapshot, w, settle };
+}
+
+describe("Personal material trade settlement", () => {
+  it("exchanges each pack's original lots, grades and origins exactly once", async () => {
+    const { seller, recipient, accept, snapshot } = await offer({ storage: 2 }, { storage: 1 });
+    const first = await accept();
+    expect(first).toMatchObject({ ok: true, settled: true });
+    const after = snapshot();
+    expect((await accept()).events).toEqual(first.events);
+    expect(snapshot()).toEqual(after);
+    expect(seller.budgets.storage).toBe(15);
+    expect(recipient.budgets.storage).toBe(14);
+    expect(seller.material_lots).toEqual([cell]);
+    expect(recipient.material_lots).toEqual([ore]);
+    expect(seller.lot_grades?.storage).toBe(cell.grade);
+    expect(recipient.lot_grades?.storage).toBe(ore.grade);
+    expect(seller.lot_origins?.storage?.room_id).toBe(cell.origin_room_id);
+    expect(recipient.lot_origins?.storage?.room_id).toBe(ore.origin_room_id);
+  });
+
+  it("splits offered cargo without changing the origin of either half", async () => {
+    const { seller, recipient, accept } = await offer({ storage: 1 }, { energy: 1 });
+    expect(await accept()).toMatchObject({ ok: true, settled: true });
+    const half = { ...ore, amount: 1 };
+    expect(seller.material_lots).toEqual([half]);
+    expect(recipient.material_lots).toHaveLength(2);
+    expect(recipient.material_lots).toEqual(expect.arrayContaining([half, cell]));
+    expect(seller.budgets.storage).toBe(15);
+    expect(recipient.budgets.storage).toBe(14);
+  });
+
+  it("preserves the reservation, both packs and ledger on insufficient requested cargo", async () => {
+    const { accept, snapshot } = await offer({ storage: 2 }, { storage: 2 });
+    const before = snapshot();
+    expect(await accept()).toMatchObject({ ok: false, error: { code: "BUDGET_EXCEEDED" } });
+    expect(snapshot()).toEqual(before);
+  });
+
+  it("does not replace spoiled offered cargo with incoming payment", async () => {
+    const { seller, accept, snapshot } = await offer({ storage: 2 }, { storage: 1 });
+    seller.budgets.storage += 1;
+    seller.material_lots = [{ ...ore, amount: 1 }];
+    const before = snapshot();
+    expect(await accept()).toMatchObject({ ok: false, error: { code: "BUDGET_EXCEEDED" } });
+    expect(snapshot()).toEqual(before);
+  });
+
+  it("releases only this offer's claim when checking the proposer's remaining cargo", async () => {
+    const { seller, accept, snapshot, w, settle } = await offer({ storage: 1 }, { storage: 1 });
+    const second = await applyWorldCommand(w, proposer, {
+      request_id: "second", command: "TRADE", arguments: {
+        phase: "propose", counterparty_id: buyer.player_id, offered: { storage: 1 }, requested: { energy: 1 },
+      },
+    }, settle);
+    expect(second.ok).toBe(true);
+    seller.budgets.storage += 1;
+    seller.material_lots = [{ ...ore, amount: 1 }];
+    const before = snapshot();
+    expect(await accept()).toMatchObject({ ok: false, error: { code: "BUDGET_EXCEEDED" } });
+    expect(snapshot()).toEqual(before);
+  });
+
+  it("does not spend cargo reserved on another open offer", async () => {
+    const { w, settle, accept, snapshot } = await offer({ energy: 1 }, { storage: 1 });
+    const reservation = await applyWorldCommand(w, buyer, {
+      request_id: "hold", command: "TRADE", arguments: {
+        phase: "propose", counterparty_id: proposer.player_id, offered: { storage: 1 }, requested: { compute: 1 },
+      },
+    }, settle);
+    expect(reservation.ok).toBe(true);
+    const before = snapshot();
+    expect(await accept()).toMatchObject({ ok: false, error: { code: "BUDGET_EXCEEDED" } });
+    expect(snapshot()).toEqual(before);
+  });
+
+  it("preserves unknown origins and reconciles an untyped legacy pack", async () => {
+    const { seller, recipient, accept } = await offer({ storage: 2 }, { energy: 1 });
+    seller.material_lots = undefined;
+    seller.lot_origins = undefined;
+    expect(await accept()).toMatchObject({ ok: true, settled: true });
+    expect(seller.material_lots).toEqual([]);
+    expect(seller.lot_grades?.storage).toBeUndefined();
+    expect(recipient.material_lots).toContainEqual({material:"SALVAGE_COMPOSITE",grade:"REFINED",amount:2});
+    expect(recipient.lot_origins?.storage).toBeUndefined();
+    expect(recipient.lot_grades?.storage).toBe("WORN");
+  });
+});
