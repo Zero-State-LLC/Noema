@@ -223,3 +223,33 @@ describe("industry WAIT receipts", () => {
     }
   });
 });
+
+describe("industry typed spoilage", () => {
+  it("keeps the surviving grade and clears origin after the final worn lot spoils", async () => {
+    for (const refined of [2, 0]) {
+      const { world, player, run, wait } = await trial(1 + refined, 80);
+      Object.assign(world, industry);
+      player.material_lots = [{ ...cell, grade: "WORN", amount: 1 }, { ...cell, amount: refined }];
+      player.lot_grades!.storage = "WORN";
+      await run(buyer, "quorum", "WAIT");
+      const result = await wait();
+      expect(result.events?.filter(e => e.payload?.reason === "SPOILAGE")).toHaveLength(1);
+      expect(player.budgets.storage).toBe(16 - refined);
+      expect(player.lot_grades?.storage).toBe(refined ? "REFINED" : undefined);
+      expect(player.lot_origins?.storage).toEqual(refined ? origin : undefined);
+      expect(player.lot_grades?.compute).toBe("SOUND");
+    }
+  });
+
+  it("retains scalar-only legacy spoilage in the trial", async () => {
+    const { world, player, run, wait } = await trial(2, 80);
+    Object.assign(world, industry);
+    delete player.material_lots;
+    player.lot_grades!.storage = "WORN";
+    await run(buyer, "quorum", "WAIT");
+    const result = await wait();
+    expect(result.events?.filter(e => e.payload?.reason === "SPOILAGE")).toHaveLength(1);
+    expect(player.budgets.storage).toBe(15);
+    expect(player.lot_grades?.storage).toBe("WORN");
+  });
+});

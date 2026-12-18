@@ -325,7 +325,7 @@ export function deriveAffordances(input: {
       reason: canPay(budgets, inspectCost) ? undefined : "You do not have enough attention.",
       kind: "primary",
     });
-    if (isRepairable(e)) {
+    if (isRepairable(e, input.industryTrial)) {
       const baseRepair = { ...COSTS.REPAIR };
       if (hasWelder && (baseRepair.energy || 0) > 1) baseRepair.energy = (baseRepair.energy || 0) - 1;
       const repairCost = withWorkshopStorage(baseRepair, workshopStorageDiscount(entities));

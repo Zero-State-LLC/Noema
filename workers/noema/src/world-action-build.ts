@@ -1,4 +1,5 @@
 import { recordFrontierReceipt } from "./world-action-frontier";
+import { consumeMaintenanceCargo } from "./world-actions/trials";
 import { isIndustryTrial, commissionAnnex, gantry, nextAnnex, prices, site } from "./annex";
 import {
   restoreCost,
@@ -605,17 +606,7 @@ export async function applyBuild(
       return fail(request_id, "BUDGET_EXCEEDED", "You do not have materials in hold.");
     }
     debit(pl.budgets, fuel);
-    if (cargoNeed > 0) {
-      const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
-      const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
-      pl.material_lots = consumeGenericCargoLots(reconciled, cargoNeed).lots;
-    }
-    consumeCargo(pl.budgets, cargoNeed, storageCap);
-    if (cargoNeed) {
-      const remaining = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
-      pl.lot_grades = spendLot(pl.lot_grades, remaining, "storage");
-      pl.lot_origins = spendOrigin(pl.lot_origins, remaining, "storage");
-    }
+    consumeMaintenanceCargo(w, principal.player_id, pl, cargoNeed, storageCap);
     here.unclaimed = undefined;
     here.last_steward_cycle = w.cycle;
     here.condition = Math.min(here.condition ?? 100, RESTORE_CONDITION_CAP);

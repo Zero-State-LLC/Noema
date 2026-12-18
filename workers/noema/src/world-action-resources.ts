@@ -1,5 +1,6 @@
-import { planPersonalCargoTrade } from "./trade-materials";
-import { cooperativeService } from "./world-actions/trials";
+import { creditPersonalCargoLot, planPersonalCargoTrade } from "./trade-materials";
+import { isIndustryTrial } from "./annex";
+import { consumeMaintenanceCargo, cooperativeService } from "./world-actions/trials";
 import {
   COSTS,
   MAX_INFLUENCE,
@@ -636,7 +637,7 @@ export async function applyResourceCommand(
   }
 
   if (action.arguments.operation === "REPAIR") {
-    if (!isRepairable(entity)) {
+    if (!isRepairable(entity, isIndustryTrial(w))) {
       return failedAction(w, principal, request_id, "FORBIDDEN",
         "That is not repairable here.", "That is not repairable here.", "repair");
     }
@@ -738,15 +739,7 @@ export async function applyResourceCommand(
     const quality = repairConditionDelta(pl.practice, entity.entity_id, w.cycle, activeFocusTrackIds(pl.focus));
     debit(payFrom, fuel);
     if (payFrom === pl.budgets) {
-      if (cargoNeed > 0) {
-        const occCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
-        const reconciled = reconcileMaterialLots(pl.material_lots, occCargo, pl.lot_grades?.storage || "SOUND");
-        pl.material_lots = consumeGenericCargoLots(reconciled, cargoNeed).lots;
-      }
-      consumeCargo(pl.budgets, cargoNeed, storageCap);
-      const remaining = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
-      pl.lot_grades = spendLot(pl.lot_grades, remaining, "storage");
-      pl.lot_origins = spendOrigin(pl.lot_origins, remaining, "storage");
+      consumeMaintenanceCargo(w, principal.player_id, pl, cargoNeed, storageCap);
     } else {
       debit(payFrom, { storage: cargoNeed });
     }
@@ -907,39 +900,36 @@ export async function applyResourceCommand(
     const cutterBonus = plasmaCutter
       ? Math.min(2, Math.max(0, (entity.stock_amount ?? 0) - amount), Math.max(0, (pl.budgets.storage ?? 0) - amount))
       : 0;
-    const actualAmount = amount + cutterBonus;
+    // Regeneration is fractional, while cargo slots and material lots are whole units.
+    const typedHarvest = fillsHoldOnly && isIndustryTrial(w);
+    const actualAmount = amount + (typedHarvest ? Math.floor(cutterBonus) : cutterBonus);
     debit(pl.budgets, harvestCost);
     entity.stock_amount = (entity.stock_amount ?? 0) - actualAmount;
 
-    pl.budgets.storage = (pl.budgets.storage ?? 0) - actualAmount;
+    const incoming = harvestGrade(entity.condition, Boolean(plasmaCutter));
+    const source = isHiddenRoom(room) ? undefined : room;
+    const origin = publicHarvestOrigin(source, principal.player_id);
     const credited = (
       fillsHoldOnly ? "storage" : stockKind in pl.budgets ? stockKind : "energy"
     ) as keyof Budgets;
-    const incoming = harvestGrade(entity.condition, Boolean(plasmaCutter));
-    if (!fillsHoldOnly) {
-      if (credited === "influence") {
+    const freeBefore = pl.budgets.storage ?? 0;
+    pl.budgets.storage = freeBefore - actualAmount;
+    if (typedHarvest) {
+      creditPersonalCargoLot(pl, occupiedCargoExcludingItems(freeBefore, w.items, principal.player_id), {
+        material: roomMaterialArchetype(room.room_id), grade: incoming, amount: actualAmount, origin_room_id: source?.room_id,
+      }, origin);
+    } else {
+      if (fillsHoldOnly) {
+        pl.material_lots = creditMaterialLot(pl.material_lots, roomMaterialArchetype(room.room_id), incoming,
+          actualAmount, source?.room_id);
+      } else if (credited === "influence") {
         creditBoundedInfluence(pl.budgets, actualAmount, MAX_INFLUENCE);
       } else {
         pl.budgets[credited] = (pl.budgets[credited] ?? 0) + actualAmount;
       }
-    } else {
-      const archetype = roomMaterialArchetype(room.room_id);
-      pl.material_lots = creditMaterialLot(
-        pl.material_lots,
-        archetype,
-        incoming,
-        actualAmount,
-        isHiddenRoom(room) ? undefined : room.room_id,
-      );
+      pl.lot_grades = creditLot(pl.lot_grades, pl.budgets, credited, actualAmount, incoming);
+      pl.lot_origins = creditOrigin(pl.lot_origins, pl.budgets, credited, actualAmount, origin);
     }
-    pl.lot_grades = creditLot(pl.lot_grades, pl.budgets, credited, actualAmount, incoming);
-    pl.lot_origins = creditOrigin(
-      pl.lot_origins,
-      pl.budgets,
-      credited,
-      actualAmount,
-      publicHarvestOrigin(isHiddenRoom(room) ? undefined : room, principal.player_id),
-    );
     if (plasmaCutter) {
       const wres = applyItemWear(w.items!, plasmaCutter, 3, pl.budgets);
       const toolEv = pushEvent(

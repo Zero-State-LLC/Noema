@@ -1,6 +1,6 @@
 import type { PlayerRuntime } from "./actions";
 import {
-  consumeGenericCargoLots, mixGrade, normalizeMaterialLots, reconcileMaterialLots,
+  consumeGenericCargoLots, mixGrade, normalizeMaterialLots, reconcileMaterialLots, totalMaterialLots,
   type LotGrade, type LotOrigin, type MaterialLot,
 } from "./lots";
 
@@ -53,6 +53,26 @@ function install(pack: Pack, next: ReturnType<typeof summarize>) {
   else delete pack.lot_grades.storage;
   if (next.origin) pack.lot_origins.storage = next.origin;
   else delete pack.lot_origins.storage;
+}
+
+/** A harvest increases cargo while decreasing free storage. Avoid inferring the
+ * previous amount or producer from the free-slot balance. */
+export function creditPersonalCargoLot(pack: Pack, occupied: number, lot: MaterialLot, origin?: LotOrigin): void {
+  const prior = summarize(pack.material_lots ?? [], pack.lot_origins?.storage);
+  const known = totalMaterialLots(prior.lots);
+  const lots = known > occupied ? reconcileMaterialLots(prior.lots, occupied) : prior.lots;
+  // Keep untyped legacy units unattributed even if their bucket also has known lots.
+  if (known < occupied) lots.push({
+    material: "SALVAGE_COMPOSITE", grade: pack.lot_grades?.storage ?? "SOUND", amount: occupied - known,
+  });
+  const same = known === occupied && prior.origin?.room_id === origin?.room_id &&
+    prior.origin?.producer_id === origin?.producer_id;
+  install(pack, summarize([...lots, lot], !occupied || same ? origin : undefined));
+}
+
+/** Recompute metadata after a typed operation already changed the lots and free slots. */
+export function refreshCargoSummary(pack: Pack): void {
+  install(pack, summarize(pack.material_lots ?? [], pack.lot_origins?.storage));
 }
 
 /** Account for a personal cargo debit using occupancy before the storage change. */

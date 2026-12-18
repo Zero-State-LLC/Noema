@@ -1,14 +1,15 @@
 --- a/workers/noema/src/world-action-resources.ts
 +++ b/workers/noema/src/world-action-resources.ts
-@@ -1,5 +1,7 @@
- import { planPersonalCargoTrade } from "./trade-materials";
- import { cooperativeService } from "./world-actions/trials";
+@@ -1,6 +1,8 @@
+ import { creditPersonalCargoLot, planPersonalCargoTrade } from "./trade-materials";
+ import { isIndustryTrial } from "./annex";
+ import { consumeMaintenanceCargo, cooperativeService } from "./world-actions/trials";
 +import { fixtureCanHarvestSource, fixtureHarvestSources, HARVEST_PROVENANCE_EVENT,
 +  HARVEST_PROVENANCE_SCHEMA, recordFixtureHarvestLot } from "./fixture-harvest-provenance";
  import { fixtureRepairFacilityId, hasPinnedFixtureRepairSite, repairCandidate } from "./fixture-pinned-repair";
  import { REPAIR_MATERIAL_EVENT, REPAIR_MATERIAL_SCHEMA, repairProvenancePins, repairStateDigest,
    spendSoundRepairOre, type RepairMaterialEvidence } from "./fixture-repair-provenance";
-@@ -546,7 +548,7 @@
+@@ -547,7 +549,7 @@
          if (occCargo - reservedLots < lotCost) {
            return fail(request_id, "BUDGET_EXCEEDED", "You need 1 cargo lot in hold to repair an item.");
          }
@@ -17,7 +18,7 @@
          const facilityId = pinnedRepair ? fixtureRepairFacilityId(w) : undefined;
          if (pinnedRepair && (!typedSpent || !facilityId || reservedLots > 0 ||
              totalMaterialLots(pl.material_lots) !== occCargo)) {
-@@ -863,6 +865,12 @@
+@@ -856,6 +858,12 @@
    }
 
    if (action.arguments.operation === "HARVEST") {
@@ -30,10 +31,10 @@
      if (!entity.stock_resource) {
        return failedAction(w, principal, request_id, "FORBIDDEN",
          "Nothing to harvest there.", "Nothing to harvest there.", "harvest");
-@@ -943,21 +951,27 @@
-       ? Math.min(2, Math.max(0, (entity.stock_amount ?? 0) - amount), Math.max(0, (pl.budgets.storage ?? 0) - amount))
-       : 0;
-     const actualAmount = amount + cutterBonus;
+@@ -938,10 +946,16 @@
+     // Regeneration is fractional, while cargo slots and material lots are whole units.
+     const typedHarvest = fillsHoldOnly && isIndustryTrial(w);
+     const actualAmount = amount + (typedHarvest ? Math.floor(cutterBonus) : cutterBonus);
 +    const incoming = harvestGrade(entity.condition, Boolean(plasmaCutter));
 +    if (pinnedHarvest && (!fillsHoldOnly || incoming !== "SOUND" || plasmaCutter ||
 +        roomMaterialArchetype(room.room_id) !== "FERROUS_ORE" ||
@@ -43,25 +44,34 @@
 +    const stockBefore = entity.stock_amount ?? 0;
      debit(pl.budgets, harvestCost);
 -    entity.stock_amount = (entity.stock_amount ?? 0) - actualAmount;
-+    entity.stock_amount = stockBefore - actualAmount;
-
-     pl.budgets.storage = (pl.budgets.storage ?? 0) - actualAmount;
-     const credited = (
-       fillsHoldOnly ? "storage" : stockKind in pl.budgets ? stockKind : "energy"
-     ) as keyof Budgets;
+-
 -    const incoming = harvestGrade(entity.condition, Boolean(plasmaCutter));
-     if (!fillsHoldOnly) {
-       if (credited === "influence") {
++    entity.stock_amount = stockBefore - actualAmount;
++
+     const source = isHiddenRoom(room) ? undefined : room;
+     const origin = publicHarvestOrigin(source, principal.player_id);
+     const credited = (
+@@ -949,14 +963,16 @@
+     ) as keyof Budgets;
+     const freeBefore = pl.budgets.storage ?? 0;
+     pl.budgets.storage = freeBefore - actualAmount;
+-    if (typedHarvest) {
++    if (typedHarvest && !pinnedHarvest) {
+       creditPersonalCargoLot(pl, occupiedCargoExcludingItems(freeBefore, w.items, principal.player_id), {
+         material: roomMaterialArchetype(room.room_id), grade: incoming, amount: actualAmount, origin_room_id: source?.room_id,
+       }, origin);
+     } else {
+       if (fillsHoldOnly) {
+-        pl.material_lots = creditMaterialLot(pl.material_lots, roomMaterialArchetype(room.room_id), incoming,
+-          actualAmount, source?.room_id);
++        if (!pinnedHarvest) {
++          pl.material_lots = creditMaterialLot(pl.material_lots, roomMaterialArchetype(room.room_id), incoming,
++            actualAmount, source?.room_id);
++        }
+       } else if (credited === "influence") {
          creditBoundedInfluence(pl.budgets, actualAmount, MAX_INFLUENCE);
        } else {
-         pl.budgets[credited] = (pl.budgets[credited] ?? 0) + actualAmount;
-       }
--    } else {
-+    } else if (!pinnedHarvest) {
-       const archetype = roomMaterialArchetype(room.room_id);
-       pl.material_lots = creditMaterialLot(
-         pl.material_lots,
-@@ -994,7 +1008,7 @@
+@@ -984,7 +1000,7 @@
        reason: "HARVEST",
      });
      const transferResource = fillsHoldOnly ? stockKind : credited;
@@ -70,7 +80,7 @@
        kind: "harvest",
        from_id: entity.entity_id,
        to_id: principal.player_id,
-@@ -1009,6 +1023,19 @@
+@@ -999,6 +1015,19 @@
        operation: "HARVEST",
      });
      await settleEv(ev);

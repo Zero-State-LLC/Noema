@@ -1,6 +1,6 @@
 import { type FocusId } from "../focus";
 import { type ActionSignal } from "../signal";
-import { type ConstructibleClass } from "../construction";
+import { infraClassOf, type ConstructibleClass } from "../construction";
 import { type ContestForm, type ContestTarget } from "../contest";
 import { type AgreementTerms } from "../diplomacy";
 import { type OfficeProfile, type OfficeRecord } from "../offices";
@@ -832,7 +832,8 @@ export function enrichEntity(e: {
   };
 }
 
-export function isRepairable(e: EntityRuntime): boolean {
+export function isRepairable(e: EntityRuntime, industryTrial = false): boolean {
+  if (industryTrial && e.unclaimed && infraClassOf(e) === "production_node") return false;
   if (e.scar === true) return false;
   // ARTIFACT ledgers/archives with condition wear (e.g. Cold Ledger) are conservable.
   if (

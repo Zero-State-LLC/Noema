@@ -1,4 +1,5 @@
-import { annexIndustry } from "./annex";
+import { refreshCargoSummary } from "./trade-materials";
+import { annexIndustry, isIndustryTrial } from "./annex";
 import { MAX_INFLUENCE, clampInfluence } from "./actions";
 import { expireDueContracts } from "./contracts";
 import {
@@ -86,6 +87,8 @@ export async function runCommittedCycleWorldOps(
     if (hasWornMaterialLots) {
       const matSpoil = spoilPersonalMaterialLots(player.material_lots, player.budgets, cap, false);
       player.material_lots = matSpoil.lots;
+      // Legacy spoilage temporarily suppresses the storage grade to avoid a duplicate debit.
+      if (isIndustryTrial(w)) refreshCargoSummary(player);
       extraSpoilLines.push(...matSpoil.lines);
       if (matSpoil.spoiledUnits > 0) {
         const spoilEv = pushEvent("BUDGET_CONSUMED", {
