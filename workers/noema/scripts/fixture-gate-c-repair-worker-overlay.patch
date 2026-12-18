@@ -11,17 +11,17 @@
 --- a/workers/noema/src/world-action-resources.ts
 +++ b/workers/noema/src/world-action-resources.ts
 @@ -1,6 +1,10 @@
- import { creditPersonalCargoLot, planPersonalCargoTrade } from "./trade-materials";
+ import { creditPersonalCargoLot, refreshCargoSummary, planPersonalCargoTrade } from "./trade-materials";
  import { isIndustryTrial } from "./annex";
- import { consumeMaintenanceCargo, cooperativeService } from "./world-actions/trials";
+ import { foundryTrial, consumeMaintenanceCargo, cooperativeService } from "./world-actions/trials";
 +import { fixtureRepairFacilityId, hasPinnedFixtureRepairSite, repairCandidate } from "./fixture-pinned-repair";
 +import { REPAIR_MATERIAL_EVENT, REPAIR_MATERIAL_SCHEMA, repairProvenancePins, repairStateDigest,
 +  spendSoundRepairOre, type RepairMaterialEvidence } from "./fixture-repair-provenance";
 +import { totalMaterialLots } from "./lots"; import { isAccessDenied } from "./world-actions/rooms";
  import {
+   personalHarvestQuote,
    COSTS,
-   MAX_INFLUENCE,
-@@ -100,7 +104,7 @@
+@@ -101,7 +105,7 @@
    ctx: CommandContext,
    action: Extract<CanonicalAction, { verb: "COMMIT" }>,
  ): Promise<CommandResult> {
@@ -30,7 +30,7 @@
    const { events, pushEvent, settleEv } = batch;
    // RFC-0139: CRAFT portable item at workshop / generator.
    if (action.arguments.operation === "CRAFT") {
-@@ -520,28 +524,49 @@
+@@ -526,28 +530,49 @@
          if (item.condition >= item.max_condition) {
            return fail(request_id, "FORBIDDEN", `${item.label} is already at full condition.`);
          }
@@ -89,7 +89,7 @@
            reason: "REPAIR_ITEM",
          });
          const ev = pushEvent(
-@@ -549,6 +574,16 @@
+@@ -555,6 +580,16 @@
            itemEntityUpdatePayload(item.item_id, { condition: item.condition }),
          );
          await settleEv(ev);

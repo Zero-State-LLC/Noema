@@ -5,7 +5,8 @@
 
 import { isResidentAgent, isWatchResidentId, type WatchResidentBinding, type WatchResidentId } from "./watch-resident";
 import { sanitizePublicAppearance, type AppearanceGenome } from "./appearance";
-import { isHiddenRoom } from "./construction";
+import { gantry, workshop } from "./annex";
+import { isHiddenEntity, isHiddenRoom } from "./construction";
 import { hasSecretOrEmail, leakCheckViews } from "./leak-patterns";
 import { ensureCulture, siteMarks, traditionStatus, type CultureState, type TraditionStatus } from "./culture";
 import { isPresentNow, isPublicActivityPlayer, type PresencePlayer } from "./ops";
@@ -15,7 +16,7 @@ import { watchPublicDescriptorLines, type SocialEvent } from "./social-memory";
 import { aggregatePublicReconstructionFidelity, pressureBand, scarBand } from "./watch-map";
 import { roomMarketBand, type BarterStallState } from "./shops";
 import { roomCrimeBand, type CrimeDetectionRecord, type CrimeResidue } from "./crime";
-import { equippedCategoriesForWatch, type PortableItem } from "./items";
+import { equippedCategoriesForWatch, itemSpec, type PortableItem } from "./items";
 import {
   glyphForEntity,
   glyphForExit,
@@ -1900,7 +1901,80 @@ function deliveredService(input: {
   } };
 }
 
+function withheld(record: Record<string, unknown>) {
+  return record.hidden === true || record.visibility !== undefined && record.visibility !== "PUBLIC";
+}
+
+// Only authoritative committed events belong here. This is a sliding-window
+// count, not a cycle total or a delta. Repeated frames must not be added.
+// Two distinct receipt rows per completion bound the count to 40.
+function workshopFabrication(input: {
+  cycle: number; sequence: number; rooms: Record<string, WatchRoomIn>; events: WatchSourceEvent[];
+  settlement_pending?: boolean;
+}) {
+  if (input.settlement_pending || !Number.isSafeInteger(input.cycle) || input.cycle < 0 ||
+      !Number.isSafeInteger(input.sequence)) return;
+  const rooms = Object.values(input.rooms);
+  const projects = rooms.flatMap(r => r.entities.filter(e => e.entity_id === gantry).map(e => ({ r, e })));
+  if (projects.length !== 1) return;
+  const { r: parent, e: project } = projects[0];
+  const id = parent.room_id + ".annex";
+  const room = input.rooms[id];
+  if (!room || room.room_id !== id || input.rooms[parent.room_id] !== parent ||
+      rooms.filter(r => r.room_id === id || r.room_id === parent.room_id).length !== 2 ||
+      isHiddenRoom(parent) || isHiddenRoom(room) || isHiddenEntity(project) ||
+      project.entity_type !== "PROJECT" || project.in_progress || project.scar || project.unclaimed || !project.owner_id) return;
+  const up = parent.exits.filter(x => x.direction.toLowerCase() === "up");
+  const down = room.exits.filter(x => x.direction.toLowerCase() === "down");
+  if (up.length !== 1 || up[0].hidden || up[0].to_room_id !== id ||
+      down.length !== 1 || down[0].hidden || down[0].to_room_id !== parent.room_id) return;
+  const shops = room.entities.filter(e => e.infra_type === "workshop");
+  const shop = shops[0];
+  if (shops.length !== 1 || shop.entity_id !== workshop || shop.entity_type !== "INFRASTRUCTURE" ||
+      shop.in_progress || shop.scar || shop.unclaimed || isHiddenEntity(shop) ||
+      rooms.flatMap(r => r.entities.filter(e => e.entity_id === workshop)).length !== 1) return;
+
+  const recent = input.events.slice(-80);
+  const bySequence = new Map<number, WatchSourceEvent>();
+  const objects = new Set<string>();
+  for (const ev of recent) {
+    if (bySequence.has(ev.sequence)) return;
+    bySequence.set(ev.sequence, ev);
+    if (ev.event_type !== "ENTITY_CREATE" || typeof ev.payload?.entity_id !== "string") continue;
+    if (objects.has(ev.payload.entity_id)) return;
+    objects.add(ev.payload.entity_id);
+  }
+  let completed = 0, sequence = 0;
+  for (const ev of recent) {
+    const p = ev.payload;
+    if (ev.event_type !== "ENTITY_CREATE" || p?.entity_type !== "OBJECT" ||
+        ev.cycle !== input.cycle || !Number.isSafeInteger(ev.sequence) ||
+        ev.sequence < 2 || ev.sequence > input.sequence || typeof p.entity_id !== "string" || !p.entity_id ||
+        typeof p.owner_id !== "string" || !p.owner_id || ev.player_id && ev.player_id !== p.owner_id) continue;
+    const props = p.properties as Record<string, unknown> | undefined;
+    const loc = p.location as Record<string, unknown> | undefined;
+    if (props?.origin_room_id !== id || props.forged_cycle !== input.cycle || withheld(p) || withheld(props) ||
+        props.creator_id !== p.owner_id || props.category !== "TOOL" || typeof props.archetype !== "string" ||
+        loc?.kind !== "CONTAINER" || loc.container_entity_id !== p.owner_id) continue;
+    const spec = itemSpec(props.archetype);
+    if (spec?.category !== "TOOL" || !spec.requires_infra?.includes("workshop")) continue;
+    const debit = bySequence.get(ev.sequence - 1);
+    if (debit?.event_type !== "BUDGET_CONSUMED" || debit.cycle !== input.cycle ||
+        debit.payload?.reason !== "CRAFT" || debit.payload.player_id !== p.owner_id ||
+        debit.player_id && debit.player_id !== p.owner_id ||
+        withheld(debit.payload) || !Array.isArray(debit.payload.consumed_lots) ||
+        !debit.payload.consumed_lots.length) continue;
+    const paid = debit.payload.cost_paid as Record<string, unknown> | undefined;
+    if (!Object.entries(spec.craft_budgets).every(([key, amount]) => paid?.[key] === amount)) continue;
+    completed++;
+    sequence = Math.max(sequence, ev.sequence);
+  }
+  if (completed) return { shop, summary: { cycle: input.cycle, completed, sequence } };
+}
+
 export function buildWatchLive(input: {
+  foundry_version?: "foundry/1";
+  settlement_pending?: boolean;
   industry_version?: "industry/1";
   world_id: string;
   cycle: number;
@@ -1965,6 +2039,13 @@ export function buildWatchLive(input: {
   const locatedPulses = normalizePublicPulses(input.public_pulses);
   const pulses = locatedPulses.map((p) => p.text);
 
+  const foundry = input.world_id === "test.hosted-canonical.ewm-cutover" &&
+    input.foundry_version === "foundry/1" && input.industry_version === "industry/1";
+  const fabrication = foundry ? workshopFabrication(input) : undefined;
+  // No attributed craft lines, even if the origin is hidden or the pair is incomplete.
+  if (foundry) input = { ...input, events: input.events.filter(e =>
+    !(e.event_type === "ENTITY_CREATE" && String(e.payload?.entity_type).toUpperCase() === "OBJECT") &&
+    !(e.event_type === "BUDGET_CONSUMED" && e.payload?.reason === "CRAFT")) };
   const delivery = deliveredService(input);
   const uniqueProducer = delivery && Object.values(input.rooms).reduce((count, room) =>
     count + (room.entities || []).filter(e => e.entity_id === delivery.producer).length, 0) === 1;
@@ -2122,6 +2203,7 @@ export function buildWatchLive(input: {
         label: e.label,
         entity_type: e.entity_type,
         glyph: glyphForEntity(e.entity_type),
+        ...(fabrication?.shop === e ? { fabrication: fabrication.summary } : {}),
         ...(delivery && uniqueProducer && delivery.producer === e.entity_id &&
           e.infra_type === "production_node" && e.entity_type === "INFRASTRUCTURE" &&
           !e.scar && !e.in_progress && !e.unclaimed ? { industry: delivery.summary } : {}),

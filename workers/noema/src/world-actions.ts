@@ -2,7 +2,8 @@ import { reconcileMaterialLots, totalMaterialLots } from "./lots";
 import { spendPersonalCargoLots } from "./trade-materials";
 import { isIndustryTrial, gantry } from "./annex";
 import { fieldParticipant, fieldCommand, fieldClaim } from "./participant";
-import { cooperativeService } from "./world-actions/trials";
+import { foundryTrial, cooperativeService } from "./world-actions/trials";
+export { installFoundry } from "./world-actions/trials";
 /** Hosted command admission, tempo resolution and public world action API. */
 import {
   DEFAULT_BUDGETS,
@@ -701,6 +702,8 @@ async function applyWorldCommandOnce(
         organizations: Object.values(w.organizations || {}).filter((o) => o.status === "ACTIVE"),
         cooperativeService: cooperativeService(w),
         industryTrial: isIndustryTrial(w),
+        foundryTrial: foundryTrial(w),
+        ...(foundryTrial(w) && { items: w.items, materialLots: pl.material_lots }),
         legacyMaterialGrade: isIndustryTrial(w) ? pl.lot_grades?.storage : undefined,
         orgCreateExtraInfluence: orgCreateExtraInfluence(w),
         selfId: principal.player_id,

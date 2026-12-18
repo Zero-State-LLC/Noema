@@ -1,7 +1,8 @@
-import { creditPersonalCargoLot, planPersonalCargoTrade } from "./trade-materials";
+import { creditPersonalCargoLot, refreshCargoSummary, planPersonalCargoTrade } from "./trade-materials";
 import { isIndustryTrial } from "./annex";
-import { consumeMaintenanceCargo, cooperativeService } from "./world-actions/trials";
+import { foundryTrial, consumeMaintenanceCargo, cooperativeService } from "./world-actions/trials";
 import {
+  personalHarvestQuote,
   COSTS,
   MAX_INFLUENCE,
   canPay,
@@ -134,6 +135,9 @@ export async function applyResourceCommand(
         `You need ${consumed.required} ${consumed.missingMaterial} (have ${consumed.available}) to craft ${spec.label}.`,
       );
     }
+    if (foundryTrial(w) && consumed.totalUnits > occCargo - reservedCargoFor(w, principal.player_id)) {
+      return fail(request_id, "BUDGET_EXCEEDED", "Materials are reserved for a trade.");
+    }
     const freeAfterLots = Math.min(storageCap, Math.max(0, Math.floor(pl.budgets.storage ?? 0)) + consumed.totalUnits);
     const slotEmpty = Boolean(spec.equip_slot && !equippedItemsMap(w.items, principal.player_id)[spec.equip_slot]);
     const neededBulk = slotEmpty ? spec.equipped_bulk : spec.bulk;
@@ -156,6 +160,7 @@ export async function applyResourceCommand(
     });
     w.items[item.item_id] = item;
     const auto = autoEquipIfSlotEmpty(w.items, principal.player_id, item, pl.budgets);
+    if (foundryTrial(w)) refreshCargoSummary(pl);
     const remCargo = occupiedCargoExcludingItems(pl.budgets.storage ?? 0, w.items, principal.player_id);
     pl.lot_grades = spendLot(pl.lot_grades, remCargo, "storage");
     pl.lot_origins = spendOrigin(pl.lot_origins, remCargo, "storage");
@@ -168,6 +173,7 @@ export async function applyResourceCommand(
       player_id: principal.player_id,
       cost_paid: spec.craft_budgets,
       reason: "CRAFT",
+      ...(foundryTrial(w) && { consumed_lots: consumed.consumed }),
     });
     const ev = pushEvent("ENTITY_CREATE", itemEntityCreatePayload(item));
     await settleEv(ev);
@@ -882,10 +888,8 @@ export async function applyResourceCommand(
       return result;
     }
     const plasmaCutter = equippedOperationalItem(w.items, principal.player_id, "plasma_cutter");
-    const harvestCost = plasmaCutter
-      ? { ...COSTS.HARVEST, energy: Math.max(1, (COSTS.HARVEST.energy || 2) - 1) }
-      : COSTS.HARVEST;
-    if ((pl.budgets.storage ?? 0) < amount) {
+    const { cost: harvestCost, space, wear } = personalHarvestQuote(pl.budgets, plasmaCutter, foundryTrial(w));
+    if (space < amount) {
       return failedAction(w, principal, request_id, "BUDGET_EXCEEDED",
         "You do not have enough free storage.",
         "You do not have enough free storage.", "harvest");
@@ -898,7 +902,7 @@ export async function applyResourceCommand(
     const stockKind = (entity.stock_resource || "energy").toLowerCase();
     const fillsHoldOnly = stockKind === "materials" || stockKind === "cargo" || stockKind === "storage";
     const cutterBonus = plasmaCutter
-      ? Math.min(2, Math.max(0, (entity.stock_amount ?? 0) - amount), Math.max(0, (pl.budgets.storage ?? 0) - amount))
+      ? Math.min(2, Math.max(0, (entity.stock_amount ?? 0) - amount), Math.max(0, space - amount))
       : 0;
     // Regeneration is fractional, while cargo slots and material lots are whole units.
     const typedHarvest = fillsHoldOnly && isIndustryTrial(w);
@@ -931,7 +935,7 @@ export async function applyResourceCommand(
       pl.lot_origins = creditOrigin(pl.lot_origins, pl.budgets, credited, actualAmount, origin);
     }
     if (plasmaCutter) {
-      const wres = applyItemWear(w.items!, plasmaCutter, 3, pl.budgets);
+      const wres = applyItemWear(w.items!, plasmaCutter, wear, pl.budgets);
       const toolEv = pushEvent(
         "ENTITY_UPDATE",
         itemEntityUpdatePayload(plasmaCutter.item_id, {
@@ -985,7 +989,7 @@ export async function applyResourceCommand(
       request_id,
       events,
       harvestConsequence,
-      batch.settled,
+      batch.settled && (!foundryTrial(w) || !batch.failed),
       "harvest",
       harvestConsequence,
     );

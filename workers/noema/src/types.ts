@@ -251,6 +251,7 @@ export interface ObservationAffordance {
   rule_id?: string;
   /** RFC-0139: portable items, crafting, refining, equipment. */
   recipe_id?: string;
+  craft_lots?: Partial<Record<import("./lots").MaterialArchetype, number>>;
   item_id?: string;
   slot?: string;
   material?: string;

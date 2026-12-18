@@ -601,6 +601,7 @@ export type Affordance = {
   rule_id?: string;
   /** RFC-0139: portable item crafting, refining, equipment, use, and scrap fields. */
   recipe_id?: string;
+  craft_lots?: Partial<Record<MaterialArchetype, number>>;
   item_id?: string;
   slot?: EquipSlot;
   material?: MaterialArchetype;

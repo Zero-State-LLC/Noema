@@ -1,6 +1,6 @@
 --- a/src/actions.ts
 +++ b/src/actions.ts
-@@ -80,6 +80,7 @@
+@@ -81,6 +81,7 @@
    REFINE_INPUT_SOUND,
    carriedItemBulk,
    effectiveStorageCapacity,
@@ -8,10 +8,10 @@
    equippedOperationalItem,
    hasRequiredCraftInfra,
    occupiedCargoExcludingItems,
-@@ -1903,11 +1904,18 @@
-       for (const spec of ITEM_CATALOG) {
-         const infra = hasRequiredCraftInfra(spec, entities);
-         if (!infra.ok) continue;
+@@ -1936,11 +1937,18 @@
+           const requiredUnits = Object.values(spec.craft_lots).reduce((n, count) => n + count, 0);
+           if (!canConsumeCargo(budgets.storage, requiredUnits, reserved, storageCap, playerItemBulk)) continue;
+         }
 -        const canLots = Object.entries(spec.craft_lots).every(
 -          ([mat, qty]) => materialCount(input.materialLots, mat as MaterialArchetype, "WORN") >= (qty || 0),
 -        );
@@ -31,10 +31,10 @@
          out.push({
            action: "CRAFT",
            verb: "COMMIT",
-@@ -1915,9 +1923,13 @@
-           label: `Craft ${spec.label}`,
+@@ -1949,9 +1957,13 @@
            cmd: `craft ${spec.archetype}`,
            recipe_id: spec.archetype,
+           ...(input.foundryTrial && { craft_lots: { ...spec.craft_lots } }),
 +          material_deficits: deficits,
            requires: spec.craft_budgets,
            available: ok,
@@ -366,15 +366,15 @@
    /** Legacy Supabase JWT secret (HS256). Optional when the project signs with ES256 JWKS. */
    SUPABASE_JWT_SECRET?: string;
    /** Project URL — used for ES256 JWKS at /auth/v1/.well-known/jwks.json */
-@@ -251,6 +252,7 @@
-   rule_id?: string;
+@@ -252,6 +253,7 @@
    /** RFC-0139: portable items, crafting, refining, equipment. */
    recipe_id?: string;
+   craft_lots?: Partial<Record<import("./lots").MaterialArchetype, number>>;
 +  material_deficits?: import("./actions").Affordance["material_deficits"];
    item_id?: string;
    slot?: string;
    material?: string;
-@@ -529,6 +531,7 @@
+@@ -530,6 +532,7 @@
 
  export interface CommandResult {
    ok: boolean;
@@ -1182,10 +1182,10 @@
 
 --- a/src/actions/model.ts
 +++ b/src/actions/model.ts
-@@ -598,6 +598,7 @@
-   rule_id?: string;
+@@ -602,6 +602,7 @@
    /** RFC-0139: portable item crafting, refining, equipment, use, and scrap fields. */
    recipe_id?: string;
+   craft_lots?: Partial<Record<MaterialArchetype, number>>;
 +  material_deficits?: Array<{ material: MaterialArchetype; min_grade: LotGrade; amount: number }>;
    item_id?: string;
    slot?: EquipSlot;
@@ -1202,10 +1202,10 @@
    request_id: string;
 --- a/src/world-actions/observation.ts
 +++ b/src/world-actions/observation.ts
-@@ -470,6 +470,7 @@
-       successors: a.successors,
+@@ -499,6 +499,7 @@
        rule_id: a.rule_id,
        recipe_id: a.recipe_id,
+       ...(a.craft_lots && { craft_lots: { ...a.craft_lots } }),
 +      material_deficits: a.material_deficits,
        item_id: a.item_id,
        slot: a.slot,
