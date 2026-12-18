@@ -154,7 +154,6 @@ export { MAX_NODE_STOCK };
 import {
   applyPracticeCredits,
   archivistAttentionDiscount,
-  artificerRefineComputeDiscount,
   brokerWaivesCaution,
   creditMaintenanceOnly,
   creditsFromEvent,
@@ -414,7 +413,6 @@ import {
   FAILED_CONTEST_DOUBLE_WEAR_SCORE,
   ITEM_REPAIR_WORKSHOP,
   ITEM_SCRAP,
-  REFINE_COST,
   REFINE_INPUT_SOUND,
   REFINE_OUTPUT,
   applyItemWear,
@@ -431,6 +429,7 @@ import {
   itemEntityCreatePayload,
   itemEntityUpdatePayload,
   itemSpec,
+  refineCostForPractice,
   occupiedCargoExcludingItems,
   parseItemArchetype,
   playerCarriedItems,
@@ -6166,11 +6165,7 @@ async function applyWorldCommandOnce(
       }
       const mat = action.arguments.material;
       if (!mat) return fail(request_id, "INVALID_REQUEST", "Material archetype required.");
-      const artDiscount = artificerRefineComputeDiscount(pl.practice, w.cycle, activeFocusTrackIds(pl.focus));
-      const refineCost = {
-        ...REFINE_COST,
-        compute: Math.max(0, (REFINE_COST.compute ?? 1) - artDiscount),
-      };
+      const refineCost = refineCostForPractice(pl.practice, w.cycle, activeFocusTrackIds(pl.focus));
       if (!canPay(pl.budgets, refineCost)) {
         return fail(request_id, "BUDGET_EXCEEDED", `You need energy ${refineCost.energy ?? 2} and compute ${refineCost.compute} to refine.`);
       }

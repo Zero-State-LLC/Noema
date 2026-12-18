@@ -1058,10 +1058,11 @@ function sourceToWatchEvent(
   players: WatchPlayerIn[] = [],
   bindings: ReadonlyMap<string, WatchResidentBinding> = new Map(),
 ): WatchEvent | null {
-  const projectionId = projectionIdForEvent(ev.event_type, ev.payload);
+  const eventType = String(ev.event_type || "").toUpperCase();
+  const projectionId = projectionIdForEvent(eventType, ev.payload);
   if (!projectionId) return null;
   const roomId = payloadRoomId(ev.payload);
-  if (roomId && !publicRooms[roomId] && ev.event_type.toUpperCase() !== "AGENT_LEFT_WORLD") {
+  if (roomId && !publicRooms[roomId] && eventType !== "AGENT_LEFT_WORLD") {
     // Hidden or unknown room — still allow leave; drop other room-bound leaks.
     if (roomId.startsWith("room.")) return null;
   }
@@ -1075,9 +1076,8 @@ function sourceToWatchEvent(
   // RFC-0132: a completed RESTORE/VEST/PROMOTE is located by the entity's
   // public home. The actor-room fallback above must not relocate the act to
   // wherever the agent has since moved.
-  const rfc0132Act =
-    String(ev.event_type || "").toUpperCase() === "ENTITY_UPDATE" && rfc0132Operation(ev.payload) !== null;
-  const stockProduction = ev.event_type.toUpperCase() === "ENTITY_UPDATE" && ev.payload?.operation === "PRODUCTION";
+  const rfc0132Act = eventType === "ENTITY_UPDATE" && rfc0132Operation(ev.payload) !== null;
+  const stockProduction = eventType === "ENTITY_UPDATE" && ev.payload?.operation === "PRODUCTION";
   if (scopeId || rfc0132Act || stockProduction) {
     // §5: resolve via the entity's public room; if none, the event is
     // omitted, not anonymized into filler. Actor-site fallback must not
