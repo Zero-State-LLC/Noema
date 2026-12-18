@@ -83,7 +83,7 @@ export async function applyBuild(
     return fail(request_id, "NOT_FOUND", "You are not in a known room.");
   }
 
-  if (w.power_service && "entity_id" in action.arguments && action.arguments.entity_id &&
+  if (w.power_service !== undefined && "entity_id" in action.arguments && action.arguments.entity_id &&
       !permitsServiceWork(w,principal.player_id,action.arguments.operation,
         findEntity(room,action.arguments.entity_id)?.entity_id))
     return fail(request_id,"FORBIDDEN","Generator is reserved.");

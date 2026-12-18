@@ -1,3 +1,4 @@
+import { permitsServiceWork } from "../src/power-service";
 import { noteFieldDelivery } from "../src/field-service";
 import { buildWatchLive } from "../src/watch-live";
 import { describe, expect, it } from "vitest";
@@ -642,10 +643,102 @@ describe("isolated Guest counter", () => {
     expect(gen().condition).toBe(before-2);
     w.seen_idempotency = {};
     w.players[guest.player_id].budgets.energy = 72;
-    w.cycle += 3;
-    await deny(draw("duplicate"));
-    expect(available()).toBe(false);
-  });
+    for (let i=0; i<12; i++) {
+      for (const p of [maker, helper, guest])
+        expect((await run({command:"WAIT",request_id:"idle-after-" + i},p)).ok).toBe(true);
+      w.seen_idempotency = {};
+      if (i === 2) {
+        await deny(draw("duplicate"));
+        expect(available()).toBe(false);
+      }
+    }
+    expect(gen().unclaimed).toBe(true);
+    expect(w.power_service!.closed).toBeGreaterThan(w.power_service!.visitor_draw!);
+    expect(w.power_service!.expired).toBeUndefined();
+    const archived = structuredClone(w.power_service!);
+    await gather("new-cargo",5);
+    await gather("new-cargo-extra",2);
+    const restore = {...solar("RESTORE",entity_id),request_id:"personal"};
+    for (const change of [{closed:archived.visitor_draw},{closed:w.sequence+1},{closed:NaN},
+        {expired:archived.closed},{restore:undefined},{operator_draws:[archived.closed!]}]) {
+      w.power_service = {...archived,...change};
+      expect((await run(restore,maker)).ok).toBe(false);
+    }
+    w.power_service = structuredClone(archived);
+    expect(permitsServiceWork(w,maker.player_id,"REPAIR","unrelated",true)).toBe(true);
+    expect(permitsServiceWork(w,maker.player_id,"REPAIR",entity_id,true)).toBe(false);
+    expect(await run(restore,maker)).toMatchObject({ok:true});
+    expect(await run({command:"COMMIT",request_id:"personal-repair",arguments:{operation:"REPAIR",entity_id}},maker))
+      .toMatchObject({ok:true});
+    expect(gen().condition).not.toBe(archived.condition);
+    expect(await run(draw("personal-draw"),helper)).toMatchObject({ok:true});
+    expect(w.power_service).toEqual(archived);
+    await deny(draw("closed"));
+  },15000);
+
+  it("expires a deserted power request on its fourth committed WAIT and never reopens visitor service", async () => {
+    const {w,run,deny,gen,supply,gather,offers,request} = await serviceTrial();
+    w.power_version = "reserve/1";
+    noteFieldDelivery(w,await run(supply,maker));
+    const founder = w.players[helper.player_id];
+    founder.budgets.energy = 30;
+    founder.material_lots = [];
+    w.power_restores = Array.from({length:6}, () => ++w.sequence);
+    const entity_id = gen().entity_id;
+    const call = { command:"MESSAGE", request_id:"peer", arguments:{
+      recipient_id:maker.player_id, text:"Maintenance power request for "+entity_id,
+    }};
+    expect((await run(call,helper)).settled).toBe(true);
+    const record = structuredClone(w.power_service!);
+    expect((await run(leave,maker)).ok).toBe(true);
+    for (let i=0; i<4; i++) {
+      const cmd = { command:"WAIT", request_id:"absent-"+i };
+      expect((await run(cmd)).ok).toBe(true);
+      expect(w.cycle).toBe(record.cycle+i);
+      expect(w.power_service).toEqual(record);
+      if (i<3) {
+        expect((await run(cmd,helper)).ok).toBe(true);
+        continue;
+      }
+      await gather("last-fuel",2,helper);
+      const before = structuredClone(w);
+      expect(await applyWorldCommand(w,helper,cmd,async()=>false))
+        .toMatchObject({ok:false,error:{code:"SETTLEMENT_FAILED"}});
+      expect(w).toEqual(before);
+      const result = await run(cmd,helper);
+      expect(result).toMatchObject({ok:true});
+      const event = result.events!.find(e=>e.event_type==="WAIT")!;
+      expect(event.payload).toMatchObject({world_cycle:record.cycle+4,cycle_committed:true});
+      expect(w.power_service).toEqual({...record,expired:event.sequence});
+      expect(await run(cmd,helper)).toEqual(result);
+      expect(w.cycle).toBe(record.cycle+4);
+    }
+    w.seen_idempotency = {};
+    Object.assign(w,JSON.parse(JSON.stringify(w)));
+    expect((await run({...enter,request_id:"return"},maker)).ok).toBe(true);
+    const archived = structuredClone(w.power_service!);
+    await gather("later-cargo",5);
+    await gather("later-cargo-extra",2);
+    const restore = solar("RESTORE",entity_id);
+    for (const change of [{expired:record.request+3},{expired:w.sequence+1},{expired:undefined},
+        {restore:archived.expired},{closed:archived.expired},{operator:record.founder},
+        {repairs:[record.request+1]},{condition:-1},{visitor_draw:archived.expired}]) {
+      w.power_service = {...archived,...change};
+      expect((await run(restore,maker)).ok).toBe(false);
+    }
+    w.power_service = structuredClone(archived);
+    expect(permitsServiceWork(w,maker.player_id,"REPAIR","unrelated",true)).toBe(true);
+    expect(permitsServiceWork(w,maker.player_id,"REPAIR",entity_id,true)).toBe(false);
+    expect(await run(restore,maker)).toMatchObject({ok:true,settled:true});
+    expect(await run({command:"COMMIT",request_id:"repair",arguments:{operation:"REPAIR",entity_id}},maker))
+      .toMatchObject({ok:true});
+    const draw = {command:"COMMIT",request_id:"later",arguments:{operation:"RECHARGE",entity_id}};
+    expect(await run(draw,helper)).toMatchObject({ok:true});
+    expect(w.power_service).toEqual(archived);
+    await deny(draw);
+    await deny(request);
+    expect(offers().some(a => a.verb === "WAIT")).toBe(true);
+  },15000);
 
   it("checks fresh personal need, terms, grant and settlement even after replay pruning", async () => {
     const { w, run, deny, offers, gen, supply, request, proposal } = await serviceTrial();

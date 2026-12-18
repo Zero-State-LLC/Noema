@@ -1,3 +1,4 @@
+import { expirePower, powerDeadline } from "./power-service";
 import { yardEnabled } from "./field-profile";
 import { yardSite, yardProject } from "./yard";
 import { cloneWithReplay } from "./immutable-replay";
@@ -426,13 +427,20 @@ export async function applyWorldCommand(
     return result;
   }
   const resolvedEvents: NonNullable<CommandResult["events"]> = [];
-  const result = await applyWorldCommandOnce(w, principal, envl, settle, {
+  // As in the field participant path, stage the deadline WAIT so a refused
+  // cycle effect cannot consume the last chance to commit this transition.
+  const candidate = envl.command === "WAIT" && powerDeadline(w) ? cloneWithReplay(w) : w;
+  const result = await applyWorldCommandOnce(candidate, principal, envl, settle, {
     ...opts,
     onTempoResolved: (outcomes, events) => {
       resolvedEvents.push(...events);
       opts?.onTempoResolved?.(outcomes, events);
     },
   });
+  if (candidate !== w) {
+    if (!result.ok) return result;
+    Object.assign(w, candidate);
+  }
   // Non-service treasury paths (trade, construction) move scalar units only.
   // Consume typed units on debit. New untyped cargo cannot inherit a known source.
   if (cooperativeService(w)) {
@@ -1007,9 +1015,10 @@ async function applyWorldCommandOnce(
     pl.wait_until_cycle = w.cycle + waitCycles;
     pl.budgets.attention = Math.min(DEFAULT_BUDGETS.attention, pl.budgets.attention + 2);
     pl.budgets.compute = Math.min(DEFAULT_BUDGETS.compute, pl.budgets.compute + 4);
+    const deadline = powerDeadline(w);
     const committed = isPlayerTempoPinned(w) ? false : commitCycleIfReady(w);
     const ledgerWait = isPlayerTempoPinned(w) || committed;
-    pushEvent(
+    const waitEvent = pushEvent(
       "WAIT",
       {
         player_id: principal.player_id,
@@ -1044,6 +1053,11 @@ async function applyWorldCommandOnce(
         }));
         fuelSettled = batch.settled;
       }
+    }
+    if (deadline) {
+      if (batch.failed || w.unsettled?.length)
+        return fail(request_id, "SETTLEMENT_FAILED", "Power deadline WAIT was not committed.");
+      if (committed) expirePower(w, waitEvent.sequence);
     }
     const spoilNote = (pl.spoil_lines || []).join(" ");
     const currentSpoilNote = committed ? spoilNote : "";

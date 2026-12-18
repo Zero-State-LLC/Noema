@@ -264,7 +264,7 @@ export function buildObservation(
   const field = fieldClaim(w, principal);
   const participant = field && fieldParticipant(w, principal);
   const affordances = rawAffordances
-    .filter(a => !w.power_service || permitsServiceWork(w,principal.player_id,a.operation,a.target_id,
+    .filter(a => w.power_service === undefined || permitsServiceWork(w,principal.player_id,a.operation,a.target_id,
       !!(a.acting_for || a.office_id),a.convert_mode))
     .filter(a => a.operation !== "RECHARGE" || permitsPower(w,principal.player_id,!!a.item_id))
     .filter(a => !field || (participant && fieldOffer(w, a, gantry, playerNames[a.target_id || ""])))
