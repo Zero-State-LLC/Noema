@@ -1,3 +1,5 @@
+import { fieldClaim, fieldParticipant, guest as fieldGuest, handoverEnabled } from "./field-profile";
+import { fieldCommand } from "./participant";
 import { loadDigest, saveDigestInTransaction } from "./digest-storage";
 import { RESIDENT_IDS, isResidentAgent, isWatchResidentId, type WatchResidentBinding } from "./watch-resident";
 import { publishObservationIdentity } from "./observation-identity";
@@ -224,6 +226,10 @@ async function readHeadState(env: import("./types").Env, worldId: string) {
 export const MAX_WATCH_SOCKETS = 200;
 export const WATCH_POLL_MIN_INTERVAL_MS = 2000;
 
+
+// Only an in-process harness can supply this capability. There is no
+// corresponding HTTP route, string environment setting or RPC method.
+export const localField = Symbol("local-field");
 export class NoemaWorldDO {
   private readonly instanceId = crypto.randomUUID();
   private state: DurableObjectState;
@@ -259,6 +265,37 @@ export class NoemaWorldDO {
 
   private localTestStore(): boolean {
     return this.env.NOEMA_ENV === "test" && !(this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY);
+  }
+
+  private fieldStudy(world: WorldState): boolean {
+    return this.meta?.status === "DEMO_SEED" && this.localTestStore() && !this.env.SUPABASE_URL && !this.env.SUPABASE_SERVICE_ROLE_KEY &&
+      (this.env as Env & { [localField]?: boolean })[localField] === true &&
+      this.env.ISOLATED_WATCH_WORLD_ID === fieldGuest.world_id &&
+      handoverEnabled(world) && !isPlayerTempoPinned(world);
+  }
+
+  private occupancy(w: WorldState, actor: string): void {
+    const live = w.players[fieldGuest.player_id];
+    const keep = this.fieldStudy(w) && live?.controller_type === "human" &&
+      live.controlling_session_id === fieldGuest.session_id && live.lifecycle_status === "ACTIVE";
+    evictLeftoverHumanOccupancy(w, keep ? fieldGuest.player_id : actor);
+  }
+
+  [localField](principal: PlayerPrincipal, envelope?: CommandEnvelope): Promise<CommandResult> {
+    const p = structuredClone(principal);
+    const command = structuredClone(envelope);
+    return this.serializeCommand(async () => {
+      const world = this.world;
+      if (!world || !this.fieldStudy(world) || !fieldParticipant(world, p) ||
+          world.unsettled?.length) throw Error("inactive local field study");
+      if (!command) {
+        if (!world.players[p.player_id]?.entered) throw Error("guest absent");
+        const view = structuredClone({ ...world, seen_idempotency: {} });
+        return {ok: true, request_id: "guest-read", observation: buildObservation(view, p)};
+      }
+      if (!fieldCommand(world, command, "project.entry.annex")) throw Error("invalid guest command");
+      return structuredClone(await this.applyCommandOnce(p, command, localField));
+    });
   }
 
   private serializesWorldWrites(): boolean {
@@ -420,7 +457,7 @@ export class NoemaWorldDO {
     // Keep full window (bounded at 400) when filtering so older MAJOR/room/cycle events remain reachable,
     // and include full parent lookup window so cause_summary can resolve explicit public parents.
     const candidateWindow = hasFilters ? digestEvents.slice(-400) : digestEvents.slice(-160);
-    const events = toWatchSourceEvents(this.world!, candidateWindow);
+    const events = toWatchSourceEvents(this.world!, candidateWindow, handoverEnabled(this.world!));
     return projectPublicWatchHistory({
       world_id: this.world!.world_id,
       cycle: this.world!.cycle,
@@ -443,7 +480,7 @@ export class NoemaWorldDO {
     const marker = this.watchFreshnessMarker(this.meta!);
     const digestEvents = await loadDigest(this.state.storage);
     const players = await this.toWatchPlayers();
-    const allDigestSourceEvents = toWatchSourceEvents(this.world!, digestEvents);
+    const allDigestSourceEvents = toWatchSourceEvents(this.world!, digestEvents, handoverEnabled(this.world!));
     const events = allDigestSourceEvents.slice(-80);
     const historySpan = computePublicHistorySpan({
       rooms: this.world!.rooms as Record<string, WatchRoomIn>,
@@ -801,6 +838,7 @@ export class NoemaWorldDO {
 
     const agent = requireAgentPlayer(principal);
     if (agent instanceof Response) return agent;
+    if (fieldClaim(this.world, agent)) return Response.json(this.receiptError(command, "FORBIDDEN"), { status: 403 });
     const playerRec = this.world.players?.[agent.player_id];
     if (!playerRec?.entered) return null;
     if ((playerRec.lifecycle_status || "ACTIVE") !== "ACTIVE") {
@@ -876,7 +914,7 @@ export class NoemaWorldDO {
     // This unpinned OBSERVE is a miss and its scratch result is never saved.
     // Keep every semantic field isolated without cloning unrelated receipts.
     const viewWorld = structuredClone({ ...this.world, seen_idempotency: {} });
-    evictLeftoverHumanOccupancy(viewWorld, agent.player_id);
+    this.occupancy(viewWorld, agent.player_id);
     const applied = await applyWorldCommand(viewWorld, agent, command, async () => true, {
       now: Date.now(),
       worldPaused: this.meta.status === "PAUSED",
@@ -2783,7 +2821,7 @@ export class NoemaWorldDO {
   private async applyCommand(principal: PlayerPrincipal, envl: CommandEnvelope): Promise<CommandResult> {
     await this.load();
     // A pending join and a durable SQL outcome can both return before the reducer.
-    if (!permitsCommandReceipt(principal, this.world!.world_id, envl)) {
+    if (fieldClaim(this.world!, principal) || !permitsCommandReceipt(principal, this.world!.world_id, envl)) {
       return this.receiptError(envl, "FORBIDDEN");
     }
     const replayKey = envl.idempotency_key || envl.request_id;
@@ -2823,7 +2861,7 @@ export class NoemaWorldDO {
     }
   }
 
-  private async applyCommandOnce(principal: PlayerPrincipal, envl: CommandEnvelope): Promise<CommandResult> {
+  private async applyCommandOnce(principal: PlayerPrincipal, envl: CommandEnvelope, field?: typeof localField): Promise<CommandResult> {
     await this.load();
     const mutating = isMutatingCommand(commandForOps(envl.command, envl.arguments));
     let receipt: CommandReceiptBinding | undefined;
@@ -2973,7 +3011,7 @@ export class NoemaWorldDO {
     const local = this.localTestStore();
     const w = receipt ? cloneWorldForCandidate(this.world!) : this.world!;
     const priorLocal = local ? structuredClone(w) : undefined;
-    evictLeftoverHumanOccupancy(w, principal.player_id);
+    this.occupancy(w, principal.player_id);
     const replayKey = envl.idempotency_key || envl.request_id;
     if (!mutating && this.commandReceiptsEnabled() &&
       canonicalEventsForCommit(w.seen_idempotency?.[`${principal.player_id}::${replayKey}`]?.events).length) {
@@ -3058,7 +3096,7 @@ export class NoemaWorldDO {
         // result.events and committed as one batch below, after the final state
         // is known.  Never write a candidate separately here.
         return true;
-      }, {
+      }, field === localField ? undefined : {
         now: Date.now(),
         worldPaused: this.meta!.status === "PAUSED",
         // Nonmutating INCIDENT reads must not enter the admission clock, which
@@ -3271,7 +3309,7 @@ export class NoemaWorldDO {
         if (!local) await this.pushWatchSnapshot().catch(() => {});
       }
       this.finalizeCommandState(w, principal, result);
-      if (result.ok && !idempotentReplay && inferActorKind(
+      if (field !== localField && result.ok && !idempotentReplay && inferActorKind(
         principal.player_id, w.players[principal.player_id]?.actor_kind, principal.controller_type,
       ) === "system") {
         await this.recordOperatorWatch(principal, envl, result, undefined, staged);

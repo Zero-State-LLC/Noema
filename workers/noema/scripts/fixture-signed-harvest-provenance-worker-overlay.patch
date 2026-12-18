@@ -112,13 +112,15 @@
     * dispatch never reinterprets a command as text. Developer text tooling
 --- a/workers/noema/src/world-do.ts
 +++ b/workers/noema/src/world-do.ts
-@@ -1,4 +1,5 @@
+@@ -1,6 +1,7 @@
+ import { fieldClaim, fieldParticipant, guest as fieldGuest, handoverEnabled } from "./field-profile";
+ import { fieldCommand } from "./participant";
  import { loadDigest, saveDigestInTransaction } from "./digest-storage";
 +import { fixtureHarvestActive, fixtureHarvestCommand, HARVEST_PROVENANCE_EVENT } from "./fixture-harvest-provenance";
  import { REPAIR_MATERIAL_EVENT } from "./fixture-repair-provenance";
  import { fixtureRepairActivated, fixtureRepairCommand } from "./fixture-pinned-repair";
  import { parseFulfillmentHead, type FulfillmentHead } from "./fixture-fulfillment-head";
-@@ -2674,7 +2675,9 @@
+@@ -2715,7 +2716,9 @@
      principal: PlayerPrincipal, envelope: CommandEnvelope, receipt: CommandReceiptBinding,
      durable: { revision: number; outcome: CommandResult },
    ): Promise<CommandResult> {
@@ -129,7 +131,7 @@
          (durable.outcome.request_id !== envelope.request_id ||
            durable.outcome.provenance?.player_id !== principal.player_id ||
            durable.outcome.provenance?.controller_id !== principal.controller_id)) {
-@@ -2840,7 +2843,7 @@
+@@ -2881,7 +2884,7 @@
      const replayKey = envl.idempotency_key || envl.request_id;
      const canonical = this.env.SUPABASE_URL && this.env.SUPABASE_SERVICE_ROLE_KEY;
      if (!canonical || !replayKey || envl.arguments?.fixture_expected_head !== undefined ||
@@ -138,7 +140,7 @@
        return this.applyCommandOnce(principal, envl);
      }
      const key = JSON.stringify([this.world!.world_id, this.meta!.genesis_id ?? null, principal.player_id, replayKey]);
-@@ -2938,6 +2941,7 @@
+@@ -2979,6 +2982,7 @@
      await this.load();
      const mutating = isMutatingCommand(commandForOps(envl.command, envl.arguments));
      const fixtureRepairScoped = this.fixtureRepairWorld() && fixtureRepairCommand(envl);
@@ -146,7 +148,7 @@
      const expectedHeadSupplied = envl.arguments?.fixture_expected_head !== undefined;
      const fulfillmentHead = expectedHeadSupplied && mutating && this.fixtureFulfillmentEnabled()
        ? parseFulfillmentHead(envl, principal, this.world!.world_id, this.meta!.genesis_id)
-@@ -2966,7 +2970,7 @@
+@@ -3007,7 +3011,7 @@
          this.commandCacheVerified &&
          !this.commandCacheNeedsRepair &&
          this.localLedgerHeadDigest !== undefined;
@@ -155,7 +157,7 @@
          const headRead = await getCommandHead(this.env, worldId);
          if (!headRead.ok) return this.receiptError(envl, headRead.code);
          const h = headRead.head;
-@@ -3026,8 +3030,8 @@
+@@ -3067,8 +3071,8 @@
            this.localLedgerHeadDigest = null;
            this.meta!.ledger_head_digest = null;
          }
@@ -166,7 +168,7 @@
            this.commandCacheNeedsRepair = true;
            return this.receiptError(envl, "SETTLEMENT_UNCERTAIN");
          }
-@@ -3047,7 +3051,8 @@
+@@ -3088,7 +3092,8 @@
          if (bound.intent_digest !== receipt.intent_digest) return this.receiptError(envl, "IDEMPOTENCY_CONFLICT");
        }
        const cached = this.world!.seen_idempotency?.[`${principal.player_id}::${receipt.idempotency_key}`];
@@ -176,7 +178,7 @@
          return this.receiptError(envl, "COMMAND_RECEIPT_MISSING");
        }
        if (cached && !pending) {
-@@ -3105,7 +3110,8 @@
+@@ -3146,7 +3151,8 @@
      }
      const local = this.localTestStore();
      const fixturePinnedRepair = fixtureRepairScoped && fixtureRepairActivated(this.world!);
@@ -186,7 +188,7 @@
        return this.receiptError(envl, "FIXTURE_REPAIR_NOT_AVAILABLE");
      }
      const w = receipt ? cloneWorldForCandidate(this.world!) : this.world!;
-@@ -3120,7 +3126,7 @@
+@@ -3161,7 +3167,7 @@
        ? JSON.stringify([w.world_id, this.meta!.genesis_id ?? null, principal.player_id, replayKey])
        : null;
      const committedOutcome = actionReplayId ? this.committedActionOutcomes.get(actionReplayId) : undefined;
@@ -195,7 +197,7 @@
      if (receipt && committedOutcome) {
        // A co-resolved tempo slot settled inside another actor's receipt commit. Its
        // outcome is already canonical: replay it, never re-commit its events.
-@@ -3137,7 +3143,7 @@
+@@ -3178,7 +3184,7 @@
      }
      if (receipt && actionReplayId && envl.idempotency_key) {
        const obsCached = this.readObserveCache.get(actionReplayId);
@@ -204,7 +206,7 @@
        if (obsCached) {
          return obsCached.intent_digest === receipt.intent_digest
            ? withoutReceiptBinding(structuredClone(obsCached.result))
-@@ -3207,6 +3213,7 @@
+@@ -3248,6 +3254,7 @@
          admission: "hosted",
          receiptIntentDigest: receipt?.intent_digest,
          fixturePinnedRepair,
@@ -212,7 +214,7 @@
          onTempoResolved: (outcomes) => resolvedTempoOutcomes.push(...outcomes),
        });
      } catch (e) {
-@@ -3674,7 +3681,8 @@
+@@ -3715,7 +3722,8 @@
      staged?: Record<string, unknown>,
    ): Promise<void> {
      const now = Date.now();

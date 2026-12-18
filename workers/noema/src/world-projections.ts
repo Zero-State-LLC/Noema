@@ -1,3 +1,4 @@
+import { guest as fieldGuest } from "./field-profile";
 import { publicEmergencyPulseRoom, WATCH_EMERGENCY_PULSE } from "./emergency";
 import type { DigestEvent } from "./operator-digests";
 import { inferActorKind } from "./ops";
@@ -50,7 +51,23 @@ function completeTrade(rows: DigestEvent[], index: number): boolean {
 export function toWatchSourceEvents(
   world: Pick<WorldRuntime, "messages" | "players"> & Partial<Pick<WorldRuntime, "unsettled">>,
   windowEvents: DigestEvent[],
+  fieldView = false,
 ): WatchSourceEvent[] {
+  if (fieldView) {
+    windowEvents = windowEvents.filter(event => {
+      // Non-quorum waits repeat a sequence. They are observations, not
+      // advancing event evidence for the public generator meter.
+      if (event.event_id.startsWith("evt.obs.") ||
+          ["MESSAGE", "MESSAGE_DELIVERED"].includes(event.event_type)) return false;
+      if (event.player_id === fieldGuest.player_id || event.payload?.player_id === fieldGuest.player_id ||
+          event.payload?.actor_id === fieldGuest.player_id) {
+        return event.event_type === "ENTITY_UPDATE" && event.payload?.operation === "RECHARGE";
+      }
+      if (!["MOVE", "AGENT_ENTERED_WORLD", "AGENT_LEFT_WORLD"].includes(event.event_type)) return true;
+      const id = event.payload?.player_id;
+      return typeof id === "string" && world.players[id]?.controller_type === "agent";
+    });
+  }
   const msgById = new Map<string, { sender_id?: string; recipient_id?: string; text?: string }>();
   for (const m of world.messages || []) {
     if (m && typeof m.message_id === "string" && m.message_id) {
@@ -78,6 +95,11 @@ export function toWatchSourceEvents(
     }
   }
   return windowEvents.map((ev, index) => {
+    if (fieldView && ev.event_type === "ENTITY_UPDATE" && ev.payload?.operation === "RECHARGE") {
+      // Only the aggregate meter consumes this evidence. Never attach a handle.
+      return {event_type:ev.event_type, sequence:ev.sequence, cycle:ev.cycle, at:ev.at,
+        payload:ev.payload, player_id:ev.player_id};
+    }
     const playerRec = ev.player_id ? world.players[ev.player_id] : undefined;
     const evType = String(ev.event_type || "").toUpperCase();
     let payload = ev.payload;
