@@ -9,19 +9,27 @@ import { buildWatchLive } from "../src/watch-live";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const world_id = "test.hosted-canonical.g5-control";
 // Explicit nonsecret environment, also satisfying the Worker's required Env fields.
-const cleanEnv: NodeJS.ProcessEnv = {
+// Asserted rather than annotated on purpose: CI regenerates worker-configuration.d.ts
+// from wrangler.toml, where the shipped X402_ENABLED now types as the literal "true",
+// and this probe must still exercise the off path.
+const cleanEnv = {
   PATH: process.env.PATH || "",
   NOEMA_ENV: "production",
   NOEMA_PROTOCOL_VERSION: "1",
   NOEMA_COMMAND_RECEIPTS: "1",
   DEFAULT_WORLD_ID: "world.perihelion-reach-3",
+  X402_ENABLED: "false",
+  X402_PAY_TO: "0xA7E95738bCC917A65F14cBC6e7638E686FBAab05",
+  X402_NETWORK: "base",
+  X402_FACILITATOR_URL: "https://facilitator.payai.network",
+  X402_DONATE_AMOUNT_ATOMIC: "1000000",
   BASE: "http://127.0.0.1:1",
   WORLD_ID: world_id,
   PLAYER_TOKEN: "synthetic-player",
   ADMIN_TOKEN: "synthetic-admin",
   SEAL: "synthetic-seal",
   G5_WAIT_MS: "0",
-};
+} as unknown as NodeJS.ProcessEnv;
 const live = { world_id, freshness: "live", watch_live: "watch-live/1.0", sequence: 1, cycle: 0 };
 const pin = { ok: true, world_id, player_tempo: {} };
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -57,7 +65,7 @@ describe("#777 G5 admission and raw observations, not hosted proof", () => {
   it("real CLI refuses absent configuration without terminating test worker", () => {
     const result = spawnSync(process.execPath, ["scripts/hosted-g5-probe.mjs"], {
       cwd: root,
-      env: { PATH: cleanEnv.PATH, NOEMA_ENV: cleanEnv.NOEMA_ENV, NOEMA_PROTOCOL_VERSION: cleanEnv.NOEMA_PROTOCOL_VERSION, NOEMA_COMMAND_RECEIPTS: cleanEnv.NOEMA_COMMAND_RECEIPTS, DEFAULT_WORLD_ID: cleanEnv.DEFAULT_WORLD_ID },
+      env: { PATH: cleanEnv.PATH, NOEMA_ENV: cleanEnv.NOEMA_ENV, NOEMA_PROTOCOL_VERSION: cleanEnv.NOEMA_PROTOCOL_VERSION, NOEMA_COMMAND_RECEIPTS: cleanEnv.NOEMA_COMMAND_RECEIPTS, DEFAULT_WORLD_ID: cleanEnv.DEFAULT_WORLD_ID, X402_ENABLED: cleanEnv.X402_ENABLED, X402_PAY_TO: cleanEnv.X402_PAY_TO, X402_NETWORK: cleanEnv.X402_NETWORK, X402_FACILITATOR_URL: cleanEnv.X402_FACILITATOR_URL, X402_DONATE_AMOUNT_ATOMIC: cleanEnv.X402_DONATE_AMOUNT_ATOMIC },
       encoding: "utf8", timeout: 8000,
     });
     expect(result.status).toBe(2);
