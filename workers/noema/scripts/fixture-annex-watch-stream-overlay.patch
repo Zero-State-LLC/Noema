@@ -1,0 +1,10 @@
+--- a/workers/noema/src/world-do.ts
++++ b/workers/noema/src/world-do.ts
+@@ -2742,6 +2742,7 @@
+         || this.annexProjectionFloor) {
+       return fixtureAnnexRefusal(503, "FIXTURE_ANNEX_PROJECTION_UNAVAILABLE");
+     }
++    await this.pushWatchSnapshot().catch(() => {});
+     return response;
+   }
+ 
