@@ -872,7 +872,10 @@ export class NoemaWorldDO {
       }
     }
 
-    const viewWorld = structuredClone(this.world);
+    // All replay and permission checks above ran against the full ledger.
+    // This unpinned OBSERVE is a miss and its scratch result is never saved.
+    // Keep every semantic field isolated without cloning unrelated receipts.
+    const viewWorld = structuredClone({ ...this.world, seen_idempotency: {} });
     evictLeftoverHumanOccupancy(viewWorld, agent.player_id);
     const applied = await applyWorldCommand(viewWorld, agent, command, async () => true, {
       now: Date.now(),
