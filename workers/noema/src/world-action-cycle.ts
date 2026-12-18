@@ -1,3 +1,4 @@
+import { noteFieldLapse } from "./field-service";
 import { yardEnabled } from "./field-profile";
 import { noteCivicService } from "./yard";
 import { refreshCargoSummary } from "./trade-materials";
@@ -144,7 +145,10 @@ export async function runCommittedCycleWorldOps(
         operation: "ABANDON",
       });
       const acknowledged = await settleEv(ev);
-      if (acknowledged && yardEnabled(w) && !w.unsettled.length) noteCivicService(w, ent.entity_id, "ABANDON");
+      if (acknowledged && yardEnabled(w) && !w.unsettled.length) {
+        noteCivicService(w, ent.entity_id, "ABANDON");
+        if (w.field_service) noteFieldLapse(w, ent.entity_id, ev.sequence);
+      }
     }
   }
   for (const room of Object.values(w.rooms)) {

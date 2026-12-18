@@ -644,6 +644,72 @@ describe("isolated Guest counter", () => {
     expect(available()).toBe(false);
   });
 
+  it("renews at most twice after distinct paid guest draws and confirmed lapses", async () => {
+    const { w, run, deny, offers, gen, supply, request, gather } = await serviceTrial();
+    noteFieldDelivery(w, await run(supply, maker));
+    const initial = structuredClone(w.field_service!);
+    const offer = () => offers().find(a => a.verb === "MESSAGE");
+    const call = (visit: number) => ({ ...request, request_id:"ask-" + visit, arguments: {
+      ...request.arguments, text:request.arguments.text + (visit === 1 ? "" : " visit " + visit),
+    } });
+    const id = gen().entity_id;
+    const draw = (visit: number) => ({ command:"COMMIT", request_id:"power-" + visit,
+      arguments:{ operation:"RECHARGE", entity_id:id } });
+    w.players[guest.player_id].budgets.energy = 60;
+    Reflect.deleteProperty(w.field_service!, "visits");
+    await deny(call(1));
+    w.field_service = initial;
+    for (let visit = 1; visit <= 3; visit++) {
+      const cmd = call(visit);
+      expect(offer()?.cmd).toBe("MESSAGE " + maker.player_id + " " + cmd.arguments.text);
+      await deny(call(visit + 1));
+      if (visit !== 1) {
+        await deny({...call(visit - 1), request_id:"stale"});
+        const chain: typeof initial = structuredClone(w.field_service!);
+        w.field_service!.charged = chain.requested;
+        await deny(cmd);
+        w.field_service = chain;
+      }
+      const receipt = await run(cmd);
+      expect(receipt).toMatchObject({ok:true, settled:true});
+      expect(receipt.observation!.affordances!.some(a=>a.verb==="MESSAGE")).toBe(false);
+      expect(w.field_service).toMatchObject({visits:visit, generator_id:id, requested:w.sequence});
+      expect(w.field_service?.charged).toBeUndefined();
+      expect(w.field_service?.lapsed).toBeUndefined();
+      if (visit > 1) {
+        expect((await run(draw(visit - 1))).ok).toBe(true);
+        expect(w.field_service?.charged).toBeUndefined();
+      }
+      await gather("materials-" + visit, 5);
+      expect(await run({...solar("RESTORE",id), request_id:"restore-" + visit}, maker))
+        .toMatchObject({ok:true, settled:true});
+      if (visit === 1) {
+        expect((await run(draw(0), maker)).ok).toBe(true);
+        expect(w.field_service?.charged).toBeUndefined();
+        expect((await applyWorldCommand(w, guest, draw(visit), async()=>false)).ok).toBe(false);
+        expect(w.field_service?.charged).toBeUndefined();
+      }
+      expect(await run(draw(visit))).toMatchObject({ok:true, settled:true});
+      expect(w.field_service?.charged).toBe(w.sequence);
+      gen().unclaimed = true;
+      expect(offer()).toBeUndefined();
+      delete gen().unclaimed;
+      const start = w.cycle;
+      for (let i=0; i<12; i++) {
+        expect(offer()).toBeUndefined();
+        for (const p of [maker, helper, guest])
+          expect((await run({command:"WAIT",request_id:"cycle-" + (start+i)}, p)).ok).toBe(true);
+        const key = guest.player_id + "::" + draw(visit).request_id;
+        w.seen_idempotency = { [key]: w.seen_idempotency[key] };
+      }
+      expect(gen().unclaimed).toBe(true);
+      expect(w.field_service?.lapsed).toBeGreaterThan(w.field_service!.charged!);
+      Object.assign(w, JSON.parse(JSON.stringify(w)));
+    }
+    expect(offer()).toBeUndefined();
+    await deny(call(4));
+  }, 15000);
+
   it("delivers one private call only after local SUPPLY, across DO restarts", async () => {
     const { w, request, supply, gen } = await serviceTrial();
     const world_id = w.world_id;

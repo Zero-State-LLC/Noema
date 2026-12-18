@@ -1,5 +1,7 @@
+import { noteGuestCharge } from "./field-service";
 import { creditPersonalCargoLot, refreshCargoSummary, planPersonalCargoTrade } from "./trade-materials";
 import { isIndustryTrial } from "./annex";
+import { fieldParticipant } from "./participant";
 import { gridTrial, foundryTrial, consumeMaintenanceCargo, cooperativeService } from "./world-actions/trials";
 import {
   activeGenerator,
@@ -636,6 +638,8 @@ export async function applyResourceCommand(
       energy_delta: energyDelta,
     });
     await settleEv(ev);
+    if (batch.settled && w.field_service && fieldParticipant(w, principal) && energyDelta > 0)
+      noteGuestCharge(w, entity.entity_id, ev.sequence);
     const line = `You draw +${energyDelta} energy from ${titleCaseLabel(entity.label)} (energy ${energyAfter}/${cap}).`;
     const result = success(w, principal, request_id, events, line, batch.settled, "recharge", line);
     w.seen_idempotency[idem] = result;
