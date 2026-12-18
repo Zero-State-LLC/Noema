@@ -1,0 +1,197 @@
+--- a/workers/noema/src/types.ts
++++ b/workers/noema/src/types.ts
+@@ -298,7 +298,7 @@
+     description: string;
+     /** Short local condition derived for UI (presentation only). */
+     condition?: string;
+-    exits: Array<{ direction: string; to_room_id: string; to_room_name?: string }>;
++    exits: Array<{ direction: string; to_room_id: string; to_room_name?: string; exit_id?: string }>;
+     entities: ObservationEntity[];
+     traces?: ObservationTrace[];
+     co_evolution?: { harvest_pressure?: number; regen_mod?: number; protocol_strength?: number };
+--- a/workers/noema/src/world-actions.ts
++++ b/workers/noema/src/world-actions.ts
+@@ -1,3 +1,4 @@
++import { topologyExitSelectionEnabled, exactPublicExit } from "./world-actions/rooms";
+ /** Hosted command admission, tempo resolution and public world action API. */
+ import {
+   DEFAULT_BUDGETS,
+@@ -587,7 +588,7 @@
+     parsed = parseHumanCommand(textLine, parseCtx);
+     parsedFromText = true;
+   } else {
+-    parsed = normalizeStructuredCommand(envl.command, rawArgs);
++    parsed = normalizeStructuredCommand(envl.command, rawArgs, topologyExitSelectionEnabled(w));
+   }
+
+   // Text-line fallback applies only when the first attempt was structured (T0.8).
+@@ -941,10 +942,14 @@
+       return failedMove(w, principal, request_id, "BUDGET_EXCEEDED", "You do not have enough energy.");
+     }
+     const direction = action.arguments.direction;
+-    const exit = publicExits(w, room).find(
+-      (e) => e.direction === direction || e.to_room_id === direction,
+-    );
++    const exactExitId = action.arguments.move_exit_id;
++    const exactSelection = topologyExitSelectionEnabled(w);
++    const exit = exactExitId
++      ? exactPublicExit(w, room, principal.player_id, exactExitId)
++      : publicExits(w, room).find(e => (!exactSelection || e.exit_id === undefined)
++        && (e.direction === direction || e.to_room_id === direction));
+     if (!exit) {
++      if (exactExitId) return failedMove(w, principal, request_id, "MOVE_REJECTED", "That route is unavailable.");
+       return failedMove(
+         w,
+         principal,
+@@ -954,7 +959,7 @@
+         direction,
+       );
+     }
+-    if (isAccessDenied(w, principal.player_id, room.room_id, exit.direction)) {
++    if (!exactExitId && isAccessDenied(w, principal.player_id, room.room_id, exit.direction)) {
+       return failedMove(w, principal, request_id, "MOVE_REJECTED", "That route is restricted.", exit.direction);
+     }
+     debit(pl.budgets, moveCost);
+--- a/workers/noema/src/actions/model.ts
++++ b/workers/noema/src/actions/model.ts
+@@ -340,7 +340,8 @@
+   | { verb: "OBSERVE"; arguments: Record<string, never> }
+   | { verb: "ENTER_WORLD"; arguments: Record<string, never> }
+   | { verb: "LEAVE_WORLD"; arguments: { reason?: string } }
+-  | { verb: "MOVE"; arguments: { direction: string } }
++  | { verb: "MOVE"; arguments:
++      { direction: string; move_exit_id?: never } | { move_exit_id: string; direction?: never } }
+   | { verb: "INSPECT"; arguments: { entity_id: string } }
+   | {
+       verb: "MESSAGE";
+--- a/workers/noema/src/actions/structured.ts
++++ b/workers/noema/src/actions/structured.ts
+@@ -18,9 +18,14 @@
+ } from "./parse";
+
+ /** Map agent/structured envelope to canonical action. */
++export function isStableMoveExitId(value: unknown): value is string {
++  return typeof value === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(value);
++}
++
+ export function normalizeStructuredCommand(
+   command: string,
+   args: Record<string, unknown> = {},
++  exactExitSelection = false,
+ ): ParseResult {
+   if (typeof command !== "string" || !command.trim() || command.length > MAX_STRUCTURED_COMMAND_LENGTH || ASCII_CONTROL_RE.test(command)) {
+     return { ok: false, error: "Invalid command name.", code: "INVALID_REQUEST" };
+@@ -41,6 +46,14 @@
+     };
+   }
+   if (cmd === "MOVE") {
++    if (exactExitSelection && Object.hasOwn(args, "exit_id")) {
++      const exitId = args.exit_id;
++      if (!isStableMoveExitId(exitId)
++          || Object.hasOwn(args, "direction") || Object.hasOwn(args, "target_id") || Object.hasOwn(args, "target")) {
++        return { ok: false, error: "MOVE requires one valid exit selector.", code: "INVALID_REQUEST" };
++      }
++      return { ok: true, action: { verb: "MOVE", arguments: { move_exit_id: exitId } }, display: "MOVE" };
++    }
+     const raw = String(args.direction || args.exit_id || args.target_id || "").toLowerCase();
+     if (!raw) return { ok: false, error: "direction required", code: "INVALID_REQUEST" };
+     const direction = canonicalizeDirection(raw) || raw;
+--- a/workers/noema/src/world-actions/observation.ts
++++ b/workers/noema/src/world-actions/observation.ts
+@@ -1,3 +1,4 @@
++import { topologyExitSelectionEnabled, exactPublicExit } from "./rooms";
+ import {
+   cloneBudgets,
+   deriveAffordances,
+@@ -111,12 +112,24 @@
+     budgets: cloneBudgets(null),
+   };
+   const entities = roomEntities(room);
+-  const exits = publicExits(w, room).map((e) => ({
+-    direction: e.direction,
+-    to_room_id: e.to_room_id,
+-    to_room_name: w.rooms[e.to_room_id]?.name,
+-    two_way: hasPublicReverse(w.rooms[e.to_room_id], room.room_id),
+-  }));
++  const exactSelection = topologyExitSelectionEnabled(w);
++  const exits = publicExits(w, room)
++    .filter(e => !exactSelection || e.exit_id === undefined
++      || exactPublicExit(w, room, principal.player_id, e.exit_id) === e)
++    .map((e) => {
++      const destination = w.rooms[e.to_room_id];
++      const mapped = exactSelection && e.exit_id !== undefined;
++      return {
++        direction: e.direction,
++        to_room_id: e.to_room_id,
++        to_room_name: destination?.name,
++        two_way: mapped && destination ? destination.exits.some(reverse => reverse.to_room_id === room.room_id
++          && reverse.exit_id !== undefined
++          && exactPublicExit(w, destination, principal.player_id, reverse.exit_id) === reverse)
++          : hasPublicReverse(destination, room.room_id),
++        ...(mapped ? { exit_id: e.exit_id } : {}),
++      };
++    });
+   const otherPlayers = Object.entries(w.players)
+     .filter(([, p]) => p.entered)
+     .map(([id, p]) => ({
+--- a/workers/noema/src/world-actions/rooms.ts
++++ b/workers/noema/src/world-actions/rooms.ts
+@@ -1,3 +1,5 @@
++import { isStableMoveExitId } from "../actions/structured";
++import { isAdmittedTestWorldId } from "../test-world";
+ import {
+   cloneBudgets,
+   enrichEntity,
+@@ -77,11 +79,32 @@
+ export function publicExits(
+   w: WorldRuntime,
+   room: RoomState | undefined,
+-): Array<{ direction: string; to_room_id: string }> {
++): RoomState["exits"] {
+   return (room?.exits || []).filter((exit) => {
+     if (exit.hidden === true) return false;
+     return !isHiddenRoom(w.rooms[exit.to_room_id]);
+   });
++}
++
++export function topologyExitSelectionEnabled(w: WorldRuntime): boolean {
++  const revision = w.topology_revision;
++  return isAdmittedTestWorldId(w.world_id)
++    && typeof revision === "number" && Number.isSafeInteger(revision) && revision > 0;
++}
++
++export function exactPublicExit(
++  w: WorldRuntime, room: RoomState, playerId: string, exitId: string,
++): RoomState["exits"][number] | undefined {
++  if (!isStableMoveExitId(exitId) || isHiddenRoom(room)) return undefined;
++  const matches = room.exits.filter(exit => exit.exit_id === exitId);
++  if (matches.length !== 1) return undefined;
++  const exit = matches[0];
++  const destination = w.rooms[exit.to_room_id];
++  if (!destination || exit.hidden || isHiddenRoom(destination)
++      || Object.values(w.rooms).some(other => other !== room && other.exits.some(candidate => candidate.exit_id === exitId))
++      || isAccessDenied(w, playerId, room.room_id, exit.direction)
++      || isAccessDenied(w, playerId, room.room_id, exitId)) return undefined;
++  return exit;
+ }
+
+ export function findEntity(room: RoomState, idOrLabel: string): EntityRuntime | null {
+--- a/workers/noema/src/world-actions/runtime.ts
++++ b/workers/noema/src/world-actions/runtime.ts
+@@ -139,7 +139,7 @@
+   room_id: string;
+   name: string;
+   description: string;
+-  exits: Array<{ direction: string; to_room_id: string; hidden?: boolean }>;
++  exits: Array<{ direction: string; to_room_id: string; hidden?: boolean; exit_id?: string }>;
+   entities: EntityRuntime[];
+   /** GC2-S0: hidden rooms are not construct targets. */
+   hidden?: boolean;
+@@ -156,6 +156,7 @@
+
+ export type WorldRuntime = {
+   world_id: string;
++  topology_revision?: number;
+   world_name?: string;
+   world_seed?: string;
+   cycle: number;
