@@ -2532,19 +2532,27 @@ export function watchHtml(opts?: { mode?: string }): string {
         showUnavailable("Waiting for a current world snapshot.");
         return;
       }
+      // Reject broken collections before clearing any world-specific state.
+      for (const rows of [data.rooms, data.agents]) {
+        if (rows != null && (!Array.isArray(rows) ||
+            rows.some(row => !row || typeof row !== "object" || Array.isArray(row)))) {
+          showUnavailable("Invalid public snapshot.");
+          return;
+        }
+      }
       const prior = progress;
-      progress = watchProgress(prior, data, Date.now());
+      const nextProgress = watchProgress(prior, data, Date.now());
       // HTTP and stream replies can race. A behind or incomparable frame
       // cannot replace an accepted head, resolve guesses or restore a failed read.
       if (prior && prior.world === data.world_id &&
           (!validHead || data.cycle < prior.cycle || data.sequence < prior.sequence)) {
+        progress = nextProgress;
         showUnavailable("Public snapshot arrived out of order. Waiting for a current update.");
         return;
       }
       const recovering = state.unavailable;
       state.unavailable = false;
       if (changingWorld) {
-        retiredWorlds.add(state.historyWorldId);
         state.follow = null;
         state.roomFollowHandle = "";
         discardPendingHistory();
@@ -2559,8 +2567,17 @@ export function watchHtml(opts?: { mode?: string }): string {
         if (histStatus) setLiveText(histStatus, "");
         try { localStorage.removeItem(FOLLOW_KEY); } catch (e) { /* preference only */ }
       }
-      if (data && data.world_id) state.historyWorldId = data.world_id;
-      render(data);
+      // A renderer failure must not make the next healthy frame look older.
+      try {
+        render(data);
+      } catch (e) {
+        showUnavailable("Invalid public snapshot.");
+        return;
+      }
+      if (changingWorld) retiredWorlds.add(state.historyWorldId);
+      if (data.world_id) state.historyWorldId = data.world_id;
+      progress = nextProgress;
+      renderProgress();
       if (recovering && state.mode === "3d") tryStage();
       if (state.mode === "3d") refreshMap(false);
       // D6 item 9: spectator guesses resolve against public events only, and
@@ -2589,7 +2606,7 @@ export function watchHtml(opts?: { mode?: string }): string {
         });
         applyLive(data);
       } catch (e) {
-        showUnavailable(e.message || "Could not load public projection.");
+        showUnavailable("Could not load public projection.");
       } finally {
         state.busy = false;
       }

@@ -323,3 +323,72 @@ it("does not retire the live world on a stale snapshot from an unseen world", as
     expect(d.getElementById("watch-seq").textContent).toBe("5");
   } finally { c.dom.window.close(); }
 });
+
+it("recovers from malformed public frame metadata", async () => {
+  const c = await boot();
+  const d = c.w.document;
+  const bad = [
+    null, [],
+    { ...frame(), sequence: "999" },
+    { ...frame(), sequence: Number.MAX_SAFE_INTEGER + 1 },
+    { ...frame(), cycle: -1, sequence: 999 },
+    { ...frame(), world_id: "", sequence: 999 },
+    { ...frame(), world_id: "world.invalid", cycle: 0, sequence: -1 },
+    { ...frame(), world_id: {}, sequence: 999 },
+  ];
+  try {
+    for (const [i, frameUnderTest] of bad.entries()) {
+      c.setData(frameUnderTest);
+      await c.refresh();
+      expect(d.getElementById("watch-world").textContent).toBe("world.local");
+      expect(d.getElementById("watch-live-agents").textContent).toBe("");
+      c.setData({ ...frame(), sequence: 5 + i });
+      await c.refresh();
+      expect(d.getElementById("watch-seq").textContent).toBe(String(5 + i));
+      expect(d.getElementById("watch-live-agents").textContent).toContain("Rivet");
+    }
+  } finally { c.dom.window.close(); }
+});
+
+it("recovers after a frame with a valid head but malformed room payload", async () => {
+  const c = await boot();
+  const d = c.w.document;
+  try {
+    c.setData({ ...frame(), rooms: [null], sequence: 900 });
+    await c.refresh();
+    expect(d.getElementById("watch-live-agents").textContent).toBe("");
+    c.setData({ ...frame(), sequence: 5 });
+    await c.refresh();
+    expect(d.getElementById("watch-seq").textContent).toBe("5");
+    expect(d.getElementById("watch-live-agents").textContent).toContain("Rivet");
+  } finally { c.dom.window.close(); }
+});
+
+it("does not retire the live world if the next world's payload cannot be rendered", async () => {
+  const c = await boot();
+  const d = c.w.document;
+  try {
+    c.setData({ ...frame(), world_id: "world.invalid", rooms: [null], cycle: 0, sequence: 0 });
+    await c.refresh();
+    c.setData({ ...frame(), sequence: 5 });
+    await c.refresh();
+    expect(d.getElementById("watch-world").textContent).toBe("world.local");
+    expect(d.getElementById("watch-seq").textContent).toBe("5");
+  } finally { c.dom.window.close(); }
+});
+
+it("does not expose a JSON parser diagnostic in the public projection status", async () => {
+  const c = await boot();
+  const d = c.w.document;
+  const marker = "SYNTHETIC_PRIVATE_PARSE_DETAIL";
+  const goodFetch = c.w.fetch;
+  try {
+    c.w.fetch = async () => ({ ok: true, json: async () => JSON.parse(marker) });
+    await c.refresh();
+    expect(d.getElementById("watch-copy").textContent).not.toContain(marker.slice(0, 8));
+    c.w.fetch = goodFetch;
+    c.setData({ ...frame(), sequence: 5 });
+    await c.refresh();
+    expect(d.getElementById("watch-seq").textContent).toBe("5");
+  } finally { c.dom.window.close(); }
+});
