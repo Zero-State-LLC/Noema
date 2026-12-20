@@ -4,9 +4,9 @@
 
 ## WATCH ordering and access
 
-The public reader uses the same cycle and sequence comparison for HTTP and streaming updates. A response behind either counter in the same world makes the current projection unavailable until a comparable snapshot arrives. A repeated head may refresh presence. A new world starts a separate history. Until reload, replies from previously viewed worlds are ignored. A non-public frame clears the display without rendering its fields.
+The public reader uses the same cycle and sequence comparison for HTTP and streaming updates. A response behind either counter in the same world makes the current projection unavailable until a comparable snapshot arrives. A repeated head may refresh presence. A live head with valid counters starts a separate history when the world changes. Until reload, replies from previously viewed worlds are ignored. A non-public frame clears the display without rendering its fields.
 
-The unranked compatibility feed shows newer events first. Repeated copies of the same public event appear once. Ambient pulses use their own IDs even when they share a sequence with a world event. The curated narrative keeps its supplied ranking. The Recently list supports keyboard scrolling, and each Follow button includes its visible site and deed in its accessible name. Run the WATCH DOM and stream checks from `workers/noema` with `npx vitest run test/watch-follow-dom.test.ts test/watch-live.test.ts`. A local browser run does not publish the Worker.
+The unranked compatibility feed shows newer events first. Repeated copies of the same public event appear once. Ambient pulses use their own IDs even when they share a sequence with a world event. The curated narrative keeps its supplied ranking. The Recently list supports keyboard scrolling, and each Follow button includes its visible site and deed in its native accessible name. The action is described separately. Banner text stays opaque throughout the border transition. Run the WATCH DOM and stream checks from `workers/noema` with `npx vitest run test/watch-follow-dom.test.ts test/watch-live.test.ts`. A local browser run does not publish the Worker.
 
 ## Isolated Worker results
 

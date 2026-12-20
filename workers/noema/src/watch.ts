@@ -2213,7 +2213,8 @@ export function watchHtml(opts?: { mode?: string }): string {
           const evidence = [String((ag && ag.last_action) || "No recent public deed").slice(0, 240), safeAgOffice ? "Office: " + safeAgOffice : "", ag.active === false ? "Quiet" : ""];
           const visibleDetails = evidence.filter(Boolean).join(" · ");
           const subLine = el("span", "", visibleDetails);
-          row.setAttribute("aria-label", "Follow " + visibleName + " " + visibleDetails);
+          // The visible text is the native button name. Describe the action separately.
+          row.setAttribute("aria-description", "Follow " + handle);
           row.append(headLine, subLine);
           if (typeof row.addEventListener === "function") {
             row.addEventListener("pointerenter", () => {
@@ -2523,25 +2524,26 @@ export function watchHtml(opts?: { mode?: string }): string {
         return;
       }
       if (retiredWorlds.has(data.world_id)) return;
-      if (state.historyWorldId && !data.world_id) {
-        showUnavailable("Public world identity unavailable.");
+      const changingWorld = state.historyWorldId && state.historyWorldId !== data.world_id;
+      const validHead = Number.isSafeInteger(data.cycle) && data.cycle >= 0 &&
+        Number.isSafeInteger(data.sequence) && data.sequence >= 0;
+      if (changingWorld && (data.freshness !== "live" || !validHead ||
+          typeof data.world_id !== "string" || !data.world_id.trim())) {
+        showUnavailable("Waiting for a current world snapshot.");
         return;
       }
-      {
-        const prior = progress;
-        progress = watchProgress(prior, data, Date.now());
-        // HTTP and stream replies can race. A behind or incomparable frame
-        // cannot replace an accepted head, resolve guesses or restore a failed read.
-        if (prior && prior.world === data.world_id &&
-            Number.isSafeInteger(data.cycle) && Number.isSafeInteger(data.sequence) &&
-            (data.cycle < prior.cycle || data.sequence < prior.sequence)) {
-          showUnavailable("Public snapshot arrived out of order. Waiting for a current update.");
-          return;
-        }
+      const prior = progress;
+      progress = watchProgress(prior, data, Date.now());
+      // HTTP and stream replies can race. A behind or incomparable frame
+      // cannot replace an accepted head, resolve guesses or restore a failed read.
+      if (prior && prior.world === data.world_id &&
+          (!validHead || data.cycle < prior.cycle || data.sequence < prior.sequence)) {
+        showUnavailable("Public snapshot arrived out of order. Waiting for a current update.");
+        return;
       }
       const recovering = state.unavailable;
       state.unavailable = false;
-      if (state.historyWorldId && state.historyWorldId !== data.world_id) {
+      if (changingWorld) {
         retiredWorlds.add(state.historyWorldId);
         state.follow = null;
         state.roomFollowHandle = "";

@@ -164,7 +164,10 @@ describe("WATCH follow in unsupported WebGL TEXT", () => {
       const actor = d.querySelector("#watch-live-agents button")!;
       expect(actor).not.toBeNull();
       expect(actor.type).toBe("button");
-      expect(actor.getAttribute("aria-label")).toBe("Follow Rivet · Hall REPAIR");
+      expect(actor.hasAttribute("aria-label")).toBe(false);
+      expect(actor.getAttribute("aria-description")).toBe("Follow Rivet");
+      expect(actor.querySelector("strong")?.textContent).toBe("Rivet · Hall");
+      expect(actor.lastElementChild?.textContent).toBe("REPAIR");
       expect(d.getElementById("watch-feed").tabIndex).toBe(0);
       expect(d.getElementById("watch-feed").getAttribute("aria-labelledby")).toBe("watch-feed-label");
       actor.focus(); expect(d.activeElement).toBe(actor);
@@ -304,5 +307,19 @@ it("keeps public synthetic pulses distinct from ledger events at the same sequen
     await c.refresh();
     expect(d.getElementById("watch-feed").textContent).toContain("Fixture ledger");
     expect(d.getElementById("watch-feed").textContent).toContain("Fixture pulse");
+  } finally { c.dom.window.close(); }
+});
+
+it("does not retire the live world on a stale snapshot from an unseen world", async () => {
+  const c = await boot();
+  const d = c.w.document;
+  try {
+    expect(d.getElementById("watch-world").textContent).toBe("world.local");
+    c.setData({ ...frame(), world_id: "world.stale", freshness: "stale", cycle: 0, sequence: 0, recent_events: [] });
+    await c.refresh();
+    c.setData({ ...frame(), sequence: 5 });
+    await c.refresh();
+    expect(d.getElementById("watch-world").textContent).toBe("world.local");
+    expect(d.getElementById("watch-seq").textContent).toBe("5");
   } finally { c.dom.window.close(); }
 });
