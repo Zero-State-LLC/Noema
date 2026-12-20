@@ -101,11 +101,11 @@ body:has(.watch-stage) .wrap{width:min(88rem,calc(100% - 2*var(--pad)));padding-
 .watch-banner.on{
   display:block;margin:.4rem 0 0;padding:.3rem .5rem;
   border:1px solid color-mix(in srgb,var(--color-state-warning) 55%,var(--line));
-  color:var(--color-state-warning);font:550 .74rem/1.4 var(--font-mono);
+  background:var(--void);color:var(--ink);font:550 .74rem/1.4 var(--font-mono);
   letter-spacing:.1em;text-transform:uppercase;
   animation:banner-in 240ms var(--ease) 1 both;
 }
-@keyframes banner-in{from{opacity:0}to{opacity:1}}
+@keyframes banner-in{from{border-color:transparent}to{border-color:var(--color-state-warning)}}
 .watch-stage{display:grid;grid-template-columns:minmax(0,2.15fr) minmax(19rem,24rem);gap:.85rem 1.25rem;margin-top:.55rem;align-items:start}
 .watch-stage[data-mode="map"]{grid-template-columns:minmax(0,2.15fr) minmax(19rem,24rem);align-items:start}
 .watch-col{

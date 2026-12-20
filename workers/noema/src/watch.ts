@@ -151,7 +151,7 @@ export function watchHtml(opts?: { mode?: string }): string {
         </div>
         <h2 id="watch-feed-label">Recently</h2>
         <p class="lede">Public movement and change. Private LOOK and MESSAGE stay off this window.</p>
-        <ol class="watch-feed" id="watch-feed"></ol>
+        <ol class="watch-feed" id="watch-feed" tabindex="0" aria-labelledby="watch-feed-label"></ol>
         <div class="watch-history-bar">
           <button type="button" class="btn quiet" id="watch-load-history" aria-label="Load earlier public history" disabled>Load earlier public history</button>
           <span class="watch-history-status" id="watch-history-status" aria-live="polite"></span>
@@ -1902,22 +1902,16 @@ export function watchHtml(opts?: { mode?: string }): string {
     function mergedFeedEvents(liveEvents) {
       const out = [];
       const seen = new Set();
-      for (const ev of liveEvents || []) {
-        if (!ev || typeof ev !== "object") continue;
-        const seq = Number.isSafeInteger(ev.sequence) ? ev.sequence : null;
-        if (seq !== null) {
-          if (seen.has(seq)) continue;
-          seen.add(seq);
-        }
-        out.push(ev);
-      }
       const older = [...state.historyEvents].sort((a, b) => (b.sequence || 0) - (a.sequence || 0));
-      for (const ev of older) {
+      for (const ev of [...(liveEvents || []), ...older]) {
         if (!ev || typeof ev !== "object") continue;
-        const seq = Number.isSafeInteger(ev.sequence) ? ev.sequence : null;
-        if (seq !== null) {
-          if (seen.has(seq)) continue;
-          seen.add(seq);
+        // A pulse borrows the current event sequence. Its own ID is independent.
+        const pulse = ev.event_source === "pulse" || ev.synthetic_id;
+        const id = pulse ? (ev.synthetic_id ? "pulse:" + ev.synthetic_id : null)
+          : Number.isSafeInteger(ev.sequence) ? ev.sequence : null;
+        if (id !== null) {
+          if (seen.has(id)) continue;
+          seen.add(id);
         }
         out.push(ev);
       }
@@ -1999,6 +1993,19 @@ export function watchHtml(opts?: { mode?: string }): string {
         }
       }
     }
+    function orderedPublicRows(events) {
+      // Only the unranked compatibility feed needs sorting. Do not merge history
+      // into the live window or collapse synthetic pulses onto real event IDs.
+      const seen = new Set();
+      return events.filter((event) => {
+        if (!event || typeof event !== "object") return false;
+        if (event.event_source === "pulse" || event.synthetic_id || !Number.isSafeInteger(event.sequence)) return true;
+        const key = historyRecordKey(event);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      }).sort((a, b) => (b.sequence || 0) - (a.sequence || 0));
+    }
     function renderPublicRecent(data) {
       const list = $("watch-public-recent-list");
       const status = $("watch-public-recent-status");
@@ -2028,7 +2035,7 @@ export function watchHtml(opts?: { mode?: string }): string {
         status.textContent = "Followed inhabitant is absent or not unambiguously public. Location and deeds unavailable.";
         return;
       }
-      const rows = onlyFollowed ? model.events : [...events.slice(0, 64)].sort((a, b) => b.sequence - a.sequence).slice(0, 8);
+      const rows = onlyFollowed ? model.events : orderedPublicRows(events.slice(0, 64)).slice(0, 8);
       for (const row of rows) {
         if (!onlyFollowed) { list.append(el("li", "", String(row.line).slice(0, 640))); continue; }
         const li = el("li", "");
@@ -2141,7 +2148,7 @@ export function watchHtml(opts?: { mode?: string }): string {
       const fresh = data.freshness || "live";
       const events = Array.isArray(data.narrative?.recently)
         ? data.narrative.recently
-        : Array.isArray(data.recent_events) ? data.recent_events : [];
+        : Array.isArray(data.recent_events) ? orderedPublicRows(data.recent_events) : [];
       $("watch-cycle").textContent = String(data.cycle ?? "—");
       $("watch-seq").textContent = String(data.sequence ?? "—");
       $("watch-world").textContent = data.world_id || "—";
@@ -2190,7 +2197,6 @@ export function watchHtml(opts?: { mode?: string }): string {
           const accent = agentAccentHex(handle);
           const row = el("button", "watch-agent-row");
           row.type = "button";
-          row.setAttribute("aria-label", "Follow " + handle);
           row.setAttribute("aria-pressed", String(!!state.follow && state.follow.kind === "agent" && state.follow.id === handle));
           row.addEventListener("click", () => setFollow({ kind: "agent", id: handle }));
           if (row.style && typeof row.style.setProperty === "function") {
@@ -2201,10 +2207,14 @@ export function watchHtml(opts?: { mode?: string }): string {
           const headLine = el("strong", "", "");
           const dot = el("span", "watch-agent-dot");
           if (dot.style) dot.style.background = accent;
-          headLine.append(dot, document.createTextNode(handle + " · " + ((ag && (ag.room_name || ag.room_id)) || "—")));
+          const visibleName = handle + " · " + ((ag && (ag.room_name || ag.room_id)) || "—");
+          headLine.append(dot, document.createTextNode(visibleName));
           const safeAgOffice = ag && ag.office ? safePublicField(ag.office, 64) : "";
           const evidence = [String((ag && ag.last_action) || "No recent public deed").slice(0, 240), safeAgOffice ? "Office: " + safeAgOffice : "", ag.active === false ? "Quiet" : ""];
-          const subLine = el("span", "", evidence.filter(Boolean).join(" · "));
+          const visibleDetails = evidence.filter(Boolean).join(" · ");
+          const subLine = el("span", "", visibleDetails);
+          // The visible text is the native button name. Describe the action separately.
+          row.setAttribute("aria-description", "Follow " + handle);
           row.append(headLine, subLine);
           if (typeof row.addEventListener === "function") {
             row.addEventListener("pointerenter", () => {
@@ -2505,10 +2515,44 @@ export function watchHtml(opts?: { mode?: string }): string {
       if (window.NoemaPhosphor) window.NoemaPhosphor.fail();
     }
 
+    // A world change is final for this page. A delayed reply from a retired
+    // world must never reset follow, history or the new world's high water.
+    const retiredWorlds = new Set();
     function applyLive(data) {
+      if (!data || data.projection !== "public") {
+        showUnavailable("Projection unavailable.");
+        return;
+      }
+      if (retiredWorlds.has(data.world_id)) return;
+      const changingWorld = state.historyWorldId && state.historyWorldId !== data.world_id;
+      const validHead = Number.isSafeInteger(data.cycle) && data.cycle >= 0 &&
+        Number.isSafeInteger(data.sequence) && data.sequence >= 0;
+      if (changingWorld && (data.freshness !== "live" || !validHead ||
+          typeof data.world_id !== "string" || !data.world_id.trim())) {
+        showUnavailable("Waiting for a current world snapshot.");
+        return;
+      }
+      // Reject broken collections before clearing any world-specific state.
+      for (const rows of [data.rooms, data.agents]) {
+        if (rows != null && (!Array.isArray(rows) ||
+            rows.some(row => !row || typeof row !== "object" || Array.isArray(row)))) {
+          showUnavailable("Invalid public snapshot.");
+          return;
+        }
+      }
+      const prior = progress;
+      const nextProgress = watchProgress(prior, data, Date.now());
+      // HTTP and stream replies can race. A behind or incomparable frame
+      // cannot replace an accepted head, resolve guesses or restore a failed read.
+      if (prior && prior.world === data.world_id &&
+          (!validHead || data.cycle < prior.cycle || data.sequence < prior.sequence)) {
+        progress = nextProgress;
+        showUnavailable("Public snapshot arrived out of order. Waiting for a current update.");
+        return;
+      }
       const recovering = state.unavailable;
       state.unavailable = false;
-      if (state.historyWorldId && data && state.historyWorldId !== data.world_id) {
+      if (changingWorld) {
         state.follow = null;
         state.roomFollowHandle = "";
         discardPendingHistory();
@@ -2523,9 +2567,17 @@ export function watchHtml(opts?: { mode?: string }): string {
         if (histStatus) setLiveText(histStatus, "");
         try { localStorage.removeItem(FOLLOW_KEY); } catch (e) { /* preference only */ }
       }
-      if (data && data.world_id) state.historyWorldId = data.world_id;
-      if (data && data.projection === "public") progress = watchProgress(progress, data, Date.now());
-      render(data);
+      // A renderer failure must not make the next healthy frame look older.
+      try {
+        render(data);
+      } catch (e) {
+        showUnavailable("Invalid public snapshot.");
+        return;
+      }
+      if (changingWorld) retiredWorlds.add(state.historyWorldId);
+      if (data.world_id) state.historyWorldId = data.world_id;
+      progress = nextProgress;
+      renderProgress();
       if (recovering && state.mode === "3d") tryStage();
       if (state.mode === "3d") refreshMap(false);
       // D6 item 9: spectator guesses resolve against public events only, and
@@ -2549,12 +2601,12 @@ export function watchHtml(opts?: { mode?: string }): string {
       try {
         const data = await fetch("/v1/watch/live").then(async r => {
           const d = await r.json();
-          if (!r.ok) throw new Error((d.error && d.error.message) || r.statusText);
+          if (!r.ok) throw new Error("Projection unavailable.");
           return d;
         });
         applyLive(data);
       } catch (e) {
-        showUnavailable(e.message || "Could not load public projection.");
+        showUnavailable("Could not load public projection.");
       } finally {
         state.busy = false;
       }

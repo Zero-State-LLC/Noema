@@ -2664,6 +2664,11 @@ describe("H7 stream and pause controls", () => {
       expect(client.$("watch-public-recent-status").textContent).toBe("Public events unavailable.");
       sockets[0].onmessage!({ data: JSON.stringify(h7PublicFrame(8)) });
       expect(textOf(list.children[0])).toBe("Wren repaired Relay 16");
+      sockets[0].onmessage!({ data: JSON.stringify(h7PublicFrame()) });
+      expect(client.$("watch-seq").textContent).toBe("16");
+      expect(textOf(list)).not.toContain("Wren repaired Relay 8");
+      sockets[0].onmessage!({ data: JSON.stringify(h7PublicFrame(9)) });
+      expect(textOf(list.children[0])).toBe("Wren repaired Relay 17");
       expect(client.dom.htmlWrites).toEqual([]);
     } finally {
       for (const socket of sockets) {

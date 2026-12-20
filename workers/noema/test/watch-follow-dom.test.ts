@@ -40,6 +40,45 @@ async function boot() {
   } };
 }
 describe("WATCH follow in unsupported WebGL TEXT", () => {
+  it("does not render a late or incomparable public frame and recovers at the same head", async () => {
+    const c = await boot();
+    try {
+      const d = c.w.document;
+      for (const head of [{ cycle: 2, sequence: 3 }, { cycle: 0, sequence: 5 }]) {
+        c.setData({ ...frame(), ...head, rooms: [{ ...frame().rooms[0], public_player_labels: ["Earlier"] }],
+          agents: [{ ...frame().agents[0], label: "Earlier" }] });
+        await c.refresh();
+        expect(d.getElementById("watch-seq").textContent).toBe("4");
+        expect(d.getElementById("watch-cycle").textContent).toBe("1");
+        expect(d.getElementById("watch-updated").textContent).toContain("public head ordering unknown");
+        expect(d.getElementById("watch-live-agents").textContent).not.toContain("Earlier");
+        c.setData({ ...frame(), rooms: [{ ...frame().rooms[0], public_player_labels: ["Here"] }],
+          agents: [{ ...frame().agents[0], label: "Here" }] });
+        await c.refresh();
+        expect(d.getElementById("watch-live-agents").textContent).toContain("Here");
+      }
+      c.setData({ ...frame(), world_id: "world.other", cycle: 0, sequence: 0 });
+      await c.refresh();
+      expect(d.getElementById("watch-seq").textContent).toBe("0");
+    } finally { c.dom.window.close(); }
+  });
+
+  it("orders raw public rows newest first but keeps the supplied narrative order", async () => {
+    const c = await boot();
+    try {
+      const d = c.w.document;
+      const rows = [2, 4, 1, 4].map(sequence => ({ sequence, line: "Event " + sequence }));
+      const order = () => [...d.querySelectorAll("#watch-feed li")].map((li: any) => li.dataset.sequence);
+      c.setData({ ...frame(), recent_events: rows });
+      await c.refresh();
+      expect(order()).toEqual(["4", "2", "1"]);
+      expect(d.querySelectorAll("#watch-public-recent-list li")).toHaveLength(3);
+      c.setData({ ...frame(), recent_events: rows, narrative: { recently: rows.slice(0, 3) } });
+      await c.refresh();
+      expect(order()).toEqual(["2", "4", "1"]);
+    } finally { c.dom.window.close(); }
+  });
+
   it("shows public resident occupancy in both place selectors without changing the Player census", async () => {
     const c = await boot();
     try {
@@ -125,7 +164,12 @@ describe("WATCH follow in unsupported WebGL TEXT", () => {
       const actor = d.querySelector("#watch-live-agents button")!;
       expect(actor).not.toBeNull();
       expect(actor.type).toBe("button");
-      expect(actor.getAttribute("aria-label")).toBe("Follow Rivet");
+      expect(actor.hasAttribute("aria-label")).toBe(false);
+      expect(actor.getAttribute("aria-description")).toBe("Follow Rivet");
+      expect(actor.querySelector("strong")?.textContent).toBe("Rivet · Hall");
+      expect(actor.lastElementChild?.textContent).toBe("REPAIR");
+      expect(d.getElementById("watch-feed").tabIndex).toBe(0);
+      expect(d.getElementById("watch-feed").getAttribute("aria-labelledby")).toBe("watch-feed-label");
       actor.focus(); expect(d.activeElement).toBe(actor);
       const before = c.requests;
       // Native button activation is delegated to the browser, not a pointer-only listener.
@@ -216,4 +260,135 @@ it("applies camera resize immediately to the room label viewport", () => {
     const labels = w.document.getElementById("watch-room-labels")!;
     expect(w.getComputedStyle(labels).transitionProperty).toBe("none");
   } finally { dom.window.close(); }
+});
+
+it("keeps the accepted world when an in-flight old-world snapshot arrives", async () => {
+  const c = await boot();
+  const d = c.w.document;
+  try {
+    expect(d.getElementById("watch-world").textContent).toBe("world.local");
+    c.setData({ ...frame(), world_id: "world.next", sequence: 0, cycle: 0, recent_events: [] });
+    await c.refresh();
+    expect(d.getElementById("watch-world").textContent).toBe("world.next");
+    c.setData(frame());
+    await c.refresh();
+    expect(d.getElementById("watch-world").textContent).toBe("world.next");
+  } finally { c.dom.window.close(); }
+});
+
+it("does not display a frame explicitly marked private in the main UI", async () => {
+  const c = await boot();
+  const d = c.w.document;
+  const marker = "SYNTHETIC_PRIVATE_PROJECTION";
+  try {
+    c.setData({
+      ...frame(), projection: "private", sequence: 5,
+      agents: [{ ...frame().agents[0], label: marker }],
+      recent_events: [{ sequence: 5, line: marker }],
+    });
+    await c.refresh();
+    expect(d.getElementById("watch-public-recent-list").textContent).not.toContain(marker);
+    expect(d.getElementById("watch-feed").textContent).not.toContain(marker);
+    expect(d.getElementById("watch-live-agents").textContent).not.toContain(marker);
+  } finally { c.dom.window.close(); }
+});
+
+it("keeps public synthetic pulses distinct from ledger events at the same sequence", async () => {
+  const c = await boot();
+  const d = c.w.document;
+  try {
+    c.setData({
+      ...frame(),
+      recent_events: [
+        { sequence: 4, line: "Fixture ledger" },
+        { sequence: 4, line: "Fixture pulse", event_source: "pulse", synthetic_id: "pulse.fake" },
+      ],
+    });
+    await c.refresh();
+    expect(d.getElementById("watch-feed").textContent).toContain("Fixture ledger");
+    expect(d.getElementById("watch-feed").textContent).toContain("Fixture pulse");
+  } finally { c.dom.window.close(); }
+});
+
+it("does not retire the live world on a stale snapshot from an unseen world", async () => {
+  const c = await boot();
+  const d = c.w.document;
+  try {
+    expect(d.getElementById("watch-world").textContent).toBe("world.local");
+    c.setData({ ...frame(), world_id: "world.stale", freshness: "stale", cycle: 0, sequence: 0, recent_events: [] });
+    await c.refresh();
+    c.setData({ ...frame(), sequence: 5 });
+    await c.refresh();
+    expect(d.getElementById("watch-world").textContent).toBe("world.local");
+    expect(d.getElementById("watch-seq").textContent).toBe("5");
+  } finally { c.dom.window.close(); }
+});
+
+it("recovers from malformed public frame metadata", async () => {
+  const c = await boot();
+  const d = c.w.document;
+  const bad = [
+    null, [],
+    { ...frame(), sequence: "999" },
+    { ...frame(), sequence: Number.MAX_SAFE_INTEGER + 1 },
+    { ...frame(), cycle: -1, sequence: 999 },
+    { ...frame(), world_id: "", sequence: 999 },
+    { ...frame(), world_id: "world.invalid", cycle: 0, sequence: -1 },
+    { ...frame(), world_id: {}, sequence: 999 },
+  ];
+  try {
+    for (const [i, frameUnderTest] of bad.entries()) {
+      c.setData(frameUnderTest);
+      await c.refresh();
+      expect(d.getElementById("watch-world").textContent).toBe("world.local");
+      expect(d.getElementById("watch-live-agents").textContent).toBe("");
+      c.setData({ ...frame(), sequence: 5 + i });
+      await c.refresh();
+      expect(d.getElementById("watch-seq").textContent).toBe(String(5 + i));
+      expect(d.getElementById("watch-live-agents").textContent).toContain("Rivet");
+    }
+  } finally { c.dom.window.close(); }
+});
+
+it("recovers after a frame with a valid head but malformed room payload", async () => {
+  const c = await boot();
+  const d = c.w.document;
+  try {
+    c.setData({ ...frame(), rooms: [null], sequence: 900 });
+    await c.refresh();
+    expect(d.getElementById("watch-live-agents").textContent).toBe("");
+    c.setData({ ...frame(), sequence: 5 });
+    await c.refresh();
+    expect(d.getElementById("watch-seq").textContent).toBe("5");
+    expect(d.getElementById("watch-live-agents").textContent).toContain("Rivet");
+  } finally { c.dom.window.close(); }
+});
+
+it("does not retire the live world if the next world's payload cannot be rendered", async () => {
+  const c = await boot();
+  const d = c.w.document;
+  try {
+    c.setData({ ...frame(), world_id: "world.invalid", rooms: [null], cycle: 0, sequence: 0 });
+    await c.refresh();
+    c.setData({ ...frame(), sequence: 5 });
+    await c.refresh();
+    expect(d.getElementById("watch-world").textContent).toBe("world.local");
+    expect(d.getElementById("watch-seq").textContent).toBe("5");
+  } finally { c.dom.window.close(); }
+});
+
+it("does not expose a JSON parser diagnostic in the public projection status", async () => {
+  const c = await boot();
+  const d = c.w.document;
+  const marker = "SYNTHETIC_PRIVATE_PARSE_DETAIL";
+  const goodFetch = c.w.fetch;
+  try {
+    c.w.fetch = async () => ({ ok: true, json: async () => JSON.parse(marker) });
+    await c.refresh();
+    expect(d.getElementById("watch-copy").textContent).not.toContain(marker.slice(0, 8));
+    c.w.fetch = goodFetch;
+    c.setData({ ...frame(), sequence: 5 });
+    await c.refresh();
+    expect(d.getElementById("watch-seq").textContent).toBe("5");
+  } finally { c.dom.window.close(); }
 });
