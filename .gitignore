@@ -36,3 +36,6 @@ supabase/.temp/
 
 # Code-mode scratch: PII vault, temp files, ad-hoc scripts
 codemode/.work/
+
+# Pawl writes local reports here. The baseline and debt log stay tracked.
+.pawl/
