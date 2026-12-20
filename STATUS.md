@@ -1,5 +1,9 @@
 # Noema Repository Status
 
+## WATCH reader qualification · 2026-12-20
+
+The [ordering and access checks](docs/handoff/NEXT.md#watch-ordering-and-access) cover delayed public reads, repeated events, keyboard access and recovery. Production continues on the recorded release until an authorized dispatch.
+
 ## Isolated Worker conformance · 2026-12-12
 
 **OBSERVED** · Worker CI compares the [declared cases](workers/noema/test/conformance/hosted-matrix.json) with its JUnit report after checking expected skips. The [handoff](docs/handoff/NEXT.md#isolated-worker-results) describes the evidence boundary and local command.

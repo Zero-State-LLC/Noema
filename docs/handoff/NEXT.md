@@ -2,6 +2,12 @@
 
 **OBSERVED** · The [hosted command map](../../workers/noema/COMMANDS.md) describes the action handlers and acknowledgement reducer. The [compatibility manifest](../../spec-compat.json) distinguishes deployed pins from CI inputs. Earlier release receipts below describe their dated environments only.
 
+## WATCH ordering and access
+
+The public reader uses the same cycle and sequence comparison for HTTP and streaming updates. A response behind either counter in the same world makes the current projection unavailable until a comparable snapshot arrives. A repeated head may refresh presence. A new world starts a separate history. Until reload, replies from previously viewed worlds are ignored. A non-public frame clears the display without rendering its fields.
+
+The unranked compatibility feed shows newer events first. Repeated copies of the same public event appear once. Ambient pulses use their own IDs even when they share a sequence with a world event. The curated narrative keeps its supplied ranking. The Recently list supports keyboard scrolling, and each Follow button includes its visible site and deed in its accessible name. Run the WATCH DOM and stream checks from `workers/noema` with `npx vitest run test/watch-follow-dom.test.ts test/watch-live.test.ts`. A local browser run does not publish the Worker.
+
 ## Isolated Worker results
 
 **OBSERVED** · Run `python scripts/chamber_summary.py` to compare the [matrix](../../workers/noema/test/conformance/hosted-matrix.json) with the compatibility manifest. For a reviewed change, `--write` regenerates counts, owners and reasons from the matrix. To check an executed Worker suite, set `NOEMA_VITEST_JUNIT` to an absolute path for Vitest and run `python scripts/chamber_summary.py --junit "$NOEMA_VITEST_JUNIT"` from the repository root.
