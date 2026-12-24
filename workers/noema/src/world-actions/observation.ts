@@ -1,3 +1,8 @@
+import { nextAnnex, gantry, site, prices } from "../annex";
+import { canPay } from "../actions";
+import { canConsumeCargo } from "../cargo";
+import { reservedCargoFor } from "../world-action-trade";
+import { carriedItemBulk } from "../items";
 import {
   cloneBudgets,
   deriveAffordances,
@@ -225,7 +230,22 @@ export function buildObservation(
     loreAttractors: w.lore_attractors,
     evidenceFragments: w.evidence_fragments,
   });
+  const step = nextAnnex(w, principal);
+  if (step === "SURVEY_SITE" || step === "EXTEND") {
+    const { energy, compute, storage } = prices[step];
+    const available = canPay(pl.budgets, { energy, compute }) && (!storage ||
+      canConsumeCargo(pl.budgets.storage ?? 0, storage, reservedCargoFor(w, principal.player_id),
+        effectiveStorageCapacity(w.items, principal.player_id), carriedItemBulk(w.items, principal.player_id)));
+    rawAffordances.push({
+      verb: "BUILD", action: "BUILD", operation: step, target_id: site, target_label: "Workshop Annex",
+      label: step === "EXTEND" ? "Build annex gantry" : "Survey workshop site",
+      cmd: `BUILD.${step} ${site}`, direction: "up", kind: "utility", available,
+      requires: storage ? { ...prices[step] } : { energy, compute },
+    });
+  }
   const affordances = rawAffordances
+    .filter(a => a.target_id !== gantry || step === "BUILD_CONTRIBUTE" && a.operation === step)
+    .map(a => a.target_id === gantry ? { ...a, direction: "up", player_id: w.annex?.surveyor_id } : a)
     .filter((a) => !isAdvisoryRuleDecisionAffordance(a))
     .map((a) => {
       // Keep visible routes discoverable, but use the executor's access decision

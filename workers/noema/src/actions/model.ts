@@ -534,6 +534,7 @@ export type CanonicalAction =
       verb: "BUILD";
       arguments:
         | { operation: "CONSTRUCT"; class: ConstructibleClass; room_id?: string; acting_for?: string; office_id?: string }
+        | { operation: "SURVEY_SITE" | "EXTEND"; entity_id: string }
         | { operation: "DISMANTLE"; entity_id: string }
         | { operation: "UPGRADE"; entity_id: string }
         | { operation: "REPURPOSE"; entity_id: string }
