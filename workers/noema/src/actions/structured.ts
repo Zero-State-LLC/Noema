@@ -29,6 +29,16 @@ export function normalizeStructuredCommand(
     return { ok: false, error: "prototype-pollution keys are not accepted", code: "INVALID_REQUEST" };
   }
   const cmd = command.toUpperCase();
+  if (cmd === "WAIT_IF_CURRENT") {
+    if (!args || Array.isArray(args) || Object.keys(args).length !== 1 ||
+        !Object.prototype.hasOwnProperty.call(args, "expected_cycle") ||
+        typeof args.expected_cycle !== "number" || !Number.isSafeInteger(args.expected_cycle) ||
+        args.expected_cycle < 0) {
+      return { ok: false, error: "expected_cycle must be a nonnegative safe integer", code: "INVALID_REQUEST" };
+    }
+    // The submitted envelope stays intact for receipt binding and writer admission.
+    return { ok: true, action: { verb: "WAIT", arguments: {} }, display: "WAIT" };
+  }
   if (cmd === "LOOK" || cmd === "WAIT" || cmd === "OBSERVE" || cmd === "ENTER_WORLD" || cmd === "JOIN") {
     const verb = cmd === "JOIN" ? "ENTER_WORLD" : (cmd as "LOOK" | "WAIT" | "OBSERVE" | "ENTER_WORLD");
     return { ok: true, action: { verb, arguments: {} }, display: verb };

@@ -247,6 +247,7 @@ export const PROTOCOL_VERBS = new Set([
   "MOVE",
   "INSPECT",
   "WAIT",
+  "WAIT_IF_CURRENT",
   "MESSAGE",
   "TRADE",
   "COMMIT",
