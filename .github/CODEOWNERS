@@ -1,1 +1,8 @@
 * @Zero-State-LLC/partner-agents galadriel@agentmail.to
+
+# Pawl ratchet gate. Last match wins, so these paths are owned here.
+# Loosening them also needs the human `pawl-approved` label.
+/pawl.toml @scrimshawlife-ctrl
+/pawl.baseline.json @scrimshawlife-ctrl
+/PAWL_DEBT.md @scrimshawlife-ctrl
+/.github/workflows/pawl.yml @scrimshawlife-ctrl

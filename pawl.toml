@@ -1,0 +1,40 @@
+# Pawl gate definition. Code can only move forward.
+# Changes to this file, the baseline, the debt log, and .github/workflows/**
+# need a human `pawl-approved` label on the pull request.
+# Reference: https://github.com/Zero-State-LLC/pawl/blob/main/docs/CONFIG.md
+#
+# Suites are the two collected test suites ci.yml already runs:
+#   python — `python -m pytest -q` (the build job)
+#   worker — `npm test -- --maxWorkers=1 --no-file-parallelism` (the worker job)
+# Both are measured with the Specs pin and client_ci_pin from spec-compat.json.
+# The command-receipts job and the worker job's typecheck, MUD, and storage
+# scripts are process checks. They do not emit test ids, so they stay on
+# those jobs. #1132's unexpected-skip allowlist also stays: it reads the CI
+# jobs' JUnit reports. Pawl tracks ids against this baseline.
+
+[pawl]
+baseline = "pawl.baseline.json"
+debt_log = "PAWL_DEBT.md"
+lock_in_ci = true
+
+[[suite]]
+name = "python"
+adapter = "pytest"
+command = ["python", "-m", "pytest", "-q"]
+identity = "ids"
+check_orders = 1
+isolate_max = 10
+timeout = 3600
+
+[[suite]]
+name = "worker"
+adapter = "vitest"
+command = ["npm", "test", "--", "--maxWorkers=1", "--no-file-parallelism"]
+cwd = "workers/noema"
+identity = "ids"
+check_orders = 1
+timeout = 3600
+
+[preflight]
+python = "python"
+imports = [{ module = "noema", expect_under = "src" }]
