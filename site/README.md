@@ -17,3 +17,5 @@ The product is Worker-rendered at https://noema.guru: `workers/noema/src/landing
 `/manifesto`, `/watch`, `/study` and `/connect` are routed in `workers/noema/src/index.ts`.
 
 `design.md` keeps the surface tokens that Hallmark reviews read.
+
+> **2027-01-02:** `noema.guru` hosting is transitioning from `noema-gateway` to **Los Agentles** (`Zero-State-LLC/los-agentles`). See [`docs/NOEMA-GURU-RETIREMENT.md`](../docs/NOEMA-GURU-RETIREMENT.md) for the Worker unbind checklist and `Zero-State-LLC/los-agentles/docs/NOEMA_GURU_CUTOVER.md` for DNS/Pages cutover and rollback steps.
